@@ -57,6 +57,7 @@ MediumReference::MediumReference(std::vector<MediumSample> samples, const Route 
       if (std::abs(sample.speed) > 1e-6)
         throw std::invalid_argument("MediumReference: an in-place plan has nonzero translational speed");
   if (index == MediumSpeedIndex::Time) {
+    if (!std::isfinite(samples_.front().t)) throw std::invalid_argument("MediumReference: a non-finite sample time");
     for (size_t i = 1; i < samples_.size(); ++i)
       if (!std::isfinite(samples_[i].t) || samples_[i].t < samples_[i - 1].t)
         throw std::invalid_argument("MediumReference: the sample times decrease");
@@ -105,11 +106,26 @@ double MediumReference::speed_at_time(double tau) const
   return samples_.back().speed;
 }
 
+double MediumReference::arc_at_time(double tau) const
+{
+  if (route_.is_stationary() || tau <= samples_.front().t) return s_.front();
+  for (size_t i = 1; i < samples_.size(); ++i) {
+    if (tau > samples_[i].t) continue;
+    const double span = samples_[i].t - samples_[i - 1].t;
+    if (span <= 0.0) return s_[i];
+    return s_[i - 1] + (tau - samples_[i - 1].t) / span * (s_[i] - s_[i - 1]);
+  }
+  return s_.back();
+}
+
 double medium_progress_speed(const MediumReference & medium, double s, double tau, MediumSpeedIndex index,
                              double breakaway_mps)
 {
   const double arc = medium.speed_at(s);
   if (index == MediumSpeedIndex::Arc) return arc;
+  // Task 1 review I1: lifted only while the robot is behind where the plan is at that time (a planned stop or wait is
+  // never crept through, nor the samples' end passed).
+  if (!(s < medium.arc_at_time(tau))) return arc;
   return std::max(arc, std::min(medium.speed_at_time(tau), breakaway_mps));
 }
 

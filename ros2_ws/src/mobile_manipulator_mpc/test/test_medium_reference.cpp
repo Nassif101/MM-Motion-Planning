@@ -211,6 +211,16 @@ TEST(MediumReference, TimeIndexRejectsDecreasingTimes)
   EXPECT_NO_THROW(MediumReference(equal, short_nav2, 0.2, joints(0.0), MediumSpeedIndex::Time));
 }
 
+TEST(MediumReference, TimeIndexRejectsANonFiniteFirstTime)
+{
+  // Task 1 review M2: a NaN first time would silently turn every time lookup into the arc speed.
+  const Route nav2({Vector2d(0.0, 0.0), Vector2d(0.2, 0.0)});
+  auto bad = timed();
+  bad[0].t = std::numeric_limits<double>::quiet_NaN();
+  EXPECT_THROW(MediumReference(bad, nav2, 0.2, joints(0.0), MediumSpeedIndex::Time), std::invalid_argument);
+  EXPECT_NO_THROW(MediumReference(bad, nav2, 0.2, joints(0.0), MediumSpeedIndex::Arc)) << "Arc ignores the times";
+}
+
 TEST(MediumProgressSpeed, TimeIndexLiftsAStartFromRestToTheBreakaway)
 {
   // A plan from rest: at its first sample the arc speed is 0; 2.5 s into the plan its speed is 0.15 m/s. The lift is
@@ -233,9 +243,52 @@ TEST(MediumProgressSpeed, TimeIndexNeverExceedsTheArcSpeedAboveTheBreakaway)
   EXPECT_NEAR(medium_progress_speed(ref, 0.15, 0.2, MediumSpeedIndex::Time, 0.02), 0.15, 1e-9);
 }
 
+TEST(MediumReference, ArcAtTimeInterpolatesTheSampleArc)
+{
+  // Task 1 review I1: where the plan is at plan time tau (the samples' arc, linear in t), the end's beyond the samples.
+  const Route nav2({Vector2d(0.0, 0.0), Vector2d(0.2, 0.0)});
+  const MediumReference ref(timed(), nav2, 0.2, joints(0.0), MediumSpeedIndex::Time);
+  EXPECT_NEAR(ref.arc_at_time(1.0), 0.05, 1e-9);
+  EXPECT_NEAR(ref.arc_at_time(2.5), 0.15, 1e-9);
+  EXPECT_NEAR(ref.arc_at_time(-1.0), 0.0, 1e-12);
+  EXPECT_NEAR(ref.arc_at_time(50.0), 0.2, 1e-12);
+  const MediumReference turn(std::vector<MediumSample>{{0.0, 0.0, 0.0, 0.0, 0.0, joints(0.0)},
+                                                       {0.0, 0.0, 0.0, 0.5, 0.0, joints(0.0)}},
+                             Route::stationary(Vector2d(0.0, 0.0), 0.0), 0.0, joints(0.0), MediumSpeedIndex::Time);
+  EXPECT_EQ(turn.arc_at_time(1.0), 0.0);
+}
+
+TEST(MediumProgressSpeed, TimeIndexDoesNotLiftWhereThePlanHasStopped)
+{
+  // Task 1 review I1 (go, then stop): a plan holding short of a gap, 0.03 m/s at its start, at rest 0.02 m on, its last
+  // sample at the horizon. The robot already at the stop 2 s in: the time speed (0.0225, interpolated across the hold)
+  // is no lift there, since the robot is not behind where the plan is at that time.
+  const Route nav2({Vector2d(0.0, 0.0), Vector2d(0.02, 0.0)});
+  std::vector<MediumSample> stop{{0.0, 0.0, 0.0, 0.0, 0.03, joints(0.0)}, {0.02, 0.02, 0.0, 0.0, 0.0, joints(0.0)}};
+  stop[1].t = 8.0;
+  const MediumReference ref(stop, nav2, 0.02, joints(0.0), MediumSpeedIndex::Time);
+  EXPECT_EQ(medium_progress_speed(ref, 0.02, 2.0, MediumSpeedIndex::Time, 0.0375), 0.0);
+  // ahead of the plan's position at that time (0.005 m at 2 s): the arc speed, no lift
+  EXPECT_NEAR(medium_progress_speed(ref, 0.01, 2.0, MediumSpeedIndex::Time, 0.0375), 0.015, 1e-9);
+}
+
+TEST(MediumProgressSpeed, TimeIndexDoesNotLiftAPlannedWait)
+{
+  // Task 1 review I1 (wait, then go): the plan holds the base at its start for 3 s (the arm folds), the first sample's
+  // time the departure (the planner's), then moves. Before the departure: no lift; after it, behind the plan: lifted.
+  const Route nav2({Vector2d(0.0, 0.0), Vector2d(0.1, 0.0)});
+  std::vector<MediumSample> wait{{0.0, 0.0, 0.0, 0.0, 0.0, joints(0.0)}, {0.1, 0.1, 0.0, 0.0, 0.1, joints(0.0)}};
+  wait[0].t = 3.0;
+  wait[1].t = 4.5;
+  const MediumReference ref(wait, nav2, 0.1, joints(0.0), MediumSpeedIndex::Time);
+  EXPECT_EQ(medium_progress_speed(ref, 0.0, 1.0, MediumSpeedIndex::Time, 0.0375), 0.0);
+  EXPECT_NEAR(medium_progress_speed(ref, 0.0, 4.0, MediumSpeedIndex::Time, 0.0375), 0.0375, 1e-12);
+}
+
 TEST(MediumProgressSpeed, TimeIndexDoesNotLiftAnInPlaceTurn)
 {
-  // Review Focus 2: an in-place plan (every sample at one position, translational speed 0) stays at 0.
+  // Review Focus 2: an in-place plan (every sample at one position, translational speed 0) stays at 0. A guard: the
+  // constructor already rejects nonzero speeds on an in-place plan (Task 1 review M6), so it holds without the branch.
   const Route stationary = Route::stationary(Vector2d(0.0, 0.0), 0.0);
   std::vector<MediumSample> turn;
   for (int i = 0; i < 5; ++i) {

@@ -316,6 +316,17 @@ TEST(MpcConfig, MidstageKeysLoadAndAreValidated)
   EXPECT_THROW(load_with("  midstage_rows: true\n", "qp_iterations: 2\n"), std::runtime_error);
 }
 
+// Phase 5B Task 1 review M5: medium_speed_index is arc (the frozen behaviour) unless set; arc or time, else refused
+// with the file's message (a non-string included).
+TEST(MpcConfig, MediumSpeedIndexLoadsAndIsValidated)
+{
+  EXPECT_EQ(frozen().medium_speed_index, MediumSpeedIndex::Arc);
+  EXPECT_EQ(load_with("", "medium_speed_index: time\n").medium_speed_index, MediumSpeedIndex::Time);
+  EXPECT_EQ(load_with("", "medium_speed_index: arc\n").medium_speed_index, MediumSpeedIndex::Arc);
+  for (const char * bad : {"frame", "3", "[time]"})
+    EXPECT_THROW(load_with("", std::string("medium_speed_index: ") + bad + "\n"), std::runtime_error) << bad;
+}
+
 // Phase 4B-C Task 3 review: the entry keys load from their places (weights.slack_entry, the root's
 // slack_gate_arm_tolerance_m), default to the frozen -1, and are -1 or a finite value >= 0.
 TEST(MpcConfig, EntryKeysLoadAndAreValidated)

@@ -46,6 +46,9 @@ public:
   // Phase 5B: the plan's speed at plan time tau, linear between samples; before the first and after the last sample
   // that sample's speed (never extrapolated); 0 for an in-place plan.
   double speed_at_time(double tau) const;
+  // Task 1 review I1: where the plan is at plan time tau, the samples' arc linear in t (clamped to the end samples);
+  // 0 for an in-place plan.
+  double arc_at_time(double tau) const;
   Eigen::Matrix<double, 6, 1> posture_at(double s) const;
   // The arc length of the sample nearest `base` among those within the first metre (the first cycle's progress hint).
   double start_hint(const Eigen::Vector2d & base) const;
@@ -62,8 +65,9 @@ private:
 };
 
 // Phase 5B slice 1: the speed B5's progress reference takes from the plan at arc length s and plan time tau. Arc:
-// speed_at(s). Time: max(speed_at(s), min(speed_at_time(tau), breakaway_mps)): a fresh plan from rest (its arc speed the
-// measured ~0) is lifted at most to the breakaway, never above what the plan asks at that place.
+// speed_at(s). Time: max(speed_at(s), min(speed_at_time(tau), breakaway_mps)) while s < arc_at_time(tau), else
+// speed_at(s): a fresh plan from rest (its arc speed the measured ~0) is lifted at most to the breakaway, only while the
+// robot is behind where the plan is at that time (Task 1 review I1), never above what the plan asks at that place.
 double medium_progress_speed(const MediumReference & medium, double s, double tau, MediumSpeedIndex index,
                              double breakaway_mps);
 

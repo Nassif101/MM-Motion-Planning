@@ -359,13 +359,22 @@ std::vector<PlanSample> MediumPlanner::samples_of(const Trajectory & t) const
     if (i > 0) s += (p - p_prev).norm();
     p_prev = p;
     PlanSample ps = sample_at(time, s);
+    // Phase 5B Task 1 review I1: while the base stays at the last sample (within kSameArcM of its arc), that sample's
+    // time moves on: a sample's t is when the base leaves it, so a planned wait shows in the times (B5's time index).
+    // Only t changes: the arc-length references (position, yaw, speed, posture) are the sample's as taken.
+    const bool dwelling = !out.empty() && s - s_last < kSameArcM;
     if (out.empty() || s - s_last >= cfg.sample_ds || std::abs(ps.yaw - yaw_last) >= cfg.sample_dyaw || i == steps) {
-      if (i == steps && !out.empty() && s - s_last < 1e-9 && std::abs(ps.yaw - yaw_last) < 1e-9) break;  // nothing new
+      if (i == steps && !out.empty() && s - s_last < 1e-9 && std::abs(ps.yaw - yaw_last) < 1e-9) {  // nothing new
+        out.back().t = time;
+        break;
+      }
       // a turn on the spot: the base's drift in the curve is no arc length (B5 takes a run of equal ones' last yaw)
       if (!out.empty() && s - s_last < kSameArcM) ps.s = s_last;
       out.push_back(ps);
       s_last = ps.s;
       yaw_last = ps.yaw;
+    } else if (dwelling) {
+      out.back().t = time;
     }
   }
   return out;

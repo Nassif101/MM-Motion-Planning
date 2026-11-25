@@ -83,10 +83,25 @@ TEST(Planner, ShortRouteEndsAtGoal)
   EXPECT_LE(furthest, 1.52);
 }
 
+namespace
+{
+// The plan's base position at time tau, linear between its display samples (every 0.1 s).
+Eigen::Vector2d base_at(const mmd::PlanOutput & out, double tau)
+{
+  const auto & d = out.display;
+  for (size_t i = 1; i < d.size(); ++i)
+    if (tau <= d[i][0]) {
+      const double u = (tau - d[i - 1][0]) / (d[i][0] - d[i - 1][0]);
+      return Eigen::Vector2d(d[i - 1][1] + u * (d[i][1] - d[i - 1][1]), d[i - 1][2] + u * (d[i][2] - d[i - 1][2]));
+    }
+  return Eigen::Vector2d(d.back()[1], d.back()[2]);
+}
+}  // namespace
+
 TEST(Planner, SampleTimesIncreaseAndMatchTheTrajectory)
 {
-  // Phase 5B slice 1: each arc-length sample carries the trajectory time it was taken at (B5's time-indexed speed): 0
-  // at the first, never decreasing, and the arc between two samples is what their speeds cover in their time step.
+  // Phase 5B slice 1: each arc-length sample carries a trajectory time (B5's time-indexed speed): never decreasing, the
+  // planned base at the sample's position then (its departure, Task 1 review I1: SampleTimesAreWhenTheBaseLeavesTheSample).
   auto pl = planner();
   pl.set_route(straight_route(0.0, 4.0), {4.0, 0.0, 0.0}, 1);
   Loop loop{pl, state(0, 0, 0, pose("carry"))};
@@ -94,19 +109,35 @@ TEST(Planner, SampleTimesIncreaseAndMatchTheTrajectory)
     const auto & out = loop.step(world_of({}));
     ASSERT_EQ(out.status, "ok") << cycle;
     ASSERT_GE(out.samples.size(), 3u);
-    EXPECT_EQ(out.samples.front().t, 0.0);
+    EXPECT_GE(out.samples.front().t, 0.0);
+    EXPECT_LT(out.samples.front().t, 0.5) << "the base leaves the start early (Task 1 review I1: a sample's time is its departure)";
     EXPECT_LE(out.samples.back().t, 8.0 + 1e-9);
     EXPECT_GT(out.samples.back().t, 1.0) << "the samples span the plan in time";
     for (size_t i = 1; i < out.samples.size(); ++i) {
       const auto & a = out.samples[i - 1];
       const auto & b = out.samples[i];
       EXPECT_GE(b.t, a.t) << i;
-      if (b.s > a.s) {
-        EXPECT_GT(b.t, a.t) << i;
-        EXPECT_NEAR(b.s - a.s, 0.5 * (a.speed + b.speed) * (b.t - a.t), 0.02) << "cycle " << cycle << " sample " << i;
-      }
+      if (b.s > a.s) EXPECT_GT(b.t, a.t) << i;
+      EXPECT_LT((base_at(out, b.t) - Eigen::Vector2d(b.x, b.y)).norm(), 3e-3) << "cycle " << cycle << " sample " << i;
     }
   }
+}
+
+
+TEST(Planner, SampleTimesAreWhenTheBaseLeavesTheSample)
+{
+  // Task 1 review I1: while the planned base stays at a sample (within 1 mm of its arc), the sample's time moves on, so
+  // a planned wait shows in the times (B5's time-indexed speed lifts nothing through it). A plan from rest dwells at its
+  // start for a moment (its first sample's time > 0), and the base is at each sample's position at that sample's time.
+  auto pl = planner();
+  pl.set_route(straight_route(0.0, 0.6), {0.6, 0.0, 0.0}, 1);
+  const auto & out = pl.plan(0.0, state(0, 0, 0, pose("carry")), Eigen::Matrix<double, 9, 1>::Zero(), world_of({}));
+  ASSERT_EQ(out.status, "ok");
+  ASSERT_GE(out.display.size(), 2u);
+  EXPECT_GT(out.samples.front().t, 0.0) << "a plan from rest dwells at its start";
+  EXPECT_LT((base_at(out, out.samples.front().t) - Eigen::Vector2d(0.0, 0.0)).norm(), 2e-3);
+  for (const auto & smp : out.samples)
+    EXPECT_LT((base_at(out, smp.t) - Eigen::Vector2d(smp.x, smp.y)).norm(), 3e-3) << "the base is at the sample then";
 }
 
 TEST(Planner, TurnInPlaceKeepsYawSamples)

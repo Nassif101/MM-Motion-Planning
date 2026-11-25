@@ -76,11 +76,15 @@ reference-log fingerprints of 8a12cd2 (`reference_logs.json`).
   length, and neither the message nor the run log's sample block, `x y yaw q0..q5`, carries a time; only the log's
   separate 0.1 s display block does). The time comes from the planner's trajectory when it samples by arc length.
   `MediumReference` keeps it; new `speed_at_time(double tau)`: the plan's speed at plan time `tau` (linear between
-  samples; beyond the samples as `speed_at` beyond them).
+  samples; before the first and after the last sample that sample's speed, never extrapolated; corrected after the
+  Task 1 review, M7). A sample's time is when the planned base leaves it: while the base stays within 1 mm of the last
+  sample's arc, that sample's time moves on, so a planned wait shows in the times (Task 1 review I1).
 - **The speed reference with `medium_speed_index: time`:** for stage k, `max(speed_at(s_k),
   min(speed_at_time(age + k*dt), v_breakaway))`, capped by B5's own speed as today (corrected in the plan, 2026-11-25:
   the first form, `min(speed_at_time, max(speed_at(s_k), v_breakaway))`, slowed a robot running ahead of the plan's
-  clock to the plan's earlier speed, which the intent below does not ask for) (age = now minus the plan's stamp). So the time
+  clock to the plan's earlier speed, which the intent below does not ask for) (age = now minus the plan's stamp). The lift
+  applies only while `s_k < arc_at_time(age + k*dt)`, the robot behind where the plan is at that time (Task 1 review I1:
+  without it a planned stop or wait was crept through at the breakaway, and the samples' end passed). So the time
   index can lift a plan's start from rest up to the base's breakaway speed, which is what the standstill lacks, but never
   asks for more than F2 planned at that place once the robot is moving: a robot behind the plan's clock does not get the
   cruise speed in front of a door (my call, the builder check's question 2). Both copies of the lookup change together:

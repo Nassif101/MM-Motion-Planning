@@ -378,6 +378,8 @@ MpcConfig load_mpc_config(const std::string & yaml_path)
   c.medium_max_offset_m = optional(root, "medium_max_offset_m", c.medium_max_offset_m);
   c.medium_max_infeasible_s = optional(root, "medium_max_infeasible_s", c.medium_max_infeasible_s);
   if (root.contains("medium_speed_index")) {
+    if (!root.at("medium_speed_index").is_string())
+      throw std::runtime_error(where + ": medium_speed_index must be arc or time");
     const std::string index = root.at("medium_speed_index").get<std::string>();
     if (index == "arc") c.medium_speed_index = MediumSpeedIndex::Arc;
     else if (index == "time") c.medium_speed_index = MediumSpeedIndex::Time;
