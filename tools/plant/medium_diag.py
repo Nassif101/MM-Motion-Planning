@@ -1,5 +1,5 @@
 """The medium-planner diagnosis's log reading (plan docs/superpowers/plans/2026-11-22-medium-diagnosis.md; spec
-docs/superpowers/specs/2026-11-22-medium-diagnosis-design.md). Standard library only.
+docs/superpowers/specs/2026-11-22-medium-diagnosis-design.md). Standard library only, except `sets`' Fisher test (scipy).
 
 log_fingerprint: a run log's frames after the Hello, hashed, so that two builds' logs compare without the Hello's
 provenance (the commit) and its config keys.
@@ -10,6 +10,12 @@ the class of the layer that stopped; `report` writes a per-cell table and the fo
 
   python3 tools/plant/medium_diag.py report --runs DIR --out DIR2
   python3 tools/plant/medium_diag.py seeds --run RUN_DIR [--from T0] [--to T1]
+
+Phase 5B fixes (docs/superpowers/plans/2026-11-25-phase5b-fixes.md, Task 0): door_turn (how early the arm's passage
+turn happens before the R4 door plane, executed and planned), beam_swing, set_summary and the gap stalls' Fisher test.
+
+  python3 tools/plant/medium_diag.py turn --runs DIR [--out FILE]
+  python3 tools/plant/medium_diag.py sets --root experiment_runs/phase5b/NAME [--against experiment_runs/phase5b/BASE]
 """
 import argparse
 import hashlib
@@ -279,7 +285,9 @@ def write_report(records, out):
 
 DOOR_PLANE_Y = 13.75  # the R4 door frame's centre line (DoorR4Frame, y 13.75), crossed northwards from the hallway
 TURN_WINDOW_S = 10.0  # the executed passage joint: the largest change over this window before the crossing
-PLAN_LEADS_S = (5, 4, 3, 2, 1)  # the plans read: the last made at least this long before the crossing
+PLAN_LEADS_S = (5, 4, 3, 2, 1)  # the plans read: the last made at least this long before the crossing ...
+PLAN_LEAD_SLACK_S = 1.0  # ... and at most this much longer (else none for that lead; review M1)
+MIN_TURN_RAD = 0.2  # a smaller net change of the passage joint is no turn: no half time (review I2)
 
 
 def _half_time(times, values):
@@ -308,14 +316,15 @@ def door_turn(frames, plane_y=DOOR_PLANE_Y):
     win = [s for s in st if t_cross - TURN_WINDOW_S <= s["t"] <= t_cross]
     q0, qd = win[0]["q"], win[-1]["q"]
     joint = max(range(6), key=lambda j: abs(qd[j] - q0[j]))
-    half = _half_time([s["t"] for s in win], [s["q"][joint] for s in win])
+    half = (_half_time([s["t"] for s in win], [s["q"][joint] for s in win])
+            if abs(qd[joint] - q0[joint]) >= MIN_TURN_RAD else None)
     out = {"t_cross": t_cross, "joint": joint, "change": qd[joint] - q0[joint],
            "exec_half_s": None if half is None else t_cross - half, "plans": []}
     made = [(h["t"], blocks[1]) for kind, h, blocks in frames if kind == ps.PLANS and h.get("status") == "ok"
             and len(blocks) > 1 and blocks[1]]
     for lead in PLAN_LEADS_S:
         earlier = [m for m in made if m[0] <= t_cross - lead + 1e-9]
-        if not earlier:
+        if not earlier or earlier[-1][0] < t_cross - lead - PLAN_LEAD_SLACK_S - 1e-9:
             continue
         flat = earlier[-1][1]
         samples = [flat[10 * i:10 * i + 10] for i in range(len(flat) // 10)]
@@ -324,16 +333,17 @@ def door_turn(frames, plane_y=DOOR_PLANE_Y):
             continue
         upto = samples[:k + 1]
         pj = max(range(6), key=lambda j: abs(upto[-1][4 + j] - upto[0][4 + j]))
-        ph = _half_time([smp[0] for smp in upto], [smp[4 + pj] for smp in upto])
+        ph = (_half_time([smp[0] for smp in upto], [smp[4 + pj] for smp in upto])
+              if abs(upto[-1][4 + pj] - upto[0][4 + pj]) >= MIN_TURN_RAD else None)
         out["plans"].append({"before_s": lead, "half_s": None if ph is None else upto[-1][0] - ph,
                              "pose_diff": max(abs(upto[-1][4 + j] - qd[j]) for j in range(6))})
     return out
 
 
 def beam_swing(frames):
-    """side_swing: a published plan's homotopy names a side (left or right); fold_back_wins: cycles whose winner is the
+    """Over the ok plans only: side_swing: a published plan's homotopy names a side (left or right); fold_back_wins: cycles whose winner is the
     fold_back seed (a fresh win; the incumbent after it is `previous`)."""
-    plans = [h for kind, h, _ in frames if kind == ps.PLANS]
+    plans = [h for kind, h, _ in frames if kind == ps.PLANS and h.get("status") == "ok"]  # review M3
     side = any(part in ("left", "right") for h in plans for part in str(h.get("homotopy", "")).split("+"))
     return {"side_swing": side, "fold_back_wins": sum(1 for h in plans if h.get("seed") == "fold_back")}
 
@@ -357,6 +367,8 @@ def set_summary(root):
             frames = frames_of(run / "run.mmlog")
         except (ValueError, OSError):
             continue
+        if not summary.get("script_success", rec["reached"]):  # review I1: every goal of a goal script
+            rec["reached"] = False
         if summary.get("plant_contacts"):
             contacts.append(summary["plant_contacts"])
         b = beam_swing(frames)
@@ -365,7 +377,7 @@ def set_summary(root):
         t = door_turn(frames)
         if t is not None and t["exec_half_s"] is not None:
             turns.append(t["exec_half_s"])
-    return {"runs": len(recs), "reached": sum(r["reached"] for r in recs),
+    return {"runs": len(recs), "reached": sum(bool(r["reached"]) for r in recs),
             "classes": dict(Counter(r["class"] for r in recs if r["class"] != "reached")),
             "contact_runs": len(contacts), "contacts": sum(contacts), "swing_free_passes": swing_free,
             "fold_back_wins": fb_wins, "door_half_turn_s": statistics.median(turns) if turns else None,
@@ -387,13 +399,15 @@ def write_turn_report(root, out=sys.stdout):
         xs = [x for x in xs if x is not None]
         return f"{statistics.median(xs):.2f} s (n={len(xs)})" if xs else "n/a"
 
-    print(f"runs crossing the plane: {len(recs)}", file=out)
+    no_turn = sum(1 for r in recs if r["exec_half_s"] is None)
+    print(f"runs crossing the plane: {len(recs)} ({no_turn} with no passage turn of {MIN_TURN_RAD} rad)", file=out)
     print(f"executed half-turn before the plane: {med(r['exec_half_s'] for r in recs)}", file=out)
     for lead in PLAN_LEADS_S:
         ps_ = [p for r in recs for p in r["plans"] if p["before_s"] == lead]
         agree = sum(1 for p in ps_ if p["pose_diff"] < 0.2)
+        flat = sum(1 for p in ps_ if p["half_s"] is None)
         print(f"plans {lead} s before: half-turn {med(p['half_s'] for p in ps_)}, "
-              f"crossing pose within 0.2 rad of the executed one in {agree} of {len(ps_)}", file=out)
+              f"crossing pose within 0.2 rad of the executed one in {agree} of {len(ps_)}, {flat} without a turn", file=out)
     return recs
 
 
@@ -409,12 +423,17 @@ def main(argv=None):
     t.add_argument("--to", dest="t1", type=float, default=float("inf"))
     u = sub.add_parser("turn", help="the passage turn before the R4 door plane (phase 5B)")
     u.add_argument("--runs", required=True)
+    u.add_argument("--out", help="write the report to this file (default: standard output)")
     m = sub.add_parser("sets", help="phase 5B: the gap, door and beam sets of an ensemble, against a baseline")
     m.add_argument("--root", required=True, help="experiment_runs/phase5b/NAME")
     m.add_argument("--against", help="the baseline's root: the gap stalls' one-sided Fisher p")
     args = ap.parse_args(argv)
     if args.step == "turn":
-        write_turn_report(args.runs)
+        if args.out:
+            with open(args.out, "w") as f:
+                write_turn_report(args.runs, f)
+        else:
+            write_turn_report(args.runs)
     elif args.step == "sets":
         for name in ("gap", "door", "beam"):
             d = Path(args.root) / name

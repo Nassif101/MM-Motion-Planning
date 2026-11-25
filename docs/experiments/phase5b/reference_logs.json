@@ -1,5 +1,5 @@
 {
- "description": "Phase 5B fixes Task 0: logs of main 8a12cd2's build (branch phase5b-fixes before any code change), for the check that every new switch at its old value leaves the logs unchanged (medium_diag.log_fingerprint: every frame after the Hello). Run in the container from /workspaces/mm-motion-planning with the binary below and --out DIR; the logs are in experiment_runs/phase5b/reference/<name>/run.mmlog.",
+ "description": "Phase 5B fixes Task 0: logs of main 8a12cd2's build (branch phase5b-fixes before any code change), for the check that every new switch at its old value leaves the logs unchanged (medium_diag.log_fingerprint: every frame after the Hello). Run in the container from /workspaces/mm-motion-planning with the binary below and --out DIR; the logs are in experiment_runs/phase5b/reference/<name>/run.mmlog. The logs' Hello records 8c8e7f1 (dirty): the branch head when they were run; its code is 8a12cd2's (8a12cd2..8c8e7f1 change only the spec and the plan, the dirt was the uncommitted Task 0 tools), so the binary is 8a12cd2's.",
  "build": "8a12cd2",
  "binary": "ros2_ws/install/mobile_manipulator_campaign/lib/mobile_manipulator_campaign/plant_campaign",
  "runs": {

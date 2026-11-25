@@ -288,7 +288,7 @@ def test_door_turn_reads_each_plans_own_turn_and_pose(tmp_path):
     r = md.door_turn(load_frames(tmp_path, door_run(plans=[(16.0, samples)])))
     entry = [p for p in r["plans"] if p["before_s"] == 4]
     assert len(entry) == 1
-    assert abs(entry[0]["half_s"] - 0.7) < 0.11
+    assert abs(entry[0]["half_s"] - 0.7) < 0.05  # review M2: within half a 0.1 s sample
     assert entry[0]["pose_diff"] > 0.5  # it passes in another pose than the executed one
 
 
@@ -319,3 +319,53 @@ def test_fewer_stalls_is_a_one_sided_fisher_test():
     assert md.fewer_stalls_p(40, 160, 74, 160) < 0.05  # clearly fewer
     assert md.fewer_stalls_p(70, 160, 74, 160) > 0.05  # noise
     assert md.fewer_stalls_p(80, 160, 74, 160) > 0.5  # more is never "fewer"
+
+
+
+# --- Task 0 review fixes (I1, I2, M1-M3) ---
+
+def turning_plan_samples(cross_tau=4.0, joint=4, top=1.0, t0=3.0, t1=3.6):
+    return [[round(0.1 * i, 6), 7.8, 13.75 + 0.2 * (0.1 * i - cross_tau) + 1e-6, 1.5708]
+            + [ramp(0.1 * i, t0, t1, top) if j == joint else 0.0 for j in range(6)] for i in range(81)]
+
+
+def test_set_summary_counts_a_door_run_by_its_whole_script(tmp_path):
+    # I1: the last goal reached but an earlier one failed (script_success false): not reached.
+    write_run(tmp_path, "r4_from_west-f2-realistic-lattice-s1", door_run(),
+              {"cell": "r4_from_west", "seed": 1, "reached": True, "script_success": False, "plant_contacts": 0})
+    assert md.set_summary(tmp_path)["reached"] == 0
+
+
+def test_door_turn_without_a_turn_has_no_half_time(tmp_path):
+    # I2: an arm that never turns (or turns out and back) is not an early turn.
+    frames = [hello()] + [door_state(round(0.1 * k, 6), 13.75 + 0.2 * (0.1 * k - 20.0) + 1e-6, [0.0] * 6)
+                          for k in range(241)]
+    flat = [[round(0.1 * i, 6), 7.8, 13.75 + 0.2 * (0.1 * i - 4.0) + 1e-6, 1.5708] + [0.0] * 6 for i in range(81)]
+    frames.insert(161, display_plan(16.0, flat))
+    r = md.door_turn(load_frames(tmp_path, frames))
+    assert r["exec_half_s"] is None
+    assert all(p["half_s"] is None for p in r["plans"])
+
+
+def test_door_turn_skips_a_plan_much_older_than_its_lead(tmp_path):
+    # M1: the only plan, made 8 s before the crossing, crosses within its 8 s; it is not the "4 s before" plan.
+    r = md.door_turn(load_frames(tmp_path, door_run(plans=[(12.0, turning_plan_samples(cross_tau=7.9))])))
+    assert [p for p in r["plans"] if p["before_s"] == 4] == []
+
+
+def test_door_turn_ignores_infeasible_plans(tmp_path):
+    frames = door_run()
+    bad = ps.encode(ps.PLANS, {"t": 16.0, "status": "infeasible", "seed": "previous", "full_multistart": False,
+                               "waiting": False, "seeds": []}, [[], [v for s in turning_plan_samples() for v in s]])
+    frames.insert(162, bad)
+    assert md.door_turn(load_frames(tmp_path, frames))["plans"] == []
+
+
+def test_beam_swing_reads_only_ok_plans_and_both_sides(tmp_path):
+    # M3: an infeasible cycle's winner and homotopy are not a choice the robot followed.
+    bad = ps.encode(ps.PLANS, {"t": 0.8, "status": "infeasible", "seed": "fold_back", "homotopy": "left",
+                               "full_multistart": False, "waiting": False, "seeds": []}, [[], []])
+    frames = load_frames(tmp_path, [hello(), homotopy_plan(0.4, "comfort"), bad])
+    assert md.beam_swing(frames) == {"side_swing": False, "fold_back_wins": 0}
+    frames = load_frames(tmp_path, [hello(), homotopy_plan(0.4, "right")], name="b.mmlog")
+    assert md.beam_swing(frames)["side_swing"] is True
