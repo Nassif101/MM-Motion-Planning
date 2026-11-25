@@ -1,0 +1,315 @@
+# Phase 5B fixes (the F2/B5 hand-over, the standstill, the late passage turn): implementation plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or
+> superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** Get F2 + B5 through E3's gap cells, the R4 door and the low beam by fixing the hand-over between the two
+layers: B5's speed lookup (the standstill), the shared margin, and F2's late passage turn.
+
+**Architecture:** Three slices, each behind switches whose old values keep today's logs byte-identical, each judged on
+perturbed-run ensembles against a fresh baseline (Task 0) and closed by a user checkpoint. Runtime code in C++
+(`mobile_manipulator_mpc` B5, `mobile_manipulator_medium` F2 and its closed loop, `mobile_manipulator_campaign` the
+session and forks), tools in Python (`tools/plant/`).
+
+**Tech Stack:** C++17 + gtest (colcon, ctest) in the dev container; Python 3 + pytest; the MuJoCo plant's
+`plant_campaign`; run logs read with `tools/plant/plant_stream.RunLog` and `tools/plant/medium_diag.py`.
+
+**Spec:** [docs/superpowers/specs/2026-11-25-phase5b-fixes-design.md](../specs/2026-11-25-phase5b-fixes-design.md)
+
+## Global Constraints
+
+- Branch `phase5b-fixes`; never commit on main; one commit per task or fix; push/merge only on the user's word.
+- Every new switch at its old value: every frame after the Hello byte-identical to main 8a12cd2 for the same
+  arguments (`medium_diag.log_fingerprint` against Task 0's `reference_logs.json`). Defaults move only after a slice's
+  gate passes and the user rules at its checkpoint.
+- Every judgement on ensembles (realistic plant, seeds 1-20, lattice routes where the corpus uses them), never on
+  single runs. Gap cells: `e3_gap_straight_1..4`, `e3_gap_turn_1..4` of
+  `docs/experiments/execution-fixes/corpus_e3_tight.json` (160 runs); door: `corpus_door.json` (60); beam: the
+  `v2_low_beam_123_nav` cell of `corpus_diag.json` (20).
+- B5's safety stays: its 0.05 m arm/panel and 0.12 m base margins, its slack gate, E1's limits. No new contacts.
+- The 2.5 Hz Mac profile (`medium.yaml`) is the judged profile; `medium_5hz.yaml` must still load and run.
+- Builds: `MAKEFLAGS=-j3 colcon build --parallel-workers 1 --cmake-args -DCMAKE_BUILD_TYPE=RelWithDebInfo`.
+  Container `mm-motion-planning-ma-robot-sim-1`; helpers recreated in the session scratchpad (not the repo):
+  `cbuild PKG...`, `ctest_pkg PKG REGEX`, `cpytest FILE` (as in the medium-diagnosis plan).
+- Host: long runs under `caffeinate -i`, checked against `pmset -g log`; no Unity Play during timed runs; a new output
+  directory per changed setting under `experiment_runs/phase5b/`.
+- After each task: commit, a subagent review (prompt, review and response in `docs/reviews/phase5b-fixes/`, git-ignored,
+  never committed or cited), the user's self-contained review prompt saved there; ledger
+  `.superpowers/sdd/2026-11-25-phase5b-fixes/progress.md`.
+- Records: results in `docs/experiments/phase5b/results.md` with a problem/cause/resolution table per task; a roadmap
+  decision-log entry per slice; ADR 0021 for the hand-over contract.
+
+**Correction against the spec (my call, Task 1):** the spec's slice 1 formula `min(speed_at_time, max(speed_at(s),
+v_breakaway))` slows a robot that runs *ahead* of the plan's clock to the plan's earlier (slower) speed, which its own
+intent ("lift a start from rest up to the breakaway, never more than F2 planned at that place") does not ask for. The
+plan uses `max(speed_at(s), min(speed_at_time(tau), v_breakaway))`: the arc speed as today, lifted by the time index to
+at most the breakaway. Task 1 updates the spec line.
+
+## Review Focus
+
+1. **A plan older than its own samples** (a long `stale_reused` run, age beyond the last sample's `t`): the time lookup
+   takes the last sample's speed (as `speed_at` beyond the samples), never extrapolates. Test in Task 1
+   (`SpeedAtTimeBeyondTheSamplesTakesTheLast`).
+2. **An in-place turn plan** (every sample at one `s`, translational speed 0): the lift is `min(speed_at_time, ...)`, so
+   it stays 0; the base is never pushed forward during a planned turn on the spot. Test in Task 1
+   (`TimeIndexDoesNotLiftAnInPlaceTurn`).
+3. **A plan from the ROS node without times** (an old bag or publisher with `t` all 0): `MediumReference` rejects
+   non-increasing sample times only when the switch is `time`; with `arc` it accepts them. Test in Task 1
+   (`ArcIndexAcceptsSamplesWithoutTimes`).
+4. **Two passages in one horizon, or a passage whose conflict never leaves the horizon** (the goal inside the room):
+   the passage ends only when its conflict is behind the robot; a second conflict starts its own onset (one full
+   multistart each). Test in Task 6 (`SecondPassageGetsItsOwnOnset`).
+5. **`plan_extra_arm_m` larger than a gap allows** (F2 infeasible at its own margin everywhere): `status` reads
+   `infeasible` but `feasible_b5` can be true, and B5 keeps following; the logs carry both so the geometry-bound cells
+   are visible. Test in Task 4 (`PlanInfeasibleAtItsMarginCanBeFeasibleForB5`).
+
+---
+
+### Task 0: Today's numbers and the turn metric
+
+**Files:**
+- Create: `docs/experiments/phase5b/ensembles.sh` (modes `baseline` and `variant`), `docs/experiments/phase5b/results.md`,
+  `docs/experiments/phase5b/reference_logs.json`
+- Modify: `tools/plant/medium_diag.py` (subcommand `turn`), `tools/plant/test_medium_diag.py`
+
+**Interfaces:**
+- Produces: `medium_diag.door_turn(frames, plane_y=13.75) -> dict | None` with keys `t_cross`, `joint`, `change`,
+  `exec_half_s`, `plans` (list of `{before_s, half_s, pose_diff}` for the plans made 5, 4, 3, 2, 1 s before
+  `t_cross` that cross the plane); CLI `medium_diag.py turn --runs DIR [--out FILE]` printing the medians;
+  `ensembles.sh baseline|variant NAME [--b5-config F] [--medium-config F]` writing `experiment_runs/phase5b/<NAME>/{gap,door,beam}`.
+
+- [ ] **Step 1: Write the failing tests** in `test_medium_diag.py`, on synthetic frames (states kind 10, plans kind 11
+  with 81 display samples of `[t, x, y, yaw, q0..q5]` in block 1):
+  - `test_door_turn_measures_the_executed_half_turn`: a base crossing y 13.75 at t 20.0 with joint 3 ramping 0 -> 0.9
+    rad linearly over t 17.0-19.0: `joint == 3`, `abs(exec_half_s - 2.0) < 0.05`.
+  - `test_door_turn_reads_each_plans_own_turn_and_pose`: one plan at t 16.0 whose samples cross at plan t 4.0 and move
+    joint 4 by 1.0 rad over plan t 3.0-3.6: its entry has `before_s == 4`, `abs(half_s - 0.7) < 0.11`,
+    `pose_diff > 0.5` against the executed pose.
+  - `test_door_turn_without_a_crossing_is_none`.
+  Definitions (the spec's Slice 3 measurement): passage joint = largest executed change between `t_cross - 10` and
+  `t_cross`; half time = first time the joint passes half its change; per plan the same on its own samples up to its
+  crossing sample; `pose_diff` = largest joint difference between the plan's crossing pose and the executed pose at
+  `t_cross`.
+- [ ] **Step 2: Run** `cpytest tools/plant/test_medium_diag.py`. Expected: FAIL (no `door_turn`).
+- [ ] **Step 3: Implement `door_turn` and the `turn` subcommand.** The 2026-11-25 recon script
+  (`late_turn.py` in the brainstorm session's scratchpad, may be gone) is the reference; the definitions above rule.
+- [ ] **Step 4: Run** the tests: PASS. Run `medium_diag.py turn --runs experiment_runs/medium-diag/door`: executed
+  half-turn median 1.29 s on 58 runs (the recon's number), else find the difference before going on.
+- [ ] **Step 5: Write `ensembles.sh`** after `diag_ensembles.sh` (same `plant_campaign.py run` arguments: realistic,
+  `--kinds f2`, seeds 1-20, `--prediction --seed-detail`, the gap cells with `--tag m050`, door and beam with
+  `--routes lattice`), passing `--b5-config`/`--medium-config` through in `variant` mode.
+- [ ] **Step 6: Run** `caffeinate -i bash docs/experiments/phase5b/ensembles.sh baseline base_8a12cd2` on 8a12cd2's
+  build (this branch has no code change yet). Then `medium_diag.py report` per set and `medium_diag.py turn` on the
+  door set. Record in `results.md`: gap stalls by class (against the diagnosis' 74 of 160), door reached, beam reached,
+  beam runs without a side swing (homotopy never `left`/`right`; 5 of 20 in the diagnosis), `fold_back` winning
+  cycles, contacts, the executed half-turn median. Write `reference_logs.json` (fingerprints of 3 short reference runs,
+  as `docs/experiments/medium-diagnosis/reference_logs.json`).
+- [ ] **Step 7: Commit** `medium_diag.py`, its test, `docs/experiments/phase5b/`.
+
+### Task 1: Slice 1 code: sample times and the time-indexed speed lift
+
+**Files:**
+- Modify: `ros2_ws/src/mobile_manipulator_interfaces/msg/MediumPlanSample.msg` (add `float64 t`, s from the plan's
+  stamp), `mobile_manipulator_medium/include/mobile_manipulator_medium/planner.hpp` (`PlanSample::t`),
+  `mobile_manipulator_medium/src/planner.cpp` (~349, fill `t` while sampling), `mobile_manipulator_medium/src/medium_horizon_node.cpp`
+  (~248), `mobile_manipulator_medium/src/closed_loop.cpp` (~121, 146, 352),
+  `mobile_manipulator_mpc/include/mobile_manipulator_mpc/medium_reference.hpp`, `src/medium_reference.cpp`,
+  `src/medium_switch.cpp`, `include/.../formulation.hpp`, `src/formulation.cpp` (~611-628 and ~847-858),
+  `src/wholebody_mpc_node.cpp` (~777-787), `config/wholebody_mpc.yaml`, the spec's slice 1 formula line
+- Test: `mobile_manipulator_mpc/test/test_medium_reference.cpp`, `test_formulation.cpp`,
+  `mobile_manipulator_medium/test/test_planner.cpp`, `test_closed_loop.cpp`
+
+**Interfaces:**
+- Produces: `MediumSample{s, x, y, yaw, speed, q, t}` (`t` last so existing brace-inits fail to compile only where a
+  time must be supplied: update every construction site); `double MediumReference::speed_at_time(double tau) const`;
+  `MpcConfig::medium_speed_index` (enum `MediumSpeedIndex { Arc, Time }`, yaml key `medium_speed_index: arc|time`,
+  default `arc`); `Inputs::medium_age_s` (double, set by `MediumSwitch::update` as `now - stamp` of the followed plan);
+  `PlanSample::t`.
+
+- [ ] **Step 1: Write the failing tests:**
+  - `MediumReference.SpeedAtTimeInterpolatesBetweenSamples` (samples at t 0, 0.5, 1.0 with speeds 0, 0.1, 0.2:
+    `speed_at_time(0.75) == 0.15`).
+  - `MediumReference.SpeedAtTimeBeyondTheSamplesTakesTheLast` (Review Focus 1).
+  - `MediumReference.ArcIndexAcceptsSamplesWithoutTimes` / `TimeIndexRejectsNonIncreasingTimes` (Review Focus 3; the
+    constructor takes the index; `std::invalid_argument`).
+  - `Formulation.TimeIndexLiftsAStartFromRestToTheBreakaway`: a plan from rest (speed 0 at s 0, 0.3 m/s at t 1 s),
+    age 0.2 s, `Time`: stage 1's progress reference speed `== min(plan speed at t 0.3, breakaway.linear_mps)` and
+    `> 0.005`; with `Arc` it is the arc speed (the frozen value, asserted equal to today's).
+  - `Formulation.TimeIndexNeverExceedsTheArcSpeedAboveTheBreakaway`: a robot behind a cruising plan (arc speed at
+    its s 0.05, time speed 0.4): reference `== max(0.05, min(0.4, breakaway))`.
+  - `Formulation.TimeIndexDoesNotLiftAnInPlaceTurn` (Review Focus 2).
+  - `Formulation.ObjectiveAndBuildAgreeUnderTimeIndex`: the merit's progress term and the QP's progress reference
+    use the same speeds (one helper for both lambdas).
+  - `Planner.SampleTimesIncreaseAndMatchTheTrajectory`: `t` of the first sample 0, strictly increasing over moving
+    samples, the last within one `collision_dt` of the plan's time at its last sample.
+- [ ] **Step 2: Run** `cbuild mobile_manipulator_interfaces mobile_manipulator_mpc mobile_manipulator_medium`, then
+  `ctest_pkg mobile_manipulator_mpc "MediumReference|Formulation"`, `ctest_pkg mobile_manipulator_medium Planner`.
+  Expected: build errors / FAIL on the new names.
+- [ ] **Step 3: Implement.** One free function `double medium_progress_speed(const MediumReference &, double s,
+  double tau, MediumSpeedIndex, double breakaway_mps)` used by both `Formulation::build` and `Formulation::objective`
+  (`tau = medium_age_s + k * dt`); the formula is the plan's correction above. The planner's sample time comes from
+  its trajectory's time at each arc-length sample (the planner already evaluates the trajectory at times when it
+  samples). Update the spec's slice 1 formula line to the corrected one with a note.
+- [ ] **Step 4: Run** the tests above plus the packages' full suites (`ctest_pkg mobile_manipulator_mpc .`,
+  `ctest_pkg mobile_manipulator_medium .`, `ctest_pkg mobile_manipulator_campaign .`): PASS. Run Task 0's three
+  reference runs with the default (`arc`): fingerprints equal.
+- [ ] **Step 5: Commit.**
+
+### Task 2: Slice 1 runs, gate and checkpoint 1
+
+**Files:**
+- Create: `docs/experiments/phase5b/b5_time.yaml` (a `wholebody_mpc.yaml` copy with `medium_speed_index: time`)
+- Modify: `docs/experiments/phase5b/results.md`, `docs/roadmap.md` (decision log)
+
+- [ ] **Step 1: Forks first:** `fork_replay.py run --mode closed` style replays of the diagnosis' 18 creep fork points
+  and the door run (`r4_from_east-f2-realistic-lattice-s18:105.26`) with the B5 config variant (fork_replay's
+  `b5_config`); a new mode `--mode b5cfg --b5-config FILE` if none fits (with a test in `test_fork_replay.py`). Report:
+  how many get moving (base progress > 0.1 m within 5 s) and reach.
+- [ ] **Step 2: Ensembles:** `ensembles.sh variant s1_time --b5-config docs/experiments/phase5b/b5_time.yaml`.
+- [ ] **Step 3: Gate** (spec Slice 1): no stall that is a standstill (stalls with B5's command under the dead band
+  while F2 asks for motion: `medium_diag` class `ok_plan_b5_creep` on the rerun with `--diagnostics` where needed), no
+  new contacts, no cell that passed in Task 0 failing in more runs beyond noise (report per cell). Write the results
+  table and a problem/cause/resolution table; roadmap entry.
+- [ ] **Step 4: Commit**; **stop for checkpoint 1**: the user rules on the default (`time`) before slice 2. On "yes",
+  set `medium_speed_index: time` in `wholebody_mpc.yaml` in its own commit (reference logs regenerated and recorded as
+  the new reference).
+
+### Task 3: Slice 2's geometry check
+
+**Files:**
+- Create: `tools/plant/gap_geometry.py`, `tools/plant/test_gap_geometry.py`
+- Modify: `docs/experiments/phase5b/results.md`
+
+**Interfaces:**
+- Produces: `gap_geometry.cell_room(cell, site_boxes, carried_widths) -> {pose: room_m}` (the narrowest free width
+  across the passage minus the pose's carried width, at margin 0) and CLI `gap_geometry.py --corpus F --cells ...`
+  printing, per cell and qualified pose, the room at 0.05 m and at 0.05 m + `extra` (default 0.02).
+
+- [ ] **Step 1: Failing test** `test_room_of_a_gap_between_two_boxes`: two boxes 1.00 m apart, a pose 0.80 m wide:
+  room 0.20 m, at margin 0.05 m per side 0.10 m, at 0.07 m 0.06 m.
+- [ ] **Step 2-4:** run (FAIL), implement (boxes from the scenario's Hello/site model; carried widths from the
+  qualified poses' panel and arm extents, `qualified_payload.json`), run (PASS).
+- [ ] **Step 5:** Run on the eight gap cells; record which cells have no room at 0.07 m (geometry-bound: still run
+  and reported, not tuned). **Commit.**
+
+### Task 4: Slice 2 code: the planning margin and `feasible_b5`
+
+**Files:**
+- Modify: `mobile_manipulator_medium` (`problem.hpp/.cpp`: the collision rows' margin; `planner.hpp/.cpp`:
+  `PlanOutput::feasible_b5`; `medium_config.cpp`; `config/medium.yaml`, `config/medium_5hz.yaml`;
+  `closed_loop.cpp`; `medium_horizon_node.cpp`), `mobile_manipulator_interfaces/msg/MediumPlan.msg`
+  (`bool feasible_b5`), `mobile_manipulator_mpc` (`medium_switch.cpp`, `formulation.hpp/.cpp` config,
+  `wholebody_mpc_node.cpp`, `config/wholebody_mpc.yaml`), `mobile_manipulator_campaign/src/session.cpp` (plan frame
+  field, fork key `plan_extra_arm_m`)
+- Test: `test_problem.cpp`, `test_planner.cpp`, `test_closed_loop.cpp`, `mobile_manipulator_mpc/test/test_controller.cpp`
+  (MediumSwitch tests live there or in a new `test_medium_switch.cpp`), `test_session.cpp`
+
+**Interfaces:**
+- Produces: `MediumConfig::plan_extra_arm_m` (yaml `margins.plan_extra_arm`, default 0.0 = today); the collision
+  rows use `arm_margin_m + plan_extra_arm_m`, every other use of `arm_margin_m` (`tight_speed_scale`'s schedule,
+  `comfort_scale`'s `full` at problem.cpp ~238, the waiting test) unchanged; `PlanOutput::feasible_b5` (bool: the
+  published solution's collision distances all >= B5's margins minus `slack_feasible_m`);
+  `MpcConfig::medium_feasibility` (`status` default | `b5`); `MediumSwitch::set_plan(..., std::optional<bool> feasible)`
+  receives `feasible_b5` instead of the status-derived value when `b5` (stale_reused still nullopt). The run log's
+  plan frame header gets `feasible_b5` only when `plan_extra_arm_m > 0`.
+
+- [ ] **Step 1: Failing tests:**
+  - `Problem.PlanningMarginWidensOnlyTheCollisionRows`: with extra 0.02, a sample at 0.06 m from an obstacle is a
+    violated row; `comfort_scale` and the seeds' speed schedule equal to extra 0.
+  - `Planner.PlanInfeasibleAtItsMarginCanBeFeasibleForB5` (Review Focus 5): a solution at 0.06 m with extra 0.02:
+    `status == "infeasible"`, `feasible_b5 == true`.
+  - `MediumSwitch.FeasibilityB5DecidesTheInfeasibleLimit`: plans `status` infeasible but `feasible_b5` true for 3 s
+    with `medium_max_infeasible_s` 2.0: `b5` keeps following (`MediumFallback::None`), `status` falls back
+    (`Infeasible`).
+  - `Session.PlanFrameCarriesFeasibleB5OnlyWithExtra`.
+- [ ] **Step 2: Run** (`cbuild ...`, `ctest_pkg` per package): FAIL.
+- [ ] **Step 3: Implement** to the interfaces above.
+- [ ] **Step 4: Run** the new tests and the four packages' full suites: PASS; reference fingerprints equal at the
+  defaults.
+- [ ] **Step 5: Commit.**
+
+### Task 5: Slice 2 runs, gate, ADR and checkpoint 2
+
+**Files:**
+- Create: `docs/experiments/phase5b/medium_extra002.yaml` (`margins.plan_extra_arm: 0.02`),
+  `docs/experiments/phase5b/b5_s2a.yaml` (slice 1's default + `medium_feasibility: b5`),
+  `docs/experiments/phase5b/b5_s2c.yaml` (slice 1's default + `medium_max_infeasible_s: -1`),
+  `docs/adr/0021-medium-b5-hand-over.md`
+- Modify: `results.md`, `docs/roadmap.md`
+
+- [ ] **Step 1: Ensembles** on slice 1's default: `variant s2a` (`--medium-config medium_extra002.yaml --b5-config
+  b5_s2a.yaml`), `variant s2c` (`--b5-config b5_s2c.yaml`). If s2a's gap stalls are mostly F2 infeasible at
+  0.07 m on cells Task 3 marks as having room, one more set at extra 0.01 m (`medium_extra001.yaml`).
+- [ ] **Step 2: Gate:** gap stalls below Task 0's (or slice 1's, if lower) count by a one-sided Fisher exact test
+  (p < 0.05, `scipy.stats.fisher_exact` on reached/stalled of 160), contacts not above Task 0's; door and beam not
+  worse. Report per variant, per cell, geometry-bound cells apart.
+- [ ] **Step 3: ADR 0021** (the hand-over contract: B5 reads F2's speed by arc with the time lift; F2 plans with a
+  wider collision margin than B5 enforces and reports `feasible_b5`; what B5 judges a plan by), roadmap entry,
+  problem/cause/resolution table. **Commit.**
+- [ ] **Step 4: Stop for checkpoint 2:** the user picks 2a, 2c or both and the extra; that default in its own commit
+  (reference logs re-recorded).
+
+### Task 6: Slice 3 code: passage onset, the sticky passage pose, candidates (a) and (b)
+
+**Files:**
+- Modify: `mobile_manipulator_medium` (`planner.hpp/.cpp`: the passage state; `problem.hpp/.cpp`: `kComfortAheadM`
+  -> config, the release option, the passage clearance target; `medium_config.cpp`; both yaml files),
+  `mobile_manipulator_campaign/src/session.cpp` (fork keys), `tools/plant/fork_replay.py` (a mode for a key set on the
+  door runs), `test_fork_replay.py`
+- Test: `test_planner.cpp`, `test_problem.cpp`, `test_session.cpp`
+
+**Interfaces:**
+- Produces (all defaults = today): `MediumConfig::passage_seeds` (bool, false), `passage_hysteresis` (double, -1 off;
+  start 0.5), `comfort_ahead_m` (1.5), `comfort_off_in_release` (bool, false), `passage_clearance_target_m` (-1: the
+  global `clearance_target_m`); a passage = from the first cycle whose `RouteTask::comfort_scale` has a value < 1
+  within the horizon until no such value lies ahead of the robot's arc position; `PlanOutput::passage_onset` (bool)
+  and the passage's kept homotopy in the plan frame (written only when `passage_seeds`); fork keys
+  `comfort_ahead_m`, `comfort_off_in_release`, `passage_clearance_target_m`, `passage_seeds`, `passage_hysteresis`.
+
+- [ ] **Step 1: Failing tests:**
+  - `Planner.PassageOnsetRequestsAFullMultistart`: the first cycle with a conflict in the horizon solves every pose
+    seed (`fold_back` included) across that cycle and the following ones when capped; the next conflict-free cycle
+    clears the passage.
+  - `Planner.SecondPassageGetsItsOwnOnset` (Review Focus 4).
+  - `Planner.PassagePoseIsKeptUnlessClearlyCheaper`: with hysteresis 0.5 a pose 30 % cheaper does not replace the
+    kept one; 60 % cheaper does; the kept one infeasible at B5's margin is replaced.
+  - `Problem.ComfortReleaseDistanceIsConfigurable` (3.0 m releases the pull 3 m before the conflict) and
+    `Problem.ComfortOffInReleaseZeroesTheWeakTerm`.
+  - `Problem.PassageClearanceTargetAppliesInsideTheRelease` (0.40 m inside, 0.25 m outside).
+  - `Session.PassageForkKeysApply`.
+- [ ] **Step 2-4:** run (FAIL), implement, run the new tests and the full suites (PASS), fingerprints at defaults.
+- [ ] **Step 5: Commit.**
+
+### Task 7: Slice 3 replays: candidates (a) and (b), the seeds and the sticky pose
+
+**Files:** Modify `results.md`; experiment configs under `docs/experiments/phase5b/`.
+
+- [ ] **Step 1:** Door ensembles (60) on slices 1-2's defaults: `passage_seeds` + hysteresis 0.5 alone; then with
+  (a) (`comfort_ahead_m` 3.0, `comfort_off_in_release` true); then with (b) (`passage_clearance_target_m` 0.40).
+  `medium_diag.py turn` on each: executed half-turn median, plan pose agreement per lead.
+- [ ] **Step 2:** Pick: a candidate with the executed half-turn median >= 3.0 s and door 60/60 goes to Task 9; if
+  neither reaches 3.0 s, Task 8. Record either way. **Commit.**
+
+### Task 8 (only if Task 7 misses the bar): candidate (c), the lead-time term
+
+**Files:** `mobile_manipulator_medium` (`problem.hpp/.cpp`, `medium_config.cpp`, yaml), `test_problem.cpp`.
+
+**Interfaces:** `Weights::lead` (0 off), `MediumConfig::lead_s` (3.5): a residual `w.lead * dt * |q_k - q_pass|^2` on
+the samples from `lead_s` before the first conflict sample to it, `q_pass` = the kept passage pose (Task 6) at its
+first conflict sample in the incumbent; off without a kept pose.
+
+- [ ] **Step 1: Failing tests** `Problem.LeadTermActsFromLeadSBeforeTheConflict` (zero before the window, nonzero
+  inside, zero with `lead` 0) and `Problem.LeadTermNeedsAKeptPose`.
+- [ ] **Step 2-4:** run (FAIL), implement, run (PASS); fingerprints at defaults.
+- [ ] **Step 5:** Door ensembles with `lead` at 1.0, 3.0 (start values; one more step if the median is between);
+  `turn`; **commit.**
+
+### Task 9: Slice 3 gate, defaults and checkpoint 3
+
+- [ ] **Step 1:** The chosen slice 3 setting on all three ensembles (`variant s3`).
+- [ ] **Step 2: Gate:** executed half-turn median >= about 3 s; door 60/60; beam 20/20 with side-swing-free passes and
+  `fold_back` winning cycles both not below Task 0's; gap cells not worse than slice 2 (Fisher, p < 0.05 the other
+  way counts as worse); no new contacts; the 2.5 Hz cycle p99 within `solve_cap_s` (the summaries' timing).
+- [ ] **Step 3:** results, problem/cause/resolution table, roadmap entry, ADR 0021 amended if the contract changed.
+  **Commit.** **Stop for checkpoint 3:** the user rules on the defaults (its own commit, references re-recorded), then
+  the whole-branch review and, on the user's word, push/merge. Next: the F1/F3 spec.
