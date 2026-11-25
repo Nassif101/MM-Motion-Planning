@@ -54,7 +54,7 @@ at most the breakaway. Task 1 updates the spec line.
    it stays 0; the base is never pushed forward during a planned turn on the spot. Test in Task 1
    (`TimeIndexDoesNotLiftAnInPlaceTurn`).
 3. **A plan from the ROS node without times** (an old bag or publisher with `t` all 0): `MediumReference` rejects
-   non-increasing sample times only when the switch is `time`; with `arc` it accepts them. Test in Task 1
+   decreasing sample times only when the switch is `time`; with `arc` it accepts them. Test in Task 1
    (`ArcIndexAcceptsSamplesWithoutTimes`).
 4. **Two passages in one horizon, or a passage whose conflict never leaves the horizon** (the goal inside the room):
    the passage ends only when its conflict is behind the robot; a second conflict starts its own onset (one full
@@ -130,7 +130,7 @@ at most the breakaway. Task 1 updates the spec line.
   - `MediumReference.SpeedAtTimeInterpolatesBetweenSamples` (samples at t 0, 0.5, 1.0 with speeds 0, 0.1, 0.2:
     `speed_at_time(0.75) == 0.15`).
   - `MediumReference.SpeedAtTimeBeyondTheSamplesTakesTheLast` (Review Focus 1).
-  - `MediumReference.ArcIndexAcceptsSamplesWithoutTimes` / `TimeIndexRejectsNonIncreasingTimes` (Review Focus 3; the
+  - `MediumReference.ArcIndexAcceptsSamplesWithoutTimes` / `TimeIndexRejectsDecreasingTimes` (Review Focus 3; the
     constructor takes the index; `std::invalid_argument`).
   - `Formulation.TimeIndexLiftsAStartFromRestToTheBreakaway`: a plan from rest (speed 0 at s 0, 0.3 m/s at t 1 s),
     age 0.2 s, `Time`: stage 1's progress reference speed `== min(plan speed at t 0.3, breakaway.linear_mps)` and
@@ -140,7 +140,7 @@ at most the breakaway. Task 1 updates the spec line.
   - `Formulation.TimeIndexDoesNotLiftAnInPlaceTurn` (Review Focus 2).
   - `Formulation.ObjectiveAndBuildAgreeUnderTimeIndex`: the merit's progress term and the QP's progress reference
     use the same speeds (one helper for both lambdas).
-  - `Planner.SampleTimesIncreaseAndMatchTheTrajectory`: `t` of the first sample 0, strictly increasing over moving
+  - `Planner.SampleTimesIncreaseAndMatchTheTrajectory`: `t` of the first sample 0, never decreasing over moving
     samples, the last within one `collision_dt` of the plan's time at its last sample.
 - [ ] **Step 2: Run** `cbuild mobile_manipulator_interfaces mobile_manipulator_mpc mobile_manipulator_medium`, then
   `ctest_pkg mobile_manipulator_mpc "MediumReference|Formulation"`, `ctest_pkg mobile_manipulator_medium Planner`.
@@ -309,7 +309,7 @@ first conflict sample in the incumbent; off without a kept pose.
 - [ ] **Step 1:** The chosen slice 3 setting on all three ensembles (`variant s3`).
 - [ ] **Step 2: Gate:** executed half-turn median >= about 3 s; door 60/60; beam 20/20 with side-swing-free passes and
   `fold_back` winning cycles both not below Task 0's; gap cells not worse than slice 2 (Fisher, p < 0.05 the other
-  way counts as worse); no new contacts; the 2.5 Hz cycle p99 within `solve_cap_s` (the summaries' timing).
+  way counts as worse); no new contacts; the 2.5 Hz cycle p99 within `solve_cap_s` (the summaries' timing); a 5-seed door smoke run with `medium_5hz.yaml` ends without a config or timing error.
 - [ ] **Step 3:** results, problem/cause/resolution table, roadmap entry, ADR 0021 amended if the contract changed.
   **Commit.** **Stop for checkpoint 3:** the user rules on the defaults (its own commit, references re-recorded), then
   the whole-branch review and, on the user's word, push/merge. Next: the F1/F3 spec.
