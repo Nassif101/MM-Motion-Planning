@@ -1,0 +1,167 @@
+# Phase 5B, stage 1: the F2/B5 hand-over, the standstill and the late passage turn (design)
+
+Date: 2026-11-25. Branch `phase5b-fixes` (off main 8a12cd2). Status: draft for the user's approval.
+
+## Intent
+
+The medium-planner diagnosis (docs/experiments/medium-diagnosis/diagnosis.md, Summary) found why F2 + B5 fail on
+E3's gap cells and at the R4 door: F2's plans end a few millimetres outside the same 0.05 m margin B5 enforces, and
+B5 drops them after 2 s (`medium_max_infeasible_s`); every new F2 plan starts at the measured zero speed and B5's
+command stays under its 5 mm/s dead band (the speed standstill). The user also sees the panel turned late at doors
+although F2 plans 8 s ahead. 5B's roadmap work (F1 dense, F3 MINCO) feeds the same B5 hand-over, so the user ruled
+(2026-11-25): **fix the hand-over first**, then F1/F3 in their own spec, compared on the fixed hand-over.
+
+### The late turn, measured (2026-11-25, this design's recon)
+
+On the 60 R4 door runs (`experiment_runs/medium-diag/door`, 58 cross the door plane y = 13.75; the metric is defined in
+Slice 3's measurement below and becomes a tool in the plan's Task 0): the door is inside F2's plan about 5.7 s before the crossing (median), but every plan turns the panel
+in its last 1.2-1.9 s before its own crossing; plans made 3-5 s out pass the door in another pose (about 1 rad from
+the executed one, another joint in 49 of 50); F2 settles on the executed pose about 2 s out. The executed turn (half
+done 1.3 s, about 0.4 m, before the door) follows the last plans (1.2 s). **The late turn is F2's: no incentive to
+turn early (the strong comfort pull `comfort_free` is already released 1.5 m before a conflict; the weak `comfort`
+0.05 remains; the clearance hinge acts within 0.25 m), and a passage pose chosen late. B5 is not the bottleneck.**
+
+## Goals (the user's bar, 2026-11-25)
+
+- E3's gap cells: clearly fewer than today's 74 stalls in 160 runs, no new contacts. Cells whose geometry leaves the
+  panel no room at the planning margin are recorded as such, not tuned for.
+- R4 door (`corpus_door.json`, 60 runs): 60 of 60 (59 today); the passage turn half done at least about 3 s before
+  the door plane (1.3 s today).
+- Low beam (`v2_low_beam_123_nav`, 20 runs): 20 of 20 or better, `fold_back` chosen where it fits.
+- Every judgement on perturbed-run ensembles, never single runs.
+
+## Non-goals, anti-goals
+
+- Non-goals: F1, F3, F4 (next spec); 5 Hz on the Mac (user: not a goal as long as everything works); raising the
+  iteration supply beyond what fits the period; 5C (movers); B5's re-freeze (E5, at the end).
+- Anti-goals: a fix that passes by weakening B5's safety (its own 0.05 m margin rows, slack gate, E1's limits) or
+  brings new contacts; a fix tuned on single runs.
+
+## Approaches (the user's picks, 2026-11-25)
+
+Slice 1, the standstill:
+1. **B5 reads F2's speed by plan time (chosen).** Path and posture stay arc-indexed. Contained in B5's medium
+   reference; a fresh plan from rest asks for its acceleration within B5's first stages.
+2. F2 starts from the previous plan's speed: does not help a true start from rest. Not chosen.
+3. Lower B5's dead band or force the breakaway: treats the symptom; the dead band is the plant's friction. Not chosen.
+
+Slice 2, the hand-over at the margin:
+1. **Two margins (chosen):** F2 plans with a larger margin than B5 enforces; B5 judges a plan by its own margin.
+2. A tolerance band on "infeasible": half the diagnosis' cases go 7-150 mm deep; not chosen alone.
+3. **No infeasibility limit (`medium_max_infeasible_s` off): kept as a compared variant** after slice 1 (the
+   diagnosis's 0 of 27 was partly the standstill).
+
+Slice 3, the late turn and late commitment:
+1. **Every pose seed when a passage enters the plan, a sticky passage pose, and an early-turn term chosen by
+   replay (chosen, revised by the user after the recon above):** candidates (a) the comfort release at 3 m instead of
+   1.5 m with the weak term off inside it, (b) a larger clearance target near passages (0.25 to about 0.40 m),
+   (c) an explicit lead-time term toward the chosen passage pose. Expected winner (c); (a) and (b) are small code
+   changes behind keys (the 1.5 m release is a constant, the clearance target one global value), tested first.
+2. A comfort fade alone (the first proposal): the release exists already; dropped.
+
+## Design
+
+### Task 0: today's numbers
+
+The diagnosis' gap and beam ensembles ran before the route-refusal retry (27a5614, 8a12cd2); the door's 59/60 after.
+Rerun the gap (160), door (60) and beam (20) ensembles on main 8a12cd2 with the diagnosis' scripts and classes
+(`medium_diag.py`), and record them as the baseline every gate compares against (in place of the 74/160 if they
+differ). Also: the late-turn metric as `medium_diag.py turn` (below), its baseline on the rerun door runs, and the
+reference-log fingerprints of 8a12cd2 (`reference_logs.json`).
+
+### Slice 1: time-indexed speed in B5's medium reference
+
+- Each plan sample carries its plan time: a new `t` (s from the plan's stamp) in `MediumSample` and in
+  `mobile_manipulator_interfaces/MediumPlanSample` (today `s, x, y, yaw, speed, q`; the samples are spaced by arc
+  length, and neither the message nor the run log's sample block, `x y yaw q0..q5`, carries a time; only the log's
+  separate 0.1 s display block does). The time comes from the planner's trajectory when it samples by arc length.
+  `MediumReference` keeps it; new `speed_at_time(double tau)`: the plan's speed at plan time `tau` (linear between
+  samples; beyond the samples as `speed_at` beyond them).
+- **The speed reference with `medium_speed_index: time`:** for stage k, `min(speed_at_time(age + k*dt),
+  max(speed_at(s_k), v_breakaway))`, capped by B5's own speed as today (age = now minus the plan's stamp). So the time
+  index can lift a plan's start from rest up to the base's breakaway speed, which is what the standstill lacks, but never
+  asks for more than F2 planned at that place once the robot is moving: a robot behind the plan's clock does not get the
+  cruise speed in front of a door (my call, the builder check's question 2). Both copies of the lookup change together:
+  `Formulation::build` (the QP) and `Formulation::objective` (the merit, formulation.cpp ~847-858). Arc-indexed lookups
+  (`yaw_at`, `posture_at`, the route) unchanged.
+- The switch `medium_speed_index: time | arc` (wholebody_mpc.yaml); `arc` is today's behaviour and the default until the
+  slice's gate passes.
+- Judged on: the 21 creep runs and the door run (the diagnosis' fork points, closed loop), then the full ensembles.
+  Gate: no stall left that is a standstill (B5's command under the dead band while F2 asks for motion), no new
+  contacts, no regression in passing cells.
+
+### Slice 2: two margins and B5's judgement
+
+- F2 plans with a larger arm and panel margin in its **collision constraint rows only**:
+  `margins.arm + plan_extra_arm_m` (medium.yaml; 0.02 m to start, settled by the slice's runs). The other uses of
+  `margins.arm` keep B5's 0.05 m: the speed schedule (`tight_speed_scale`), the comfort conflict test behind
+  `comfort_scale` and the waiting test (problem.cpp ~240-272), so slice 3 starts from today's comfort release (my call,
+  question 1). The base margin unchanged unless the runs show base-bound violations (my call).
+- Today F2 publishes only `status` (`ok`, `infeasible`, `stale_reused`), and `MediumSwitch` derives a feasibility from it
+  (medium_switch.cpp ~8-18). New: a plan field `feasible_b5` (the solution's collision slack measured against B5's
+  margins is within `slack_feasible_m`), in `MediumPlan.msg`, the framework's plan and the run log's plan frame;
+  `MediumSwitch` uses it for `medium_max_infeasible_s` when `medium_feasibility: b5` (new switch; `status` today's).
+  `status` keeps its meaning at F2's planning margin.
+- Compared variant (2c): `medium_max_infeasible_s` negative (already disables the check, medium_switch.cpp ~46), on
+  slice 1's build, same ensembles.
+- **Geometry check (diagnosis point 5), first task of the slice:** for each E3 gap cell, the room the passage leaves
+  the panel and arm at 0.05 m and at 0.05 m + extra (static: the narrowest cross-section against the carried widths
+  of the qualified poses). Cells without room at the planning margin are reported as geometry-bound and excluded from
+  tuning (still run and reported).
+- Gate: gap stalls below Task 0's count by a one-sided Fisher exact test at p < 0.05 on the 160 runs (my call for
+  "clearly fewer"), no new contacts; door and beam not worse; the choice between 2a, 2c or both on these numbers.
+
+### Slice 3: passage seeds, a sticky passage pose, the early-turn term
+
+- **Passage onset:** the first cycle a conflict (the comfort pose below its clearance on the route, the conflict test
+  behind `comfort_scale`) enters the horizon. That cycle requests a full multistart through the existing
+  `full_requested_` path; with `seeds_per_cycle: 1` a new route does not do this today (planner.cpp ~394-396), so this
+  is new behaviour. A cycle cut by `solve_cap_s` continues with the seeds it did not complete on the next cycles (the
+  existing behaviour, planner.cpp ~623-625), so no cycle goes over the cap (my call, question 3); `fold_back` included.
+- **Sticky passage pose:** the winner's homotopy at onset is kept for that passage unless another is cheaper by more
+  than a passage hysteresis (new key, start 0.5) or the kept one turns infeasible at B5's margin. The passage ends when
+  the conflict leaves the horizon behind the robot.
+- **Early-turn term:** candidates (a) and (b) first, each a small code change behind a key, as one-cycle and
+  closed-loop forks of the door runs (the diagnosis' fork tooling, new fork keys): (a) the comfort release distance
+  (today the constant `kComfortAheadM` 1.5 m, problem.cpp ~251) at 3 m, with the weak `comfort` weight off inside the
+  release; (b) the clearance hinge's target (today one global `clearance_target_m` 0.25) at about 0.40 m on the
+  samples within the release. Then (c) if (a) and (b) miss the bar: a cost on the distance to the kept passage pose at
+  the samples from `lead_s` (new key, start 3.5 s) before the first conflict sample on.
+- **The measurement (`medium_diag.py turn`):** per run, the door-plane crossing time T (the first state with the base
+  past the plane); the passage joint = the joint with the largest executed change between T - 10 s and T; the executed
+  half-turn time = T minus the first time that joint passes half its change. For each F2 plan made 5, 4, 3, 2, 1 s
+  before T that crosses the plane: the same within the plan (its own largest-change joint, half its change from its
+  first sample to its crossing sample), and its pose at the crossing against the executed one (largest joint
+  difference). Baseline (the 2026-11-25 recon, these definitions): executed 1.29 s (median, 58 runs); plans 1.2-1.9 s.
+- Gate: the executed half-turn ≥ about 3 s before the plane (median); door 60/60. Beam 20/20, and "`fold_back` where it
+  fits" read as: beam runs that pass without a side swing (5 of 20 today) and `fold_back` winning cycles both up, not
+  down (my call, question 6). The gap cells not worse than after slice 2.
+
+## Constraints
+
+- Ownership: the ROS-free framework (`mobile_manipulator_medium`, `mobile_manipulator_mpc`, `mobile_manipulator_campaign`)
+  and the interfaces' plan messages; C++ for runtime code, tools in Python; the plant is the test bed (realistic mode,
+  lattice routes, as the diagnosis).
+- Each behaviour change behind a switch whose old value keeps the run logs byte-identical (`log_fingerprint` against
+  Task 0's reference logs): new log fields (`feasible_b5`, sample times) are written only when their switch is on (my
+  call, question 7). Defaults move only after a slice's gate passes. The 2.5 Hz Mac profile; the 5 Hz profile keeps
+  working.
+- One commit per fix, TDD for code, a subagent review per task, the user's review prompt per task (git-ignored
+  docs/reviews); problem/cause/resolution tables, a roadmap decision entry per slice, one ADR for the hand-over
+  contract (time-indexed speed with its cap, two margins); builds and plant runs in the dev container as in the
+  diagnosis (Unity not needed); caffeinate long ensembles; never overlap timed runs with Play.
+
+## My calls (the user can override)
+
+- Task 0 reruns today's baseline on 8a12cd2; three slices in order, each a checkpoint for the user before the next.
+- Slice 1's cap: the time index lifts a start up to the breakaway speed, never above F2's speed at the place.
+- Slice 2: the larger margin in F2's collision rows only; `plan_extra_arm_m` 0.02 m to start; the base margin unchanged;
+  "clearly fewer" = one-sided Fisher exact p < 0.05.
+- Slice 3: the onset multistart through the existing capped path, spread over cycles; passage hysteresis 0.5;
+  `lead_s` 3.5 s; the `fold_back` reading of the beam gate; the geometry check static.
+- Logs byte-identical under the old switch values.
+
+## Left to the builder
+
+The sample-time plumbing in the planner, test fixtures, the fork keys' names, how `feasible_b5` is computed from the
+existing slack rows, the ensemble scripts' layout.
