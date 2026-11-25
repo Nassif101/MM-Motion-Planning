@@ -1,0 +1,47 @@
+{
+ "description": "Phase 5B fixes Task 0: logs of main 8a12cd2's build (branch phase5b-fixes before any code change), for the check that every new switch at its old value leaves the logs unchanged (medium_diag.log_fingerprint: every frame after the Hello). Run in the container from /workspaces/mm-motion-planning with the binary below and --out DIR; the logs are in experiment_runs/phase5b/reference/<name>/run.mmlog.",
+ "build": "8a12cd2",
+ "binary": "ros2_ws/install/mobile_manipulator_campaign/lib/mobile_manipulator_campaign/plant_campaign",
+ "runs": {
+  "e3_gap_turn_2-s3": {
+   "args": [
+    "--scenario",
+    "e3_gap_turn_2",
+    "--mode",
+    "realistic",
+    "--seed",
+    "3",
+    "--prediction"
+   ],
+   "fingerprint": "7a45a416263283c4395f406a99514ab8abc88a8b4d07c8e39e684bc10da11691"
+  },
+  "v2_room_r4_nav-lattice-s1": {
+   "args": [
+    "--scenario",
+    "v2_room_r4_nav",
+    "--mode",
+    "realistic",
+    "--routes",
+    "lattice",
+    "--seed",
+    "1",
+    "--sim-time-limit",
+    "30",
+    "--prediction"
+   ],
+   "fingerprint": "376dddaab217f32a9abca8a95ff0c13e6c5fa8bd322cf7b046978584d86fdadf"
+  },
+  "e3_gap_turn_4-s14": {
+   "args": [
+    "--scenario",
+    "e3_gap_turn_4",
+    "--mode",
+    "realistic",
+    "--seed",
+    "14",
+    "--prediction"
+   ],
+   "fingerprint": "d39227aaa05228d258e9b0e65bdd0e431cd1ff2fc5d5f12232b6baed3d2ea7b8"
+  }
+ }
+}

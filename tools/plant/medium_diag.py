@@ -275,6 +275,128 @@ def write_report(records, out):
     (out / "fork_points.json").write_text(json.dumps(points, indent=1) + "\n")
 
 
+# --- Phase 5B Task 0: the passage turn before the R4 door plane ---
+
+DOOR_PLANE_Y = 13.75  # the R4 door frame's centre line (DoorR4Frame, y 13.75), crossed northwards from the hallway
+TURN_WINDOW_S = 10.0  # the executed passage joint: the largest change over this window before the crossing
+PLAN_LEADS_S = (5, 4, 3, 2, 1)  # the plans read: the last made at least this long before the crossing
+
+
+def _half_time(times, values):
+    """The first time `values` passes half its change from values[0] to values[-1] (None for no samples)."""
+    if not values:
+        return None
+    a, b = values[0], values[-1]
+    half, sign = a + 0.5 * (b - a), 1.0 if b >= a else -1.0
+    return next((t for t, v in zip(times, values) if sign * (v - half) >= 0.0), None)
+
+
+def door_turn(frames, plane_y=DOOR_PLANE_Y):
+    """How early the arm's passage turn happens before the door plane, executed and planned (phase 5B spec, Slice 3).
+
+    t_cross: the first State with the base at or past plane_y. joint: the joint with the largest executed change over
+    the TURN_WINDOW_S before it; change: that change; exec_half_s: t_cross minus the first time the joint passes half
+    its change. plans: for each lead of PLAN_LEADS_S, the last Plans frame made at least that long before t_cross whose
+    display samples cross the plane: before_s (the lead), half_s (the plan's crossing time minus its own half-turn time,
+    its own largest-change joint from its first sample to its crossing sample), pose_diff (the largest joint difference
+    between the plan's crossing pose and the executed pose at t_cross). None when the base never crosses."""
+    st = states(frames)
+    cross = next((s for s in st if s["y"] >= plane_y), None)
+    if cross is None:
+        return None
+    t_cross = cross["t"]
+    win = [s for s in st if t_cross - TURN_WINDOW_S <= s["t"] <= t_cross]
+    q0, qd = win[0]["q"], win[-1]["q"]
+    joint = max(range(6), key=lambda j: abs(qd[j] - q0[j]))
+    half = _half_time([s["t"] for s in win], [s["q"][joint] for s in win])
+    out = {"t_cross": t_cross, "joint": joint, "change": qd[joint] - q0[joint],
+           "exec_half_s": None if half is None else t_cross - half, "plans": []}
+    made = [(h["t"], blocks[1]) for kind, h, blocks in frames if kind == ps.PLANS and h.get("status") == "ok"
+            and len(blocks) > 1 and blocks[1]]
+    for lead in PLAN_LEADS_S:
+        earlier = [m for m in made if m[0] <= t_cross - lead + 1e-9]
+        if not earlier:
+            continue
+        flat = earlier[-1][1]
+        samples = [flat[10 * i:10 * i + 10] for i in range(len(flat) // 10)]
+        k = next((i for i, smp in enumerate(samples) if smp[2] >= plane_y), None)
+        if k is None:
+            continue
+        upto = samples[:k + 1]
+        pj = max(range(6), key=lambda j: abs(upto[-1][4 + j] - upto[0][4 + j]))
+        ph = _half_time([smp[0] for smp in upto], [smp[4 + pj] for smp in upto])
+        out["plans"].append({"before_s": lead, "half_s": None if ph is None else upto[-1][0] - ph,
+                             "pose_diff": max(abs(upto[-1][4 + j] - qd[j]) for j in range(6))})
+    return out
+
+
+def beam_swing(frames):
+    """side_swing: a published plan's homotopy names a side (left or right); fold_back_wins: cycles whose winner is the
+    fold_back seed (a fresh win; the incumbent after it is `previous`)."""
+    plans = [h for kind, h, _ in frames if kind == ps.PLANS]
+    side = any(part in ("left", "right") for h in plans for part in str(h.get("homotopy", "")).split("+"))
+    return {"side_swing": side, "fold_back_wins": sum(1 for h in plans if h.get("seed") == "fold_back")}
+
+
+def fewer_stalls_p(stalled, runs, base_stalled, base_runs):
+    """One-sided Fisher exact p that `stalled` of `runs` is fewer than `base_stalled` of `base_runs` (phase 5B gate)."""
+    from scipy.stats import fisher_exact
+    table = [[stalled, runs - stalled], [base_stalled, base_runs - base_stalled]]
+    return float(fisher_exact(table, alternative="less").pvalue)
+
+
+def set_summary(root):
+    """One ensemble set (a directory of runs): runs, reached, the failure classes, runs with a plant contact and their
+    contact count, beam side-swing-free passes and fold_back wins, and the door turn (door_turn) where it crosses."""
+    recs, contacts, swing_free, fb_wins, turns = [], [], 0, 0, []
+    for run in sorted(d for d in Path(root).iterdir() if d.is_dir()):
+        rec = diagnose_run(run)
+        recs.append(rec)
+        try:
+            summary = json.loads((run / "summary.json").read_text())
+            frames = frames_of(run / "run.mmlog")
+        except (ValueError, OSError):
+            continue
+        if summary.get("plant_contacts"):
+            contacts.append(summary["plant_contacts"])
+        b = beam_swing(frames)
+        swing_free += 1 if rec["reached"] and not b["side_swing"] else 0
+        fb_wins += b["fold_back_wins"]
+        t = door_turn(frames)
+        if t is not None and t["exec_half_s"] is not None:
+            turns.append(t["exec_half_s"])
+    return {"runs": len(recs), "reached": sum(r["reached"] for r in recs),
+            "classes": dict(Counter(r["class"] for r in recs if r["class"] != "reached")),
+            "contact_runs": len(contacts), "contacts": sum(contacts), "swing_free_passes": swing_free,
+            "fold_back_wins": fb_wins, "door_half_turn_s": statistics.median(turns) if turns else None,
+            "door_crossings": len(turns)}
+
+
+def write_turn_report(root, out=sys.stdout):
+    """door_turn over every run directory under root: the medians (executed and per plan lead)."""
+    recs = []
+    for run in sorted(p for p in Path(root).iterdir() if (p / "run.mmlog").is_file()):
+        try:
+            r = door_turn(frames_of(run / "run.mmlog"))
+        except ValueError:
+            continue
+        if r is not None:
+            recs.append(r)
+
+    def med(xs):
+        xs = [x for x in xs if x is not None]
+        return f"{statistics.median(xs):.2f} s (n={len(xs)})" if xs else "n/a"
+
+    print(f"runs crossing the plane: {len(recs)}", file=out)
+    print(f"executed half-turn before the plane: {med(r['exec_half_s'] for r in recs)}", file=out)
+    for lead in PLAN_LEADS_S:
+        ps_ = [p for r in recs for p in r["plans"] if p["before_s"] == lead]
+        agree = sum(1 for p in ps_ if p["pose_diff"] < 0.2)
+        print(f"plans {lead} s before: half-turn {med(p['half_s'] for p in ps_)}, "
+              f"crossing pose within 0.2 rad of the executed one in {agree} of {len(ps_)}", file=out)
+    return recs
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="step", required=True)
@@ -285,8 +407,28 @@ def main(argv=None):
     t.add_argument("--run", required=True)
     t.add_argument("--from", dest="t0", type=float, default=0.0)
     t.add_argument("--to", dest="t1", type=float, default=float("inf"))
+    u = sub.add_parser("turn", help="the passage turn before the R4 door plane (phase 5B)")
+    u.add_argument("--runs", required=True)
+    m = sub.add_parser("sets", help="phase 5B: the gap, door and beam sets of an ensemble, against a baseline")
+    m.add_argument("--root", required=True, help="experiment_runs/phase5b/NAME")
+    m.add_argument("--against", help="the baseline's root: the gap stalls' one-sided Fisher p")
     args = ap.parse_args(argv)
-    if args.step == "report":
+    if args.step == "turn":
+        write_turn_report(args.runs)
+    elif args.step == "sets":
+        for name in ("gap", "door", "beam"):
+            d = Path(args.root) / name
+            if not d.is_dir():
+                continue
+            sm = set_summary(d)
+            line = f"{name}: {json.dumps(sm)}"
+            base = Path(args.against) / name if args.against else None
+            if base is not None and base.is_dir():
+                bs = set_summary(base)
+                line += (f" | stalls {sm['runs'] - sm['reached']}/{sm['runs']} vs {bs['runs'] - bs['reached']}/{bs['runs']}, "
+                         f"fewer p = {fewer_stalls_p(sm['runs'] - sm['reached'], sm['runs'], bs['runs'] - bs['reached'], bs['runs']):.4f}")
+            print(line)
+    elif args.step == "report":
         write_report(diagnose_runs(args.runs), args.out)
     elif args.step == "seeds":
         print_seed_table(seed_table(cycles(frames_of(Path(args.run) / "run.mmlog")), args.t0, args.t1))

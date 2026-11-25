@@ -244,3 +244,78 @@ def test_layer_at_reports_b5_holding_on_a_feasible_plan(tmp_path):
     view = md.layer_at(md.cycles(frames), md.states(frames), 10.3)
     assert view == {"t": 10.3, "medium": "ok", "plan_feasible": True, "winner": "previous", "b5_status": "holding",
                     "fallback": "", "gate": [0.02, 0.01, 1], "x": 5.0, "y": 0.0}
+
+
+# --- Phase 5B Task 0: the passage turn before the R4 door plane (door_turn) ---
+
+def door_state(t, y, q):
+    return ps.encode(ps.STATE, {"t": t, "status": "ok", "fallback": "", "gate": [0.0, 0.0, 0]},
+                     [[7.8, y, 1.5708] + list(q), [0.0] * 9, [0.0] * 8])
+
+
+def display_plan(t, samples):
+    """A Plans frame whose display block holds `samples`: [t, x, y, yaw, q0..q5] each."""
+    return ps.encode(ps.PLANS, {"t": t, "status": "ok", "seed": "previous", "full_multistart": False, "waiting": False,
+                                "seeds": []}, [[], [v for s in samples for v in s]])
+
+
+def ramp(t, t0, t1, top):
+    return top * min(max((t - t0) / (t1 - t0), 0.0), 1.0)
+
+
+def door_run(plans=()):
+    """The base crosses y 13.75 at t 20.0 (0.2 m/s); joint 3 turns 0 -> 0.9 rad over t 17-19."""
+    frames, k = [hello()], 0
+    while k * 0.1 <= 24.0 + 1e-9:
+        t = round(k * 0.1, 6)
+        frames.append(door_state(t, 13.75 + 0.2 * (t - 20.0) + 1e-6, [0.0, 0.0, 0.0, ramp(t, 17.0, 19.0, 0.9), 0.0, 0.0]))
+        frames += [display_plan(pt, s) for pt, s in plans if abs(pt - t) < 1e-9]
+        k += 1
+    return frames
+
+
+def test_door_turn_measures_the_executed_half_turn(tmp_path):
+    r = md.door_turn(load_frames(tmp_path, door_run()))
+    assert r["joint"] == 3
+    assert abs(r["t_cross"] - 20.0) < 0.05
+    assert abs(r["exec_half_s"] - 2.0) < 0.05
+
+
+def test_door_turn_reads_each_plans_own_turn_and_pose(tmp_path):
+    # Made at t 16.0 (4 s before the crossing): its base crosses at plan time 4.0, joint 4 turns 1.0 rad over 3.0-3.6.
+    samples = [[round(0.1 * i, 6), 7.8, 13.75 + 0.2 * (0.1 * i - 4.0) + 1e-6, 1.5708,
+                0.0, 0.0, 0.0, 0.0, ramp(0.1 * i, 3.0, 3.6, 1.0), 0.0] for i in range(81)]
+    r = md.door_turn(load_frames(tmp_path, door_run(plans=[(16.0, samples)])))
+    entry = [p for p in r["plans"] if p["before_s"] == 4]
+    assert len(entry) == 1
+    assert abs(entry[0]["half_s"] - 0.7) < 0.11
+    assert entry[0]["pose_diff"] > 0.5  # it passes in another pose than the executed one
+
+
+def test_door_turn_without_a_crossing_is_none(tmp_path):
+    frames = [hello()] + [door_state(round(0.1 * k, 6), 12.0, [0.0] * 6) for k in range(50)]
+    assert md.door_turn(load_frames(tmp_path, frames)) is None
+
+
+# --- Phase 5B Task 0: the beam's side swings and fold_back wins (beam_swing) ---
+
+def homotopy_plan(t, homotopy, seed="previous"):
+    return ps.encode(ps.PLANS, {"t": t, "status": "ok", "seed": seed, "homotopy": homotopy, "full_multistart": False,
+                                "waiting": False, "seeds": []}, [[], []])
+
+
+def test_beam_swing_counts_side_swings_and_fold_back_wins(tmp_path):
+    frames = load_frames(tmp_path, [hello(), homotopy_plan(0.4, "comfort"), homotopy_plan(0.8, "lowered", "fold_back"),
+                                    homotopy_plan(1.2, "left+lowered", "vertical_carry"), homotopy_plan(1.6, "comfort")])
+    assert md.beam_swing(frames) == {"side_swing": True, "fold_back_wins": 1}
+
+
+def test_beam_swing_without_a_side_homotopy(tmp_path):
+    frames = load_frames(tmp_path, [hello(), homotopy_plan(0.4, "comfort"), homotopy_plan(0.8, "lowered")])
+    assert md.beam_swing(frames) == {"side_swing": False, "fold_back_wins": 0}
+
+
+def test_fewer_stalls_is_a_one_sided_fisher_test():
+    assert md.fewer_stalls_p(40, 160, 74, 160) < 0.05  # clearly fewer
+    assert md.fewer_stalls_p(70, 160, 74, 160) > 0.05  # noise
+    assert md.fewer_stalls_p(80, 160, 74, 160) > 0.5  # more is never "fewer"
