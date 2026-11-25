@@ -55,10 +55,11 @@ MediumFallback MediumSwitch::update(Controller & controller, double now, const E
     if (!following_ || new_plan || applied_plan_ != active_->plan_id) {
       const MediumReference & plan = active_->plan;
       controller.replace_route(plan.route(), plan.goal_s(), plan.start_hint(base));
-      controller.set_medium(&plan);
       applied_plan_ = active_->plan_id;
       following_ = true;
     }
+    // every cycle: the plan's age moves on (phase 5B slice 1: the time-indexed speed reads it)
+    controller.set_medium(&active_->plan, now - active_->stamp, config_.medium_speed_index);
   } else if (following_) {
     // replace_route first: it discards a preparation (rti_split), whose restored inputs still hold the plan
     controller.replace_route(nav2_route, nav2_goal_s, nav2_route.project_range(base, 0.0, nav2_route.length()).s);

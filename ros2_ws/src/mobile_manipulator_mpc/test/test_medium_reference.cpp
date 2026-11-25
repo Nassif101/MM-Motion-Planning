@@ -152,3 +152,97 @@ TEST(MediumReference, RejectsNonFiniteSamples)
     EXPECT_THROW(MediumReference(bad, nav2, 1.0, joints(0.0)), std::invalid_argument) << field;
   }
 }
+
+// ---- Phase 5B slice 1: the plan's sample times and the time-indexed speed lift ----
+
+namespace
+{
+// Three samples every 0.1 m along +x, speeds 0, 0.1, 0.2 m/s, at plan times 0, 2.0 and 3.0 s.
+std::vector<MediumSample> timed()
+{
+  const double t[] = {0.0, 2.0, 3.0};
+  std::vector<MediumSample> out;
+  for (int i = 0; i < 3; ++i) {
+    MediumSample m{0.1 * i, 0.1 * i, 0.0, 0.0, 0.1 * i, joints(0.0)};
+    m.t = t[i];
+    out.push_back(m);
+  }
+  return out;
+}
+}  // namespace
+
+TEST(MediumReference, SpeedAtTimeInterpolatesBetweenSamples)
+{
+  const Route nav2({Vector2d(0.0, 0.0), Vector2d(0.2, 0.0)});
+  const MediumReference ref(timed(), nav2, 0.2, joints(0.0), MediumSpeedIndex::Time);
+  EXPECT_NEAR(ref.speed_at_time(1.0), 0.05, 1e-9);
+  EXPECT_NEAR(ref.speed_at_time(2.5), 0.15, 1e-9);
+  EXPECT_NEAR(ref.speed_at_time(0.0), 0.0, 1e-9);
+}
+
+TEST(MediumReference, SpeedAtTimeBeyondTheSamplesTakesTheLast)
+{
+  // Review Focus 1: a plan older than its samples (a long stale_reused run): the last sample's speed, no extrapolation.
+  const Route nav2({Vector2d(0.0, 0.0), Vector2d(0.2, 0.0), Vector2d(3.0, 0.0)});
+  const MediumReference ref(timed(), nav2, 0.2, joints(0.0), MediumSpeedIndex::Time);
+  EXPECT_NEAR(ref.speed_at_time(50.0), 0.2, 1e-9);
+  EXPECT_NEAR(ref.speed_at_time(-1.0), 0.0, 1e-9);
+}
+
+TEST(MediumReference, ArcIndexAcceptsSamplesWithoutTimes)
+{
+  // Review Focus 3: a publisher without sample times (all t 0) is today's plan under the arc index.
+  const Route nav2({Vector2d(0.0, 0.0), Vector2d(1.0, 0.0)});
+  EXPECT_NO_THROW(MediumReference(straight(1.0), nav2, 1.0, joints(0.0), MediumSpeedIndex::Arc));
+  EXPECT_NO_THROW(MediumReference(straight(1.0), nav2, 1.0, joints(0.0)));
+}
+
+TEST(MediumReference, TimeIndexRejectsDecreasingTimes)
+{
+  const Route nav2({Vector2d(0.0, 0.0), Vector2d(1.0, 0.0)});
+  EXPECT_THROW(MediumReference(straight(1.0), nav2, 1.0, joints(0.0), MediumSpeedIndex::Time), std::invalid_argument)
+    << "all times 0 over a moving plan";
+  auto bad = timed();
+  bad[2].t = 1.0;  // before the second sample's 2.0
+  const Route short_nav2({Vector2d(0.0, 0.0), Vector2d(0.2, 0.0)});
+  EXPECT_THROW(MediumReference(bad, short_nav2, 0.2, joints(0.0), MediumSpeedIndex::Time), std::invalid_argument);
+  auto equal = timed();
+  equal[2].t = equal[1].t;  // equal times are allowed (not decreasing)
+  EXPECT_NO_THROW(MediumReference(equal, short_nav2, 0.2, joints(0.0), MediumSpeedIndex::Time));
+}
+
+TEST(MediumProgressSpeed, TimeIndexLiftsAStartFromRestToTheBreakaway)
+{
+  // A plan from rest: at its first sample the arc speed is 0; 2.5 s into the plan its speed is 0.15 m/s. The lift is
+  // at most the breakaway (0.02 m/s here); the arc index keeps the arc speed.
+  const Route nav2({Vector2d(0.0, 0.0), Vector2d(0.2, 0.0)});
+  const MediumReference ref(timed(), nav2, 0.2, joints(0.0), MediumSpeedIndex::Time);
+  EXPECT_NEAR(medium_progress_speed(ref, 0.0, 2.5, MediumSpeedIndex::Time, 0.02), 0.02, 1e-12);
+  EXPECT_NEAR(medium_progress_speed(ref, 0.0, 2.5, MediumSpeedIndex::Arc, 0.02), 0.0, 1e-12);
+  // early in the plan the time speed is below the breakaway: the lift is the time speed (0.01 at t 0.2)
+  EXPECT_NEAR(medium_progress_speed(ref, 0.0, 0.2, MediumSpeedIndex::Time, 0.02), 0.01, 1e-9);
+}
+
+TEST(MediumProgressSpeed, TimeIndexNeverExceedsTheArcSpeedAboveTheBreakaway)
+{
+  // A robot behind a cruising plan (the plan's clock 2.5 s, 0.15 m/s; the robot at s 0.15, arc speed 0.15) or ahead of
+  // it (clock 0.2 s, 0.01 m/s): the arc speed, never the time speed, above the breakaway.
+  const Route nav2({Vector2d(0.0, 0.0), Vector2d(0.2, 0.0)});
+  const MediumReference ref(timed(), nav2, 0.2, joints(0.0), MediumSpeedIndex::Time);
+  EXPECT_NEAR(medium_progress_speed(ref, 0.05, 2.5, MediumSpeedIndex::Time, 0.02), 0.05, 1e-9);
+  EXPECT_NEAR(medium_progress_speed(ref, 0.15, 0.2, MediumSpeedIndex::Time, 0.02), 0.15, 1e-9);
+}
+
+TEST(MediumProgressSpeed, TimeIndexDoesNotLiftAnInPlaceTurn)
+{
+  // Review Focus 2: an in-place plan (every sample at one position, translational speed 0) stays at 0.
+  const Route stationary = Route::stationary(Vector2d(0.0, 0.0), 0.0);
+  std::vector<MediumSample> turn;
+  for (int i = 0; i < 5; ++i) {
+    MediumSample m{0.0, 0.0, 0.0, 0.2 * i, 0.0, joints(0.0)};
+    m.t = 0.5 * i;
+    turn.push_back(m);
+  }
+  const MediumReference ref(turn, stationary, 0.0, joints(0.0), MediumSpeedIndex::Time);
+  EXPECT_EQ(medium_progress_speed(ref, 0.0, 1.0, MediumSpeedIndex::Time, 0.02), 0.0);
+}

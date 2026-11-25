@@ -41,7 +41,7 @@ Route route_of(const std::vector<MediumSample> & samples, const Route & nav2, do
 }  // namespace
 
 MediumReference::MediumReference(std::vector<MediumSample> samples, const Route & nav2_route, double splice_s,
-                                 const Eigen::Matrix<double, 6, 1> & comfort)
+                                 const Eigen::Matrix<double, 6, 1> & comfort, MediumSpeedIndex index)
 : samples_(std::move(samples)),
   route_(route_of(samples_, nav2_route, splice_s, remainder_)),
   comfort_(comfort)
@@ -56,6 +56,13 @@ MediumReference::MediumReference(std::vector<MediumSample> samples, const Route 
     for (const auto & sample : samples_)
       if (std::abs(sample.speed) > 1e-6)
         throw std::invalid_argument("MediumReference: an in-place plan has nonzero translational speed");
+  if (index == MediumSpeedIndex::Time) {
+    for (size_t i = 1; i < samples_.size(); ++i)
+      if (!std::isfinite(samples_[i].t) || samples_[i].t < samples_[i - 1].t)
+        throw std::invalid_argument("MediumReference: the sample times decrease");
+    if (!route_.is_stationary() && samples_.back().t <= samples_.front().t)
+      throw std::invalid_argument("MediumReference: a moving plan without sample times");
+  }
 }
 
 size_t MediumReference::index_at(double s) const
@@ -82,6 +89,28 @@ double MediumReference::speed_at(double s) const
   if (i + 1 >= samples_.size()) return samples_[i].speed;
   const double u = (s - s_[i]) / (s_[i + 1] - s_[i]);
   return samples_[i].speed + u * (samples_[i + 1].speed - samples_[i].speed);
+}
+
+double MediumReference::speed_at_time(double tau) const
+{
+  if (route_.is_stationary()) return 0.0;
+  if (tau <= samples_.front().t) return samples_.front().speed;
+  for (size_t i = 1; i < samples_.size(); ++i) {
+    if (tau > samples_[i].t) continue;
+    const double span = samples_[i].t - samples_[i - 1].t;
+    if (span <= 0.0) return samples_[i].speed;
+    const double u = (tau - samples_[i - 1].t) / span;
+    return samples_[i - 1].speed + u * (samples_[i].speed - samples_[i - 1].speed);
+  }
+  return samples_.back().speed;
+}
+
+double medium_progress_speed(const MediumReference & medium, double s, double tau, MediumSpeedIndex index,
+                             double breakaway_mps)
+{
+  const double arc = medium.speed_at(s);
+  if (index == MediumSpeedIndex::Arc) return arc;
+  return std::max(arc, std::min(medium.speed_at_time(tau), breakaway_mps));
 }
 
 Eigen::Matrix<double, 6, 1> MediumReference::posture_at(double s) const

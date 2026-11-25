@@ -83,6 +83,32 @@ TEST(Planner, ShortRouteEndsAtGoal)
   EXPECT_LE(furthest, 1.52);
 }
 
+TEST(Planner, SampleTimesIncreaseAndMatchTheTrajectory)
+{
+  // Phase 5B slice 1: each arc-length sample carries the trajectory time it was taken at (B5's time-indexed speed): 0
+  // at the first, never decreasing, and the arc between two samples is what their speeds cover in their time step.
+  auto pl = planner();
+  pl.set_route(straight_route(0.0, 4.0), {4.0, 0.0, 0.0}, 1);
+  Loop loop{pl, state(0, 0, 0, pose("carry"))};
+  for (int cycle = 0; cycle < 5; ++cycle) {
+    const auto & out = loop.step(world_of({}));
+    ASSERT_EQ(out.status, "ok") << cycle;
+    ASSERT_GE(out.samples.size(), 3u);
+    EXPECT_EQ(out.samples.front().t, 0.0);
+    EXPECT_LE(out.samples.back().t, 8.0 + 1e-9);
+    EXPECT_GT(out.samples.back().t, 1.0) << "the samples span the plan in time";
+    for (size_t i = 1; i < out.samples.size(); ++i) {
+      const auto & a = out.samples[i - 1];
+      const auto & b = out.samples[i];
+      EXPECT_GE(b.t, a.t) << i;
+      if (b.s > a.s) {
+        EXPECT_GT(b.t, a.t) << i;
+        EXPECT_NEAR(b.s - a.s, 0.5 * (a.speed + b.speed) * (b.t - a.t), 0.02) << "cycle " << cycle << " sample " << i;
+      }
+    }
+  }
+}
+
 TEST(Planner, TurnInPlaceKeepsYawSamples)
 {
   auto pl = planner();

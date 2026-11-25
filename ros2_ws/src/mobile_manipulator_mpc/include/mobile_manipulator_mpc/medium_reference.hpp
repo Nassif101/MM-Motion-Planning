@@ -17,6 +17,7 @@ struct MediumSample
 {
   double s, x, y, yaw, speed;
   Eigen::Matrix<double, 6, 1> q;
+  double t = 0.0;  // phase 5B: the sample's plan time (s from the plan's stamp); 0 from a publisher without times
 };
 
 class MediumReference
@@ -28,8 +29,10 @@ public:
   // std::invalid_argument for fewer than two samples, a non-finite sample or samples that do not span a route.
   // An explicitly stationary nav2_route also accepts an in-place plan: zero arc length, final sample yaw/posture,
   // and zero translational speed. This preserves heading-only planning without a fabricated XY segment.
+  // With MediumSpeedIndex::Time the sample times must not decrease and must rise over a moving plan
+  // (std::invalid_argument otherwise); Arc ignores them.
   MediumReference(std::vector<MediumSample> samples, const Route & nav2_route, double splice_s,
-                  const Eigen::Matrix<double, 6, 1> & comfort);
+                  const Eigen::Matrix<double, 6, 1> & comfort, MediumSpeedIndex index = MediumSpeedIndex::Arc);
 
   const Route & route() const { return route_; }
   double goal_s() const { return route_.length(); }  // the Nav2 goal is the route's end
@@ -40,6 +43,9 @@ public:
   // and the comfort pose, without one the last sample's values.
   double yaw_at(double s) const;
   double speed_at(double s) const;
+  // Phase 5B: the plan's speed at plan time tau, linear between samples; before the first and after the last sample
+  // that sample's speed (never extrapolated); 0 for an in-place plan.
+  double speed_at_time(double tau) const;
   Eigen::Matrix<double, 6, 1> posture_at(double s) const;
   // The arc length of the sample nearest `base` among those within the first metre (the first cycle's progress hint).
   double start_hint(const Eigen::Vector2d & base) const;
@@ -54,6 +60,12 @@ private:
   bool remainder_;
   Eigen::Matrix<double, 6, 1> comfort_;
 };
+
+// Phase 5B slice 1: the speed B5's progress reference takes from the plan at arc length s and plan time tau. Arc:
+// speed_at(s). Time: max(speed_at(s), min(speed_at_time(tau), breakaway_mps)): a fresh plan from rest (its arc speed the
+// measured ~0) is lifted at most to the breakaway, never above what the plan asks at that place.
+double medium_progress_speed(const MediumReference & medium, double s, double tau, MediumSpeedIndex index,
+                             double breakaway_mps);
 
 enum class MediumFallback { None, NoPlan, Stale, RouteId, Offset, Infeasible };
 // Why a cycle in reference_source: medium falls back to the frozen B5 (None: it follows the plan): no plan (age NaN),

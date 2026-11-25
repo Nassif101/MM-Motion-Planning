@@ -377,6 +377,12 @@ MpcConfig load_mpc_config(const std::string & yaml_path)
   c.medium_stale_s = optional(root, "medium_stale_s", c.medium_stale_s);
   c.medium_max_offset_m = optional(root, "medium_max_offset_m", c.medium_max_offset_m);
   c.medium_max_infeasible_s = optional(root, "medium_max_infeasible_s", c.medium_max_infeasible_s);
+  if (root.contains("medium_speed_index")) {
+    const std::string index = root.at("medium_speed_index").get<std::string>();
+    if (index == "arc") c.medium_speed_index = MediumSpeedIndex::Arc;
+    else if (index == "time") c.medium_speed_index = MediumSpeedIndex::Time;
+    else throw std::runtime_error(where + ": medium_speed_index must be arc or time");
+  }
   if (!(c.medium_max_infeasible_s == -1.0 ||
         (std::isfinite(c.medium_max_infeasible_s) && c.medium_max_infeasible_s >= 0.0)))
     throw std::runtime_error(where + ": medium_max_infeasible_s must be -1 (off) or a finite value >= 0");
@@ -570,6 +576,17 @@ double Formulation::stage0_progress(const Inputs & in) const
   return in.route->project(p, in.s0_hint, progress_window()).s;
 }
 
+double Formulation::progress_speed_at(const Inputs & in, double goal_s, double s, int k) const
+{
+  if (s >= goal_s) return 0.0;
+  const double own =
+    std::max(limits_.breakaway.linear_mps, limits_.v_max * std::clamp((goal_s - s) / kProgressTaperM, 0.0, 1.0));
+  if (in.medium == nullptr) return own;
+  const double planned = medium_progress_speed(*in.medium, s, in.medium_age_s + k * dt_, in.medium_speed_index,
+                                               limits_.breakaway.linear_mps);
+  return std::clamp(planned, 0.0, own);
+}
+
 QpProblem Formulation::build(const Inputs & in, const Plan & nominal, const std::vector<DistanceRow> & rows) const
 {
   const int N = horizon_;
@@ -607,13 +624,10 @@ QpProblem Formulation::build(const Inputs & in, const Plan & nominal, const std:
   }
 
   // Route progress of each nominal stage and the progress reference.
-  // With a medium reference (Phase 5A) its speed, capped by B5's own (beyond its samples B5's own).
-  auto progress_speed = [&](double s) {
-    if (s >= goal_s) return 0.0;
-    const double own =
-      std::max(limits_.breakaway.linear_mps, limits_.v_max * std::clamp((goal_s - s) / kProgressTaperM, 0.0, 1.0));
-    return in.medium != nullptr ? std::clamp(in.medium->speed_at(s), 0.0, own) : own;
-  };
+  // With a medium reference (Phase 5A) its speed, capped by B5's own (beyond its samples B5's own); stage k reads the
+  // plan at plan time medium_age_s + k * dt (phase 5B slice 1, medium_progress_speed). One helper for build and
+  // objective, so the QP and the merit agree.
+  auto progress_speed = [&](double s, int k) { return progress_speed_at(in, goal_s, s, k); };
   const double window = progress_window();
   std::vector<double> s(N + 1), s_ref(N + 1);
   s[0] = stage0_progress(in);
@@ -625,7 +639,7 @@ QpProblem Formulation::build(const Inputs & in, const Plan & nominal, const std:
   // A reference running ahead from the measured progress pulled up to 0.6 m into an obstacle
   // that blocked the base, and the large multipliers that followed stalled the QP solver.
   s_ref[0] = s[0];
-  for (int k = 1; k <= N; ++k) s_ref[k] = std::min(goal_s, s[k] + progress_speed(s[k]) * dt_);
+  for (int k = 1; k <= N; ++k) s_ref[k] = std::min(goal_s, s[k] + progress_speed(s[k], k) * dt_);
 
   QpProblem p;
   p.stages.resize(N);
@@ -772,7 +786,7 @@ QpProblem Formulation::build(const Inputs & in, const Plan & nominal, const std:
     {
       const Vector2d t = tangent(route, s[k]);
       const double heading_error = wrap(xb(kYaw) - std::atan2(t.y(), t.x()));
-      const double v_target = progress_speed(s[k]) * std::max(0.0, std::cos(heading_error));
+      const double v_target = progress_speed(s[k], k) * std::max(0.0, std::cos(heading_error));
       st.R(0, 0) += w.progress;
       st.r(0) += w.progress * (ub(0) - v_target);
     }
@@ -843,19 +857,16 @@ double Formulation::objective(const Inputs & in, const Plan & plan, const Plan *
   const Vector2d goal_point = route.at(goal_s);
   const double align = std::clamp((kGoalAlignStartM - (in.x0.head<2>() - goal_point).norm()) /
                                     (kGoalAlignStartM - kGoalAlignFullM), 0.0, 1.0);
-  // With a medium reference (Phase 5A) its speed, capped by B5's own (beyond its samples B5's own).
-  auto progress_speed = [&](double s) {
-    if (s >= goal_s) return 0.0;
-    const double own =
-      std::max(limits_.breakaway.linear_mps, limits_.v_max * std::clamp((goal_s - s) / kProgressTaperM, 0.0, 1.0));
-    return in.medium != nullptr ? std::clamp(in.medium->speed_at(s), 0.0, own) : own;
-  };
+  // With a medium reference (Phase 5A) its speed, capped by B5's own (beyond its samples B5's own); stage k reads the
+  // plan at plan time medium_age_s + k * dt (phase 5B slice 1, medium_progress_speed). One helper for build and
+  // objective, so the QP and the merit agree.
+  auto progress_speed = [&](double s, int k) { return progress_speed_at(in, goal_s, s, k); };
   const double window = progress_window();
   std::vector<double> s(N + 1), s_ref(N + 1);
   s[0] = stage0_progress(in);
   for (int k = 1; k <= N; ++k) s[k] = route.project(ref_plan.x[k].head<2>(), s[k - 1], window).s;
   s_ref[0] = s[0];
-  for (int k = 1; k <= N; ++k) s_ref[k] = std::min(goal_s, s[k] + progress_speed(s[k]) * dt_);
+  for (int k = 1; k <= N; ++k) s_ref[k] = std::min(goal_s, s[k] + progress_speed(s[k], k) * dt_);
 
   double cost = 0.0;
   auto add = [&](double weight, double r) { cost += 0.5 * weight * r * r; };
@@ -895,7 +906,7 @@ double Formulation::objective(const Inputs & in, const Plan & plan, const Plan *
     const Control & u_prev = k == 0 ? last : plan.u[k - 1];
     const Vector2d t = tangent(route, s[k]);
     const double heading_error = wrap(ref_plan.x[k](kYaw) - std::atan2(t.y(), t.x()));
-    add(w.progress, u(0) - progress_speed(s[k]) * std::max(0.0, std::cos(heading_error)));
+    add(w.progress, u(0) - progress_speed(s[k], k) * std::max(0.0, std::cos(heading_error)));
     for (int i = 0; i < kNu; ++i) {
       add(i == 0 ? 0.0 : (i == 1 ? w.effort_base : w.effort_arm), u(i));
       add(i < 2 ? w.smooth_base : w.smooth_arm, u(i) - u_prev(i));

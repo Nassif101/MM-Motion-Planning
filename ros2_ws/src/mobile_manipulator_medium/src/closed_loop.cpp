@@ -118,7 +118,7 @@ bool ClosedLoopStepper::step()
           const double at = std::max(t + dt_, pending_.empty() ? 0.0 : pending_.back().at);
           Delivery d{at, {}, carried.splice_s, carried.planned_at, carried.plan_id, carried.route_id,
                      plan_feasibility(carried.status)};
-          for (const auto & smp : carried.samples) d.samples.push_back({smp.s, smp.x, smp.y, smp.yaw, smp.speed, smp.q});
+          for (const auto & smp : carried.samples) d.samples.push_back({smp.s, smp.x, smp.y, smp.yaw, smp.speed, smp.q, smp.t});
           infeasible_[carried.plan_id] = carried.status == "infeasible";
           pending_.push_back(std::move(d));
         }
@@ -143,7 +143,7 @@ bool ClosedLoopStepper::step()
       const double latency = std::isnan(o_.fixed_latency_s) ? out.solve_s : o_.fixed_latency_s;
       Delivery d{t + std::ceil(latency / dt_ - 1e-9) * dt_, {}, out.splice_s, out.planned_at, out.plan_id, out.route_id,
                  plan_feasibility(out.status)};
-      for (const auto & smp : out.samples) d.samples.push_back({smp.s, smp.x, smp.y, smp.yaw, smp.speed, smp.q});
+      for (const auto & smp : out.samples) d.samples.push_back({smp.s, smp.x, smp.y, smp.yaw, smp.speed, smp.q, smp.t});
       pending_.push_back(std::move(d));
     }
   }
@@ -151,7 +151,8 @@ bool ClosedLoopStepper::step()
     Delivery & d = pending_.front();
     // against the active route, as the node converts it (a plan for an older route may not fit it: rejected there)
     try {
-      sw_.set_plan(mmm::MediumReference(std::move(d.samples), active_, d.splice_s, posture_.comfort), d.plan_id,
+      sw_.set_plan(mmm::MediumReference(std::move(d.samples), active_, d.splice_s, posture_.comfort,
+                                         b5_config_.medium_speed_index), d.plan_id,
                    d.route_id, d.stamp, d.feasible);
     } catch (const std::invalid_argument &) {
     }
@@ -349,7 +350,7 @@ void ClosedLoopStepper::adopt_route(const mmm::Route & route, const mobile_manip
         const double at = std::max(t + dt_, pending_.empty() ? 0.0 : pending_.back().at);
         Delivery d{at, {}, carried.splice_s, carried.planned_at, carried.plan_id, carried.route_id,
                    plan_feasibility(carried.status)};
-        for (const auto & smp : carried.samples) d.samples.push_back({smp.s, smp.x, smp.y, smp.yaw, smp.speed, smp.q});
+        for (const auto & smp : carried.samples) d.samples.push_back({smp.s, smp.x, smp.y, smp.yaw, smp.speed, smp.q, smp.t});
         infeasible_[carried.plan_id] = carried.status == "infeasible";
         pending_.push_back(std::move(d));
       }

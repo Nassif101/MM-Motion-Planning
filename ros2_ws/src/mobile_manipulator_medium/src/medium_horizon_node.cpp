@@ -246,6 +246,7 @@ private:
       m.y = s.y;
       m.yaw = s.yaw;
       m.speed = s.speed;
+      m.t = s.t;
       for (int j = 0; j < 6; ++j) m.q[static_cast<size_t>(j)] = s.q(j);
     }
     plan_pub_->publish(plan);

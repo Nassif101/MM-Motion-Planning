@@ -23,6 +23,7 @@ struct PlanSample
 {
   double s, x, y, yaw, speed;  // arc length along the planned path from its first sample; map pose; speed (m/s)
   Joints q;                    // the planned joints; the others at the comfort pose
+  double t = 0.0;              // phase 5B: the trajectory time the sample was taken at (s from the plan's start)
 };
 
 struct SeedStats

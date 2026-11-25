@@ -777,12 +777,13 @@ private:
       std::vector<mmm::MediumSample> samples;
       samples.reserve(msg->samples.size());
       for (const auto & m : msg->samples) {
-        mmm::MediumSample sample{m.s, m.x, m.y, m.yaw, m.speed, Eigen::Matrix<double, 6, 1>::Zero()};
+        mmm::MediumSample sample{m.s, m.x, m.y, m.yaw, m.speed, Eigen::Matrix<double, 6, 1>::Zero(), m.t};
         for (int i = 0; i < 6; ++i) sample.q(i) = m.q[static_cast<size_t>(i)];
         samples.push_back(sample);
       }
       try {
-        medium_->set_plan(mmm::MediumReference(std::move(samples), *route_, msg->splice_s, posture_.comfort),
+        medium_->set_plan(mmm::MediumReference(std::move(samples), *route_, msg->splice_s, posture_.comfort,
+                                                config_.medium_speed_index),
                           msg->plan_id, msg->route_id, rclcpp::Time(msg->header.stamp, get_clock()->get_clock_type()).seconds(),
                           msg->status == "stale_reused" ? std::nullopt : std::optional<bool>(msg->status != "infeasible"));
       } catch (const std::invalid_argument & e) {

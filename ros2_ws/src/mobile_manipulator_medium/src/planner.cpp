@@ -343,6 +343,7 @@ std::vector<PlanSample> MediumPlanner::samples_of(const Trajectory & t) const
     const Eigen::VectorXd rate = t.control_points * problem_.basis().basis(time, 1).transpose();
     PlanSample ps;
     ps.s = arc;
+    ps.t = time;
     ps.x = value(0);
     ps.y = value(1);
     ps.yaw = value(2);

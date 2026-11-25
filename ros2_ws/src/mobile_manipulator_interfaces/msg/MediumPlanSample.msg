@@ -11,3 +11,6 @@ float64 speed
 # Posture target of the six arm joints in qualified_payload.json joint_order (rad): the planned joints, the others
 # at the comfort pose.
 float64[6] q
+# Phase 5B: the sample's plan time (s from MediumPlan.header.stamp): B5 reads the speed by it with
+# medium_speed_index: time. 0 throughout from a publisher without times.
+float64 t

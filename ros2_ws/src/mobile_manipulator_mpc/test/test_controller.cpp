@@ -2891,6 +2891,56 @@ TEST(MediumMode, FollowsMediumYawSpeedAndPosture)
   EXPECT_LT(std::abs(dn.plant.x(3) - posture().comfort(0)), 0.02);
 }
 
+namespace
+{
+// A fresh F2-like plan from the base's position along +x: it starts at the measured speed v0 and accelerates at 0.25
+// m/s^2 to 0.2 m/s; samples every 0.05 m over 2 m with their plan times (the speed standstill's shape, phase 5B).
+std::vector<MediumSample> plan_from(double x0, double v0)
+{
+  std::vector<MediumSample> out;
+  double t = 0.0, v_last = std::max(v0, 0.0);
+  for (int i = 0; i <= 40; ++i) {
+    const double s = 0.05 * i;
+    const double v = std::min(std::sqrt(v_last * v_last + (i == 0 ? 0.0 : 2.0 * 0.25 * 0.05)), 0.2);
+    if (i > 0) t += 0.05 / std::max(0.5 * (v + v_last), 1e-3);
+    MediumSample m{s, x0 + s, 0.0, 0.0, i == 0 ? std::max(v0, 0.0) : v, posture().comfort};
+    m.t = t;
+    out.push_back(m);
+    v_last = m.speed;
+  }
+  return out;
+}
+
+double moved_from_rest(MediumSpeedIndex index)
+{
+  auto c = make_controller();
+  Drive d(*c);
+  MpcConfig cfg = medium_config();
+  cfg.medium_speed_index = index;
+  MediumSwitch sw(cfg);
+  for (int i = 0; i * d.dt < 4.0; ++i) {
+    const double now = i * d.dt;
+    if (i % 4 == 0)  // a new plan every 0.4 s (the Mac's 2.5 Hz), each from the measured state
+      sw.set_plan(MediumReference(plan_from(d.plant.x(0), d.plant.executed(0)), d.route, d.plant.x(0) + 2.0,
+                                  posture().comfort, index),
+                  static_cast<uint64_t>(i / 4 + 1), 1, now);
+    EXPECT_EQ(sw.update(*c, now, d.plant.x.head<2>(), 1, d.route, 10.0), MediumFallback::None) << i;
+    d.step(*c);
+  }
+  return d.plant.x(0);
+}
+}  // namespace
+
+TEST(MediumMode, TimeIndexStartsTheBaseOnAPlanFromRest)
+{
+  // Phase 5B slice 1: by arc length B5 reads the fresh plan's start speed (the measured ~0) at its own position and
+  // stays below the breakaway; by plan time it is lifted to the breakaway and gets going.
+  const double arc = moved_from_rest(MediumSpeedIndex::Arc), time = moved_from_rest(MediumSpeedIndex::Time);
+  std::printf("from rest in 4 s: arc %.3f m, time %.3f m\n", arc, time);
+  EXPECT_GT(time, 0.2);
+  EXPECT_GT(time, arc + 0.15);
+}
+
 TEST(MediumMode, PickerAndTightnessOff)
 {
   // A post beside the route within the comfort pose's tightness distance: in nav2 mode the tightness rises; following

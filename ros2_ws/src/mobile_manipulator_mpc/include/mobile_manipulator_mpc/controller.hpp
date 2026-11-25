@@ -326,7 +326,15 @@ public:
   void replace_route(const Route & route, double goal_s, double s0_hint);
   // The medium reference the next cycles build with (its heading, speed and posture; no tightness, no side picker);
   // null: the frozen B5. It must outlive its use (the caller swaps it with replace_route). start() clears it.
-  void set_medium(const MediumReference * medium) { inputs_.medium = medium; }
+  // Phase 5B slice 1: with the plan's age at this cycle and how its speed is read (Inputs::medium_age_s and
+  // medium_speed_index; MediumSwitch sets them every cycle it follows).
+  void set_medium(const MediumReference * medium, double age_s = 0.0,
+                  MediumSpeedIndex index = MediumSpeedIndex::Arc)
+  {
+    inputs_.medium = medium;
+    inputs_.medium_age_s = age_s;
+    inputs_.medium_speed_index = index;
+  }
   const MediumReference * medium() const { return inputs_.medium; }
 
   // One cycle at time `now` (seconds, monotonic) from the measured state `x`. The controller is
