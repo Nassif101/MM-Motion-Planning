@@ -32,6 +32,9 @@ fi
 jobs="${JOBS:-$(sysctl -n hw.perflevel0.physicalcpu 2>/dev/null || nproc)}"
 seeds="${SEEDS:-20}"
 sets="${SETS:-gap,door,beam}"
+for s in ${sets//,/ }; do
+  [[ "${s}" == gap || "${s}" == door || "${s}" == beam ]] || { echo "SETS: unknown set ${s} (gap, door, beam)" >&2; exit 2; }
+done
 root="experiment_runs/phase5b/${name}"
 common=(--mode realistic --kinds f2 --seeds "${seeds}" --jobs "${jobs}" --prediction --seed-detail ${extra[@]+"${extra[@]}"})
 diag=docs/experiments/medium-diagnosis
