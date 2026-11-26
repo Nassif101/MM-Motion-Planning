@@ -24,8 +24,9 @@
 // executed slack plans, fallbacks, swing-side switches, clearance, torque and the medium cycle times), the node's cap.
 //   medium_bench geometry --scenario NAME --out FILE.json (Phase 5B Task 3): per qualified pose the room the scenario's
 // passage leaves it (mmd::passage_room, the planner's collision model, no margin): the base on the scenario's route (its
-// own `route`, else start to goal) through the span of its obstacles' projections +- 0.5 m, sideways +- 0.25 m and
-// heading +- 0.3 rad searched; whether the room keeps 0.05 m (B5's margin) and 0.07 m (0.05 + 0.02, slice 2's start).
+// own `route`, else start to goal) through the span of its obstacles' projections +- 0.6 m (the panel's reach), sideways
+// +- 0.25 m and heading +- 0.3 rad searched (sideways refined to 1 mm); whether the room keeps 0.05 m (B5's margin)
+// and 0.05 + --extra (default 0.02, slice 2's start); the binding pair and offsets at the narrowest point.
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -75,6 +76,7 @@ struct Options
   std::string mode, bag, scenario, out, config, backend;
   double tolerance = -1, horizon_s = -1, collision_dt = -1, torque_dt = -1, cap_s = -1, spacing_s = 1.0, spacing_m = 0.5;
   double timeout_s = 120.0;
+  double extra = 0.02;  // geometry: the planning margin's extra over B5's 0.05 (Task 3 review M7)
   double fixed_latency_s = -1, medium_stale_s = -1;
   int segments = -1, joints = -1, iteration_budget = 0;
   bool oracle = false;
@@ -116,6 +118,7 @@ Options parse(int argc, char ** argv)
     else if (a == "--timeout-s") o.timeout_s = std::stod(next());
     else if (a == "--spacing-s") o.spacing_s = std::stod(next());
     else if (a == "--spacing-m") o.spacing_m = std::stod(next());
+    else if (a == "--extra") o.extra = std::stod(next());
     else throw std::invalid_argument("unknown option " + a);
   }
   if ((o.mode != "open" && o.mode != "synthetic" && o.mode != "qpgap" && o.mode != "closed" && o.mode != "geometry") ||
@@ -515,7 +518,7 @@ Json run_synthetic(const Options & o, Bench & bench)
   }
   return records;
 }
-Json run_geometry(const Bench & bench)
+Json run_geometry(const Bench & bench, double extra)
 {
   const Json & spec = *bench.scene().scenario;
   std::vector<Eigen::Vector2d> points;
@@ -527,10 +530,12 @@ Json run_geometry(const Bench & bench)
   const mmm::Route route(points);
   double s0 = route.length(), s1 = 0.0;
   for (const auto & obstacle : spec.value("obstacles", Json::array())) {
-    const double s = route.project(Eigen::Vector2d(obstacle.at("x").get<double>(), obstacle.at("y").get<double>()),
-                                   std::numeric_limits<double>::quiet_NaN(), route.length()).s;
-    s0 = std::min(s0, s - 0.5);
-    s1 = std::max(s1, s + 0.5);
+    // Task 3 review I1: the whole route's nearest point (a NaN hint projected onto the segments' infinite lines)
+    const double s =
+      route.project_range(Eigen::Vector2d(obstacle.at("x").get<double>(), obstacle.at("y").get<double>()), 0.0,
+                          route.length()).s;
+    s0 = std::min(s0, s - 0.6);
+    s1 = std::max(s1, s + 0.6);
   }
   if (s1 < s0) throw std::runtime_error("geometry: the scenario has no obstacles");
   const mmm::CollisionModel model(bench.primitives(), mmm::CollisionConfig{});
@@ -538,8 +543,10 @@ Json run_geometry(const Bench & bench)
   Json records = Json::array();
   for (const auto & [name, q] : bench.poses()) {
     const mmd::PassageRoom r = mmd::passage_room(model, obstacles, route, s0, s1, q);
-    records.push_back({{"pose", name}, {"room_m", r.room_m}, {"at_s", r.at_s}, {"keeps_0_05", r.room_m >= 0.05},
-                       {"keeps_0_07", r.room_m >= 0.07}, {"span", {s0, s1}}});
+    records.push_back({{"pose", name}, {"room_m", r.room_m}, {"at_s", r.at_s}, {"lateral_m", r.lateral_m},
+                       {"yaw_rad", r.yaw_rad}, {"link", r.link}, {"obstacle", r.obstacle},
+                       {"keeps_b5_margin", r.room_m >= 0.05}, {"keeps_plan_margin", r.room_m >= 0.05 + extra},
+                       {"plan_margin_m", 0.05 + extra}, {"span", {s0, s1}}});
   }
   return records;
 }
@@ -559,7 +566,7 @@ int main(int argc, char ** argv)
     out["records"] = o.mode == "open"     ? run_open(o, bench)
                      : o.mode == "qpgap"  ? run_qpgap(o, bench)
                      : o.mode == "closed" ? run_closed(o, bench)
-                     : o.mode == "geometry" ? run_geometry(bench)
+                     : o.mode == "geometry" ? run_geometry(bench, o.extra)
                                           : run_synthetic(o, bench);
     std::ofstream(o.out) << out.dump(1) << "\n";
     std::cout << out["records"].size() << " records -> " << o.out << "\n";

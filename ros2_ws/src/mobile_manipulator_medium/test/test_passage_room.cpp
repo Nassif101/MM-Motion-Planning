@@ -28,10 +28,10 @@ const mmm::Route & route()
   return r;
 }
 
-mmd::PassageRoom room(const std::vector<mmm::ObstacleBox> & obstacles)
+mmd::PassageRoom room(const std::vector<mmm::ObstacleBox> & obstacles, const mmd::PassageSearch & search = {})
 {
   static const mmm::CollisionModel model(primitives(), mmm::CollisionConfig{});
-  return mmd::passage_room(model, obstacles, route(), 1.7, 2.3, pose("vertical_carry"));
+  return mmd::passage_room(model, obstacles, route(), 1.7, 2.3, pose("vertical_carry"), search);
 }
 }  // namespace
 
@@ -45,6 +45,27 @@ TEST(PassageRoom, AWiderGapGivesHalfTheWideningMore)
   // the narrowest point's clearance grows by half of a widening (the pose centred in the gap)
   const double narrow = room(gap(0.60)).room_m, wide = room(gap(0.70)).room_m;
   EXPECT_NEAR(wide - narrow, 0.05, 0.01) << narrow << " " << wide;
+}
+
+TEST(PassageRoom, ACentredGapLeavesHalfItsExcess)
+{
+  // Task 3 review M6: vertical_carry is 0.305 m wide at brace height (by hand from the URDF): a 0.60 m gap leaves
+  // about 0.1475 m a side, bound by the arm against a brace (upper_arm_link, the base shifted sideways to centre it)
+  const auto r = room(gap(0.60));
+  EXPECT_NEAR(r.room_m, 0.1475, 0.003);
+  EXPECT_TRUE(r.obstacle == "brace_left" || r.obstacle == "brace_right") << r.obstacle;
+  EXPECT_FALSE(r.link.empty());
+}
+
+TEST(PassageRoom, TheSidewaysRefinementFindsRoomTheCoarseGridMisses)
+{
+  // Task 3 review M3: the 5 mm sideways grid under-reports the 0.60 m gap; the 1 mm refinement around its best offset
+  // recovers it (0.1450 coarse against 0.1463 refined when written)
+  mmd::PassageSearch coarse;
+  coarse.refine_step_m = coarse.lateral_step_m;
+  const double c = room(gap(0.60), coarse).room_m;
+  const double r = room(gap(0.60)).room_m;
+  EXPECT_GT(r, c + 0.0005) << "coarse " << c << " refined " << r;
 }
 
 TEST(PassageRoom, AnOffCentreGapIsFound)

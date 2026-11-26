@@ -11,7 +11,7 @@ namespace mmm = mobile_manipulator_mpc;
 PassageRoom passage_room(const mmm::CollisionModel & model, const std::vector<mmm::ObstacleBox> & obstacles,
                          const mmm::Route & route, double s0, double s1, const Joints & q, const PassageSearch & search)
 {
-  PassageRoom out{std::numeric_limits<double>::infinity(), s0};
+  PassageRoom out{std::numeric_limits<double>::infinity(), s0, 0.0, 0.0, {}, {}};
   if (obstacles.empty()) return out;
   const int ns = std::max(1, static_cast<int>(std::ceil((s1 - s0) / search.ds - 1e-9)));
   const int nl = static_cast<int>(std::round(search.lateral_max_m / search.lateral_step_m));
@@ -21,17 +21,22 @@ PassageRoom passage_room(const mmm::CollisionModel & model, const std::vector<mm
     const Eigen::Vector2d p = route.at(s);
     const double heading = route.heading_at(s);
     const Eigen::Vector2d normal(-std::sin(heading), std::cos(heading));
-    double best = -std::numeric_limits<double>::infinity();
+    PassageRoom best{-std::numeric_limits<double>::infinity(), s, 0.0, 0.0, {}, {}};
+    auto probe = [&](double lateral, double yaw) {
+      mmm::State x = mmm::State::Zero();
+      x.head<2>() = p + lateral * normal;
+      x(2) = heading + yaw;
+      x.tail<6>() = q;
+      const auto near = model.nearest(x, obstacles);
+      if (near && near->distance > best.room_m) best = {near->distance, s, lateral, yaw, near->link, near->obstacle};
+    };
     for (int l = -nl; l <= nl; ++l)
-      for (int y = -ny; y <= ny; ++y) {
-        mmm::State x = mmm::State::Zero();
-        x.head<2>() = p + l * search.lateral_step_m * normal;
-        x(2) = heading + y * search.yaw_step_rad;
-        x.tail<6>() = q;
-        const auto near = model.nearest(x, obstacles);
-        if (near) best = std::max(best, near->distance);
-      }
-    if (best < out.room_m) out = {best, s};
+      for (int y = -ny; y <= ny; ++y) probe(l * search.lateral_step_m, y * search.yaw_step_rad);
+    // refine sideways around the best (Task 3 review M3: the coarse grid under-reported a centred gap by half a step)
+    const double l0 = best.lateral_m, y0 = best.yaw_rad;
+    const int nr = static_cast<int>(std::round(search.lateral_step_m / search.refine_step_m));
+    for (int r = -nr; r <= nr; ++r) probe(l0 + r * search.refine_step_m, y0);
+    if (best.room_m < out.room_m) out = best;
   }
   return out;
 }
