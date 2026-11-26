@@ -125,6 +125,24 @@ TEST(Planner, SampleTimesIncreaseAndMatchTheTrajectory)
 }
 
 
+TEST(Planner, SampleDtAddsSamplesInTime)
+{
+  // Phase 5B Task 2a: with sample_dt 0.2 a sample at least every 0.2 s of plan time (the dense step 0.02 s), so an arm
+  // motion or a turn without base travel has samples in time; the arc samples are still there (every sample_ds).
+  auto c = test_config();
+  c.sample_dt = 0.2;
+  auto pl = planner(c);
+  pl.set_route(straight_route(0.0, 4.0), {4.0, 0.0, 0.0}, 1);
+  const auto & out = pl.plan(0.0, state(0, 0, 0, pose("carry")), Eigen::Matrix<double, 9, 1>::Zero(), world_of({}));
+  ASSERT_EQ(out.status, "ok");
+  ASSERT_GE(out.samples.size(), 40u);
+  for (size_t i = 1; i < out.samples.size(); ++i) {
+    EXPECT_LE(out.samples[i].t - out.samples[i - 1].t, 0.2 + 0.02 + 1e-9) << i;
+    EXPECT_LE(out.samples[i].s - out.samples[i - 1].s, c.sample_ds + 0.02) << i;
+  }
+  EXPECT_NEAR(out.samples.back().t, 8.0, 1e-9);
+}
+
 TEST(Planner, SampleTimesAreWhenTheBaseLeavesTheSample)
 {
   // Task 1 review I1: while the planned base stays at a sample (within 1 mm of its arc), the sample's time moves on, so

@@ -117,6 +117,20 @@ TEST(MediumConfig, SideHysteresisLoadsAndDefaultsToTheHomotopyOne)
   EXPECT_DOUBLE_EQ(mmd::load_medium_config(path.string()).side_hysteresis, 0.4);
 }
 
+TEST(MediumConfig, SampleDtLoadsOffByDefaultAndRefusesANegativeValue)
+{
+  // Phase 5B Task 2a: samples also by time (B5's trajectory index); 0 = off, today's arc and yaw samples
+  EXPECT_DOUBLE_EQ(mmd::MediumConfig{}.sample_dt, 0.0);
+  EXPECT_DOUBLE_EQ(mmd::load_medium_config(share("mobile_manipulator_medium") + "/config/medium.yaml").sample_dt, 0.0);
+  const auto dir = std::filesystem::temp_directory_path();
+  const auto good = dir / ("medium_dt_" + std::to_string(::getpid()) + ".yaml");
+  std::ofstream(good) << "sample_dt: 0.2\n";
+  EXPECT_DOUBLE_EQ(mmd::load_medium_config(good.string()).sample_dt, 0.2);
+  const auto bad = dir / ("medium_dt_bad_" + std::to_string(::getpid()) + ".yaml");
+  std::ofstream(bad) << "sample_dt: -0.1\n";
+  EXPECT_THROW(mmd::load_medium_config(bad.string()), std::runtime_error);
+}
+
 TEST(MediumConfig, UnknownKeyThrows)
 {
   const auto path = std::filesystem::temp_directory_path() / ("medium_unknown_key_" + std::to_string(::getpid()) + ".yaml");

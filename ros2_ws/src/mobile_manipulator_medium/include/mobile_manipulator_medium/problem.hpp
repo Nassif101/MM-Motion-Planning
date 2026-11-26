@@ -105,6 +105,8 @@ struct MediumConfig
   int seeds_per_cycle = 1;
   double sample_ds = 0.1;
   double sample_dyaw = 0.1;
+  // Phase 5B Task 2a: also a sample at least every this much plan time (s; B5's trajectory index); 0 = off.
+  double sample_dt = 0.0;
   // N m per joint in the model's order; infinity: none (shoulder_pan). Defaults: the Task 2 checkpoint (2026-10-30).
   // 60 % of the URDF efforts (user decision 2026-10-30, medium.yaml)
   Joints torque_limits_nm = (Joints() << std::numeric_limits<double>::infinity(), 96.0, 54.0, 24.0, 18.0, 12.0).finished();

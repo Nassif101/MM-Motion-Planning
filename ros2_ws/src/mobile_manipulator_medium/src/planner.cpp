@@ -336,7 +336,7 @@ std::vector<PlanSample> MediumPlanner::samples_of(const Trajectory & t) const
   const double T = problem_.basis().horizon_s();
   const auto & cfg = problem_.config();
   std::vector<PlanSample> out;
-  double s = 0.0, s_last = 0.0, yaw_last = 0.0;
+  double s = 0.0, s_last = 0.0, yaw_last = 0.0, t_last = 0.0;
   Eigen::Vector2d p_prev;
   auto sample_at = [&](double time, double arc) {
     const Eigen::VectorXd value = t.control_points * problem_.basis().basis(time, 0).transpose();
@@ -363,7 +363,11 @@ std::vector<PlanSample> MediumPlanner::samples_of(const Trajectory & t) const
     // time moves on: a sample's t is when the base leaves it, so a planned wait shows in the times (B5's time index).
     // Only t changes: the arc-length references (position, yaw, speed, posture) are the sample's as taken.
     const bool dwelling = !out.empty() && s - s_last < kSameArcM;
-    if (out.empty() || s - s_last >= cfg.sample_ds || std::abs(ps.yaw - yaw_last) >= cfg.sample_dyaw || i == steps) {
+    // Phase 5B Task 2a: with sample_dt > 0 also at least every sample_dt of plan time (an arm motion or a turn without
+    // base travel gets samples in time); 0 keeps the arc and yaw samples only
+    const bool timed = cfg.sample_dt > 0.0 && !out.empty() && time - t_last >= cfg.sample_dt - 1e-9;
+    if (out.empty() || s - s_last >= cfg.sample_ds || std::abs(ps.yaw - yaw_last) >= cfg.sample_dyaw || timed ||
+        i == steps) {
       if (i == steps && !out.empty() && s - s_last < 1e-9 && std::abs(ps.yaw - yaw_last) < 1e-9) {  // nothing new
         out.back().t = time;
         break;
@@ -373,6 +377,7 @@ std::vector<PlanSample> MediumPlanner::samples_of(const Trajectory & t) const
       out.push_back(ps);
       s_last = ps.s;
       yaw_last = ps.yaw;
+      t_last = time;
     } else if (dwelling) {
       out.back().t = time;
     }
