@@ -72,6 +72,7 @@ The door run failed under every setting.
 | `s1_skid_only` (skid 5000) | 112/160 | 3 | 42 | 2 (654 ticks) | 53/60 | 19/20 |
 | `s1_skid5000` (both) | 114/160 | 0 | 45 | 3 (3109 ticks) | 54/60 | 19/20 |
 
+The other gap stall classes: `s1_time` 1 `other_stall`, `s1_skid_only` 3, `s1_skid5000` 1 (Task 0: 2 `timeout_moving`).
 Gap stalls against Task 0 (one-sided Fisher): `s1_time` p 0.15, `s1_skid_only` 0.002, `s1_skid5000` 0.0009. With
 skid 5000 `r4_from_west` fails 5 of 20 (a cell regression, p < 0.05): the hallway goal missed 0.15-0.23 m sideways.
 

@@ -10,22 +10,31 @@ index and floor), `s1_skid_only` (skid 5000) and `s1_skid5000` (both).
 
 ## What the logs show
 
-**1. The robot stops on the route, aligned, right in front of the gap.** At the 18 standstills (baseline): lateral
-offset from the route 0-6 cm (two at 10 and 24 cm), heading within 0.1 rad of the route's (one at 0.38), 7-43 cm
-before the braces' line.
+**1. The robot stops on the route, aligned, at the gap.** At the 18 standstills (baseline): lateral offset from the
+route 0-6 cm (two at 10 and 24 cm), heading within 0.17 rad of the route's (14 within 0.1; one at 0.38), 7-43 cm
+before the braces' centre line (two, e3_gap_turn_1 s8 and s16, 0.11 and 0.20 m past it).
 
-**2. F2 then plans a sideways slide.** Its fresh plans move the base 2-7 cm sideways in their first second (left in
-some runs, right in others), 0.6-1.6 rad off the base's heading in 17 of 19 stops. The base is a skid-steer: it
+**2. F2 then plans a sideways slide.** Its fresh plans move the base 2-7 cm sideways and 0-4 cm forward in their first
+second, turning it 0.02-0.15 rad (one lateral direction per run, left in some, right in others; no homotopy switch),
+then drive 1.1-1.8 m forward by 8 s: a slide, then a drive, not a turn on the spot or a back-up. The direction is
+0.75-1.56 rad off the base's heading in 17 of the 18 (and in 17 of 19 of the time-index forks, the door run
+included); the angle is large mostly because the forward part is near zero. The base is a skid-steer: it
 cannot slide. B5 scales its speed by cos(heading error) and reads the plan by arc length, so the base does not move,
 and F2 plans again from rest.
 
-**3. F2 plans no sideways motion until the passage is close.** Over all 160 baseline gap runs, the plans' largest
-body-frame lateral speed in their first 2 s, by the base's distance to the gap:
+**3. F2 plans no sideways motion until the passage is close, in every run.** Over all 160 baseline gap runs, the
+plans' largest body-frame lateral speed in their first 2 s, by the base's distance to the gap (per run the median of
+its plans in the bin, then the median over runs; weighted per plan, the failed runs' 0-0.5 m bin is dominated by the
+21 standstills replanning in place, Task 2 review I1):
 
 | Distance to gap (m) | 3.5 | 3.0 | 2.5 | 2.0 | 1.5 | 1.0 | 0.5 | 0.0 | -0.5 |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| Reached runs (m/s) | 0.000 | 0.000 | 0.000 | 0.000 | 0.002 | 0.003 | 0.013 | 0.030 | 0.019 |
-| Failed runs (m/s) | 0.000 | 0.000 | 0.001 | 0.001 | 0.003 | 0.004 | 0.006 | 0.054 | 0.057 |
+| Reached runs, 86 (m/s) | 0.000 | 0.000 | 0.000 | 0.000 | 0.001 | 0.003 | 0.011 | 0.018 | 0.019 |
+| Failed runs, 74 (m/s) | 0.000 | 0.000 | 0.001 | 0.002 | 0.003 | 0.005 | 0.005 | 0.024 | 0.021 |
+
+Reached and failed runs alike slide in the last half metre; a passing run's slide happens while the base is moving
+(B5 follows the path, the slide shrinks to a small offset), a standstill's starts from near rest, where B5 cannot
+follow it at all.
 
 The door shows the same (60 baseline runs): median 0.002 m/s beyond 1 m of the door plane, p90 0.092 m/s within
 0.5-1 m of it. The passage is resolved in the last half metre, with motion the base cannot make: the gap standstill
@@ -60,8 +69,9 @@ magnitude below the other terms), not an earlier steer: F2 plans as if the base 
   to 62): it treats B5's reading of a plan the base cannot drive, not the plan.
 - Skid 5000 makes F2 plan drivable paths (first-second path 0.02-0.07 rad off the heading, against ~1.3 rad), and the
   gap passes more. It also exposes the other half of the same assumption: with contour 0.5 F2 lets the base drift off
-  the route (for clearance or comfort) and used to slide back; a base that cannot slide arrives off the goal (4 door
-  runs missed the hallway goal by 0.18-0.23 m sideways) or sits in a local minimum (the door fork).
+  the route (for clearance or comfort) and used to slide back; a base that cannot slide arrives off the goal (4-5 door
+  runs missed the hallway goal by 0.15-0.23 m sideways) or stands still at R4's door (r4_from_east s1 and s16 with skid
+  alone, s5 and s16 with both, at about (7.7, 13.3), where Task 0's s18 stalls; and the door fork).
 - Skid 5000 alone does nearly all of the gap's gain (112 against 114 with both; Fisher p 0.002 against Task 0), so
   the time index adds little once F2's plans are drivable.
 - The contacts come with skid 5000, not with the time index: 2 of the 3 contact runs recur with skid alone (the same
@@ -73,8 +83,9 @@ magnitude below the other terms), not an earlier steer: F2 plans as if the base 
   The baseline settles 0.095 m off the goal sideways, inside the tolerance; with skid 5000 it parks 0.15-0.23 m off
   (5 of 20, a clear regression of that cell), F2's last plan holding (its goal and progress terms near 0): removing a
   sideways residual needs a manoeuvre (back up, turn, drive) that F2's local search does not find.
-- Unchanged by every variant: 42-45 of the remaining gap stalls are infeasible (B5's fallback or gate hold), the
-  margin hand-over that slice 2 targets.
+- The infeasible stalls (B5's fallback or gate hold): 51 in Task 0, 62 with the time index alone, 42 and 45 with skid
+  5000 (with 3 and 1 `other_stall` beside them): the largest class left in every variant, the margin hand-over that
+  slice 2 targets.
 
 ## The cause
 

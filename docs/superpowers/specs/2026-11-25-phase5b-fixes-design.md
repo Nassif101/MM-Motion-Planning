@@ -132,8 +132,11 @@ Built and kept behind `medium_speed_index: arc` (the default), with the breakawa
   seeds at the stop, to find what holds the base 0.15-0.23 m off. Candidates, by the finding: a stronger route pull
   (`contour`, today 0.5) so no sideways residual builds up on a drivable lattice route, or a goal-approach move (back
   up, turn, drive) when a residual is left. Chosen on forks of the 5 runs, then the door set.
-- **Gate:** gap stalls below Task 0's 74/160 (one-sided Fisher p < 0.05), no contact run beyond Task 0's one, door
-  not worse than Task 0 (59/60, no cell failing clearly more), beam 20/20; F2's cycle p99 within its 0.28 s cap share
+- **The door standstill with skid 5000** (r4_from_east s1, s5, s16 at about (7.7, 13.3), where Task 0's s18 stalls):
+  read like the gap's in root_cause.md, fixed by its finding (Task 2 review I2).
+- **Gate:** gap stalls below Task 0's 74/160 (one-sided Fisher p < 0.05), no new contacts (no contact run other than
+  Task 0's one, which had 1 tick; ticks and the deepest plant clearance reported), door not worse than Task 0 (59/60,
+  no cell failing clearly more), beam 20/20; F2's cycle p99 within its 0.28 s cap share
   as today (a stiffer cost may slow the solver). Then the user rules the defaults (checkpoint 1).
 
 ### Slice 2: two margins and B5's judgement

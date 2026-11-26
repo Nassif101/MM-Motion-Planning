@@ -193,17 +193,23 @@ at most the breakaway. Task 1 updates the spec line.
 - [ ] **Step 3:** the two runs rerun with the fix (no contact), then the gap set (160) with skid 5000 + the fix: no
   contact run beyond Task 0's one. **Commit.**
 
-### Task 2b: The final approach with skid 5000 (diagnose, then fix)
+### Task 2b: The final approach and the door standstill with skid 5000 (diagnose, then fix)
 
 **Files:** per the finding; tests with the fix.
 
-- [ ] **Step 1: Replay** the 5 `r4_from_west` hallway misses of `s1_skid_only` (seeds 7, 8, 11, 17, 18): the base's
-  sideways offset from the lattice route along the run (where it builds up: the overshoot and turnaround), the winning
-  plan's cost terms and the other seeds at the stop, the goal tolerance the session applies.
-- [ ] **Step 2: Candidates by the finding,** each as a fork key (no rebuild between forks): (a) a stronger route pull
-  (`contour` 0.5 to 2 / 5, a new fork key `contour`), so no residual builds up; (b) if the residual comes from the
-  turnaround itself, a goal-approach move for a residual (back up, turn, drive). Forks of the 5 runs at their first
-  stop, then the door set (60) with skid 5000 + the candidate. Test-first for any code.
+- [ ] **Step 1: Read the logs** (no new runs): the 5 `r4_from_west` hallway misses of `s1_skid_only` (seeds 7, 8, 11,
+  17, 18): the base's sideways offset from the lattice route along the run (where it builds up: the overshoot, the
+  turnaround), the winning plan's cost terms and the other seeds at the end, the goal tolerance the session applies.
+  And the door standstills with skid 5000 (`r4_from_east` s1 and s16 of `s1_skid_only`, s5 and s16 of `s1_skid5000`,
+  all at about (7.7, 13.3), where Task 0's s18 stalls): the plans and cost terms at the stop, as root_cause.md did
+  for the gap (Task 2 review I2).
+- [ ] **Step 2: Candidates by the finding,** each as a medium-config variant from the start of the run (a fork would
+  start after the offset has built up, and these runs have no fork point; Task 2 review I3): (a) a stronger route
+  pull (`contour` 0.5 to 2 and 5 in `medium_skid5000.yaml` copies), so no residual builds up; (b) if the residual comes
+  from the turnaround itself, a goal-approach move for a residual (back up, turn, drive); (c) for the door standstill,
+  by its finding. Each candidate on the 5 hallway seeds and the 4 door-standstill seeds first (`plant_campaign.py run
+  --seed-list`), then the door set (60) **and the gap set (160)**: reached gap runs cross 0.10-0.13 m off the route,
+  which a stronger pull may undo (Task 2 review I4). Test-first for any code.
 - [ ] **Step 3: Commit.**
 
 ### Task 2c: Slice 1 gate and checkpoint 1
@@ -213,8 +219,9 @@ results.md, roadmap.
 
 - [ ] **Step 1: Ensembles** `ensembles.sh variant s1_drivable --medium-config docs/experiments/phase5b/medium_drivable.yaml`
   (plus Task 2a's B5 setting, if any, with `--b5-config`).
-- [ ] **Step 2: Gate** (spec "Slice 1, revised"): gap stalls below 74/160 (Fisher p < 0.05), no contact run beyond
-  Task 0's one, door not worse than 59/60 and no cell failing clearly more (`sets --against`), beam 20/20; F2's cycle
+- [ ] **Step 2: Gate** (spec "Slice 1, revised"): gap stalls below 74/160 (Fisher p < 0.05), no new contacts (no
+  contact run other than Task 0's `e3_gap_turn_4` s2, 1 tick; reported with ticks and the deepest plant clearance,
+  Task 2 review I5), door not worse than 59/60 and no cell failing clearly more (`sets --against`), beam 20/20; F2's cycle
   p99 (summary `medium_solve_s`) against Task 0's. The door turn (`medium_diag.py turn`) recorded for Task 6.
 - [ ] **Step 3: Commit; stop for checkpoint 1:** the user rules the defaults. On "yes", the defaults in
   `medium.yaml` (and `wholebody_mpc.yaml` if Task 2a changed B5) in their own commit, the reference logs regenerated.
