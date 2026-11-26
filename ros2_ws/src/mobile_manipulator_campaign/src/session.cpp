@@ -176,6 +176,10 @@ Session::ForkSettings Session::parse_fork(const ForkConfig & fork)
       const double v = number(key, text);
       if (!(v == -1.0 || v >= 0.0)) throw std::invalid_argument("Session: fork b5_max_infeasible_s: -1 (off) or >= 0");
       f.b5_max_infeasible_s = v;
+    } else if (key == "b5_medium_speed_index") {  // Phase 5B Task 2: B5 reads F2's plans by arc or by time
+      if (text != "arc" && text != "time") throw std::invalid_argument("Session: fork b5_medium_speed_index: arc or time");
+      f.b5_medium_speed_index =
+        text == "time" ? mobile_manipulator_mpc::MediumSpeedIndex::Time : mobile_manipulator_mpc::MediumSpeedIndex::Arc;
     } else if (key == "full_every_cycle") {
       if (text != "0" && text != "1") throw std::invalid_argument("Session: fork full_every_cycle: 0 or 1");
       f.full_every_cycle = text == "1";
@@ -206,6 +210,7 @@ void Session::before_medium_plan(double t, mmd::ClosedLoopStepper & stepper)
   }
   // every cycle: a stepper built after the fork (a new goal or leg) takes it too
   if (fork_.b5_max_infeasible_s) stepper.set_b5_max_infeasible_s(*fork_.b5_max_infeasible_s);
+  if (fork_.b5_medium_speed_index) stepper.set_b5_medium_speed_index(*fork_.b5_medium_speed_index);
   if (fork_.full_every_cycle) medium_->request_full_multistart();
 }
 

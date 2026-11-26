@@ -151,6 +151,13 @@ public:
   uint64_t following_plan_id() const { return sw_.following() ? sw_.plan_id() : 0; }
   // B5's medium_max_infeasible_s in this stepper's switch from now on (-1: off; medium diagnosis Task 4).
   void set_b5_max_infeasible_s(double seconds) { sw_.set_max_infeasible_s(seconds); }
+  // B5's medium_speed_index in this stepper from now on (Phase 5B Task 2, the fork): the plans it receives and the one
+  // it follows are read by it.
+  void set_b5_medium_speed_index(mmm::MediumSpeedIndex index)
+  {
+    b5_config_.medium_speed_index = index;
+    sw_.set_medium_speed_index(index);
+  }
   // The last B5 cycle's slack gate (CycleOutput's gate_slack, gate_violation, gate_unsafe): diagnostics only.
   struct Gate
   {

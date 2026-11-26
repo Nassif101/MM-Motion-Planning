@@ -24,6 +24,8 @@ public:
       throw std::invalid_argument("MediumSwitch::set_max_infeasible_s: -1 (off) or a finite value >= 0");
     config_.medium_max_infeasible_s = seconds;
   }
+  // medium_speed_index from the next update on (Phase 5B Task 2, the fork): the index the followed plan is read by.
+  void set_medium_speed_index(MediumSpeedIndex index) { config_.medium_speed_index = index; }
 
   // A plan for route `route_id` planned from the state at `stamp` (s, the controller's clock). It takes effect at the
   // next update (the controller keeps a pointer to the plan it follows until then).

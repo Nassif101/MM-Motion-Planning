@@ -45,7 +45,8 @@ nlohmann::json git_provenance();
 // from the run's; `cycles` > 0 ends the run after that many forked plans (end status "forked"). Keys:
 // iteration_budget (int > 0), max_iter (int > 0, the per-seed SCP cap), waiting_iterations (int > 0, a waiting
 // incumbent's share), medium_arm_margin (0 < m <= the planner's
-// base margin), b5_max_infeasible_s (-1: off, or >= 0), full_every_cycle (1: a full multi-start before
+// base margin), b5_max_infeasible_s (-1: off, or >= 0), b5_medium_speed_index (arc or time, Phase 5B Task 2),
+// full_every_cycle (1: a full multi-start before
 // every cycle), seeds (comma-separated pose seeds). b5_arm_margin is refused (Task 4 review I1). An unknown key or a bad value: std::invalid_argument (the Session's
 // constructor; seed names at reset). NaN `at`: no fork.
 struct ForkConfig
@@ -152,6 +153,7 @@ private:
   {
     std::optional<int> iteration_budget, max_iter, waiting_iterations;
     std::optional<double> medium_arm_margin, b5_max_infeasible_s;
+    std::optional<mobile_manipulator_mpc::MediumSpeedIndex> b5_medium_speed_index;  // Phase 5B Task 2
     bool full_every_cycle = false;
     std::optional<std::vector<std::string>> seeds;
   };

@@ -6,13 +6,18 @@ Amendment 1): a failed run rerun byte for byte to its fork point, then ONE setti
       --mode one|closed|control --out DIR [--one ONE_CYCLE_DIR] [--per-cell 5] [--jobs 4] [--extra RUN_DIR ...]
   python3 tools/plant/fork_replay.py report --points FORK_POINTS.json --runs BASELINE_DIR --classes C1,C2 \\
       --one DIR --closed DIR --out FILE.md
+  python3 tools/plant/fork_replay.py speed-report --points FORK_POINTS.json --runs BASELINE_DIR --classes C1 \\
+      --forks DIR --out FILE.md [--extra RUN:STOP_T ...]
 
 `one`: every point x ONE_CYCLE setting at the fork time. `closed`: every point x CLOSED_LOOP setting, plus each
 one-cycle setting that made that point's plan feasible. `control`: the control fork (no setting) at the stop, closed
-loop (the speed standstill's commands). Every fork run carries --prediction --seed-detail --diagnostics.
+loop (the speed standstill's commands). `speed` (Phase 5B Task 2): the control and B5's time-indexed speed
+(b5_medium_speed_index time) at the stop, closed loop; `speed-report`: per fork whether the base gets moving (more
+than 0.1 m within 5 s of the fork) and reaches. Every fork run carries --prediction --seed-detail --diagnostics.
 """
 import argparse
 import json
+import math
 import statistics
 import sys
 from collections import defaultdict
@@ -32,6 +37,9 @@ CLOSED_LOOP = [("control", {}), ("inf6", {"b5_max_infeasible_s": "6"}), ("infoff
 ITERATION = [("control", {}), ("b300it30", {"iteration_budget": "300", "max_iter": "30"}),
              ("b300wait15", {"iteration_budget": "300", "waiting_iterations": "15"}),
              ("b300it30wait30", {"iteration_budget": "300", "max_iter": "30", "waiting_iterations": "30"})]
+# Phase 5B Task 2: the speed standstill forked at its stop with B5 reading F2's speed by plan time
+SPEED = [("control", {}), ("time", {"b5_medium_speed_index": "time"})]
+MOVING_M, MOVING_WINDOW_S = 0.1, 5.0
 PAIRED = {"b300full": "b300"}  # the seeds compared at budget 300, so that the budget does not starve them
 DIAGNOSTIC_FLAGS = ["--prediction", "--seed-detail", "--diagnostics"]
 INCUMBENTS = ("previous", "hold")
@@ -178,6 +186,67 @@ def report(one, closed):
     return "\n".join(lines) + "\n"
 
 
+def moved_within(frames, t0, window_s):
+    """The base's largest distance from where it is at t0 (the first State at or after t0, within 0.2 s) over the
+    States up to t0 + window_s; None without a State at t0."""
+    st = md.states(frames)
+    start = next((x for x in st if x["t"] >= t0 - 1e-9), None)
+    if start is None or start["t"] > t0 + 0.2:
+        return None
+    return max(math.hypot(x["x"] - start["x"], x["y"] - start["y"]) for x in st
+               if start["t"] <= x["t"] <= t0 + window_s + 1e-9)
+
+
+def speed_results(points, root):
+    """Per point and SPEED tag, the closed-loop fork at the stop: reached, stalled, time, contacts, clearance, how far
+    the base moved within MOVING_WINDOW_S of the fork and whether that is moving (> MOVING_M)."""
+    out = []
+    for p in points:
+        for tag, _ in SPEED:
+            d = Path(root) / f"{p['run']}-{tag}-cl"
+            r = {"run": p["run"], "cell": p.get("cell"), "class": p.get("class"), "tag": tag, "excluded": None}
+            s = _summary(d)
+            applied = (s or {}).get("fork", {}).get("applied_t")
+            if s is None or applied is None:
+                out.append({**r, "excluded": "missing"})
+                continue
+            moved = moved_within(md.frames_of(d / "run.mmlog"), applied, MOVING_WINDOW_S)
+            out.append({**r, "reached": pc.succeeded(s), "stalled": s.get("stalled"), "time_s": s.get("time_s"),
+                        "plant_contacts": s.get("plant_contacts"), "min_clearance_m": s.get("min_clearance_m"),
+                        "moved_m": moved, "moving": moved is not None and moved > MOVING_M})
+    return out
+
+
+def speed_report(results):
+    """Markdown: per tag the forks, how many get moving and reach, contact runs; then each fork."""
+    lines = ["# Phase 5B Task 2: the speed standstill forked at its stop", "",
+             f"Moving: the base more than {MOVING_M} m from its stop within {MOVING_WINDOW_S:g} s of the fork.", "",
+             "| Setting | Forks | Moving | Reached | Contacts > 0 |", "|---|---:|---:|---:|---:|"]
+    for tag, _ in SPEED:
+        rs = [r for r in results if r["tag"] == tag and not r["excluded"]]
+        lines.append(f"| {tag} | {len(rs)} | {sum(r['moving'] for r in rs)} | {sum(bool(r['reached']) for r in rs)} | "
+                     f"{sum(1 for r in rs if (r['plant_contacts'] or 0) > 0)} |")
+    lines += ["", "| Run | Setting | Moved in 5 s (m) | Reached | Time (s) | Contacts | Min clearance (m) |",
+              "|---|---|---:|---|---:|---:|---:|"]
+    for r in results:
+        if r["excluded"]:
+            lines.append(f"| {r['run']} | {r['tag']} | {r['excluded']} | | | | |")
+            continue
+        moved = "-" if r["moved_m"] is None else f"{r['moved_m']:.3f}"
+        lines.append(f"| {r['run']} | {r['tag']} | {moved} | {'yes' if r['reached'] else 'no'} | {r['time_s']} | "
+                     f"{r['plant_contacts']} | {r['min_clearance_m']} |")
+    return "\n".join(lines) + "\n"
+
+
+def _extra_points(specs):
+    """--extra RUN_NAME:STOP_T as fork points (their own cell, class extra)."""
+    out = []
+    for spec in specs:
+        name, stop = spec.rsplit(":", 1)
+        out.append({"run": name, "cell": name, "class": "extra", "stop_t": float(stop)})
+    return out
+
+
 def _pending(runs, out):
     """Runs without a summary for the same arguments under out."""
     def done(r):
@@ -189,7 +258,7 @@ def _pending(runs, out):
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="step", required=True)
-    for name in ("run", "report"):
+    for name in ("run", "report", "speed-report"):
         a = sub.add_parser(name)
         a.add_argument("--points", required=True)
         a.add_argument("--runs", required=True)
@@ -199,12 +268,14 @@ def main(argv=None):
         a.add_argument("--extra-runs", help="the directory of the --extra runs (default: --runs)")
         a.add_argument("--out", required=True)
         if name == "run":
-            a.add_argument("--mode", choices=["one", "closed", "control", "iter", "iter_closed"], required=True)
+            a.add_argument("--mode", choices=["one", "closed", "control", "iter", "iter_closed", "speed"], required=True)
             a.add_argument("--one", help="the one-cycle directory (closed: its feasible settings follow up)")
             a.add_argument("--jobs", type=int, default=4)
-        else:
+        elif name == "report":
             a.add_argument("--one", required=True)
             a.add_argument("--closed", required=True)
+        else:
+            a.add_argument("--forks", required=True, help="the speed forks' directory")
     args = ap.parse_args(argv)
     all_points = json.loads(Path(args.points).read_text())
     pts = select(all_points, set(args.classes.split(",")), args.per_cell)
@@ -227,6 +298,10 @@ def main(argv=None):
             for p in pts:
                 extra = [(t, s) for t, s in ONE_CYCLE if t in follow.get(p["run"], [])]
                 runs += fork_runs([p], extra, args.runs, cycles=0) if extra else []
+        elif args.mode == "speed":  # Phase 5B Task 2: control and time index at the stop, closed loop
+            runs = fork_runs(pts, SPEED, args.runs, cycles=0, at="stop_t")
+            for p in _extra_points(args.extra):
+                runs += fork_runs([p], SPEED, args.extra_runs or args.runs, cycles=0, at="stop_t")
         else:
             runs = fork_runs(pts, [("control", {})], args.runs, cycles=0, at="stop_t")
             extra_root = args.extra_runs or args.runs
@@ -236,6 +311,11 @@ def main(argv=None):
         left = _pending(runs, args.out)
         print(f"{len(runs)} fork runs, {len(runs) - len(left)} already done", flush=True)
         return 1 if pc.run_all(left, args.out, args.jobs) else 0
+    if args.step == "speed-report":
+        rs = speed_results(pts + _extra_points(args.extra), args.forks)
+        Path(args.out).write_text(speed_report(rs))
+        Path(args.out).with_suffix(".json").write_text(json.dumps(rs, indent=1) + "\n")
+        return 0
     one = one_cycle_results(pts, ONE_CYCLE, args.one)
     tags = {p["run"]: [t for t, _ in CLOSED_LOOP] + closed_loop_followups(one).get(p["run"], []) for p in pts}
     closed = closed_loop_results(pts, tags, args.closed, args.runs)

@@ -3,7 +3,7 @@ import json
 
 import fork_replay as fr
 import plant_stream as ps
-from test_medium_diag import hello, plan, pose_state, write_log
+from test_medium_diag import hello, plan, pose_state, run_frames, write_log
 
 
 def points(spec):
@@ -106,3 +106,35 @@ def test_the_iteration_settings_raise_the_supply_only():
     keys = {"iteration_budget", "max_iter", "waiting_iterations"}
     for tag, setting in fr.ITERATION[1:]:
         assert set(setting) <= keys and setting.get("iteration_budget") == "300", tag
+
+
+# ---- Phase 5B Task 2: the speed-index forks at the stop ----
+
+def test_the_speed_forks_change_only_the_index():
+    tags = dict(fr.SPEED)
+    assert tags == {"control": {}, "time": {"b5_medium_speed_index": "time"}}
+
+
+def test_moved_within_reads_the_base_after_the_fork(tmp_path):
+    # still to 6 s, then 0.05 m/s: from 5 s the base moves 0.2 m in 5 s, 0.05 m in 2 s; nothing before the fork counts
+    write_log(tmp_path / "run.mmlog", run_frames(10.0, lambda t: 0.0 if t < 6.0 else 0.05 * (t - 6.0), []))
+    frames = fr.md.frames_of(tmp_path / "run.mmlog")
+    assert abs(fr.moved_within(frames, 5.0, 5.0) - 0.2) < 1e-6
+    assert abs(fr.moved_within(frames, 5.0, 2.0) - 0.05) < 1e-6
+    assert fr.moved_within(frames, 20.0, 5.0) is None  # no state at the fork
+
+
+def test_speed_results_per_point_and_tag(tmp_path):
+    root = tmp_path / "forks"
+    pt = points([("a", 3, "ok_plan_b5_creep", "stall_onset", 5.0)])[0]  # stop_t 6.0
+    still = lambda p: write_log(p, run_frames(12.0, lambda t: 0.0, []))
+    going = lambda p: write_log(p, run_frames(12.0, lambda t: 0.0 if t < 6.0 else 0.1 * (t - 6.0), []))
+    write_fork(root, f"{pt['run']}-control-cl", {"reached": False, "stalled": True, "time_s": 40.0, "plant_contacts": 0,
+                                                  "min_clearance_m": 0.1, "fork": {"applied_t": 6.0}}, still)
+    write_fork(root, f"{pt['run']}-time-cl", {"reached": True, "stalled": False, "time_s": 20.0, "plant_contacts": 0,
+                                               "min_clearance_m": 0.08, "fork": {"applied_t": 6.0}}, going)
+    rs = fr.speed_results([pt], root)
+    assert [(r["tag"], r["reached"], r["moving"]) for r in rs] == [("control", False, False), ("time", True, True)]
+    assert abs(rs[1]["moved_m"] - 0.5) < 1e-6 and rs[0]["moved_m"] == 0.0
+    assert "| time | 1 | 1 | 1 | 0 |" in fr.speed_report(rs)
+

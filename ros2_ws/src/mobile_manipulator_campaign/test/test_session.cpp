@@ -1534,7 +1534,8 @@ TEST(Session, UnknownForkKeyIsRejected)
          {{"no_such_key", "1"}}, {{"medium_arm_margin", "abc"}}, {{"iteration_budget", "0"}}, {{"max_iter", "-3"}},
          {{"b5_max_infeasible_s", "-0.5"}}, {{"seeds", "no_such_seed"}}, {{"full_every_cycle", "2"}},
          // Task 4 review I1: B5's margin would not reach the realistic plant's arm hold; M1: above the base margin
-         {{"b5_arm_margin", "0.03"}}, {{"medium_arm_margin", "0.5"}}, {{"waiting_iterations", "0"}}}) {
+         {{"b5_arm_margin", "0.03"}}, {{"medium_arm_margin", "0.5"}}, {{"waiting_iterations", "0"}},
+         {{"b5_medium_speed_index", "frame"}}}) {
     auto c = ideal();
     c.fork = fork_at(1.0, set);
     EXPECT_THROW(
@@ -1597,4 +1598,26 @@ TEST(Session, ForkB5LimitReachesTheStepper)
   ASSERT_FALSE(plain.empty()) << "the reference falls back";
   EXPECT_GT(plain.front(), 14.0);
   for (const double t : forked) EXPECT_LT(t, 14.0) << "no infeasible fallback after the fork";
+}
+
+TEST(Session, ForkB5SpeedIndexReachesTheStepper)
+{
+  // Phase 5B Task 2: e3_gap_turn_2 seed 12 (a speed standstill of the diagnosis, stopped at 15.28 s): the arc index
+  // keeps the base there; b5_medium_speed_index time from the stop moves it on within 5 s.
+  auto moved = [](const mmc::ForkConfig & fork) {
+    auto c = ideal();
+    c.mode = mmp::PlantMode::Realistic;
+    c.fork = fork;
+    mmc::Session s(c);
+    s.reset("e3_gap_turn_2", "", std::nullopt, 12);
+    while (s.time() < 15.28 && s.step_cycle()) {
+    }
+    const Eigen::Vector2d at_stop = s.plant().state().head<2>();
+    while (s.time() < 20.28 && s.step_cycle()) {
+    }
+    return (s.plant().state().head<2>() - at_stop).norm();
+  };
+  const double plain = moved({}), forked = moved(fork_at(15.28, {{"b5_medium_speed_index", "time"}}));
+  EXPECT_LT(plain, 0.05) << "the standstill reproduced";
+  EXPECT_GT(forked, 0.1) << "plain " << plain;
 }
