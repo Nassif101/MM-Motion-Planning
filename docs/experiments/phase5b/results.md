@@ -176,3 +176,31 @@ and heading +- 0.3 rad (0.05 rad steps) searched at each step; the room is the n
   apart.
 - All 31 remaining gap stalls after slice 1 are in the three tightest cells (straight_4 14, turn_4 12, straight_3 5).
 
+
+## Task 5: slice 2 runs (2026-11-26)
+
+`ensembles.sh variant s2a --medium-config medium_extra002.yaml --b5-config b5_s2a.yaml` (F2 plans its arm's collision
+rows at 0.05 + 0.02 m, B5 judges a plan by `feasible_b5`) and `variant s2c --b5-config b5_s2c.yaml` (no extra; B5's
+infeasible limit off, `medium_max_infeasible_s: -1`), both on slice 1's defaults; 240 runs each.
+
+| Set | Slice 1 (`s1_traj`) | s2a | s2c |
+|---|---|---|---|
+| Gap, six cells with room (0.60/0.54/0.48 m) | 115/120 | 99/120 (worse, p = 0.0007) | 115/120 (p = 0.63) |
+| Gap, 0.42 m cells (straight_4, turn_4) | 6/20, 8/20 | 1/20, 2/20 | 7/20, 7/20 |
+| Gap stalls by class | 25 infeasible_b5_fallback, 6 infeasible_gate_hold | 38 ok_plan_b5_held, 15 infeasible_gate_hold, 3 ok_plan_b5_creep, 2 other | 29 infeasible_gate_hold, 2 other |
+| Door | 58/60 | 58/60 | 58/60 |
+| Beam | 20/20 | 20/20 | 20/20 |
+| Contact runs (all sets) | 0 | 0 | 0 |
+
+(Fisher one-sided on reached/stalled of the 120 runs in the cells with room, against slice 1.)
+
+- **s2a is worse in the cells with room**, the 0.54 m cells included (33/40 against 40/40, 0.116 m of room). With the
+  extra, F2 calls 12-16% of its cycles infeasible in the 0.54 m cells (slice 1: 1%); B5 follows those plans (100+
+  cycles per stalled run, `infeasible_followed`) and then holds.
+- **s2c changes nothing**: the same 115/120 and 14/40. Slice 1's infeasible_b5_fallback stalls become
+  infeasible_gate_hold: without the limit B5 keeps following, and its own gate holds where it used to fall back. The
+  2 s limit was not what stopped those runs.
+- The remaining gap stalls come from F2 going infeasible at B5's own 0.05 m in the tightest cells (0.48 m: 0.086 m of
+  room; 0.42 m: 0.056 m), not from the hand-over between F2 and B5.
+- The plan's extra-0.01 set (Step 1) was not run: s2a's stalls are B5 holds, not F2 infeasible at 0.07 m, and 0.02
+  hurt cells with ample room (checkpoint 2).
