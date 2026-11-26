@@ -654,6 +654,13 @@ void MediumProblem::set_arm_margin(double margin_m)
   config_.arm_margin_m = margin_m;
 }
 
+void MediumProblem::set_skid_weight(double weight)
+{
+  if (!(std::isfinite(weight) && weight >= 0.0))
+    throw std::invalid_argument("MediumProblem::set_skid_weight: a finite weight >= 0");
+  config_.weights.skid = weight;
+}
+
 void MediumProblem::set_max_iter(int iterations)
 {
   if (iterations < 1) throw std::invalid_argument("MediumProblem::set_max_iter: at least one iteration");

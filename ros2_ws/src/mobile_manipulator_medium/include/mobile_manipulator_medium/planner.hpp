@@ -114,6 +114,8 @@ public:
   // the rotation restarts). std::invalid_argument for a value the planner cannot run with.
   void set_arm_margin(double margin_m);
   void set_max_iter(int iterations);
+  // Phase 5B Task 2 (the fork): F2's skid weight from the next cycle on (MediumProblem::set_skid_weight).
+  void set_skid_weight(double weight);
   void set_pose_seeds(const std::vector<std::string> & names);
   // The iterations an incumbent that waits gets before the pose seeds (default kWaitingIncumbentIterations, 5).
   void set_waiting_iterations(int iterations);

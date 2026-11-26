@@ -1500,6 +1500,23 @@ TEST(Session, ForkedRunMatchesUpToTheForkTime)
   EXPECT_TRUE(later_differs) << "the setting must change the run after the fork";
 }
 
+TEST(Session, ForkSkidReachesThePlanner)
+{
+  // Phase 5B Task 2: the skid fork applies to F2 at the fork: the run equal before 1.0 s, its plans different after
+  const ForkRun plain = run_fork({}), forked = run_fork(fork_at(1.0, {{"skid", "5000"}}));
+  bool plans_differ = false;
+  for (size_t i = 1; i < std::min(plain.frames.size(), forked.frames.size()); ++i) {
+    const json & a = std::get<1>(plain.frames[i]);
+    if (frame_t(a) < 1.0 - 1e-9) {
+      EXPECT_EQ(a, std::get<1>(forked.frames[i])) << "frame " << i;
+    } else if (std::get<0>(plain.frames[i]) == mmp::FrameType::Plans &&
+               std::get<2>(plain.frames[i]) != std::get<2>(forked.frames[i])) {
+      plans_differ = true;
+    }
+  }
+  EXPECT_TRUE(plans_differ);
+}
+
 TEST(Session, OneCycleForkStopsAfterOnePlan)
 {
   const ForkRun r = run_fork(fork_at(1.0, {{"iteration_budget", "60"}}, 1), 400);
@@ -1535,7 +1552,7 @@ TEST(Session, UnknownForkKeyIsRejected)
          {{"b5_max_infeasible_s", "-0.5"}}, {{"seeds", "no_such_seed"}}, {{"full_every_cycle", "2"}},
          // Task 4 review I1: B5's margin would not reach the realistic plant's arm hold; M1: above the base margin
          {{"b5_arm_margin", "0.03"}}, {{"medium_arm_margin", "0.5"}}, {{"waiting_iterations", "0"}},
-         {{"b5_medium_speed_index", "frame"}}}) {
+         {{"b5_medium_speed_index", "frame"}}, {{"skid", "-1"}}, {{"skid", "abc"}}}) {
     auto c = ideal();
     c.fork = fork_at(1.0, set);
     EXPECT_THROW(
@@ -1603,7 +1620,8 @@ TEST(Session, ForkB5LimitReachesTheStepper)
 TEST(Session, ForkB5SpeedIndexReachesTheStepper)
 {
   // Phase 5B Task 2: e3_gap_turn_2 seed 12 (a speed standstill of the diagnosis, stopped at 15.28 s): the arc index
-  // keeps the base there; b5_medium_speed_index time from the stop moves it on within 5 s.
+  // keeps the base there; b5_medium_speed_index time from the stop moves it on within 5 s (with the breakaway floor,
+  // fff0cec: 0.094 m against arc's 0.025 m; the floor-free lift had 0.12 m).
   auto moved = [](const mmc::ForkConfig & fork) {
     auto c = ideal();
     c.mode = mmp::PlantMode::Realistic;
@@ -1618,6 +1636,7 @@ TEST(Session, ForkB5SpeedIndexReachesTheStepper)
     return (s.plant().state().head<2>() - at_stop).norm();
   };
   const double plain = moved({}), forked = moved(fork_at(15.28, {{"b5_medium_speed_index", "time"}}));
-  EXPECT_LT(plain, 0.05) << "the standstill reproduced";
-  EXPECT_GT(forked, 0.1) << "plain " << plain;
+  EXPECT_LT(plain, 0.04) << "the standstill reproduced";
+  EXPECT_GT(forked, 0.07) << "plain " << plain;
+  EXPECT_GT(forked, 2.5 * plain);
 }

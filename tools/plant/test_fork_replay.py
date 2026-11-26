@@ -138,3 +138,21 @@ def test_speed_results_per_point_and_tag(tmp_path):
     assert abs(rs[1]["moved_m"] - 0.5) < 1e-6 and rs[0]["moved_m"] == 0.0
     assert "| time | 1 | 1 | 1 | 0 |" in fr.speed_report(rs)
 
+
+def test_the_skid_forks_keep_the_time_index_and_change_only_the_skid():
+    tags = dict(fr.SKID)
+    assert tags["time"] == {"b5_medium_speed_index": "time"}
+    for tag in ("skid500", "skid5000"):
+        assert tags[tag] == {"b5_medium_speed_index": "time", "skid": tag[4:]}
+
+
+def test_speed_results_read_the_given_settings(tmp_path):
+    root = tmp_path / "forks"
+    pt = points([("a", 3, "ok_plan_b5_creep", "stall_onset", 5.0)])[0]
+    going = lambda p: write_log(p, run_frames(12.0, lambda t: 0.0 if t < 6.0 else 0.1 * (t - 6.0), []))
+    write_fork(root, f"{pt['run']}-skid500-cl", {"reached": True, "stalled": False, "time_s": 20.0, "plant_contacts": 0,
+                                                 "min_clearance_m": 0.08, "fork": {"applied_t": 6.0}}, going)
+    rs = fr.speed_results([pt], root, [("skid500", {})])
+    assert [(r["tag"], r["reached"], r["moving"]) for r in rs] == [("skid500", True, True)]
+    assert "| skid500 | 1 | 1 | 1 | 0 |" in fr.speed_report(rs, [("skid500", {})])
+

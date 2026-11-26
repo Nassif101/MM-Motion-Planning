@@ -208,6 +208,8 @@ public:
   // the clearance hinge, the seeds' speed), or the per-seed SCP cap. std::invalid_argument unless positive.
   void set_arm_margin(double margin_m);
   void set_max_iter(int iterations);
+  // Phase 5B Task 2 (the fork): the skid weight (body-frame lateral velocity); std::invalid_argument unless finite >= 0.
+  void set_skid_weight(double weight);
   const TrajectoryBasis & basis() const { return *basis_; }
   int coordinates() const { return 3 + static_cast<int>(joints_.size()); }
   const std::vector<int> & joints() const { return joints_; }

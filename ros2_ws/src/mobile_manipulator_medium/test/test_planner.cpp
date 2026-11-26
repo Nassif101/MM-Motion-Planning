@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 #include "mobile_manipulator_medium/planner.hpp"
 #include "mobile_manipulator_medium/scp.hpp"
@@ -1087,6 +1088,30 @@ TEST(Planner, ArmMarginSetterMatchesAConstructedPlanner)
                 (ref[i].samples[k].q - other[i].samples[k].q).lpNorm<Eigen::Infinity>() > 1e-9;
   EXPECT_TRUE(differs);
   EXPECT_THROW(pre.set_arm_margin(0.0), std::invalid_argument);
+}
+
+TEST(Planner, SkidSetterMatchesAConstructedPlanner)
+{
+  // Phase 5B Task 2 (the fork's skid): set_skid_weight before the first cycle equals a planner built with that weight,
+  // and the weight changes the plans; a negative or non-finite weight is refused
+  auto c = test_config();
+  c.weights.skid = 5000.0;
+  auto built = planner(c);
+  auto pre = planner();
+  pre.set_skid_weight(5000.0);
+  const auto ref = gap_cycles(built, nullptr);
+  expect_same_plans(gap_cycles(pre, nullptr), ref);
+  EXPECT_DOUBLE_EQ(pre.problem().config().weights.skid, 5000.0);
+  auto plain = planner();
+  const auto other = gap_cycles(plain, nullptr);
+  bool differs = false;
+  for (size_t i = 0; i < ref.size() && !differs; ++i)
+    for (size_t k = 0; k < std::min(ref[i].samples.size(), other[i].samples.size()); ++k)
+      differs = differs || std::abs(ref[i].samples[k].y - other[i].samples[k].y) > 1e-9 ||
+                std::abs(ref[i].samples[k].yaw - other[i].samples[k].yaw) > 1e-9;
+  EXPECT_TRUE(differs);
+  EXPECT_THROW(pre.set_skid_weight(-1.0), std::invalid_argument);
+  EXPECT_THROW(pre.set_skid_weight(std::numeric_limits<double>::infinity()), std::invalid_argument);
 }
 
 TEST(Planner, MaxIterSetterMatchesAConstructedPlanner)

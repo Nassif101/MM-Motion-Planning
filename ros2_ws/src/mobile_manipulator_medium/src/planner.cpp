@@ -653,6 +653,8 @@ void MediumPlanner::set_arm_margin(double margin_m) { problem_.set_arm_margin(ma
 
 void MediumPlanner::set_max_iter(int iterations) { problem_.set_max_iter(iterations); }
 
+void MediumPlanner::set_skid_weight(double weight) { problem_.set_skid_weight(weight); }
+
 void MediumPlanner::set_waiting_iterations(int iterations)
 {
   if (iterations < 1) throw std::invalid_argument("MediumPlanner::set_waiting_iterations: at least one iteration");

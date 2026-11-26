@@ -39,6 +39,12 @@ ITERATION = [("control", {}), ("b300it30", {"iteration_budget": "300", "max_iter
              ("b300it30wait30", {"iteration_budget": "300", "max_iter": "30", "waiting_iterations": "30"})]
 # Phase 5B Task 2: the speed standstill forked at its stop with B5 reading F2's speed by plan time
 SPEED = [("control", {}), ("time", {"b5_medium_speed_index": "time"})]
+# Phase 5B Task 2 (user's option 1 after the time-index forks: F2's fresh plans slide the base sideways): F2's skid
+# weight raised 10x and 100x at the stop, with the time index kept
+SKID = [("time", {"b5_medium_speed_index": "time"}),
+        ("skid500", {"b5_medium_speed_index": "time", "skid": "500"}),
+        ("skid5000", {"b5_medium_speed_index": "time", "skid": "5000"})]
+SPEED_SETS = {"speed": SPEED, "skid": SKID}
 MOVING_M, MOVING_WINDOW_S = 0.1, 5.0
 PAIRED = {"b300full": "b300"}  # the seeds compared at budget 300, so that the budget does not starve them
 DIAGNOSTIC_FLAGS = ["--prediction", "--seed-detail", "--diagnostics"]
@@ -197,12 +203,12 @@ def moved_within(frames, t0, window_s):
                if start["t"] <= x["t"] <= t0 + window_s + 1e-9)
 
 
-def speed_results(points, root):
-    """Per point and SPEED tag, the closed-loop fork at the stop: reached, stalled, time, contacts, clearance, how far
+def speed_results(points, root, settings=SPEED):
+    """Per point and tag of `settings` (SPEED by default), the closed-loop fork at the stop: reached, stalled, time, contacts, clearance, how far
     the base moved within MOVING_WINDOW_S of the fork and whether that is moving (> MOVING_M)."""
     out = []
     for p in points:
-        for tag, _ in SPEED:
+        for tag, _ in settings:
             d = Path(root) / f"{p['run']}-{tag}-cl"
             r = {"run": p["run"], "cell": p.get("cell"), "class": p.get("class"), "tag": tag, "excluded": None}
             s = _summary(d)
@@ -217,12 +223,12 @@ def speed_results(points, root):
     return out
 
 
-def speed_report(results):
+def speed_report(results, settings=SPEED):
     """Markdown: per tag the forks, how many get moving and reach, contact runs; then each fork."""
     lines = ["# Phase 5B Task 2: the speed standstill forked at its stop", "",
              f"Moving: the base more than {MOVING_M} m from its stop within {MOVING_WINDOW_S:g} s of the fork.", "",
              "| Setting | Forks | Moving | Reached | Contacts > 0 |", "|---|---:|---:|---:|---:|"]
-    for tag, _ in SPEED:
+    for tag, _ in settings:
         rs = [r for r in results if r["tag"] == tag and not r["excluded"]]
         lines.append(f"| {tag} | {len(rs)} | {sum(r['moving'] for r in rs)} | {sum(bool(r['reached']) for r in rs)} | "
                      f"{sum(1 for r in rs if (r['plant_contacts'] or 0) > 0)} |")
@@ -268,7 +274,8 @@ def main(argv=None):
         a.add_argument("--extra-runs", help="the directory of the --extra runs (default: --runs)")
         a.add_argument("--out", required=True)
         if name == "run":
-            a.add_argument("--mode", choices=["one", "closed", "control", "iter", "iter_closed", "speed"], required=True)
+            a.add_argument("--mode", choices=["one", "closed", "control", "iter", "iter_closed", "speed", "skid"],
+                           required=True)
             a.add_argument("--one", help="the one-cycle directory (closed: its feasible settings follow up)")
             a.add_argument("--jobs", type=int, default=4)
         elif name == "report":
@@ -276,6 +283,7 @@ def main(argv=None):
             a.add_argument("--closed", required=True)
         else:
             a.add_argument("--forks", required=True, help="the speed forks' directory")
+            a.add_argument("--set", choices=sorted(SPEED_SETS), default="speed", help="the forks' settings")
     args = ap.parse_args(argv)
     all_points = json.loads(Path(args.points).read_text())
     pts = select(all_points, set(args.classes.split(",")), args.per_cell)
@@ -298,10 +306,11 @@ def main(argv=None):
             for p in pts:
                 extra = [(t, s) for t, s in ONE_CYCLE if t in follow.get(p["run"], [])]
                 runs += fork_runs([p], extra, args.runs, cycles=0) if extra else []
-        elif args.mode == "speed":  # Phase 5B Task 2: control and time index at the stop, closed loop
-            runs = fork_runs(pts, SPEED, args.runs, cycles=0, at="stop_t")
+        elif args.mode in SPEED_SETS:  # Phase 5B Task 2: the speed or skid settings at the stop, closed loop
+            settings = SPEED_SETS[args.mode]
+            runs = fork_runs(pts, settings, args.runs, cycles=0, at="stop_t")
             for p in _extra_points(args.extra):
-                runs += fork_runs([p], SPEED, args.extra_runs or args.runs, cycles=0, at="stop_t")
+                runs += fork_runs([p], settings, args.extra_runs or args.runs, cycles=0, at="stop_t")
         else:
             runs = fork_runs(pts, [("control", {})], args.runs, cycles=0, at="stop_t")
             extra_root = args.extra_runs or args.runs
@@ -312,8 +321,8 @@ def main(argv=None):
         print(f"{len(runs)} fork runs, {len(runs) - len(left)} already done", flush=True)
         return 1 if pc.run_all(left, args.out, args.jobs) else 0
     if args.step == "speed-report":
-        rs = speed_results(pts + _extra_points(args.extra), args.forks)
-        Path(args.out).write_text(speed_report(rs))
+        rs = speed_results(pts + _extra_points(args.extra), args.forks, SPEED_SETS[args.set])
+        Path(args.out).write_text(speed_report(rs, SPEED_SETS[args.set]))
         Path(args.out).with_suffix(".json").write_text(json.dumps(rs, indent=1) + "\n")
         return 0
     one = one_cycle_results(pts, ONE_CYCLE, args.one)

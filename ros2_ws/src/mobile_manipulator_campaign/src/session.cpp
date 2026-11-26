@@ -176,6 +176,10 @@ Session::ForkSettings Session::parse_fork(const ForkConfig & fork)
       const double v = number(key, text);
       if (!(v == -1.0 || v >= 0.0)) throw std::invalid_argument("Session: fork b5_max_infeasible_s: -1 (off) or >= 0");
       f.b5_max_infeasible_s = v;
+    } else if (key == "skid") {  // Phase 5B Task 2: F2's cost of body-frame lateral (sideways) base velocity
+      const double v = number(key, text);
+      if (!(v >= 0.0)) throw std::invalid_argument("Session: fork skid must be >= 0");
+      f.skid = v;
     } else if (key == "b5_medium_speed_index") {  // Phase 5B Task 2: B5 reads F2's plans by arc or by time
       if (text != "arc" && text != "time") throw std::invalid_argument("Session: fork b5_medium_speed_index: arc or time");
       f.b5_medium_speed_index =
@@ -206,6 +210,7 @@ void Session::before_medium_plan(double t, mmd::ClosedLoopStepper & stepper)
     if (fork_.max_iter) medium_->set_max_iter(*fork_.max_iter);
     if (fork_.waiting_iterations) medium_->set_waiting_iterations(*fork_.waiting_iterations);
     if (fork_.medium_arm_margin) medium_->set_arm_margin(*fork_.medium_arm_margin);
+    if (fork_.skid) medium_->set_skid_weight(*fork_.skid);
     if (fork_.seeds) medium_->set_pose_seeds(*fork_.seeds);
   }
   // every cycle: a stepper built after the fork (a new goal or leg) takes it too
