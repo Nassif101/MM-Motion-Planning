@@ -624,7 +624,7 @@ double MediumProblem::clearance(const Trajectory & t, const mmm::World & world, 
   for (int k = 0; k < samples(); ++k) X[k] = state_at(t, k);
   double least = kInf;
   for (const auto & row : collision_.rows(X, config_.collision_dt, now, world, nullptr))
-    if (row.stage > 0 && is_obstacle_row(row)) least = std::min(least, row.distance - row.margin);
+    if (row.stage > 0 && is_obstacle_row(row)) least = std::min(least, row.distance - b5_margin(row));
   return least;
 }
 

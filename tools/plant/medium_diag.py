@@ -99,10 +99,31 @@ def seed_row(row):
 
 
 def cycles(frames):
-    """Per Plans frame: t, status, the winner, full_multistart, waiting and the seed rows (seed_row)."""
-    return [{"t": h["t"], "status": h.get("status"), "seed": h.get("seed"), "full_multistart": h.get("full_multistart"),
-             "waiting": h.get("waiting"), "seeds": [seed_row(r) for r in h.get("seeds", [])]}
+    """Per Plans frame: t, status, feasible_b5 (None: the header has none, no planning extra), the winner,
+    full_multistart, waiting and the seed rows (seed_row)."""
+    return [{"t": h["t"], "status": h.get("status"), "feasible_b5": h.get("feasible_b5"), "seed": h.get("seed"),
+             "full_multistart": h.get("full_multistart"), "waiting": h.get("waiting"),
+             "seeds": [seed_row(r) for r in h.get("seeds", [])]}
             for kind, h, _ in frames if kind == ps.PLANS]
+
+
+def _followed_infeasible(c):
+    """A plan infeasible at F2's planning margin that B5 can follow (Phase 5B slice 2: feasible_b5 in the header, which
+    the session writes only with a planning extra; read as B5 judging by it, medium_feasibility b5)."""
+    return c["status"] == "infeasible" and c.get("feasible_b5") is True
+
+
+def _infeasible_for_b5(c):
+    return c["status"] == "infeasible" and not _followed_infeasible(c)
+
+
+def _followable(c):
+    return c["status"] == "ok" or _followed_infeasible(c)
+
+
+def infeasible_followed(cycles):
+    """The cycles whose plan was infeasible at F2's margin but feasible for B5 (Task 4 review I3)."""
+    return sum(1 for c in cycles if _followed_infeasible(c))
 
 
 def states(frames):
@@ -144,17 +165,18 @@ def fork_point(cycles, states, reached):
     """None for a reached run. Else {"kind": "infeasible", "t"}: the first cycle of the streak of cycles that are not ok
     (at least one infeasible) running to the last cycle at or before the stop (+ MEDIUM_PERIOD_S): F2 stayed
     infeasible until the robot stopped (Task 2 review I1: not to the log's end, which runs on past the stall);
-    otherwise {"kind": "stall_onset", "t": the stop}."""
+    otherwise {"kind": "stall_onset", "t": the stop}. A plan B5 follows although infeasible at F2's planning margin
+    (_followed_infeasible) counts as ok here and in classify."""
     if reached:
         return None
     onset = stall_onset(states)
     upto = [c for c in cycles if onset is None or c["t"] <= onset + MEDIUM_PERIOD_S]
     start = None
     for c in reversed(upto):
-        if c["status"] == "ok":
+        if _followable(c):
             break
         start = c
-    if start is not None and any(c["status"] == "infeasible" for c in upto if c["t"] >= start["t"]):
+    if start is not None and any(_infeasible_for_b5(c) for c in upto if c["t"] >= start["t"]):
         return {"kind": "infeasible", "t": start["t"]}
     return {"kind": "stall_onset", "t": onset}
 
@@ -180,7 +202,7 @@ def classify(cycles, states, fork):
     held = (_share(later, lambda x: x["status"] == "holding") or 0.0) >= 0.5
     if fork["kind"] == "infeasible":
         return "infeasible_gate_hold" if held else "infeasible_b5_fallback"
-    if (_share(after, lambda c: c["status"] == "ok") or 0.0) >= 0.5:
+    if (_share(after, _followable) or 0.0) >= 0.5:
         if held:
             return "ok_plan_b5_held"
         if (_share(after, lambda c: bool(c["waiting"])) or 0.0) >= 0.5:
@@ -216,6 +238,8 @@ def diagnose_run(run_dir):
         record.update(kind=fork["kind"], t=fork["t"], stop_t=stop["t"], stop_x=stop["x"], stop_y=stop["y"],
                       b5_status=stop["status"], b5_fallback=stop["fallback"])
         record["not_ok_before"] = _share([c for c in cs if c["t"] < fork["t"]], lambda c: c["status"] != "ok")
+    if any(c["feasible_b5"] is not None for c in cs):
+        record["infeasible_followed"] = infeasible_followed(cs)
     return {**record, "class": classify(cs, xs, fork)}
 
 

@@ -692,12 +692,31 @@ TEST(Problem, PlanningMarginWidensOnlyTheCollisionRows)
   EXPECT_NEAR(v2.collision_m, v0.collision_m + 0.02, 1e-9);
   EXPECT_NEAR(v2.collision_b5_m, v0.collision_m, 1e-9);
   EXPECT_NEAR(v0.collision_b5_m, v0.collision_m, 1e-12) << "without the extra the two are one";
+  // the schedules in a world they grade (Task 4 review I1: in the slab above every window clamps to 0 at both
+  // margins): a higher slab, from 1.45 m up, that the carry pose passes under within the schedules' reach
+  const auto high = world_of({mmn::Box{"slab", Eigen::Vector3d(0.9, 0.0, 2.05), Eigen::Vector3d(2.2, 4.0, 1.2), 0.0}});
   const auto route = straight_route(0.0, 10.0);
   mmd::RouteTask a = task_on(route), b = task_on(route);
-  p0.schedule_speed(a, state(0.0, 0.0, 0.0, pose("carry")), world, 0.0);
-  p2.schedule_speed(b, state(0.0, 0.0, 0.0, pose("carry")), world, 0.0);
+  p0.schedule_speed(a, state(0.0, 0.0, 0.0, pose("carry")), high, 0.0);
+  p2.schedule_speed(b, state(0.0, 0.0, 0.0, pose("carry")), high, 0.0);
+  int graded = 0;
+  for (std::size_t i = 0; i < a.speed_scale.size(); ++i) graded += a.speed_scale[i] > 0.0 && a.speed_scale[i] < 1.0;
+  ASSERT_GT(graded, 0) << "the schedule grades nothing: the test cannot tell the margins apart";
   EXPECT_EQ(a.speed_scale, b.speed_scale);
   EXPECT_EQ(a.comfort_scale, b.comfort_scale);
+}
+
+TEST(Problem, ClearanceIsKeptOverB5sMarginWithAPlanningExtra)
+{
+  // Task 4 review M2: the kept clearance medium_bench reports is over B5's margin, not F2's planning margin
+  mmd::MediumConfig wide;
+  wide.plan_extra_arm_m = 0.02;
+  const auto p0 = problem(), p2 = problem(wide);
+  const auto world = world_of({mmn::Box{"slab", Eigen::Vector3d(0.9, 0.0, 2.05), Eigen::Vector3d(2.2, 4.0, 1.2), 0.0}});
+  const auto t = moving(p0, state(0.0, 0.0, 0.0, pose("carry")), 0.0);
+  const double c0 = p0.clearance(t, world, 0.0);
+  ASSERT_TRUE(std::isfinite(c0));
+  EXPECT_NEAR(p2.clearance(t, world, 0.0), c0, 1e-12);
 }
 
 TEST(Problem, FeasibleForB5JudgesTheCollisionAtB5sMargin)

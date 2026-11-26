@@ -41,10 +41,12 @@ def test_fingerprint_ignores_the_hello_only(tmp_path):
 
 # --- Task 2: cycles, states, stall onset, fork point, classes, report ---
 
-def plan(t, status="ok", seeds=None, seed="previous", waiting=False):
+def plan(t, status="ok", seeds=None, seed="previous", waiting=False, feasible_b5=None):
     rows = seeds if seeds is not None else [["previous", 1.0, 1 if status == "ok" else 0, 1.0, 0]]
-    return ps.encode(ps.PLANS, {"t": t, "status": status, "seed": seed, "full_multistart": False, "waiting": waiting,
-                                "seeds": rows}, [[], []])
+    header = {"t": t, "status": status, "seed": seed, "full_multistart": False, "waiting": waiting, "seeds": rows}
+    if feasible_b5 is not None:  # the plans header carries it only with a planning extra (Phase 5B slice 2)
+        header["feasible_b5"] = feasible_b5
+    return ps.encode(ps.PLANS, header, [[], []])
 
 
 def pose_state(t, x, status="ok", fallback="", gate=(0.0, 0.0, 0), q0=0.0):
@@ -58,7 +60,7 @@ def run_frames(t_end, x_of, plans):
     while k * 0.1 <= t_end + 1e-9:
         t = round(k * 0.1, 6)
         frames.append(pose_state(t, x_of(t)))
-        frames += [plan(pt, st) for pt, st in plans if abs(pt - t) < 1e-9]
+        frames += [plan(*p[:2], feasible_b5=p[2] if len(p) > 2 else None) for p in plans if abs(p[0] - t) < 1e-9]
         k += 1
     return frames
 
@@ -99,6 +101,24 @@ def test_an_infeasible_streak_long_after_the_stall_is_not_the_cause(tmp_path):
     # the robot stops at 20 s on ok plans; F2 goes infeasible only at 30 s: the stall's onset is the fork
     frames = load_frames(tmp_path, run_frames(60.0, moving_until(20.0), plans_every(0.0, 29.6, "ok") + plans_every(30.0, 60.0, "infeasible")))
     assert md.fork_point(md.cycles(frames), md.states(frames), reached=False)["kind"] == "stall_onset"
+
+
+def test_plans_infeasible_at_f2s_margin_but_feasible_for_b5_are_not_the_fork(tmp_path):
+    # Phase 5B slice 2 (Task 4 review I3): with a planning extra, a plan infeasible at F2's margin that B5 can follow
+    # (feasible_b5) is followed under medium_feasibility b5: the stall is not F2's infeasibility, and B5 did not fall
+    # back; the run counts those cycles
+    followed = [(t, "infeasible", True) for t, _ in plans_every(12.0, 60.0, "infeasible")]
+    frames = load_frames(tmp_path, run_frames(60.0, moving_until(12.4), plans_every(0.0, 11.6, "ok") + followed))
+    cs, xs = md.cycles(frames), md.states(frames)
+    fork = md.fork_point(cs, xs, reached=False)
+    assert fork["kind"] == "stall_onset"
+    assert md.classify(cs, xs, fork) == "ok_plan_b5_creep"
+    assert md.infeasible_followed(cs) == len(followed)
+    # the same streak not feasible for B5 is the fork, as without the extra
+    refused = [(t, "infeasible", False) for t, _ in plans_every(12.0, 60.0, "infeasible")]
+    frames = load_frames(tmp_path, run_frames(60.0, moving_until(12.4), plans_every(0.0, 11.6, "ok") + refused), "b.mmlog")
+    assert md.fork_point(md.cycles(frames), md.states(frames), reached=False) == {"kind": "infeasible", "t": 12.0}
+    assert md.infeasible_followed(md.cycles(frames)) == 0
 
 
 def test_reached_run_has_no_fork(tmp_path):
