@@ -310,9 +310,11 @@ results.md, roadmap.
 - [ ] **Step 1: Ensembles** on slice 1's default: `variant s2a` (`--medium-config medium_extra002.yaml --b5-config
   b5_s2a.yaml`), `variant s2c` (`--b5-config b5_s2c.yaml`). If s2a's gap stalls are mostly F2 infeasible at
   0.07 m on cells Task 3 marks as having room, one more set at extra 0.01 m (`medium_extra001.yaml`).
-- [ ] **Step 2: Gate:** gap stalls below Task 0's (or slice 1's, if lower) count by a one-sided Fisher exact test
-  (p < 0.05, `scipy.stats.fisher_exact` on reached/stalled of 160), contacts not above Task 0's; door and beam not
-  worse. Report per variant, per cell, geometry-bound cells apart.
+- [ ] **Step 2: Gate** (revised 2026-11-26, user: Task 3 review I2, option a): on the six gap cells with room
+  (0.60, 0.54, 0.48 m; 120 runs), stalls below slice 1's (5/120) by a one-sided Fisher exact test (p < 0.05,
+  `scipy.stats.fisher_exact` on reached/stalled of 120), or, if that is out of reach, not worse there; the two
+  0.42 m cells reported apart (stalls, `feasible_b5`, F2's kept clearance), not gated; no new contact run; door and
+  beam not worse. Report per variant, per cell.
 - [ ] **Step 3: ADR 0021** (the hand-over contract: B5 reads F2's speed by arc with the time lift; F2 plans with a
   wider collision margin than B5 enforces and reports `feasible_b5`; what B5 judges a plan by), roadmap entry,
   problem/cause/resolution table. **Commit.**
