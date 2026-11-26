@@ -5,6 +5,12 @@
 
 namespace mobile_manipulator_mpc
 {
+std::optional<bool> medium_plan_feasibility(const std::string & status, bool feasible_b5, MediumFeasibility mode)
+{
+  if (status == "stale_reused") return std::nullopt;
+  return mode == MediumFeasibility::B5 ? feasible_b5 : status != "infeasible";
+}
+
 void MediumSwitch::set_plan(MediumReference plan, uint64_t plan_id, uint64_t route_id, double stamp,
                             std::optional<bool> feasible)
 {

@@ -12,6 +12,10 @@
 
 namespace mobile_manipulator_mpc
 {
+// Phase 5B slice 2: a medium plan's feasibility for MediumSwitch::set_plan (the infeasible limit): unknown for
+// stale_reused (the last plan again); otherwise its status ok (Status) or its feasible_b5 (B5).
+std::optional<bool> medium_plan_feasibility(const std::string & status, bool feasible_b5, MediumFeasibility mode);
+
 class MediumSwitch
 {
 public:

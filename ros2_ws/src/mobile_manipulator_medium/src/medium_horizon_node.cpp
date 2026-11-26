@@ -232,6 +232,7 @@ private:
     plan.route_id = out.route_id;
     plan.plan_id = out.plan_id;
     plan.status = out.status;
+    plan.feasible_b5 = out.feasible_b5;
     plan.seed = out.seed;
     plan.homotopy = out.homotopy;
     plan.cost = out.cost;

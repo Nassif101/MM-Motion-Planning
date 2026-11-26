@@ -7,6 +7,7 @@
 #include <set>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 
@@ -1130,6 +1131,33 @@ TEST(Planner, SkidSetterMatchesAConstructedPlanner)
   EXPECT_TRUE(differs);
   EXPECT_THROW(pre.set_skid_weight(-1.0), std::invalid_argument);
   EXPECT_THROW(pre.set_skid_weight(std::numeric_limits<double>::infinity()), std::invalid_argument);
+}
+
+TEST(Planner, PublishedPlanCarriesItsFeasibilityForB5)
+{
+  // Phase 5B slice 2 (Review Focus 5): every solved plan publishes feasible_b5, its trajectory judged at B5's margin
+  // (feasible_for_b5 of its violations), so a plan infeasible at F2's planning margin can still be followed; without the
+  // extra it is the status. E3's tightest gap (0.42 m between braces raised above the base), planned at 0.05 + 0.02.
+  const auto world = world_of({{"brace_left", Eigen::Vector3d(0.0, 0.71, 1.475), Eigen::Vector3d(0.4, 1.0, 1.45), 0.0},
+                               {"brace_right", Eigen::Vector3d(0.0, -0.71, 1.475), Eigen::Vector3d(0.4, 1.0, 1.45), 0.0}});
+  for (const double extra : {0.02, 0.0}) {
+    auto c = test_config();
+    c.plan_extra_arm_m = extra;
+    auto pl = planner(c);
+    pl.set_route(straight_route(-1.0, 2.0), {2.0, 0.0, 0.0}, 1);
+    Loop loop{pl, state(-1.0, 0.0, 0.0, pose("vertical_carry"))};
+    int b5_true = 0;
+    for (int cycle = 0; cycle < 10; ++cycle) {
+      const double now = loop.now;
+      const auto & out = loop.step(world);
+      ASSERT_NE(out.status, "stale_reused");
+      const bool expected = mmd::feasible_for_b5(pl.problem().violations(*pl.last_trajectory(), world, now), c);
+      EXPECT_EQ(out.feasible_b5, expected) << "extra " << extra << " cycle " << cycle;
+      if (extra == 0.0) EXPECT_EQ(out.feasible_b5, out.status == "ok") << "cycle " << cycle;
+      b5_true += out.feasible_b5;
+    }
+    EXPECT_GT(b5_true, 0) << "extra " << extra;
+  }
 }
 
 TEST(Planner, MaxIterSetterMatchesAConstructedPlanner)

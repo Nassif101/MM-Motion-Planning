@@ -61,6 +61,9 @@ class MediumReference;  // medium_reference.hpp
 // plan time (slice 1 as first designed, off). Trajectory (Task 2a): heading, posture, speed and the lag reference at
 // plan time, the plan followed as a trajectory.
 enum class MediumSpeedIndex { Arc, Time, Trajectory };
+// Phase 5B slice 2: how B5 judges a medium plan's feasibility for medium_max_infeasible_s: by F2's status (at F2's
+// planning margin; the frozen behaviour) or by the plan's feasible_b5 (at B5's own margins).
+enum class MediumFeasibility { Status, B5 };
 constexpr double kProgressTaperM = 1.0;  // the progress speed tapers linearly over the last metre
 constexpr double kGoalHeadingM = 0.5;    // stages this close to the goal turn towards the goal heading,
 constexpr double kGoalAlignStartM = 0.25;  // once the measured base is this close to the goal point
@@ -212,6 +215,8 @@ struct MpcConfig
   MediumSpeedIndex medium_speed_index = MediumSpeedIndex::Arc;
   // Task 2a (trajectory): the lag reference at most this far ahead of a stage's own progress (m, finite > 0).
   double medium_max_lead_m = 0.3;
+  // Phase 5B slice 2 (medium_feasibility: status | b5): see MediumFeasibility; status the frozen behaviour.
+  MediumFeasibility medium_feasibility = MediumFeasibility::Status;
 };
 MpcConfig load_mpc_config(const std::string & yaml_path);
 

@@ -19,6 +19,7 @@ torque_dt: 0.16          # static-torque rows every this (s; a multiple of colli
 margins:
   base: 0.12             # B5's collision.base_margin_m
   arm: 0.05              # B5's arm and panel margin
+  plan_extra_arm: 0.0    # Phase 5B slice 2: F2 plans its collision rows at arm + this (B5 judges at arm: feasible_b5)
 contact_points: false    # hull-point rows per pair (B5's collision.contact_points): turns at parallel faces; off for now
 contact_band_m: 0.02     # ... for the hull points within this of the pair's distance
 clearance_target_m: 0.25  # the clearance hinge's target

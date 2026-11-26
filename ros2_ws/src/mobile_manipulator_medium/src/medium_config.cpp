@@ -85,9 +85,12 @@ MediumConfig load_medium_config(const std::string & yaml_path)
   c.torque_dt = number(root, "torque_dt", c.torque_dt, where);
   if (root.contains("margins")) {
     const auto & m = root.at("margins");
-    only(m, {"base", "arm"}, where + ": margins");
+    only(m, {"base", "arm", "plan_extra_arm"}, where + ": margins");
     c.base_margin_m = number(m, "base", c.base_margin_m, where);
     c.arm_margin_m = number(m, "arm", c.arm_margin_m, where);
+    c.plan_extra_arm_m = number(m, "plan_extra_arm", c.plan_extra_arm_m, where);
+    if (!(std::isfinite(c.plan_extra_arm_m) && c.plan_extra_arm_m >= 0.0))
+      throw std::runtime_error(where + ": margins.plan_extra_arm must be finite and >= 0");
   }
   c.contact_points = boolean(root, "contact_points", c.contact_points, where);
   c.contact_band_m = number(root, "contact_band_m", c.contact_band_m, where);

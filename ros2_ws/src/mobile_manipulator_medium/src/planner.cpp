@@ -552,6 +552,7 @@ const PlanOutput & MediumPlanner::plan(double now, const mmm::State & measured, 
       return out_;
     }
     out.status = "infeasible";
+    out.feasible_b5 = false;
     out.capped = true;
     out.seed = seeds.front().first;
     const Trajectory & unsolved = results.empty() ? seeds.front().second : results.front().traj;
@@ -617,6 +618,7 @@ const PlanOutput & MediumPlanner::plan(double now, const mmm::State & measured, 
                   cfg.side_hysteresis < 0.0 ? cfg.homotopy_hysteresis : cfg.side_hysteresis);
   out.homotopy_switched = !side_of(incumbent_).empty() && !side_of(label).empty() && side_of(label) != side_of(incumbent_);
   out.status = any_feasible ? "ok" : "infeasible";
+  out.feasible_b5 = feasible_for_b5(results[best].violations, cfg);
   out.seed = out.seeds[best].name;
   out.homotopy = label;
   out.cost = results[best].merit;

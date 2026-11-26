@@ -82,6 +82,11 @@ std::vector<int> joint_indices(const std::vector<std::string> & arm_joints)
   return out;
 }
 
+double MediumProblem::b5_margin(const mmm::DistanceRow & row) const
+{
+  return row.base ? row.margin : config_.arm_margin_m;  // slice 2: the arm and panel rows at B5's margin
+}
+
 MediumProblem::MediumProblem(MediumConfig config, mmm::Limits limits,
                              const std::vector<mobile_manipulator_geometry::Primitive> & primitives,
                              mmm::CollisionConfig collision, std::shared_ptr<const mmm::StaticTorque> statics,
@@ -89,7 +94,7 @@ MediumProblem::MediumProblem(MediumConfig config, mmm::Limits limits,
 : config_(std::move(config)),
   limits_(std::move(limits)),
   collision_([&] {
-    collision.margin_m = config_.arm_margin_m;
+    collision.margin_m = config_.arm_margin_m + config_.plan_extra_arm_m;  // slice 2: the planning margin
     collision.base_margin_m = config_.base_margin_m;
     collision.contact_points = config_.contact_points;
     collision.contact_band_m = config_.contact_band_m;
@@ -234,7 +239,7 @@ void MediumProblem::schedule_speed(RouteTask & task, const mmm::State & measured
   }
   std::vector<double> free(X.size(), kInf);
   for (const auto & row : collision_.rows(X, config_.collision_dt, now, world, nullptr))
-    if (is_obstacle_row(row)) free[row.stage] = std::min(free[row.stage], row.distance - row.margin);
+    if (is_obstacle_row(row)) free[row.stage] = std::min(free[row.stage], row.distance - b5_margin(row));
   const double full = config_.clearance_target_m - config_.arm_margin_m;
   task.scale_s0 = task.s0;
   task.scale_ds = kDs;
@@ -262,7 +267,7 @@ void MediumProblem::schedule_speed(RouteTask & task, const mmm::State & measured
   }
   std::vector<double> free_c(Xc.size(), kInf);
   for (const auto & row : collision_.rows(Xc, config_.collision_dt, now, world, nullptr))
-    if (is_obstacle_row(row)) free_c[row.stage] = std::min(free_c[row.stage], row.distance - row.margin);
+    if (is_obstacle_row(row)) free_c[row.stage] = std::min(free_c[row.stage], row.distance - b5_margin(row));
   task.comfort_scale.clear();
   for (double s = task.s0; s <= s_end + 1e-9; s += kDs) {
     double tightest = kInf;
@@ -524,6 +529,7 @@ MediumProblem::Evaluation MediumProblem::evaluate(const Trajectory & t, const Ro
       e.violations.deepest_distance = row.distance;
       e.violations.deepest_t = row.stage * dt;
     }
+    e.violations.collision_b5_m = std::max(e.violations.collision_b5_m, b5_margin(row) - row.distance);
     if (is_obstacle_row(row)) closest[row.stage] = std::min(closest[row.stage], row.distance);
   }
   for (int k = 1; k < K; ++k)
@@ -650,7 +656,7 @@ namespace mobile_manipulator_medium
 void MediumProblem::set_arm_margin(double margin_m)
 {
   if (!(margin_m > 0.0)) throw std::invalid_argument("MediumProblem::set_arm_margin: the margin must be positive");
-  collision_.set_margin(margin_m);
+  collision_.set_margin(margin_m + config_.plan_extra_arm_m);
   config_.arm_margin_m = margin_m;
 }
 

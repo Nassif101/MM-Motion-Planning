@@ -25,6 +25,13 @@ bool feasible(const Violations & v, const MediumConfig & config)
   return v.collision_m < config.slack_feasible_m && v.torque <= 1e-3 && v.speed_mps <= 1e-3 && v.hull <= 1e-6;
 }
 
+bool feasible_for_b5(const Violations & v, const MediumConfig & config)
+{
+  Violations at_b5 = v;
+  at_b5.collision_m = v.collision_b5_m;
+  return feasible(at_b5, config);
+}
+
 ScpResult solve_scp(const MediumProblem & problem, DenseQpSolver & solver, Trajectory seed, const RouteTask & task,
                     const mmm::World & world, double now, Clock::time_point deadline, int * iterations_left)
 {

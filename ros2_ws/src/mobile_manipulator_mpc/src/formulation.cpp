@@ -387,6 +387,12 @@ MpcConfig load_mpc_config(const std::string & yaml_path)
     else throw std::runtime_error(where + ": medium_speed_index must be arc, time or trajectory");
   }
   c.medium_max_lead_m = optional(root, "medium_max_lead_m", c.medium_max_lead_m);
+  if (root.contains("medium_feasibility")) {
+    const auto & v = root.at("medium_feasibility");
+    if (!v.is_string() || (v.get<std::string>() != "status" && v.get<std::string>() != "b5"))
+      throw std::runtime_error(where + ": medium_feasibility must be status or b5");
+    c.medium_feasibility = v.get<std::string>() == "b5" ? MediumFeasibility::B5 : MediumFeasibility::Status;
+  }
   if (!(std::isfinite(c.medium_max_lead_m) && c.medium_max_lead_m > 0.0))
     throw std::runtime_error(where + ": medium_max_lead_m must be finite and positive");
 

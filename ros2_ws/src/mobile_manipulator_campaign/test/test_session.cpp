@@ -1702,3 +1702,42 @@ TEST(Session, TrajectoryIndexAndTimeSamplesComeTogether)
                std::invalid_argument);
 }
 
+TEST(Session, PlanFrameCarriesFeasibleB5OnlyWithExtra)
+{
+  // Phase 5B slice 2: the Plans frame header names feasible_b5 only with margins.plan_extra_arm > 0 (the default logs
+  // stay byte-identical)
+  auto plans = [](const std::string & medium) {
+    auto c = ideal();
+    c.medium_config = medium;
+    mmc::Session s(c);
+    s.reset("v2_door_105_nav", "", std::nullopt, 1);
+    s.set_goal(ahead(s));
+    for (int k = 0; k < 40 && s.step_cycle(); ++k) {
+    }
+    std::vector<json> out;
+    for (const auto & f : s.take_frames()) {
+      mmp::FrameType type{};
+      json h;
+      std::vector<std::vector<float>> b;
+      size_t used = 0;
+      if (mmp::decode(f, type, h, b, used) && type == mmp::FrameType::Plans) out.push_back(h);
+    }
+    return out;
+  };
+  std::ifstream in(ament_index_cpp::get_package_share_directory("mobile_manipulator_medium") + "/config/medium.yaml");
+  const auto path = std::filesystem::temp_directory_path() / "medium_extra_002.yaml";
+  {
+    std::ofstream out(path);
+    for (std::string line; std::getline(in, line);)
+      out << (line.rfind("  plan_extra_arm:", 0) == 0 ? std::string("  plan_extra_arm: 0.02") : line) << "\n";
+  }
+  const auto plain = plans(""), wide = plans(path.string());
+  ASSERT_FALSE(plain.empty());
+  ASSERT_FALSE(wide.empty());
+  for (const auto & h : plain) EXPECT_FALSE(h.contains("feasible_b5"));
+  for (const auto & h : wide) {
+    ASSERT_TRUE(h.contains("feasible_b5"));
+    if (h.at("status") == "ok") EXPECT_TRUE(h.at("feasible_b5").get<bool>()) << "ok at 0.07 is ok at 0.05";
+  }
+}
+

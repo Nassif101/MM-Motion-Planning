@@ -3113,6 +3113,35 @@ TEST(MediumMode, InfeasiblePlansFallBackAfterTheirTime)
   EXPECT_EQ(on.update(*c, 4.02, d.plant.x.head<2>(), 1, d.route, 10.0), MediumFallback::None);
 }
 
+TEST(MediumMode, FeasibilityB5DecidesTheInfeasibleLimit)
+{
+  // Phase 5B slice 2: plans infeasible at F2's planning margin (status "infeasible") but feasible at B5's own
+  // (feasible_b5) for 3 s, medium_max_infeasible_s 2.0: with medium_feasibility b5 B5 keeps following them, with status
+  // (the default) it falls back after 2 s. stale_reused stays unknown either way.
+  EXPECT_EQ(medium_plan_feasibility("infeasible", true, MediumFeasibility::B5), std::optional<bool>(true));
+  EXPECT_EQ(medium_plan_feasibility("infeasible", true, MediumFeasibility::Status), std::optional<bool>(false));
+  EXPECT_EQ(medium_plan_feasibility("ok", false, MediumFeasibility::B5), std::optional<bool>(false));
+  EXPECT_EQ(medium_plan_feasibility("ok", true, MediumFeasibility::Status), std::optional<bool>(true));
+  EXPECT_EQ(medium_plan_feasibility("stale_reused", true, MediumFeasibility::B5), std::nullopt);
+  EXPECT_EQ(medium_plan_feasibility("stale_reused", false, MediumFeasibility::Status), std::nullopt);
+  auto c = make_controller();
+  Drive d(*c);
+  MpcConfig by_status = medium_config(), by_b5 = medium_config();
+  by_status.medium_max_infeasible_s = by_b5.medium_max_infeasible_s = 2.0;
+  by_b5.medium_feasibility = MediumFeasibility::B5;
+  MediumSwitch a(by_status), b(by_b5);
+  auto plan_at = [&] { return MediumReference(bending_plan(d.plant.x(0), 0.1), d.route, 2.0, posture().comfort); };
+  uint64_t id = 0;
+  for (double t = 0.0; t < 3.0 + 1e-9; t += 0.4) {
+    ++id;
+    a.set_plan(plan_at(), id, 1, t, medium_plan_feasibility("infeasible", true, by_status.medium_feasibility));
+    b.set_plan(plan_at(), id, 1, t, medium_plan_feasibility("infeasible", true, by_b5.medium_feasibility));
+    EXPECT_EQ(a.update(*c, t + 0.02, d.plant.x.head<2>(), 1, d.route, 10.0),
+              t + 0.02 > 2.0 ? MediumFallback::Infeasible : MediumFallback::None) << t;
+    EXPECT_EQ(b.update(*c, t + 0.02, d.plant.x.head<2>(), 1, d.route, 10.0), MediumFallback::None) << t;
+  }
+}
+
 TEST(MediumMode, StalePlanFallsBackToFrozen)
 {
   // A plan older than medium_stale_s from the start: every cycle falls back, and the controller's outputs equal a

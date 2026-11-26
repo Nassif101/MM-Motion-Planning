@@ -11,6 +11,7 @@
 #include <Eigen/QR>
 
 #include "medium_support.hpp"
+#include "mobile_manipulator_medium/scp.hpp"
 
 namespace
 {
@@ -134,6 +135,20 @@ TEST(MediumConfig, SampleDtLoadsOffByDefaultAndRefusesANegativeValue)
   EXPECT_DOUBLE_EQ(mmd::load_medium_config(good.string()).sample_dt, 0.2);
   const auto bad = dir / ("medium_dt_bad_" + std::to_string(::getpid()) + ".yaml");
   std::ofstream(bad) << "sample_dt: -0.1\n";
+  EXPECT_THROW(mmd::load_medium_config(bad.string()), std::runtime_error);
+}
+
+TEST(MediumConfig, PlanExtraArmLoadsOffByDefaultAndRefusesANegativeValue)
+{
+  // Phase 5B slice 2: margins.plan_extra_arm (F2's collision rows at arm + this), 0 in the shipped profiles
+  EXPECT_DOUBLE_EQ(mmd::MediumConfig{}.plan_extra_arm_m, 0.0);
+  EXPECT_DOUBLE_EQ(mmd::load_medium_config(share("mobile_manipulator_medium") + "/config/medium.yaml").plan_extra_arm_m, 0.0);
+  const auto dir = std::filesystem::temp_directory_path();
+  const auto good = dir / ("medium_extra_" + std::to_string(::getpid()) + ".yaml");
+  std::ofstream(good) << "margins:\n  plan_extra_arm: 0.02\n";
+  EXPECT_DOUBLE_EQ(mmd::load_medium_config(good.string()).plan_extra_arm_m, 0.02);
+  const auto bad = dir / ("medium_extra_bad_" + std::to_string(::getpid()) + ".yaml");
+  std::ofstream(bad) << "margins:\n  plan_extra_arm: -0.01\n";
   EXPECT_THROW(mmd::load_medium_config(bad.string()), std::runtime_error);
 }
 
@@ -659,6 +674,47 @@ TEST(Problem, SpeedScheduleSlowsThroughATightPassage)
   mmd::RouteTask open = task_on(route);
   p.schedule_speed(open, measured, world_of({}), 0.0);
   for (const double v : open.speed_scale) EXPECT_DOUBLE_EQ(v, 1.0);
+}
+
+TEST(Problem, PlanningMarginWidensOnlyTheCollisionRows)
+{
+  // Phase 5B slice 2: margins.plan_extra_arm widens the arm and panel margin in F2's collision rows only; the
+  // violation at B5's margin (collision_b5_m) and the speed and comfort schedules stay as without it
+  mmd::MediumConfig wide;
+  wide.plan_extra_arm_m = 0.02;
+  const auto p0 = problem(), p2 = problem(wide);
+  // a slab over the robot from 0.9 m up that the arm and panel reach into (penetrating: the deepest rows are arm rows,
+  // violated at both margins; the base stays well below it)
+  const auto world = world_of({mmn::Box{"slab", Eigen::Vector3d(0.9, 0.0, 1.5), Eigen::Vector3d(2.2, 4.0, 1.2), 0.0}});
+  const auto t = moving(p0, state(0.0, 0.0, 0.0, pose("carry")), 0.0);
+  const mmd::Violations v0 = p0.violations(t, world, 0.0), v2 = p2.violations(t, world, 0.0);
+  ASSERT_GT(v0.collision_m, 0.0);
+  EXPECT_NEAR(v2.collision_m, v0.collision_m + 0.02, 1e-9);
+  EXPECT_NEAR(v2.collision_b5_m, v0.collision_m, 1e-9);
+  EXPECT_NEAR(v0.collision_b5_m, v0.collision_m, 1e-12) << "without the extra the two are one";
+  const auto route = straight_route(0.0, 10.0);
+  mmd::RouteTask a = task_on(route), b = task_on(route);
+  p0.schedule_speed(a, state(0.0, 0.0, 0.0, pose("carry")), world, 0.0);
+  p2.schedule_speed(b, state(0.0, 0.0, 0.0, pose("carry")), world, 0.0);
+  EXPECT_EQ(a.speed_scale, b.speed_scale);
+  EXPECT_EQ(a.comfort_scale, b.comfort_scale);
+}
+
+TEST(Problem, FeasibleForB5JudgesTheCollisionAtB5sMargin)
+{
+  // a solution violating F2's planning margin by 0.01 m but not B5's: infeasible for F2, feasible for B5
+  mmd::MediumConfig c;
+  c.plan_extra_arm_m = 0.02;
+  mmd::Violations v;
+  v.collision_m = 0.01;
+  v.collision_b5_m = 0.0;
+  EXPECT_FALSE(mmd::feasible(v, c));
+  EXPECT_TRUE(mmd::feasible_for_b5(v, c));
+  v.collision_b5_m = 0.002;  // beyond slack_feasible_m at B5's margin too
+  EXPECT_FALSE(mmd::feasible_for_b5(v, c));
+  v.collision_b5_m = 0.0;
+  v.torque = 0.01;  // the other kinds as feasible() judges them
+  EXPECT_FALSE(mmd::feasible_for_b5(v, c));
 }
 
 TEST(Problem, ProgressIgnoresTheSpeedSchedule)

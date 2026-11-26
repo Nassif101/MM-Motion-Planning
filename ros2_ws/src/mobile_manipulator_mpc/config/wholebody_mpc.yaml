@@ -26,6 +26,9 @@ medium_max_infeasible_s: 2.0
 # standstill); time: the arc speed lifted to at least the breakaway while the plan is ahead (slice 1 as first designed,
 # not adopted); trajectory (Task 2a): heading, posture, speed and the lag reference at plan time, the lag reference at
 # most medium_max_lead_m (default 0.3 m) ahead of a stage's progress (F2 with sample_dt so its samples carry time).
+# Phase 5B slice 2: B5's infeasible limit (medium_max_infeasible_s) judges a plan by F2's status (at F2's planning
+# margin) or by its feasible_b5 (at B5's own margins; with medium.yaml margins.plan_extra_arm > 0).
+medium_feasibility: status
 medium_speed_index: trajectory  # the default since Phase 5B slice 1 (user 2026-11-26)
 # E2 Task 4b (spec Amendment 1, user decision 2026-11-12): the output stage lifts a sub-breakaway command from rest to
 # the breakaway only in the direction the plan asks for. false: the frozen stage, which lifts in the clamped command's

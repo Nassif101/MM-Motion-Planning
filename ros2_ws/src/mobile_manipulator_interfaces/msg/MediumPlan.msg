@@ -15,4 +15,7 @@ float64 cost
 float64 solve_s
 # Arc length on the route (WholeBodyRoute.path) of the last sample's projection: B5 continues on the route from here.
 float64 splice_s
+# Phase 5B slice 2: the plan is feasible at B5's own margins (F2 may plan with a larger arm margin, margins.plan_extra_arm;
+# without it the same as status ok). B5 reads it for its infeasible limit with medium_feasibility: b5.
+bool feasible_b5
 MediumPlanSample[] samples

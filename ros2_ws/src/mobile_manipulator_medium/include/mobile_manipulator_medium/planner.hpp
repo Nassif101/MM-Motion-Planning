@@ -52,6 +52,9 @@ struct PlanOutput
   bool homotopy_switched = false;  // the swing side flipped (left <-> right) against the last published plan
   bool waiting = false;  // the planner's waiting state after this cycle: its plan does not get anywhere (widens the next)
   bool deadline_cut = false;  // the wall-clock cap (not the iteration budget) cut this cycle (medium diagnosis Task 4)
+  // Phase 5B slice 2: the published solution is feasible at B5's margins (feasible_for_b5; with plan_extra_arm_m 0 the
+  // same as status ok); false for a cycle the cap cut before any solve, a stale_reused plan keeps the last's.
+  bool feasible_b5 = false;
   std::vector<PlanSample> samples;
   std::vector<SeedStats> seeds;
   // Spec 4B-2: the plan every kDisplayStepS from 0 to the horizon, [t, x, y, yaw, q0..q5], for display only (B5 reads

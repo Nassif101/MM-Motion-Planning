@@ -612,6 +612,8 @@ mmd::ClosedLoopOptions Session::loop_options()
           // E1's decision trace: the winner, the cycle's kind and each seed (no timings: same-seed logs stay identical)
           {"seed", out.seed}, {"full_multistart", out.full_multistart}, {"waiting", out.waiting},
           {"homotopy_switched", out.homotopy_switched}, {"seeds", seed_rows(out.seeds, config_.seed_detail)}};
+    // Phase 5B slice 2: B5's judgement of the plan, only when F2 plans wider than B5 (default logs unchanged)
+    if (medium_ && medium_->problem().config().plan_extra_arm_m > 0.0) header["feasible_b5"] = out.feasible_b5;
     if (config_.generated_routes && goal_manager_ && goal_manager_->current()) {
       const auto & token = goal_manager_->current()->search_token;
       header["epoch"] = token.epoch;

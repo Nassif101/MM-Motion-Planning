@@ -325,6 +325,12 @@ TEST(MpcConfig, MediumSpeedIndexLoadsAndIsValidated)
   EXPECT_EQ(load_with("", "medium_speed_index: arc\n").medium_speed_index, MediumSpeedIndex::Arc);
   for (const char * bad : {"frame", "3", "[time]"})
     EXPECT_THROW(load_with("", std::string("medium_speed_index: ") + bad + "\n"), std::runtime_error) << bad;
+  // slice 2: how B5 judges a plan for its infeasible limit: F2's status (default) or feasible_b5
+  EXPECT_EQ(frozen().medium_feasibility, MediumFeasibility::Status);
+  EXPECT_EQ(load_with("", "medium_feasibility: b5\n").medium_feasibility, MediumFeasibility::B5);
+  EXPECT_EQ(load_with("", "medium_feasibility: status\n").medium_feasibility, MediumFeasibility::Status);
+  for (const char * bad : {"margin", "1"})
+    EXPECT_THROW(load_with("", std::string("medium_feasibility: ") + bad + "\n"), std::runtime_error) << bad;
   // Task 2a: trajectory (B5 follows F2's plan by time) and its lag lead
   EXPECT_EQ(load_with("", "medium_speed_index: trajectory\n").medium_speed_index, MediumSpeedIndex::Trajectory);
   EXPECT_DOUBLE_EQ(frozen().medium_max_lead_m, 0.3);

@@ -80,6 +80,9 @@ struct MediumConfig
   double torque_dt = 0.16;     // torque rows every this (s; a multiple of collision_dt; spec: every sample)
   double base_margin_m = 0.12;
   double arm_margin_m = 0.05;
+  // Phase 5B slice 2: F2 plans with arm_margin_m + this in its collision rows only (margins.plan_extra_arm; 0: today);
+  // B5's margin (arm_margin_m) stays the speed and comfort schedules' and the plans' judgement for B5 (feasible_b5).
+  double plan_extra_arm_m = 0.0;
   // B5's collision.contact_points for the SCP's rows and merit: hull points within contact_band_m of each pair's
   // distance get their own rows (Task 9 CP: one closest-point row mispredicts turns at parallel faces). Off until the
   // seeding question is settled (Task 9 CP, 2026-10-30: on R4 they cost about 45 % more time for no feasibility gain).
@@ -161,6 +164,8 @@ struct MediumQp
 struct Violations
 {
   double collision_m = 0.0;  // margin - distance over every collision row
+  // Phase 5B slice 2: the same at B5's margin (arm_margin_m without plan_extra_arm_m; base rows unchanged)
+  double collision_b5_m = 0.0;
   double torque = 0.0;       // (|tau| - L) / L
   double speed_mps = 0.0;    // below 0 or above v_max along the heading
   double hull = 0.0;         // beyond a hull bound, in the bound's own unit (rad, rad/s, rad/s^2, m/s^2)
@@ -209,6 +214,8 @@ public:
   // Medium diagnosis Task 4 (the fork): the arm and panel margin everywhere the problem reads it (its collision rows,
   // the clearance hinge, the seeds' speed), or the per-seed SCP cap. std::invalid_argument unless positive.
   void set_arm_margin(double margin_m);
+  // Phase 5B slice 2: a collision row's margin at B5's (arm_margin_m for the arm and panel rows, the base's as is).
+  double b5_margin(const mobile_manipulator_mpc::DistanceRow & row) const;
   void set_max_iter(int iterations);
   // Phase 5B Task 2 (the fork): the skid weight (body-frame lateral velocity); std::invalid_argument unless finite >= 0.
   void set_skid_weight(double weight);
