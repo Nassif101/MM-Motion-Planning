@@ -377,11 +377,27 @@ def set_summary(root):
         t = door_turn(frames)
         if t is not None and t["exec_half_s"] is not None:
             turns.append(t["exec_half_s"])
-    return {"runs": len(recs), "reached": sum(bool(r["reached"]) for r in recs),
+    cells = {}
+    for r in recs:
+        c = cells.setdefault(r["cell"], [0, 0])
+        c[0] += bool(r["reached"])
+        c[1] += 1
+    return {"runs": len(recs), "reached": sum(bool(r["reached"]) for r in recs), "cells": cells,
             "classes": dict(Counter(r["class"] for r in recs if r["class"] != "reached")),
             "contact_runs": len(contacts), "contacts": sum(contacts), "swing_free_passes": swing_free,
             "fold_back_wins": fb_wins, "door_half_turn_s": statistics.median(turns) if turns else None,
             "door_crossings": len(turns)}
+
+
+def cell_regressions(cells, base_cells, alpha=0.05):
+    """Phase 5B gates: the cells (in both sets) failing in clearly more runs than the baseline's, one-sided Fisher
+    p < alpha: (cell, reached, runs, base reached, base runs), in cell order."""
+    out = []
+    for cell in sorted(set(cells) & set(base_cells)):
+        (ok, n), (bok, bn) = cells[cell], base_cells[cell]
+        if fewer_stalls_p(bn - bok, bn, n - ok, n) < alpha:  # the baseline has fewer failures than the new set
+            out.append((cell, ok, n, bok, bn))
+    return out
 
 
 def write_turn_report(root, out=sys.stdout):
@@ -446,6 +462,7 @@ def main(argv=None):
                 bs = set_summary(base)
                 line += (f" | stalls {sm['runs'] - sm['reached']}/{sm['runs']} vs {bs['runs'] - bs['reached']}/{bs['runs']}, "
                          f"fewer p = {fewer_stalls_p(sm['runs'] - sm['reached'], sm['runs'], bs['runs'] - bs['reached'], bs['runs']):.4f}")
+                line += f" | cells failing more (p < 0.05): {cell_regressions(sm['cells'], bs['cells']) or 'none'}"
             print(line)
     elif args.step == "report":
         write_report(diagnose_runs(args.runs), args.out)

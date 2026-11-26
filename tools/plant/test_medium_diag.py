@@ -336,6 +336,21 @@ def test_set_summary_counts_a_door_run_by_its_whole_script(tmp_path):
     assert md.set_summary(tmp_path)["reached"] == 0
 
 
+def test_set_summary_counts_reached_per_cell(tmp_path):
+    # Phase 5B Task 2 (the gate's "no passing cell failing more"): reached and runs per cell.
+    for name, cell, ok in (("a-s1", "a", True), ("a-s2", "a", False), ("b-s1", "b", True)):
+        write_run(tmp_path, name, door_run(), {"cell": cell, "seed": 1, "reached": ok, "script_success": ok,
+                                               "plant_contacts": 0})
+    assert md.set_summary(tmp_path)["cells"] == {"a": [1, 2], "b": [1, 1]}
+
+
+def test_cell_regressions_flag_only_a_clear_rise_in_failures():
+    # a cell failing in more runs, one-sided Fisher p < 0.05 against the baseline's cell; a cell new to the set is skipped
+    base = {"a": [20, 20], "b": [18, 20], "c": [10, 20]}
+    new = {"a": [14, 20], "b": [17, 20], "c": [12, 20], "d": [0, 20]}
+    assert md.cell_regressions(new, base) == [("a", 14, 20, 20, 20)]
+
+
 def test_door_turn_without_a_turn_has_no_half_time(tmp_path):
     # I2: an arm that never turns (or turns out and back) is not an early turn.
     frames = [hello()] + [door_state(round(0.1 * k, 6), 13.75 + 0.2 * (0.1 * k - 20.0) + 1e-6, [0.0] * 6)
