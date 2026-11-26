@@ -4,7 +4,13 @@
 > superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Get F2 + B5 through E3's gap cells, the R4 door and the low beam by fixing the hand-over between the two
-layers: B5's speed lookup (the standstill), the shared margin, and F2's late passage turn.
+layers: F2's plans that the skid-steer cannot drive (the standstill and the late turn, revised 2026-11-26), the shared
+margin, and F2's late passage turn.
+
+**Revision 2026-11-26 (the user agreed the root cause, docs/experiments/phase5b/root_cause.md):** Task 1's time index
+and Task 2's floor and fork tooling are kept behind their switches (off); slice 1 is now "drivable F2 plans"
+(Tasks 2-2c below, the spec's "Slice 1, revised"). Tasks 3-9 unchanged, except that Task 6 starts by re-measuring the
+door turn on slice 1's plans.
 
 **Architecture:** Three slices, each behind switches whose old values keep today's logs byte-identical, each judged on
 perturbed-run ensembles against a fresh baseline (Task 0) and closed by a user checkpoint. Runtime code in C++
@@ -62,7 +68,11 @@ at most the breakaway. Task 1 updates the spec line.
 5. **`plan_extra_arm_m` larger than a gap allows** (F2 infeasible at its own margin everywhere): `status` reads
    `infeasible` but `feasible_b5` can be true, and B5 keeps following; the logs carry both so the geometry-bound cells
    are visible. Test in Task 4 (`PlanInfeasibleAtItsMarginCanBeFeasibleForB5`).
-
+6. **A goal behind the robot with sideways motion expensive** (the hallway overshoot and turnaround): the base must
+   still settle within the goal tolerance; a turnaround that leaves a sideways residual is Task 2b's case. Test with
+   Task 2b's fix.
+7. **F2's cycle time with a stiff skid weight:** the SCP may need more iterations; the cycle p99 against Task 0's in
+   Task 2c's gate, and `medium_5hz.yaml` still runs (Task 9's smoke run).
 ---
 
 ### Task 0: Today's numbers and the turn metric
@@ -155,24 +165,59 @@ at most the breakaway. Task 1 updates the spec line.
   reference runs with the default (`arc`): fingerprints equal.
 - [ ] **Step 5: Commit.**
 
-### Task 2: Slice 1 runs, gate and checkpoint 1
+### Task 2: Close the first slice 1 (record, no code)
 
-**Files:**
-- Create: `docs/experiments/phase5b/b5_time.yaml` (a `wholebody_mpc.yaml` copy with `medium_speed_index: time`)
-- Modify: `docs/experiments/phase5b/results.md`, `docs/roadmap.md` (decision log)
+**Files:** Modify `docs/experiments/phase5b/results.md`, `docs/roadmap.md` (decision log).
 
-- [ ] **Step 1: Forks first:** `fork_replay.py run --mode closed` style replays of the diagnosis' 18 creep fork points
-  and the door run (`r4_from_east-f2-realistic-lattice-s18:105.26`) with the B5 config variant (fork_replay's
-  `b5_config`); a new mode `--mode b5cfg --b5-config FILE` if none fits (with a test in `test_fork_replay.py`). Report:
-  how many get moving (base progress > 0.1 m within 5 s) and reach.
-- [ ] **Step 2: Ensembles:** `ensembles.sh variant s1_time --b5-config docs/experiments/phase5b/b5_time.yaml`.
-- [ ] **Step 3: Gate** (spec Slice 1): no stall that is a standstill (stalls with B5's command under the dead band
-  while F2 asks for motion: `medium_diag` class `ok_plan_b5_creep` on the rerun with `--diagnostics` where needed), no
-  new contacts, no cell that passed in Task 0 failing in more runs beyond noise (report per cell). Write the results
-  table and a problem/cause/resolution table; roadmap entry.
-- [ ] **Step 4: Commit**; **stop for checkpoint 1**: the user rules on the default (`time`) before slice 2. On "yes",
-  set `medium_speed_index: time` in `wholebody_mpc.yaml` in its own commit (reference logs regenerated and recorded as
-  the new reference).
+- [ ] **Step 1:** results.md "Task 2": the forks (`forks_speed`, `forks_speed2`, `forks_skid` reports: control 0/19,
+  time 10/19, floor 9/19, skid500 11/19, skid5000 15/19 reached) and the four ensembles (Task 0, `s1_time`,
+  `s1_skid_only`, `s1_skid5000`: gap reached, standstills, contact runs, door, beam), the problem/cause/resolution
+  table (the standstill read as a speed problem; the floor; the sideways plans; the contacts and hallway misses with
+  skid 5000), and a pointer to root_cause.md. Roadmap entry: the time index built and left off; the root cause; the
+  revised slice 1.
+- [ ] **Step 2: Commit.**
+
+### Task 2a: The contacts with skid 5000 (diagnose, then fix)
+
+**Files:** per the finding; tests with the fix.
+
+- [ ] **Step 1: Replay** `e3_gap_turn_3-…-s15` and `e3_gap_turn_4-…-s14` of `s1_skid_only` (their summary args, with
+  `--diagnostics --row-trace`) from 3 s before the first contact: per B5 cycle the plan followed, B5's predicted
+  panel-brace distance and rows (row trace), the executed command, the plant's distance; per F2 plan the panel's
+  distance at its 0.16 s collision samples and between them (the display block every 0.1 s). Expected: one of (i) F2's
+  samples miss the swept panel during a fast base turn, (ii) B5's rows do not hold the swing, (iii) the switch from the
+  infeasible fallback starts B5 on a plan far from the state.
+- [ ] **Step 2: The fix for the finding,** test-first (a test that reproduces the swing at unit level fails first),
+  behind a switch whose old value keeps the logs byte-identical; never by weakening B5's margins or gate. Rule and
+  ledger the choice; a choice that changes B5's safety contract stops for the user.
+- [ ] **Step 3:** the two runs rerun with the fix (no contact), then the gap set (160) with skid 5000 + the fix: no
+  contact run beyond Task 0's one. **Commit.**
+
+### Task 2b: The final approach with skid 5000 (diagnose, then fix)
+
+**Files:** per the finding; tests with the fix.
+
+- [ ] **Step 1: Replay** the 5 `r4_from_west` hallway misses of `s1_skid_only` (seeds 7, 8, 11, 17, 18): the base's
+  sideways offset from the lattice route along the run (where it builds up: the overshoot and turnaround), the winning
+  plan's cost terms and the other seeds at the stop, the goal tolerance the session applies.
+- [ ] **Step 2: Candidates by the finding,** each as a fork key (no rebuild between forks): (a) a stronger route pull
+  (`contour` 0.5 to 2 / 5, a new fork key `contour`), so no residual builds up; (b) if the residual comes from the
+  turnaround itself, a goal-approach move for a residual (back up, turn, drive). Forks of the 5 runs at their first
+  stop, then the door set (60) with skid 5000 + the candidate. Test-first for any code.
+- [ ] **Step 3: Commit.**
+
+### Task 2c: Slice 1 gate and checkpoint 1
+
+**Files:** `docs/experiments/phase5b/medium_drivable.yaml` (medium.yaml with the chosen skid and Task 2b's setting),
+results.md, roadmap.
+
+- [ ] **Step 1: Ensembles** `ensembles.sh variant s1_drivable --medium-config docs/experiments/phase5b/medium_drivable.yaml`
+  (plus Task 2a's B5 setting, if any, with `--b5-config`).
+- [ ] **Step 2: Gate** (spec "Slice 1, revised"): gap stalls below 74/160 (Fisher p < 0.05), no contact run beyond
+  Task 0's one, door not worse than 59/60 and no cell failing clearly more (`sets --against`), beam 20/20; F2's cycle
+  p99 (summary `medium_solve_s`) against Task 0's. The door turn (`medium_diag.py turn`) recorded for Task 6.
+- [ ] **Step 3: Commit; stop for checkpoint 1:** the user rules the defaults. On "yes", the defaults in
+  `medium.yaml` (and `wholebody_mpc.yaml` if Task 2a changed B5) in their own commit, the reference logs regenerated.
 
 ### Task 3: Slice 2's geometry check
 
@@ -250,6 +295,10 @@ at most the breakaway. Task 1 updates the spec line.
   (reference logs re-recorded).
 
 ### Task 6: Slice 3 code: passage onset, the sticky passage pose, candidates (a) and (b)
+
+**Revision 2026-11-26:** first re-measure the door turn on slice 1's drivable plans (Task 2c's door set,
+`medium_diag.py turn`); if the executed half-turn is already >= ~3 s before the plane, Tasks 6-8 shrink to what the
+seeds and the sticky pose still need (rule and ledger).
 
 **Files:**
 - Modify: `mobile_manipulator_medium` (`planner.hpp/.cpp`: the passage state; `problem.hpp/.cpp`: `kComfortAheadM`

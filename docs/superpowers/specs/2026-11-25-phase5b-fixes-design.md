@@ -1,6 +1,7 @@
 # Phase 5B, stage 1: the F2/B5 hand-over, the standstill and the late passage turn (design)
 
-Date: 2026-11-25. Branch `phase5b-fixes` (off main 8a12cd2). Status: draft for the user's approval.
+Date: 2026-11-25, revised 2026-11-26. Branch `phase5b-fixes` (off main 8a12cd2). Status: approved 2026-11-25; slice 1
+replaced 2026-11-26 (the user agreed the root cause and its fix, below).
 
 ## Intent
 
@@ -20,6 +21,19 @@ the executed one, another joint in 49 of 50); F2 settles on the executed pose ab
 done 1.3 s, about 0.4 m, before the door) follows the last plans (1.2 s). **The late turn is F2's: no incentive to
 turn early (the strong comfort pull `comfort_free` is already released 1.5 m before a conflict; the weak `comfort`
 0.05 remains; the clearance hinge acts within 0.25 m), and a passage pose chosen late. B5 is not the bottleneck.**
+
+### Revision 2026-11-26: the root cause (docs/experiments/phase5b/root_cause.md)
+
+Slice 1 as first designed (B5 reads F2's speed by plan time) and its follow-ups moved the failures instead of removing
+them. The logs show why: **F2 plans the base as nearly holonomic** (route pull `contour` 0.5, sideways cost `skid`
+50). It plans no sideways motion until a passage is about 1 m away, then resolves it in the last 0.5 m with a short
+sideways slide (2-7 cm, 0.6-1.6 rad off the base's heading), the cheapest term in its cost there. The base is a
+skid-steer: it cannot slide, B5 scales its speed by the heading error, and the robot stands in front of the gap; at
+the door the same late resolution is the late turn. Making sideways motion expensive (skid 5000) lets the gap pass far
+more often (86 to 112 of 160 alone) but exposes two consequences: 2 gap runs with a contact (a base turn sweeps the
+panel into a brace) and 5 of 20 r4_from_west runs that park 0.15-0.23 m sideways off the hallway goal (no manoeuvre
+to remove a sideways residual). The time index adds 2 of 160 on drivable plans. **User (2026-11-26): fix it in F2 —
+no sideways motion — after fixing its two consequences; the time index stays off.**
 
 ## Goals (the user's bar, 2026-11-25)
 
@@ -69,7 +83,10 @@ Rerun the gap (160), door (60) and beam (20) ensembles on main 8a12cd2 with the 
 differ). Also: the late-turn metric as `medium_diag.py turn` (below), its baseline on the rerun door runs, and the
 reference-log fingerprints of 8a12cd2 (`reference_logs.json`).
 
-### Slice 1: time-indexed speed in B5's medium reference
+### Slice 1 as first designed: time-indexed speed in B5's medium reference (superseded 2026-11-26)
+
+Built and kept behind `medium_speed_index: arc` (the default), with the breakaway floor and the forks' tooling
+(commits 226de01..ef89494); not adopted (the revision above). The text below is the record of what was built.
 
 - Each plan sample carries its plan time: a new `t` (s from the plan's stamp) in `MediumSample` and in
   `mobile_manipulator_interfaces/MediumPlanSample` (today `s, x, y, yaw, speed, q`; the samples are spaced by arc
@@ -102,6 +119,23 @@ reference-log fingerprints of 8a12cd2 (`reference_logs.json`).
   Gate: no stall left that is a standstill (B5's command under the dead band while F2 asks for motion), no new
   contacts, no regression in passing cells.
 
+### Slice 1, revised (2026-11-26): drivable F2 plans
+
+- **No sideways motion in F2's plans.** F2's skid weight raised (5000, the forks' and ensembles' best; a hard row on
+  the body-frame lateral velocity only if the weight leaves sideways speed above B5's reach, my call). Behind the
+  existing key (`weights.skid`, today 50), so the default logs stay byte-identical until the gate.
+- **The contacts first (2 runs: e3_gap_turn_3 s15, e3_gap_turn_4 s14 with skid 5000):** one replay each with B5's
+  diagnostics and row trace around the contact, to find why B5 follows a plan whose base turn sweeps the panel into a
+  brace (F2's 0.16 s collision samples during a fast turn, B5's rows on the swing, or the switch from the infeasible
+  fallback). The fix follows the finding; it must not weaken B5's own rows or gate (anti-goal).
+- **The final approach (5 r4_from_west hallway misses):** one replay with the winning plan's cost terms and the other
+  seeds at the stop, to find what holds the base 0.15-0.23 m off. Candidates, by the finding: a stronger route pull
+  (`contour`, today 0.5) so no sideways residual builds up on a drivable lattice route, or a goal-approach move (back
+  up, turn, drive) when a residual is left. Chosen on forks of the 5 runs, then the door set.
+- **Gate:** gap stalls below Task 0's 74/160 (one-sided Fisher p < 0.05), no contact run beyond Task 0's one, door
+  not worse than Task 0 (59/60, no cell failing clearly more), beam 20/20; F2's cycle p99 within its 0.28 s cap share
+  as today (a stiffer cost may slow the solver). Then the user rules the defaults (checkpoint 1).
+
 ### Slice 2: two margins and B5's judgement
 
 - F2 plans with a larger arm and panel margin in its **collision constraint rows only**:
@@ -124,6 +158,9 @@ reference-log fingerprints of 8a12cd2 (`reference_logs.json`).
   "clearly fewer"), no new contacts; door and beam not worse; the choice between 2a, 2c or both on these numbers.
 
 ### Slice 3: passage seeds, a sticky passage pose, the early-turn term
+
+Revision 2026-11-26: the door turn is re-measured on slice 1's drivable plans first (`medium_diag.py turn`); the
+candidates below only if it still misses the bar.
 
 - **Passage onset:** the first cycle a conflict (the comfort pose below its clearance on the route, the conflict test
   behind `comfort_scale`) enters the horizon. That cycle requests a full multistart through the existing
@@ -166,7 +203,8 @@ reference-log fingerprints of 8a12cd2 (`reference_logs.json`).
 ## My calls (the user can override)
 
 - Task 0 reruns today's baseline on 8a12cd2; three slices in order, each a checkpoint for the user before the next.
-- Slice 1's cap: the time index lifts a start up to the breakaway speed, never above F2's speed at the place.
+- Slice 1 (revised): skid 5000 to start; a hard lateral row only if the weight is not enough; the contacts and the
+  final approach each diagnosed on one replay before their fix; the time index kept, off.
 - Slice 2: the larger margin in F2's collision rows only; `plan_extra_arm_m` 0.02 m to start; the base margin unchanged;
   "clearly fewer" = one-sided Fisher exact p < 0.05.
 - Slice 3: the onset multistart through the existing capped path, spread over cycles; passage hysteresis 0.5;
