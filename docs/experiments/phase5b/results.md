@@ -120,3 +120,24 @@ runs take 1.28x as long (median; the base enters the goal tolerance at 0.03 m/s 
 | Skid 5000: 5 hallway misses, door standstills | the same arc reading | resolved on all 9 seeds by the same change |
 | A planned arm motion or turn without base travel had no samples in time | F2 sampled by arc and yaw only | `sample_dt` (0 off) |
 
+## Task 2c: slice 1 gate (drivable F2 plans, B5 follows them by time; 2026-11-26)
+
+Runs: `ensembles.sh variant s1_traj --b5-config docs/experiments/phase5b/b5_trajectory.yaml --medium-config
+docs/experiments/phase5b/medium_skid5000_dt.yaml` (a82e42c: trajectory index, skid 5000, sample_dt 0.2), 240 runs,
+17:02-17:28, no host sleep, no Unity.
+
+| Set | Task 0 | `s1_traj` | Gate |
+|---|---|---|---|
+| Gap | 86/160 reached, 74 stalls (21 standstills, 51 infeasible, 2 timeouts), 1 contact run (1 tick) | **129/160**, 31 stalls (all infeasible: 25 B5 fallback, 6 gate hold), **0 contact runs**; one-sided Fisher p < 0.0001; no cell failing more | passed |
+| Door | 59/60 (r4_from_east s18 standstill) | **58/60** (r4_from_east s2 and s7: `infeasible_gate_hold` at the door mouth, about (7.8, 13.4), after reaching the hallway; s18 passes); no cell failing more (p 0.88 against "fewer"); half-turn 1.78 s before the plane (1.30) | one run short of the bar's "not worse than 59/60": for the user |
+| Beam | 20/20, 5 swing-free passes, 31 `fold_back` wins | **20/20**, 14 swing-free, 18 `fold_back` wins | passed |
+| F2 cycle p99 | gap 0.138 s, door 0.141 s, beam 0.109 s | gap 0.119 s, door 0.128 s, beam 0.099 s | passed (within the 0.28 s cap) |
+| Time to goal (runs reached in both) | - | median ratio gap 1.23 (78 runs), door 1.25 (57), beam 1.23 (20); the last metre 5.4 s to 8.1 s (gap and beam) | reported (Task 2a review I1) |
+
+- **No standstill is left anywhere** (0 `ok_plan_b5_creep` in 240 runs, 22 in Task 0), and no contact (Task 0's one
+  contact run passes cleanly). The gap's remaining 31 stalls are all infeasible plans: slice 2's margin hand-over.
+- The two door failures are the same class at the door mouth (B5's slack gate holds on F2's plan there), new against
+  Task 0's pass on those seeds; one fewer run than the bar. Slice 2 targets exactly this hand-over.
+- The slowdown is mostly the final approach: B5 now follows F2's own speed into the goal (F2's taper) instead of its
+  own taper and breakaway floor.
+

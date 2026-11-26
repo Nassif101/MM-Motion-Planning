@@ -1793,6 +1793,29 @@ Keep old variant as baseline? the representation and backend options remain in `
 Follow-up: Task 12 (closed loop): motion quality for both arm masks; Phase 6: tilted openings, contact points.
 References: [phase5a.md](experiments/medium-horizon/phase5a.md) "Open-loop bench, solver and seeds".
 
+## 2026-11-26 - Phase 5B fixes, slice 1: drivable F2 plans that B5 follows by time (gate)
+
+Phase: 5B, stage 1 (the F2/B5 hand-over), Tasks 2a and 2c
+Component: `mobile_manipulator_mpc` (B5's medium reference: `medium_speed_index: trajectory`), `mobile_manipulator_medium`
+(F2's skid weight, `sample_dt`), `mobile_manipulator_campaign` (the pairing check)
+Problem / hypothesis: with F2's sideways cost raised (skid 5000) F2 turns on the spot instead of sliding; B5 read the
+turn by arc length and compressed 4 s of turn and arm swing into ~1 s (2 gap contact runs); the same arc reading was
+the standstill.
+Variants considered: B5 follows F2's plan by time (chosen, user 2026-11-26); time only where the plan turns on the spot;
+slowing B5 near obstacles.
+Decision: (user) B5 reads heading, posture, speed and the lag reference at plan time (the lag at most 0.3 m ahead),
+on the plan's samples; F2 samples also every 0.2 s of plan time; the two go together (the session refuses a mismatch).
+Reason: 27 of 27 standstill and door seeds reached without contact; the ensembles below.
+Benchmark scenario(s): E3's eight gap cells, `corpus_door.json`, `v2_low_beam_123_nav`.
+Metrics before / after: gap 86/160 to 129/160, contact runs 1 to 0, standstills 22 to 0 (all sets); door 59/60 to
+58/60 (two `infeasible_gate_hold` at the door mouth); beam 20/20 (swing-free passes 5 to 14); F2's cycle p99 lower;
+time to goal 1.23-1.25x (the last metre 5.4 s to 8.1 s).
+Trade-offs / regressions: slower final approaches; the door one run short of 59/60.
+Keep old variant as baseline? Yes: Task 0 (main 8a12cd2); defaults unchanged until checkpoint 1.
+Follow-up: checkpoint 1 (the defaults); slice 2 (the margin hand-over: all 31 remaining gap stalls and both door
+failures are infeasible plans); slice 3 re-measured on these plans.
+References: [results.md](experiments/phase5b/results.md), [root_cause.md](experiments/phase5b/root_cause.md).
+
 ## 2026-11-26 - Phase 5B fixes: the passage stalls are F2's sideways plans; slice 1 revised
 
 Phase: 5B, stage 1 (the F2/B5 hand-over), Task 2
