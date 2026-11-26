@@ -599,8 +599,7 @@ namespace
 // Trajectory reading applies on the plan's samples; beyond them (the Nav2 remainder) B5 reads by arc as before.
 bool by_time(const Inputs & in, double s)
 {
-  return in.medium != nullptr && in.medium_speed_index == MediumSpeedIndex::Trajectory &&
-         s <= in.medium->samples_length() + 1e-6;
+  return in.medium != nullptr && in.medium_speed_index == MediumSpeedIndex::Trajectory && !in.medium->beyond_samples(s);
 }
 }  // namespace
 

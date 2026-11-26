@@ -37,6 +37,9 @@ public:
   const Route & route() const { return route_; }
   double goal_s() const { return route_.length(); }  // the Nav2 goal is the route's end
   double samples_length() const { return s_.back(); }  // where the samples end on the route
+  // Whether arc length s lies on the Nav2 remainder after the samples (the one check the arc lookups and B5's
+  // trajectory reading share; Task 2a review M3).
+  bool beyond_samples(double s) const;
 
   // At arc length s on route(): between samples linear in s (yaw by its shortest turn), at a run of samples at one s
   // the last of them; beyond the samples with a Nav2 remainder the route's tangent, infinity (B5's own progress speed)

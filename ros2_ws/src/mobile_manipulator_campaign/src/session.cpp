@@ -247,6 +247,19 @@ void Session::reset(const std::string & scenario, const std::string & bag, std::
   // everything that can throw (an unknown scenario, a bag that cannot be read, a scenario outside the V2 site, the
   // profile) is built into locals first: a failed reset leaves the previous run whole (final review)
   ClosedLoopCase c = make_case(scenario, bag, config_.medium_config, config_.b5_config);
+  // Phase 5B Task 2a review I3: B5's trajectory index reads F2's plan by time and needs its time samples (sample_dt);
+  // the arc (and time) index must not get them (index_at would pick among timed samples at one arc position). The
+  // fork's index too: with time samples the run before a fork to trajectory is itself a mismatch.
+  if (config_.medium) {
+    const bool timed = c.bench->config().sample_dt > 0.0;
+    auto paired = [&](mobile_manipulator_mpc::MediumSpeedIndex index) {
+      return (index == mobile_manipulator_mpc::MediumSpeedIndex::Trajectory) == timed;
+    };
+    if (!paired(c.b5_config.medium_speed_index) ||
+        (fork_.b5_medium_speed_index && (!paired(*fork_.b5_medium_speed_index) || timed)))
+      throw std::invalid_argument(
+        "Session: medium_speed_index trajectory and the medium config's sample_dt > 0 go together (Phase 5B)");
+  }
   const std::string b5_sha = sha256_file(b5_config_path(config_.b5_config));
   if (config_.tracking_model == "none") {  // E2 Task 7: the run's tracking model and its online correction
     // the unicycle: no correction either (final review C2: an estimator would learn a turn map onto the identity

@@ -1640,3 +1640,49 @@ TEST(Session, ForkB5SpeedIndexReachesTheStepper)
   EXPECT_GT(forked, 0.07) << "plain " << plain;
   EXPECT_GT(forked, 2.5 * plain);
 }
+
+namespace
+{
+// The installed wholebody_mpc.yaml with medium_speed_index `index`, the installed medium.yaml with sample_dt `dt`.
+std::string b5_index_variant(const std::string & index)
+{
+  std::ifstream in(shipped_b5_yaml());
+  const auto path = std::filesystem::temp_directory_path() / ("b5_index_" + index + ".yaml");
+  std::ofstream out(path);
+  for (std::string line; std::getline(in, line);)
+    out << (line.rfind("medium_speed_index:", 0) == 0 ? "medium_speed_index: " + index : line) << "\n";
+  return path.string();
+}
+std::string medium_dt_variant(double dt)
+{
+  std::ifstream in(ament_index_cpp::get_package_share_directory("mobile_manipulator_medium") + "/config/medium.yaml");
+  const auto path = std::filesystem::temp_directory_path() / ("medium_dt_" + std::to_string(dt) + ".yaml");
+  std::ofstream out(path);
+  out << in.rdbuf() << "\nsample_dt: " << dt << "\n";
+  return path.string();
+}
+}  // namespace
+
+TEST(Session, TrajectoryIndexAndTimeSamplesComeTogether)
+{
+  // Phase 5B Task 2a review I3: B5's trajectory index needs F2's time samples (without them a planned wait's arm motion
+  // is read late, the swing after the wait), and the arc index must not get them (index_at would pick among timed
+  // samples at one arc position by sub-millimetre drift): either mismatch is refused at reset, the fork's too
+  auto reset_with = [](const std::string & b5, const std::string & medium, const mmc::ForkConfig & fork = {}) {
+    auto c = ideal();
+    c.b5_config = b5;
+    c.medium_config = medium;
+    c.fork = fork;
+    mmc::Session s(c);
+    s.reset("v2_door_105_nav", "", std::nullopt, 1);
+  };
+  EXPECT_THROW(reset_with(b5_index_variant("trajectory"), ""), std::invalid_argument);
+  EXPECT_THROW(reset_with("", medium_dt_variant(0.2)), std::invalid_argument);
+  EXPECT_NO_THROW(reset_with(b5_index_variant("trajectory"), medium_dt_variant(0.2)));
+  EXPECT_NO_THROW(reset_with("", ""));
+  // a fork to the trajectory index: without time samples a mismatch after the fork, with them one before it
+  EXPECT_THROW(reset_with("", "", fork_at(1.0, {{"b5_medium_speed_index", "trajectory"}})), std::invalid_argument);
+  EXPECT_THROW(reset_with("", medium_dt_variant(0.2), fork_at(1.0, {{"b5_medium_speed_index", "trajectory"}})),
+               std::invalid_argument);
+}
+

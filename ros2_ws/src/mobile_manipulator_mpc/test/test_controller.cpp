@@ -2944,9 +2944,10 @@ TEST(MediumMode, TimeIndexStartsTheBaseOnAPlanFromRest)
 
 namespace
 {
-// A fresh F2-like plan from the measured pose (Phase 5B Task 2a, the contacts' shape): the base turns on the spot to
-// yaw 0.6 at 0.15 rad/s (samples every 0.1 rad, 1 mm apart, the pan with it from 0.3 rad towards -0.2), then drives
-// 2 m along its new heading at 0.15 m/s.
+// A fresh F2-like plan from the measured pose (Phase 5B Task 2a, the contacts' shape): the base turns to yaw 0.6 at
+// 0.15 rad/s (samples every 0.1 rad, the pan with it from its pose towards -0.2) while its samples drift 8 mm each,
+// starting 2.5 cm behind the base (the contact runs' base sat inside the turn's cluster of samples), then drives 2 m
+// along its new heading at 0.15 m/s (review I2: the arc reading then reads mid-turn and beyond at once).
 std::vector<MediumSample> turn_plan_from(const State & x)
 {
   std::vector<MediumSample> out;
@@ -2957,13 +2958,13 @@ std::vector<MediumSample> turn_plan_from(const State & x)
     const double u = static_cast<double>(i) / turns;
     Eigen::Matrix<double, 6, 1> q = posture().comfort;
     q(0) = x(3) + u * (-0.2 - x(3));
-    MediumSample m{0.0, x(0) + 0.001 * i, x(1), yaw0 + u * (yaw1 - yaw0), 0.0, q};
+    MediumSample m{0.0, x(0) - 0.025 + 0.008 * i, x(1), yaw0 + u * (yaw1 - yaw0), 0.0, q};
     m.t = t;
     out.push_back(m);
     t += std::abs(yaw1 - yaw0) / turns / 0.15;
   }
   t -= std::abs(yaw1 - yaw0) / turns / 0.15;
-  const Eigen::Vector2d p0(x(0) + 0.001 * turns, x(1));
+  const Eigen::Vector2d p0(x(0) - 0.025 + 0.008 * turns, x(1));
   for (int i = 1; i <= 20; ++i) {
     Eigen::Matrix<double, 6, 1> q = posture().comfort;
     q(0) = -0.2;
@@ -3002,17 +3003,21 @@ std::array<double, 4> turn_timing(MediumSpeedIndex index)
 
 TEST(MediumMode, TrajectoryIndexKeepsAnInPlaceTurnsTiming)
 {
-  // Phase 5B Task 2a: F2 plans a turn on the spot (0.6 rad at 0.15 rad/s, the pan with it) within millimetres of arc.
-  // By plan time B5 turns at the plan's pace: about 0.15 rad after 1 s, the 0.6 rad after 4 s, the pan following; the
-  // arc reading does not keep that timing (it reads the turn's end, or nothing, from where the base is).
+  // Phase 5B Task 2a: F2 plans a turn (0.6 rad at 0.15 rad/s, the pan 0.5 rad with it) within 5 cm of arc, the base
+  // 2.5 cm into it. By plan time B5 turns at the plan's pace: about 0.15 rad and a pan change of about 0.12 rad after
+  // 1 s, the 0.6 rad after 4 s; by arc it reads mid-turn and the turn's end at once (review I2: the contacts'
+  // compression, the pan swung ahead of the plan).
   const auto traj = turn_timing(MediumSpeedIndex::Trajectory), arc = turn_timing(MediumSpeedIndex::Arc);
   std::printf("yaw at 1 s / 4 s: trajectory %.3f / %.3f, arc %.3f / %.3f; pan at 1 s: trajectory %.3f, arc %.3f\n",
               traj[0], traj[2], arc[0], arc[2], traj[1], arc[1]);
   EXPECT_GT(traj[0], 0.07);
   EXPECT_LT(traj[0], 0.25);
   EXPECT_NEAR(traj[2], 0.6, 0.1);
-  const bool arc_keeps = arc[0] > 0.07 && arc[0] < 0.25 && std::abs(arc[2] - 0.6) < 0.1;
-  EXPECT_FALSE(arc_keeps);
+  const double pan_traj = 0.3 - traj[1], pan_arc = 0.3 - arc[1];  // the pan's change in the first second
+  EXPECT_GT(pan_traj, 0.05);
+  EXPECT_LT(pan_traj, 0.2) << "the plan's pace: 0.125 rad in 1 s";
+  EXPECT_GT(pan_arc, pan_traj + 0.1) << "the arc reading swings the pan ahead of the plan";
+  EXPECT_GT(arc[0], traj[0] + 0.05) << "and turns the base ahead of it";
 }
 
 TEST(MediumMode, TrajectoryIndexStartsTheBaseOnAPlanFromRest)

@@ -72,10 +72,12 @@ size_t MediumReference::index_at(double s) const
   return after == s_.begin() ? 0 : static_cast<size_t>(after - s_.begin()) - 1;
 }
 
+bool MediumReference::beyond_samples(double s) const { return remainder_ && s > samples_length() + kSameM; }
+
 double MediumReference::yaw_at(double s) const
 {
   if (route_.is_stationary()) return samples_.back().yaw;
-  if (remainder_ && s > samples_length() + kSameM) return route_.heading_at(s);
+  if (beyond_samples(s)) return route_.heading_at(s);
   const size_t i = index_at(s);
   if (i + 1 >= samples_.size()) return samples_[i].yaw;
   const double u = (s - s_[i]) / (s_[i + 1] - s_[i]);
@@ -85,7 +87,7 @@ double MediumReference::yaw_at(double s) const
 double MediumReference::speed_at(double s) const
 {
   if (route_.is_stationary()) return 0.0;
-  if (remainder_ && s > samples_length() + kSameM) return std::numeric_limits<double>::infinity();
+  if (beyond_samples(s)) return std::numeric_limits<double>::infinity();
   const size_t i = index_at(s);
   if (i + 1 >= samples_.size()) return samples_[i].speed;
   const double u = (s - s_[i]) / (s_[i + 1] - s_[i]);
@@ -169,7 +171,7 @@ double medium_progress_speed(const MediumReference & medium, double s, double ta
 Eigen::Matrix<double, 6, 1> MediumReference::posture_at(double s) const
 {
   if (route_.is_stationary()) return samples_.back().q;
-  if (remainder_ && s > samples_length() + kSameM) return comfort_;
+  if (beyond_samples(s)) return comfort_;
   const size_t i = index_at(s);
   if (i + 1 >= samples_.size()) return samples_[i].q;
   const double u = (s - s_[i]) / (s_[i + 1] - s_[i]);

@@ -1367,7 +1367,28 @@ TEST(Formulation, TrajectoryLagReferenceIsThePlansArcAtMostTheMaxLeadAhead)
   // ahead of the plan: its arc (pulled back)
   in.medium_age_s = 4.5;
   EXPECT_NEAR(f.lag_reference(in, goal_s, 0.5, 0), ref.arc_at_time(4.5), 1e-12);
-  // never beyond the goal
-  EXPECT_LE(f.lag_reference(in, 0.3, 0.2, 0), 0.3);
+  // never beyond the goal (a goal before the plan's arc at that time)
+  in.medium_age_s = 9.0;
+  EXPECT_NEAR(f.lag_reference(in, 0.3, 0.2, 0), 0.3, 1e-12);
+}
+
+TEST(Formulation, TrajectoryIndexReadsByArcBeyondThePlansSamples)
+{
+  // Task 2a review M2: on the Nav2 remainder after the samples B5 reads by arc as before (the route's tangent, the
+  // comfort pose, a step at its own progress speed), whatever the plan time
+  const Formulation f = formulation();
+  const Route nav2({Vector2d(0.0, 0.0), Vector2d(3.0, 0.0)});
+  const MediumReference ref(timed_turn(), nav2, 1.506, posture().comfort, MediumSpeedIndex::Trajectory);
+  ASSERT_TRUE(ref.beyond_samples(2.0));
+  Inputs in{State::Zero(), Control::Zero(), &ref.route(), ref.route().length(), 0.0, {}, posture(), 0.0};
+  in.medium = &ref;
+  in.medium_speed_index = MediumSpeedIndex::Trajectory;
+  in.medium_age_s = 1.0;  // mid-turn by time
+  EXPECT_NEAR(f.medium_yaw_ref(in, 2.0, 3), ref.yaw_at(2.0), 1e-12);
+  EXPECT_NEAR((f.medium_posture_ref(in, 2.0, 3) - ref.posture_at(2.0)).norm(), 0.0, 1e-12);
+  in.medium_speed_index = MediumSpeedIndex::Arc;
+  const double arc_ref = f.lag_reference(in, ref.route().length(), 2.0, 3);
+  in.medium_speed_index = MediumSpeedIndex::Trajectory;
+  EXPECT_NEAR(f.lag_reference(in, ref.route().length(), 2.0, 3), arc_ref, 1e-12);
 }
 
