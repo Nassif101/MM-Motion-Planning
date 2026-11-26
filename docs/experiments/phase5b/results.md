@@ -87,3 +87,34 @@ skid 5000 `r4_from_west` fails 5 of 20 (a cell regression, p < 0.05): the hallwa
 | Skid 5000: 5 hallway goals missed 0.15-0.23 m sideways | a sideways residual after the overshoot and turnaround that F2 cannot remove without sliding | Task 2b |
 | `ForkB5SpeedIndexReachesTheStepper` failed after the floor | the floor moved its replay 0.094 m, under the test's 0.1 m bar; the campaign suite was not run after that commit | the bar set to the floor's (ef89494); every suite run after each commit since |
 
+## Task 2a: B5 follows F2's plan by time (2026-11-26)
+
+**The contacts' cause** (replays `experiment_runs/phase5b/t2a`, `--diagnostics --row-trace`, both contacts reproduced):
+B5's arc-length reading of F2's turn on the spot. With skid 5000 F2 turns the base 0.6 rad and swings the arm 0.8-1.0
+rad over ~4 s within 1-7 cm of arc; B5 reads the turn's end once the base creeps a few cm and the later driving speed
+past it, drives and swings at once (q0 0.75 to 0.22 rad in 1 s), the panel crosses the gap and the arm's stopping
+distance carries it into the far brace. User: B5 follows F2's plan by time (`medium_speed_index: trajectory`, F2's
+`sample_dt`; spec "Slice 1, revised").
+
+**Whole runs** (`experiment_runs/phase5b/t2a_seeds`; `b5_trajectory.yaml` + `medium_skid5000_dt.yaml`): the 18 gap
+standstill seeds and the 9 door seeds of Task 2b (r4_from_west 7, 8, 11, 17, 18; r4_from_east 1, 5, 16, 18):
+
+| Runs | Task 0 | skid 5000 alone | skid 5000 + trajectory |
+|---|---:|---:|---:|
+| 18 gap standstill seeds | 0 | 15 | 18 |
+| 9 door seeds | 8 | 2 | 9 |
+| Contact runs | 0 | 0 | 0 |
+
+The two contact seeds of `s1_skid_only` (e3_gap_turn_3 s15, e3_gap_turn_4 s14): no contact (min clearance 0.047 m);
+turn_3 s15 reaches (failed in Task 0), turn_4 s14 fails without contact (as in Task 0). The hallway misses and the door
+standstills under skid 5000 were the same arc reading: Task 2b's candidates are not needed on these seeds (the gate's
+ensembles decide).
+
+### Problems and resolutions (Task 2a)
+
+| Problem | Cause | Resolution |
+|---|---|---|
+| Skid 5000: 2 gap contact runs | B5 read F2's turn on the spot by arc: 4 s of turn and arm swing compressed into ~1 s | B5 follows the plan by time (`trajectory`), F2 samples by time (`sample_dt` 0.2) |
+| Skid 5000: 5 hallway misses, door standstills | the same arc reading | resolved on all 9 seeds by the same change |
+| A planned arm motion or turn without base travel had no samples in time | F2 sampled by arc and yaw only | `sample_dt` (0 off) |
+
