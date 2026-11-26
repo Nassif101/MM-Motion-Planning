@@ -1793,6 +1793,31 @@ Keep old variant as baseline? the representation and backend options remain in `
 Follow-up: Task 12 (closed loop): motion quality for both arm masks; Phase 6: tilted openings, contact points.
 References: [phase5a.md](experiments/medium-horizon/phase5a.md) "Open-loop bench, solver and seeds".
 
+## 2026-11-26 - Phase 5B fixes: the passage stalls are F2's sideways plans; slice 1 revised
+
+Phase: 5B, stage 1 (the F2/B5 hand-over), Task 2
+Component: `mobile_manipulator_medium` (F2's cost: skid, contour), `mobile_manipulator_mpc` (B5's medium reference),
+`mobile_manipulator_campaign` (fork keys)
+Problem / hypothesis: slice 1 (B5 reads F2's speed by plan time, so a fresh plan from rest lifts B5 past the dead band)
+got 10 of 19 standstill forks to the goal but not the door run; a breakaway floor did no better.
+Variants considered: the time index with a capped lift, with a breakaway floor; F2's skid weight 500 and 5000; the
+time index alone, skid 5000 alone and both on the three ensembles (docs/experiments/phase5b/results.md, Task 2).
+Decision: (user, 2026-11-26) the root cause, then the fix: F2 plans the base as nearly holonomic (contour 0.5, skid
+50) and resolves each passage in its last 0.5 m with a sideways slide the skid-steer cannot make (the gap standstill,
+the late door turn). Slice 1 becomes "drivable F2 plans": no sideways motion, after fixing its two consequences (2
+gap contact runs, 5 hallway goal misses); the time index stays in the code, off.
+Reason: the stops' geometry, F2's lateral plan speed by distance to the passage, the winning plans' cost terms
+(root_cause.md); skid 5000 alone 112 of 160 gap runs against 86, the time index alone 96.
+Benchmark scenario(s): E3's eight gap cells, `corpus_door.json`, `v2_low_beam_123_nav`.
+Metrics before / after: gap 86/160 (Task 0), 112/160 with skid 5000 (with 2 contact runs and the door 53/60: not
+adopted yet).
+Trade-offs / regressions: none on the defaults (every switch off; reference logs unchanged).
+Keep old variant as baseline? Yes: Task 0's (main 8a12cd2).
+Follow-up: Tasks 2a (the contacts), 2b (the final approach), 2c (gate, checkpoint 1); slices 2 and 3 as planned, slice
+3 re-measured on drivable plans first.
+References: [root_cause.md](experiments/phase5b/root_cause.md), [results.md](experiments/phase5b/results.md),
+[the design](superpowers/specs/2026-11-25-phase5b-fixes-design.md).
+
 ## 2026-11-25 - Route refusals: Smac's turns graze the padded footprint between its checked poses
 
 Phase: spec 2 follow-up (the check after the medium-diagnosis merge)
