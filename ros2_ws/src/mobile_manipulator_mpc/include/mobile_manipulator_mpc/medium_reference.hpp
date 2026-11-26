@@ -49,6 +49,10 @@ public:
   // Task 1 review I1: where the plan is at plan time tau, the samples' arc linear in t (clamped to the end samples);
   // 0 for an in-place plan.
   double arc_at_time(double tau) const;
+  // Task 2a (trajectory): the heading (shortest turn) and the posture at plan time tau, linear between samples in t,
+  // the end samples' beyond them; for an in-place plan as well (its samples carry the turn's times).
+  double yaw_at_time(double tau) const;
+  Eigen::Matrix<double, 6, 1> posture_at_time(double tau) const;
   Eigen::Matrix<double, 6, 1> posture_at(double s) const;
   // The arc length of the sample nearest `base` among those within the first metre (the first cycle's progress hint).
   double start_hint(const Eigen::Vector2d & base) const;

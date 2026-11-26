@@ -20,6 +20,7 @@
 #include "mobile_manipulator_geometry/robot_model.hpp"
 #include "mobile_manipulator_mpc/collision.hpp"
 #include "mobile_manipulator_mpc/formulation.hpp"
+#include "mobile_manipulator_mpc/medium_reference.hpp"
 #include "mobile_manipulator_mpc/tracking_model.hpp"
 #include "mobile_manipulator_mpc/osqp_solver.hpp"
 #include "mobile_manipulator_navigation/known_world.hpp"
@@ -1302,3 +1303,71 @@ TEST(TrackingModelInFormulation, LinearizationAndRolloutUseTheModel)
   for (size_t k = 0; k + 1 < shifted.x.size(); ++k)
     EXPECT_EQ(shifted.x[k + 1], discrete_step(shifted.x[k], shifted.u[k], turned.dt(), m).x_next) << "stage " << k;
 }
+
+// ---- Phase 5B Task 2a: B5 follows F2's plan by time (medium_speed_index: trajectory) ----
+
+namespace
+{
+// a turn on the spot (yaw 0 -> 0.6, pan 0.7 -> -0.2 over 4 s within 6 mm), then 1.5 m along +x at 0.2 m/s
+std::vector<MediumSample> timed_turn()
+{
+  std::vector<MediumSample> out;
+  for (int i = 0; i <= 6; ++i) {
+    Eigen::Matrix<double, 6, 1> q = posture().comfort;
+    q(0) = 0.7 - 0.15 * i;
+    MediumSample m{0.001 * i, 0.001 * i, 0.0, 0.1 * i, 0.0, q};
+    m.t = (4.0 / 6.0) * i;
+    out.push_back(m);
+  }
+  for (int i = 1; i <= 15; ++i) {
+    Eigen::Matrix<double, 6, 1> q = posture().comfort;
+    q(0) = -0.2;
+    MediumSample m{0.006 + 0.1 * i, 0.006 + 0.1 * i, 0.0, 0.6, 0.2, q};
+    m.t = 4.0 + 0.5 * i;
+    out.push_back(m);
+  }
+  return out;
+}
+}  // namespace
+
+TEST(Formulation, TrajectoryIndexReadsHeadingAndPostureByTime)
+{
+  const Formulation f = formulation();
+  const Route nav2({Vector2d(0.0, 0.0), Vector2d(3.0, 0.0)});
+  const MediumReference ref(timed_turn(), nav2, 1.506, posture().comfort, MediumSpeedIndex::Trajectory);
+  Inputs in{State::Zero(), Control::Zero(), &ref.route(), ref.route().length(), 0.0, {}, posture(), 0.0};
+  in.medium = &ref;
+  in.medium_age_s = 1.0;
+  in.medium_speed_index = MediumSpeedIndex::Trajectory;
+  // stage 10 at plan time 1.0 + 10 * dt
+  const double tau = 1.0 + 10 * config().dt;
+  EXPECT_NEAR(f.medium_yaw_ref(in, 0.006, 10), ref.yaw_at_time(tau), 1e-12);
+  EXPECT_NEAR(f.medium_posture_ref(in, 0.006, 10)(0), ref.posture_at_time(tau)(0), 1e-12);
+  in.medium_speed_index = MediumSpeedIndex::Arc;  // the arc reading: the turn's end 6 mm on
+  EXPECT_NEAR(f.medium_yaw_ref(in, 0.006, 10), 0.6, 1e-9);
+  EXPECT_NEAR(f.medium_posture_ref(in, 0.006, 10)(0), -0.2, 1e-9);
+}
+
+TEST(Formulation, TrajectoryLagReferenceIsThePlansArcAtMostTheMaxLeadAhead)
+{
+  const Formulation f = formulation();
+  const Route nav2({Vector2d(0.0, 0.0), Vector2d(3.0, 0.0)});
+  const MediumReference ref(timed_turn(), nav2, 1.506, posture().comfort, MediumSpeedIndex::Trajectory);
+  Inputs in{State::Zero(), Control::Zero(), &ref.route(), ref.route().length(), 0.0, {}, posture(), 0.0};
+  in.medium = &ref;
+  in.medium_speed_index = MediumSpeedIndex::Trajectory;
+  in.medium_max_lead_m = 0.3;
+  const double goal_s = ref.route().length();
+  // through the turn the plan stays put: no forward pull
+  in.medium_age_s = 1.0;
+  EXPECT_NEAR(f.lag_reference(in, goal_s, 0.0, 5), ref.arc_at_time(1.0 + 5 * config().dt), 1e-12);
+  // a robot 1 m behind the plan's position at 9 s: pulled at most 0.3 m ahead of its own stage
+  in.medium_age_s = 9.0;
+  EXPECT_NEAR(f.lag_reference(in, goal_s, 0.1, 0), 0.4, 1e-12);
+  // ahead of the plan: its arc (pulled back)
+  in.medium_age_s = 4.5;
+  EXPECT_NEAR(f.lag_reference(in, goal_s, 0.5, 0), ref.arc_at_time(4.5), 1e-12);
+  // never beyond the goal
+  EXPECT_LE(f.lag_reference(in, 0.3, 0.2, 0), 0.3);
+}
+

@@ -181,9 +181,11 @@ Session::ForkSettings Session::parse_fork(const ForkConfig & fork)
       if (!(v >= 0.0)) throw std::invalid_argument("Session: fork skid must be >= 0");
       f.skid = v;
     } else if (key == "b5_medium_speed_index") {  // Phase 5B Task 2: B5 reads F2's plans by arc or by time
-      if (text != "arc" && text != "time") throw std::invalid_argument("Session: fork b5_medium_speed_index: arc or time");
-      f.b5_medium_speed_index =
-        text == "time" ? mobile_manipulator_mpc::MediumSpeedIndex::Time : mobile_manipulator_mpc::MediumSpeedIndex::Arc;
+      if (text != "arc" && text != "time" && text != "trajectory")
+        throw std::invalid_argument("Session: fork b5_medium_speed_index: arc, time or trajectory");
+      f.b5_medium_speed_index = text == "time"         ? mobile_manipulator_mpc::MediumSpeedIndex::Time
+                                : text == "trajectory" ? mobile_manipulator_mpc::MediumSpeedIndex::Trajectory
+                                                       : mobile_manipulator_mpc::MediumSpeedIndex::Arc;
     } else if (key == "full_every_cycle") {
       if (text != "0" && text != "1") throw std::invalid_argument("Session: fork full_every_cycle: 0 or 1");
       f.full_every_cycle = text == "1";

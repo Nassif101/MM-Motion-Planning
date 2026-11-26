@@ -328,12 +328,14 @@ public:
   // null: the frozen B5. It must outlive its use (the caller swaps it with replace_route). start() clears it.
   // Phase 5B slice 1: with the plan's age at this cycle and how its speed is read (Inputs::medium_age_s and
   // medium_speed_index; MediumSwitch sets them every cycle it follows).
+  // Task 2a: and the trajectory index's lag lead (Inputs::medium_max_lead_m).
   void set_medium(const MediumReference * medium, double age_s = 0.0,
-                  MediumSpeedIndex index = MediumSpeedIndex::Arc)
+                  MediumSpeedIndex index = MediumSpeedIndex::Arc, double max_lead_m = 0.3)
   {
     inputs_.medium = medium;
     inputs_.medium_age_s = age_s;
     inputs_.medium_speed_index = index;
+    inputs_.medium_max_lead_m = max_lead_m;
   }
   const MediumReference * medium() const { return inputs_.medium; }
 

@@ -57,7 +57,10 @@ namespace mobile_manipulator_mpc
 class MediumReference;  // medium_reference.hpp
 // Phase 5B slice 1: how B5 reads the medium plan's speed. Arc: at its own arc position (the frozen 5A behaviour);
 // Time: the arc speed, lifted by the plan's speed at plan time up to the base's breakaway (medium_progress_speed).
-enum class MediumSpeedIndex { Arc, Time };
+// Phase 5B: how B5 reads the medium plan. Arc: by its own arc position (the frozen behaviour). Time: the speed lifted by
+// plan time (slice 1 as first designed, off). Trajectory (Task 2a): heading, posture, speed and the lag reference at
+// plan time, the plan followed as a trajectory.
+enum class MediumSpeedIndex { Arc, Time, Trajectory };
 constexpr double kProgressTaperM = 1.0;  // the progress speed tapers linearly over the last metre
 constexpr double kGoalHeadingM = 0.5;    // stages this close to the goal turn towards the goal heading,
 constexpr double kGoalAlignStartM = 0.25;  // once the measured base is this close to the goal point
@@ -207,6 +210,8 @@ struct MpcConfig
   double medium_max_infeasible_s = -1.0;
   // Phase 5B slice 1 (medium_speed_index: arc | time): see MediumSpeedIndex; arc the frozen behaviour.
   MediumSpeedIndex medium_speed_index = MediumSpeedIndex::Arc;
+  // Task 2a (trajectory): the lag reference at most this far ahead of a stage's own progress (m, finite > 0).
+  double medium_max_lead_m = 0.3;
 };
 MpcConfig load_mpc_config(const std::string & yaml_path);
 
@@ -241,6 +246,7 @@ struct Inputs
   // how its speed is read (MediumSwitch sets both with the plan).
   double medium_age_s = 0.0;
   MediumSpeedIndex medium_speed_index = MediumSpeedIndex::Arc;
+  double medium_max_lead_m = 0.3;  // Task 2a: MpcConfig::medium_max_lead_m
 };
 
 // Control boxes (forward-only base) and the change allowed from one control to the next over dt
@@ -359,6 +365,13 @@ public:
   // The progress reference's speed at arc length s for stage k (B5's own tapered speed; with a medium reference the
   // plan's, medium_progress_speed at plan time in.medium_age_s + k * dt, capped by B5's own). Phase 5B slice 1.
   double progress_speed_at(const Inputs & in, double goal_s, double s, int k) const;
+  // Phase 5B Task 2a: the medium plan's heading and posture for stage k at arc length s (by plan time
+  // in.medium_age_s + k * dt under Trajectory, else at s; in.medium must be set), and the lag reference (Trajectory:
+  // the plan's arc at that time, at most in.medium_max_lead_m ahead of s; else s plus a step at the progress speed;
+  // never beyond goal_s). One helper each for build and objective.
+  double medium_yaw_ref(const Inputs & in, double s, int k) const;
+  Eigen::Matrix<double, 6, 1> medium_posture_ref(const Inputs & in, double s, int k) const;
+  double lag_reference(const Inputs & in, double goal_s, double s, int k) const;
   // Arc length searched around the previous stage's (or cycle's) progress: max(1 m, 3 v_max dt).
   double progress_window() const;
 

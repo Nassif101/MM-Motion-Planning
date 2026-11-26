@@ -311,3 +311,60 @@ TEST(MediumProgressSpeed, TimeIndexDoesNotLiftAnInPlaceTurn)
   const MediumReference ref(turn, stationary, 0.0, joints(0.0), MediumSpeedIndex::Time);
   EXPECT_EQ(medium_progress_speed(ref, 0.0, 1.0, MediumSpeedIndex::Time, 0.02), 0.0);
 }
+
+// ---- Phase 5B Task 2a: B5 follows F2's plan by time (medium_speed_index: trajectory) ----
+
+namespace
+{
+// A turn on the spot then a drive: yaw 0 -> 0.6 over 4 s within 5 mm (samples every 0.1 rad), the pan 0.7 -> -0.2
+// with it, then 0.3 m along the turned heading at 0.1 m/s.
+std::vector<MediumSample> turn_then_drive()
+{
+  std::vector<MediumSample> out;
+  for (int i = 0; i <= 6; ++i) {
+    MediumSample m{0.001 * i, 0.001 * i, 0.0, 0.1 * i, 0.0, joints(0.7 - 0.15 * i)};
+    m.t = (4.0 / 6.0) * i;
+    out.push_back(m);
+  }
+  for (int i = 1; i <= 3; ++i) {
+    MediumSample m{0.006 + 0.1 * i, 0.006 + 0.1 * i * std::cos(0.6), 0.1 * i * std::sin(0.6), 0.6, 0.1, joints(-0.2)};
+    m.t = 4.0 + i;
+    out.push_back(m);
+  }
+  return out;
+}
+}  // namespace
+
+TEST(MediumReference, YawAtTimeTakesTheShortestTurn)
+{
+  // across +-pi the shorter way, as yaw_at does in s
+  std::vector<MediumSample> wrap{{0.0, 0.0, 0.0, 3.0, 0.1, joints(0.0)}, {0.1, 0.1, 0.0, -3.0, 0.1, joints(0.0)}};
+  wrap[1].t = 1.0;
+  const Route nav2({Vector2d(0.0, 0.0), Vector2d(0.1, 0.0)});
+  const MediumReference ref(wrap, nav2, 0.1, joints(0.0), MediumSpeedIndex::Trajectory);
+  EXPECT_NEAR(std::abs(std::remainder(ref.yaw_at_time(0.5), 2.0 * M_PI)), M_PI, 1e-9);
+  EXPECT_NEAR(ref.yaw_at_time(-1.0), 3.0, 1e-12);
+  EXPECT_NEAR(ref.yaw_at_time(9.0), -3.0, 1e-12);
+}
+
+TEST(MediumReference, YawAndPostureAtTimeFollowATurnOnTheSpot)
+{
+  // by arc the whole turn lies within 6 mm; by time it takes its 4 s
+  const auto samples = turn_then_drive();
+  const Route nav2({Vector2d(0.0, 0.0), Vector2d(2.0, 0.0)});
+  const MediumReference ref(samples, nav2, 2.0, joints(0.0), MediumSpeedIndex::Trajectory);
+  EXPECT_NEAR(ref.yaw_at_time(2.0), 0.3, 1e-9);
+  EXPECT_NEAR(ref.posture_at_time(2.0)(0), 0.25, 1e-9);
+  EXPECT_NEAR(ref.yaw_at(0.006), 0.6, 1e-9) << "the arc reading: the turn's end after 6 mm";
+  EXPECT_NEAR(ref.posture_at_time(50.0)(0), -0.2, 1e-12);
+}
+
+TEST(MediumProgressSpeed, TrajectoryIndexReadsThePlansSpeedAtThatTime)
+{
+  // the plan's own speed at plan time tau wherever the robot is: 0 through the turn, 0.1 m/s on the drive
+  const Route nav2({Vector2d(0.0, 0.0), Vector2d(2.0, 0.0)});
+  const MediumReference ref(turn_then_drive(), nav2, 2.0, joints(0.0), MediumSpeedIndex::Trajectory);
+  EXPECT_EQ(medium_progress_speed(ref, 0.2, 2.0, MediumSpeedIndex::Trajectory, 0.0375), 0.0);
+  EXPECT_NEAR(medium_progress_speed(ref, 0.0, 5.5, MediumSpeedIndex::Trajectory, 0.0375), 0.1, 1e-9);
+}
+

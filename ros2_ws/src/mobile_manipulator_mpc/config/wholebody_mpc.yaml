@@ -23,7 +23,9 @@ medium_max_offset_m: 0.3
 medium_max_infeasible_s: 2.0
 # Phase 5B slice 1 (docs/superpowers/specs/2026-11-25-phase5b-fixes-design.md): how B5 reads the medium plan's speed.
 # arc: at its own arc position (the frozen behaviour; a fresh plan from rest stays at the measured ~0 there, the speed
-# standstill); time: the arc speed lifted by the plan's speed at plan time, at most to the base's breakaway.
+# standstill); time: the arc speed lifted to at least the breakaway while the plan is ahead (slice 1 as first designed,
+# not adopted); trajectory (Task 2a): heading, posture, speed and the lag reference at plan time, the lag reference at
+# most medium_max_lead_m (default 0.3 m) ahead of a stage's progress (F2 with sample_dt so its samples carry time).
 medium_speed_index: arc
 # E2 Task 4b (spec Amendment 1, user decision 2026-11-12): the output stage lifts a sub-breakaway command from rest to
 # the breakaway only in the direction the plan asks for. false: the frozen stage, which lifts in the clamped command's

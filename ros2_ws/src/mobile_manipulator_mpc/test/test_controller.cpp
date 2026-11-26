@@ -2,6 +2,7 @@
 // against a plant with static friction, and the failure handling (fallback, braking, stale
 // state, goal).
 #include <gtest/gtest.h>
+#include <array>
 
 #include <algorithm>
 #include <chrono>
@@ -2939,6 +2940,89 @@ TEST(MediumMode, TimeIndexStartsTheBaseOnAPlanFromRest)
   std::printf("from rest in 4 s: arc %.3f m, time %.3f m\n", arc, time);
   EXPECT_GT(time, 0.2);
   EXPECT_GT(time, arc + 0.15);
+}
+
+namespace
+{
+// A fresh F2-like plan from the measured pose (Phase 5B Task 2a, the contacts' shape): the base turns on the spot to
+// yaw 0.6 at 0.15 rad/s (samples every 0.1 rad, 1 mm apart, the pan with it from 0.3 rad towards -0.2), then drives
+// 2 m along its new heading at 0.15 m/s.
+std::vector<MediumSample> turn_plan_from(const State & x)
+{
+  std::vector<MediumSample> out;
+  const double yaw0 = x(2), yaw1 = 0.6;
+  const int turns = std::max(1, static_cast<int>(std::ceil(std::abs(yaw1 - yaw0) / 0.1)));
+  double t = 0.0;
+  for (int i = 0; i <= turns; ++i) {
+    const double u = static_cast<double>(i) / turns;
+    Eigen::Matrix<double, 6, 1> q = posture().comfort;
+    q(0) = x(3) + u * (-0.2 - x(3));
+    MediumSample m{0.0, x(0) + 0.001 * i, x(1), yaw0 + u * (yaw1 - yaw0), 0.0, q};
+    m.t = t;
+    out.push_back(m);
+    t += std::abs(yaw1 - yaw0) / turns / 0.15;
+  }
+  t -= std::abs(yaw1 - yaw0) / turns / 0.15;
+  const Eigen::Vector2d p0(x(0) + 0.001 * turns, x(1));
+  for (int i = 1; i <= 20; ++i) {
+    Eigen::Matrix<double, 6, 1> q = posture().comfort;
+    q(0) = -0.2;
+    const Eigen::Vector2d p = p0 + 0.1 * i * Eigen::Vector2d(std::cos(yaw1), std::sin(yaw1));
+    MediumSample m{0.0, p.x(), p.y(), yaw1, 0.15, q};
+    m.t = t + 0.1 * i / 0.15;
+    out.push_back(m);
+  }
+  return out;
+}
+
+// The executed yaw and pan after 1 s and 4 s on such plans, re-sent every 0.4 s from the measured state.
+std::array<double, 4> turn_timing(MediumSpeedIndex index)
+{
+  auto c = make_controller();
+  Drive d(*c);
+  d.plant.x(3) = 0.3;
+  MpcConfig cfg = medium_config();
+  cfg.medium_speed_index = index;
+  MediumSwitch sw(cfg);
+  std::array<double, 4> out{};
+  for (int i = 0; i * d.dt < 4.0 + 1e-9; ++i) {
+    const double now = i * d.dt;
+    if (i % 4 == 0)
+      sw.set_plan(MediumReference(turn_plan_from(d.plant.x), d.route, 10.0, posture().comfort, index),
+                  static_cast<uint64_t>(i / 4 + 1), 1, now);
+    EXPECT_EQ(sw.update(*c, now, d.plant.x.head<2>(), 1, d.route, 10.0), MediumFallback::None) << i;
+    d.step(*c);
+    if (i == 9) out = {d.plant.x(2), d.plant.x(3), 0.0, 0.0};
+  }
+  out[2] = d.plant.x(2);
+  out[3] = d.plant.x(3);
+  return out;
+}
+}  // namespace
+
+TEST(MediumMode, TrajectoryIndexKeepsAnInPlaceTurnsTiming)
+{
+  // Phase 5B Task 2a: F2 plans a turn on the spot (0.6 rad at 0.15 rad/s, the pan with it) within millimetres of arc.
+  // By plan time B5 turns at the plan's pace: about 0.15 rad after 1 s, the 0.6 rad after 4 s, the pan following; the
+  // arc reading does not keep that timing (it reads the turn's end, or nothing, from where the base is).
+  const auto traj = turn_timing(MediumSpeedIndex::Trajectory), arc = turn_timing(MediumSpeedIndex::Arc);
+  std::printf("yaw at 1 s / 4 s: trajectory %.3f / %.3f, arc %.3f / %.3f; pan at 1 s: trajectory %.3f, arc %.3f\n",
+              traj[0], traj[2], arc[0], arc[2], traj[1], arc[1]);
+  EXPECT_GT(traj[0], 0.07);
+  EXPECT_LT(traj[0], 0.25);
+  EXPECT_NEAR(traj[2], 0.6, 0.1);
+  const bool arc_keeps = arc[0] > 0.07 && arc[0] < 0.25 && std::abs(arc[2] - 0.6) < 0.1;
+  EXPECT_FALSE(arc_keeps);
+}
+
+TEST(MediumMode, TrajectoryIndexStartsTheBaseOnAPlanFromRest)
+{
+  // Phase 5B Task 2a: the standstill's case (Task 1's) under the trajectory index: the plan's speed and position by
+  // plan time move the base off the fresh plans from rest
+  const double arc = moved_from_rest(MediumSpeedIndex::Arc), traj = moved_from_rest(MediumSpeedIndex::Trajectory);
+  std::printf("from rest in 4 s: arc %.3f m, trajectory %.3f m\n", arc, traj);
+  EXPECT_GT(traj, 0.2);
+  EXPECT_GT(traj, arc + 0.15);
 }
 
 TEST(MediumMode, PickerAndTightnessOff)

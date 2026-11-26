@@ -325,6 +325,12 @@ TEST(MpcConfig, MediumSpeedIndexLoadsAndIsValidated)
   EXPECT_EQ(load_with("", "medium_speed_index: arc\n").medium_speed_index, MediumSpeedIndex::Arc);
   for (const char * bad : {"frame", "3", "[time]"})
     EXPECT_THROW(load_with("", std::string("medium_speed_index: ") + bad + "\n"), std::runtime_error) << bad;
+  // Task 2a: trajectory (B5 follows F2's plan by time) and its lag lead
+  EXPECT_EQ(load_with("", "medium_speed_index: trajectory\n").medium_speed_index, MediumSpeedIndex::Trajectory);
+  EXPECT_DOUBLE_EQ(frozen().medium_max_lead_m, 0.3);
+  EXPECT_DOUBLE_EQ(load_with("", "medium_max_lead_m: 0.5\n").medium_max_lead_m, 0.5);
+  for (const char * bad : {"0.0", "-0.1", ".nan", ".inf"})
+    EXPECT_THROW(load_with("", std::string("medium_max_lead_m: ") + bad + "\n"), std::runtime_error) << bad;
 }
 
 // Phase 4B-C Task 3 review: the entry keys load from their places (weights.slack_entry, the root's

@@ -56,7 +56,7 @@ MediumReference::MediumReference(std::vector<MediumSample> samples, const Route 
     for (const auto & sample : samples_)
       if (std::abs(sample.speed) > 1e-6)
         throw std::invalid_argument("MediumReference: an in-place plan has nonzero translational speed");
-  if (index == MediumSpeedIndex::Time) {
+  if (index == MediumSpeedIndex::Time || index == MediumSpeedIndex::Trajectory) {
     if (!std::isfinite(samples_.front().t)) throw std::invalid_argument("MediumReference: a non-finite sample time");
     for (size_t i = 1; i < samples_.size(); ++i)
       if (!std::isfinite(samples_[i].t) || samples_[i].t < samples_[i - 1].t)
@@ -118,11 +118,44 @@ double MediumReference::arc_at_time(double tau) const
   return s_.back();
 }
 
+namespace
+{
+// The sample interval [i - 1, i] that holds plan time tau and the fraction into it; i 0 before the first sample, the
+// last index (fraction 1) beyond the last.
+std::pair<size_t, double> time_interval(const std::vector<MediumSample> & samples, double tau)
+{
+  if (tau <= samples.front().t) return {0, 0.0};
+  for (size_t i = 1; i < samples.size(); ++i) {
+    if (tau > samples[i].t) continue;
+    const double span = samples[i].t - samples[i - 1].t;
+    return {i, span <= 0.0 ? 1.0 : (tau - samples[i - 1].t) / span};
+  }
+  return {samples.size() - 1, 1.0};
+}
+}  // namespace
+
+double MediumReference::yaw_at_time(double tau) const
+{
+  if (tau >= samples_.back().t) return samples_.back().yaw;  // as yaw_at beyond the samples: the last as given
+  const auto [i, u] = time_interval(samples_, tau);
+  if (i == 0) return samples_.front().yaw;
+  return samples_[i - 1].yaw + u * std::remainder(samples_[i].yaw - samples_[i - 1].yaw, 2.0 * M_PI);
+}
+
+Eigen::Matrix<double, 6, 1> MediumReference::posture_at_time(double tau) const
+{
+  const auto [i, u] = time_interval(samples_, tau);
+  if (i == 0) return samples_.front().q;
+  return samples_[i - 1].q + u * (samples_[i].q - samples_[i - 1].q);
+}
+
 double medium_progress_speed(const MediumReference & medium, double s, double tau, MediumSpeedIndex index,
                              double breakaway_mps)
 {
   const double arc = medium.speed_at(s);
   if (index == MediumSpeedIndex::Arc) return arc;
+  // Task 2a: the plan's own speed by time; beyond the samples (the Nav2 remainder) B5's own, as by arc
+  if (index == MediumSpeedIndex::Trajectory) return std::isinf(arc) ? arc : medium.speed_at_time(tau);
   // Lifted only while the plan is ahead of the robot at that time or within kLiftLookaheadS of it (Task 1 review I1: a
   // planned stop or wait is never crept through, nor the samples' end passed), and then to at least the breakaway
   // (Task 2, user's option 1: below it the base does not move at all; the plan's own speed from rest is below it).

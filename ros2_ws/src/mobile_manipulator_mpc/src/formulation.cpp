@@ -379,12 +379,17 @@ MpcConfig load_mpc_config(const std::string & yaml_path)
   c.medium_max_infeasible_s = optional(root, "medium_max_infeasible_s", c.medium_max_infeasible_s);
   if (root.contains("medium_speed_index")) {
     if (!root.at("medium_speed_index").is_string())
-      throw std::runtime_error(where + ": medium_speed_index must be arc or time");
+      throw std::runtime_error(where + ": medium_speed_index must be arc, time or trajectory");
     const std::string index = root.at("medium_speed_index").get<std::string>();
     if (index == "arc") c.medium_speed_index = MediumSpeedIndex::Arc;
     else if (index == "time") c.medium_speed_index = MediumSpeedIndex::Time;
-    else throw std::runtime_error(where + ": medium_speed_index must be arc or time");
+    else if (index == "trajectory") c.medium_speed_index = MediumSpeedIndex::Trajectory;
+    else throw std::runtime_error(where + ": medium_speed_index must be arc, time or trajectory");
   }
+  c.medium_max_lead_m = optional(root, "medium_max_lead_m", c.medium_max_lead_m);
+  if (!(std::isfinite(c.medium_max_lead_m) && c.medium_max_lead_m > 0.0))
+    throw std::runtime_error(where + ": medium_max_lead_m must be finite and positive");
+
   if (!(c.medium_max_infeasible_s == -1.0 ||
         (std::isfinite(c.medium_max_infeasible_s) && c.medium_max_infeasible_s >= 0.0)))
     throw std::runtime_error(where + ": medium_max_infeasible_s must be -1 (off) or a finite value >= 0");
@@ -589,6 +594,33 @@ double Formulation::progress_speed_at(const Inputs & in, double goal_s, double s
   return std::clamp(planned, 0.0, own);
 }
 
+namespace
+{
+// Trajectory reading applies on the plan's samples; beyond them (the Nav2 remainder) B5 reads by arc as before.
+bool by_time(const Inputs & in, double s)
+{
+  return in.medium != nullptr && in.medium_speed_index == MediumSpeedIndex::Trajectory &&
+         s <= in.medium->samples_length() + 1e-6;
+}
+}  // namespace
+
+double Formulation::medium_yaw_ref(const Inputs & in, double s, int k) const
+{
+  return by_time(in, s) ? in.medium->yaw_at_time(in.medium_age_s + k * dt_) : in.medium->yaw_at(s);
+}
+
+Eigen::Matrix<double, 6, 1> Formulation::medium_posture_ref(const Inputs & in, double s, int k) const
+{
+  return by_time(in, s) ? in.medium->posture_at_time(in.medium_age_s + k * dt_) : in.medium->posture_at(s);
+}
+
+double Formulation::lag_reference(const Inputs & in, double goal_s, double s, int k) const
+{
+  if (by_time(in, s))
+    return std::min(goal_s, std::min(in.medium->arc_at_time(in.medium_age_s + k * dt_), s + in.medium_max_lead_m));
+  return std::min(goal_s, s + progress_speed_at(in, goal_s, s, k) * dt_);
+}
+
 QpProblem Formulation::build(const Inputs & in, const Plan & nominal, const std::vector<DistanceRow> & rows) const
 {
   const int N = horizon_;
@@ -641,7 +673,7 @@ QpProblem Formulation::build(const Inputs & in, const Plan & nominal, const std:
   // A reference running ahead from the measured progress pulled up to 0.6 m into an obstacle
   // that blocked the base, and the large multipliers that followed stalled the QP solver.
   s_ref[0] = s[0];
-  for (int k = 1; k <= N; ++k) s_ref[k] = std::min(goal_s, s[k] + progress_speed(s[k], k) * dt_);
+  for (int k = 1; k <= N; ++k) s_ref[k] = lag_reference(in, goal_s, s[k], k);
 
   QpProblem p;
   p.stages.resize(N);
@@ -686,7 +718,7 @@ QpProblem Formulation::build(const Inputs & in, const Plan & nominal, const std:
     J(0, kYaw) = 1.0;
     const double closeness = std::clamp(1.0 - (pos - goal_point).norm() / kGoalHeadingM, 0.0, 1.0);
     // (with a medium reference its heading instead of the tangent)
-    r(0) = wrap(xb(kYaw) - (in.medium != nullptr ? in.medium->yaw_at(s[k]) : path_heading));
+    r(0) = wrap(xb(kYaw) - (in.medium != nullptr ? medium_yaw_ref(in, s[k], k) : path_heading));
     add_state_residual(st, J, r, w.heading * (1.0 - closeness) * (1.0 - closeness));
     r(0) = wrap(xb(kYaw) - in.goal_yaw);
     add_state_residual(st, J, r, w.goal_heading * closeness * align);
@@ -714,7 +746,7 @@ QpProblem Formulation::build(const Inputs & in, const Plan & nominal, const std:
     // posture preference (with a medium reference its posture at this stage's progress, weights.medium_posture)
     const double posture = (in.medium != nullptr ? w.medium_posture : posture_weight) * (1.0 - ref_weight);
     if (posture > 0.0) {
-      const Eigen::Matrix<double, 6, 1> target = in.medium != nullptr ? in.medium->posture_at(s[k]) : posture_target;
+      const Eigen::Matrix<double, 6, 1> target = in.medium != nullptr ? medium_posture_ref(in, s[k], k) : posture_target;
       for (int i = 0; i < 6; ++i) {
         st.Q(kQ + i, kQ + i) += posture;
         st.q(kQ + i) += posture * (xb(kQ + i) - target(i));
@@ -868,7 +900,7 @@ double Formulation::objective(const Inputs & in, const Plan & plan, const Plan *
   s[0] = stage0_progress(in);
   for (int k = 1; k <= N; ++k) s[k] = route.project(ref_plan.x[k].head<2>(), s[k - 1], window).s;
   s_ref[0] = s[0];
-  for (int k = 1; k <= N; ++k) s_ref[k] = std::min(goal_s, s[k] + progress_speed(s[k], k) * dt_);
+  for (int k = 1; k <= N; ++k) s_ref[k] = lag_reference(in, goal_s, s[k], k);
 
   double cost = 0.0;
   auto add = [&](double weight, double r) { cost += 0.5 * weight * r * r; };
@@ -883,7 +915,7 @@ double Formulation::objective(const Inputs & in, const Plan & plan, const Plan *
     add(w.lag, t.dot(pos - route.at(s_ref[k])));
     const double closeness = std::clamp(1.0 - (xa.head<2>() - goal_point).norm() / kGoalHeadingM, 0.0, 1.0);
     add(w.heading * (1.0 - closeness) * (1.0 - closeness),
-        wrap(x(kYaw) - (in.medium != nullptr ? in.medium->yaw_at(s[k]) : path_heading)));
+        wrap(x(kYaw) - (in.medium != nullptr ? medium_yaw_ref(in, s[k], k) : path_heading)));
     add(w.goal_heading * closeness * align, wrap(x(kYaw) - in.goal_yaw));
     double ref_weight = 0.0;
     const PanelReference * ref = nullptr;
@@ -901,7 +933,7 @@ double Formulation::objective(const Inputs & in, const Plan & plan, const Plan *
     const double posture = (in.medium != nullptr ? w.medium_posture : posture_weight) * (1.0 - ref_weight);
     if (posture > 0.0)
       cost += 0.5 * posture *
-              (x.segment<6>(kQ) - (in.medium != nullptr ? in.medium->posture_at(s[k]) : posture_target)).squaredNorm();
+              (x.segment<6>(kQ) - (in.medium != nullptr ? medium_posture_ref(in, s[k], k) : posture_target)).squaredNorm();
   }
   for (int k = 0; k < N; ++k) {
     const Control & u = plan.u[k];
