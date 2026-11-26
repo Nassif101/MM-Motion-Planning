@@ -147,3 +147,24 @@ logs are regenerated under them (`experiment_runs/phase5b/reference_slice1`, `re
 arrival (1.23-1.25x) accepted for now. Experiment configs from before slice 1 (full copies without `sample_dt`) are
 refused by the session's pairing check under the new B5 default: rerun them with an arc B5 variant.
 
+## Task 3: slice 2's geometry check (2026-11-26)
+
+`medium_bench geometry --scenario CELL` (`mmd::passage_room`: the planner's collision model, no margin; per qualified
+pose the base swept along the cell's route through its obstacles' span +- 0.5 m, sideways +- 0.25 m and heading
++- 0.3 rad searched at each step; the room is the narrowest point's best clearance; `experiment_runs/phase5b/geometry`):
+
+| Gap width | Cells | `vertical_carry` (and `_right`) | Every other qualified pose | Slice 1 reached (`s1_traj`) | Task 0 |
+|---|---|---:|---|---|---|
+| 0.60 m | straight_1, turn_1 | 0.145 m | collides (level_extension -0.115, carry/fold/fold_back/home -0.30) | 20/20, 20/20 | 17, 17 |
+| 0.54 m | straight_2, turn_2 | 0.115 m | collides | 20/20, 20/20 | 17, 9 |
+| 0.48 m | straight_3, turn_3 | 0.085 m | collides | 15/20, 20/20 | 13, 8 |
+| 0.42 m | straight_4, turn_4 | 0.055 m | collides | 6/20, 8/20 | 2, 3 |
+
+- Only the edge-on panel (`vertical_carry`) passes any of the gaps; its room is half the gap's excess, as expected
+  (0.03 m less per 0.06 m narrower).
+- **The 0.42 m cells are geometry-bound at any planning margin above 0.055 m**: 5 mm over B5's 0.05 m with the best
+  qualified pose (F2 may still find a slightly better posture between the qualified ones). At slice 2's starting
+  extra (0.05 + 0.02 = 0.07 m) both are below the planning margin: recorded, run and reported, not tuned for. The
+  0.48 m cells keep 0.015 m over 0.07 m.
+- All 31 remaining gap stalls after slice 1 are in the three tightest cells (straight_4 14, turn_4 12, straight_3 5).
+

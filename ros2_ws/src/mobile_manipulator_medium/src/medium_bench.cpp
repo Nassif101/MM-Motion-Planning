@@ -22,6 +22,10 @@
 // medium planner at its rate (closed_loop.hpp) from the recording's first goal (its route, the state then) or, without
 // a bag, the scenario's start and goal on a straight route; --b5-only the frozen B5 alone; one record (the outcome,
 // executed slack plans, fallbacks, swing-side switches, clearance, torque and the medium cycle times), the node's cap.
+//   medium_bench geometry --scenario NAME --out FILE.json (Phase 5B Task 3): per qualified pose the room the scenario's
+// passage leaves it (mmd::passage_room, the planner's collision model, no margin): the base on the scenario's route (its
+// own `route`, else start to goal) through the span of its obstacles' projections +- 0.5 m, sideways +- 0.25 m and
+// heading +- 0.3 rad searched; whether the room keeps 0.05 m (B5's margin) and 0.07 m (0.05 + 0.02, slice 2's start).
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -40,6 +44,7 @@
 #include "mobile_manipulator_geometry/footprint_projection.hpp"
 #include "mobile_manipulator_medium/bench_setup.hpp"
 #include "mobile_manipulator_medium/closed_loop.hpp"
+#include "mobile_manipulator_medium/passage_room.hpp"
 #include "mobile_manipulator_medium/planner.hpp"
 #include "mobile_manipulator_mpc/references.hpp"
 #include "mobile_manipulator_mpc/replay.hpp"
@@ -113,7 +118,8 @@ Options parse(int argc, char ** argv)
     else if (a == "--spacing-m") o.spacing_m = std::stod(next());
     else throw std::invalid_argument("unknown option " + a);
   }
-  if ((o.mode != "open" && o.mode != "synthetic" && o.mode != "qpgap" && o.mode != "closed") || o.scenario.empty() ||
+  if ((o.mode != "open" && o.mode != "synthetic" && o.mode != "qpgap" && o.mode != "closed" && o.mode != "geometry") ||
+      o.scenario.empty() ||
       o.out.empty() || ((o.mode == "open" || o.mode == "qpgap") && o.bag.empty()))
     throw std::invalid_argument("medium_bench open and qpgap need --bag, every mode --scenario and --out");
   return o;
@@ -509,6 +515,34 @@ Json run_synthetic(const Options & o, Bench & bench)
   }
   return records;
 }
+Json run_geometry(const Bench & bench)
+{
+  const Json & spec = *bench.scene().scenario;
+  std::vector<Eigen::Vector2d> points;
+  if (spec.contains("route"))
+    for (const auto & q : spec.at("route")) points.emplace_back(q.at(0).get<double>(), q.at(1).get<double>());
+  else
+    points = {Eigen::Vector2d(spec.at("start").at(0).get<double>(), spec.at("start").at(1).get<double>()),
+              Eigen::Vector2d(spec.at("goal").at(0).get<double>(), spec.at("goal").at(1).get<double>())};
+  const mmm::Route route(points);
+  double s0 = route.length(), s1 = 0.0;
+  for (const auto & obstacle : spec.value("obstacles", Json::array())) {
+    const double s = route.project(Eigen::Vector2d(obstacle.at("x").get<double>(), obstacle.at("y").get<double>()),
+                                   std::numeric_limits<double>::quiet_NaN(), route.length()).s;
+    s0 = std::min(s0, s - 0.5);
+    s1 = std::max(s1, s + 0.5);
+  }
+  if (s1 < s0) throw std::runtime_error("geometry: the scenario has no obstacles");
+  const mmm::CollisionModel model(bench.primitives(), mmm::CollisionConfig{});
+  const auto obstacles = bench.world().at(0.0, 0.0);
+  Json records = Json::array();
+  for (const auto & [name, q] : bench.poses()) {
+    const mmd::PassageRoom r = mmd::passage_room(model, obstacles, route, s0, s1, q);
+    records.push_back({{"pose", name}, {"room_m", r.room_m}, {"at_s", r.at_s}, {"keeps_0_05", r.room_m >= 0.05},
+                       {"keeps_0_07", r.room_m >= 0.07}, {"span", {s0, s1}}});
+  }
+  return records;
+}
 }  // namespace
 
 int main(int argc, char ** argv)
@@ -525,6 +559,7 @@ int main(int argc, char ** argv)
     out["records"] = o.mode == "open"     ? run_open(o, bench)
                      : o.mode == "qpgap"  ? run_qpgap(o, bench)
                      : o.mode == "closed" ? run_closed(o, bench)
+                     : o.mode == "geometry" ? run_geometry(bench)
                                           : run_synthetic(o, bench);
     std::ofstream(o.out) << out.dump(1) << "\n";
     std::cout << out["records"].size() << " records -> " << o.out << "\n";
