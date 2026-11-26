@@ -369,6 +369,8 @@ def set_summary(root):
             continue
         if not summary.get("script_success", rec["reached"]):  # review I1: every goal of a goal script
             rec["reached"] = False
+            if rec["class"] == "reached":  # Task 2 review M6: the last goal reached, an earlier one failed
+                rec["class"] = "goal_script_failed"
         if summary.get("plant_contacts"):
             contacts.append(summary["plant_contacts"])
         b = beam_swing(frames)

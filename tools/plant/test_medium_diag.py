@@ -336,6 +336,15 @@ def test_set_summary_counts_a_door_run_by_its_whole_script(tmp_path):
     assert md.set_summary(tmp_path)["reached"] == 0
 
 
+def test_set_summary_classes_a_failed_goal_script_whose_last_goal_was_reached(tmp_path, monkeypatch):
+    # Task 2 review M6: the run's last goal reached (diagnose_run: "reached"), an earlier one failed: not "reached"
+    write_run(tmp_path, "r4_from_west-f2-realistic-lattice-s1", door_run(),
+              {"cell": "r4_from_west", "seed": 1, "reached": True, "script_success": False, "plant_contacts": 0})
+    real = md.diagnose_run
+    monkeypatch.setattr(md, "diagnose_run", lambda d: {**real(d), "class": "reached", "reached": True})
+    assert md.set_summary(tmp_path)["classes"] == {"goal_script_failed": 1}
+
+
 def test_set_summary_counts_reached_per_cell(tmp_path):
     # Phase 5B Task 2 (the gate's "no passing cell failing more"): reached and runs per cell.
     for name, cell, ok in (("a-s1", "a", True), ("a-s2", "a", False), ("b-s1", "b", True)):
