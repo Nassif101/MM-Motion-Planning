@@ -187,11 +187,26 @@ at most the breakaway. Task 1 updates the spec line.
   distance at its 0.16 s collision samples and between them (the display block every 0.1 s). Expected: one of (i) F2's
   samples miss the swept panel during a fast base turn, (ii) B5's rows do not hold the swing, (iii) the switch from the
   infeasible fallback starts B5 on a plan far from the state.
-- [ ] **Step 2: The fix for the finding,** test-first (a test that reproduces the swing at unit level fails first),
-  behind a switch whose old value keeps the logs byte-identical; never by weakening B5's margins or gate. Rule and
-  ledger the choice; a choice that changes B5's safety contract stops for the user.
-- [ ] **Step 3:** the two runs rerun with the fix (no contact), then the gap set (160) with skid 5000 + the fix: no
-  contact run beyond Task 0's one. **Commit.**
+- [x] **Step 1 finding:** B5's arc-length reading of F2's turn on the spot (spec "Slice 1, revised"); user: B5
+  follows F2's plan by time (option 1 of three).
+- [ ] **Step 2: F2's time samples** (`mobile_manipulator_medium`: `MediumConfig::sample_dt`, key `sample_dt`, 0 off;
+  `samples_of` also emits a sample when `time - t_last >= sample_dt`). Tests first:
+  `Planner.SampleDtAddsSamplesInTime` (sample_dt 0.2: no two consecutive sample times more than 0.2 + 0.02 apart on a
+  plan from rest; with 0 the samples equal today's, `Planner.SampleTimesIncreaseAndMatchTheTrajectory` unchanged),
+  `MediumConfig` parses and refuses a negative value.
+- [ ] **Step 3: B5's trajectory index** (`mobile_manipulator_mpc`): `MediumSpeedIndex::Trajectory` ("trajectory");
+  `MediumReference::yaw_at_time(tau)` (shortest-turn interpolation in t), `posture_at_time(tau)`; `MpcConfig::
+  medium_max_lead_m` (0.3, finite > 0); Formulation helpers `medium_yaw_ref(in, s, k)`, `medium_posture_ref(in, s, k)`,
+  `lag_reference(in, goal_s, s, k)` used by build and objective alike (the arc values unless Trajectory);
+  `medium_progress_speed` under Trajectory = `speed_at_time(tau)`. Tests first: `YawAtTimeTakesTheShortestTurn`,
+  `PostureAtTimeInterpolates`, `MpcConfig.MediumSpeedIndexLoadsAndIsValidated` (trajectory, max lead),
+  `MediumMode.TrajectoryIndexKeepsAnInPlaceTurnsTiming` (a fresh plan every 0.4 s that turns the base 0.6 rad over 4 s
+  within 1 cm of arc, then drives: under arc the executed yaw rate in the first second is near B5's limit, under
+  trajectory within 1.5x of the plan's), `MediumMode.TrajectoryIndexStartsTheBaseOnAPlanFromRest` (as Task 1's),
+  and the lag reference never more than 0.3 m ahead. Fork key `b5_medium_speed_index=trajectory` accepted.
+- [ ] **Step 4:** the two contact seeds with `medium_skid5000_dt.yaml` (skid 5000, sample_dt 0.2) and
+  `b5_trajectory.yaml`: no contact; then the 19 standstill seeds and Task 2b's 9 seeds as whole runs (`--seed-list`),
+  reported against `s1_skid_only`. Full suites, the reference logs EQUAL. **Commit** per step.
 
 ### Task 2b: The final approach and the door standstill with skid 5000 (diagnose, then fix)
 

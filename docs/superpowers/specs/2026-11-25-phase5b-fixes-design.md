@@ -128,6 +128,18 @@ Built and kept behind `medium_speed_index: arc` (the default), with the breakawa
   diagnostics and row trace around the contact, to find why B5 follows a plan whose base turn sweeps the panel into a
   brace (F2's 0.16 s collision samples during a fast turn, B5's rows on the swing, or the switch from the infeasible
   fallback). The fix follows the finding; it must not weaken B5's own rows or gate (anti-goal).
+- **B5 follows F2's plan by time (user, 2026-11-26, after Task 2a's replays).** Both skid-5000 contacts are B5's
+  arc-length reading of a turn on the spot: F2's drivable plan turns the base 0.6 rad and swings the arm 0.8-1.0 rad
+  over ~4 s within 1-7 cm of arc, B5 reads the turn's end as soon as the base creeps a few cm and the later driving
+  speed past it, and drives and swings at once (4 s compressed into ~1 s); the panel crosses the gap and the arm's
+  stopping distance carries it into the far brace. The standstill was the same reading in reverse. New
+  `medium_speed_index: trajectory` (arc stays the default): stage k at plan time tau_k = age + k*dt reads the heading
+  `yaw_at_time(tau_k)`, the posture `posture_at_time(tau_k)`, the speed `speed_at_time(tau_k)` (capped by B5's own as
+  today), and the lag reference `s_ref[k] = arc_at_time(tau_k)`, at most `medium_max_lead_m` (0.3 m, my call: a
+  reference running far ahead once pulled the base into a blocking obstacle, formulation.cpp ~641) ahead of the
+  stage's projection and never beyond the goal. Contour, collision rows and the slack gate unchanged. F2 samples also
+  by time: `sample_dt` (medium.yaml; 0 = off, today's samples; 0.2 s with `trajectory`, my call), so an arm motion or a
+  turn without base travel has samples in time. Gate first on the two contact seeds (no contact), then Task 2c's.
 - **The final approach (5 r4_from_west hallway misses):** one replay with the winning plan's cost terms and the other
   seeds at the stop, to find what holds the base 0.15-0.23 m off. Candidates, by the finding: a stronger route pull
   (`contour`, today 0.5) so no sideways residual builds up on a drivable lattice route, or a goal-approach move (back
