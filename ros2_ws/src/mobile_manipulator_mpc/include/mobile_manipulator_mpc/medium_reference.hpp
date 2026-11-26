@@ -65,9 +65,9 @@ private:
 };
 
 // Phase 5B slice 1: the speed B5's progress reference takes from the plan at arc length s and plan time tau. Arc:
-// speed_at(s). Time: max(speed_at(s), min(speed_at_time(tau), breakaway_mps)) while s < arc_at_time(tau), else
-// speed_at(s): a fresh plan from rest (its arc speed the measured ~0) is lifted at most to the breakaway, only while the
-// robot is behind where the plan is at that time (Task 1 review I1), never above what the plan asks at that place.
+// speed_at(s). Time: max(speed_at(s), breakaway_mps) while s < arc_at_time(tau + 0.5), else speed_at(s): a fresh plan
+// from rest (its arc speed the measured ~0) is lifted to the breakaway while the plan is ahead of the robot then or
+// within 0.5 s (Task 1 review I1; Task 2's floor, the user's option 1), never above what the plan asks at that place.
 double medium_progress_speed(const MediumReference & medium, double s, double tau, MediumSpeedIndex index,
                              double breakaway_mps);
 

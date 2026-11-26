@@ -229,8 +229,20 @@ TEST(MediumProgressSpeed, TimeIndexLiftsAStartFromRestToTheBreakaway)
   const MediumReference ref(timed(), nav2, 0.2, joints(0.0), MediumSpeedIndex::Time);
   EXPECT_NEAR(medium_progress_speed(ref, 0.0, 2.5, MediumSpeedIndex::Time, 0.02), 0.02, 1e-12);
   EXPECT_NEAR(medium_progress_speed(ref, 0.0, 2.5, MediumSpeedIndex::Arc, 0.02), 0.0, 1e-12);
-  // early in the plan the time speed is below the breakaway: the lift is the time speed (0.01 at t 0.2)
-  EXPECT_NEAR(medium_progress_speed(ref, 0.0, 0.2, MediumSpeedIndex::Time, 0.02), 0.01, 1e-9);
+  // Task 2 (user: option 1, the breakaway floor): early in the plan its speed (0.01 at t 0.2) is below the breakaway,
+  // which moves nothing; the lift is the breakaway itself
+  EXPECT_NEAR(medium_progress_speed(ref, 0.0, 0.2, MediumSpeedIndex::Time, 0.02), 0.02, 1e-12);
+}
+
+TEST(MediumProgressSpeed, TimeIndexLiftsTheFirstStageOfAFreshPlan)
+{
+  // Task 2: a plan from rest at its own start (stage 0, age 0, the robot where the plan starts): the plan is ahead of
+  // the robot within the 0.5 s look-ahead (0.025 m), so B5's first control gets the breakaway, not the plan's ~0.
+  const Route nav2({Vector2d(0.0, 0.0), Vector2d(0.2, 0.0)});
+  const MediumReference ref(timed(), nav2, 0.2, joints(0.0), MediumSpeedIndex::Time);
+  EXPECT_NEAR(medium_progress_speed(ref, 0.0, 0.0, MediumSpeedIndex::Time, 0.02), 0.02, 1e-12);
+  EXPECT_NEAR(medium_progress_speed(ref, 0.03, 0.0, MediumSpeedIndex::Time, 0.02), 0.03, 1e-9)
+    << "ahead of the plan's 0.5 s position: the arc speed";
 }
 
 TEST(MediumProgressSpeed, TimeIndexNeverExceedsTheArcSpeedAboveTheBreakaway)

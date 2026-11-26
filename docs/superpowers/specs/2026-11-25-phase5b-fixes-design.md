@@ -84,7 +84,13 @@ reference-log fingerprints of 8a12cd2 (`reference_logs.json`).
   the first form, `min(speed_at_time, max(speed_at(s_k), v_breakaway))`, slowed a robot running ahead of the plan's
   clock to the plan's earlier speed, which the intent below does not ask for) (age = now minus the plan's stamp). The lift
   applies only while `s_k < arc_at_time(age + k*dt)`, the robot behind where the plan is at that time (Task 1 review I1:
-  without it a planned stop or wait was crept through at the breakaway, and the samples' end passed). So the time
+  without it a planned stop or wait was crept through at the breakaway, and the samples' end passed). **Changed at
+  Task 2 (user, 2026-11-26, option 1 of three):** the forks at the standstills' stops reached 10 of 19 with the lift
+  above; the door run stayed still with F2's plans asking 0.07-0.27 m/s, because the lift stopped at the plan's own
+  slow speed from rest, below the breakaway, which moves nothing. The lift is now the breakaway itself: stage k's
+  speed is `max(speed_at(s_k), v_breakaway)` while `s_k < arc_at_time(age + k*dt + 0.5)` (the plan ahead of the robot
+  then or within 0.5 s: at a fresh plan's start both are at one place), else `speed_at(s_k)`; still never above what
+  F2 planned at that place once moving. So the time
   index can lift a plan's start from rest up to the base's breakaway speed, which is what the standstill lacks, but never
   asks for more than F2 planned at that place once the robot is moving: a robot behind the plan's clock does not get the
   cruise speed in front of a door (my call, the builder check's question 2). Both copies of the lookup change together:

@@ -123,10 +123,14 @@ double medium_progress_speed(const MediumReference & medium, double s, double ta
 {
   const double arc = medium.speed_at(s);
   if (index == MediumSpeedIndex::Arc) return arc;
-  // Task 1 review I1: lifted only while the robot is behind where the plan is at that time (a planned stop or wait is
-  // never crept through, nor the samples' end passed).
-  if (!(s < medium.arc_at_time(tau))) return arc;
-  return std::max(arc, std::min(medium.speed_at_time(tau), breakaway_mps));
+  // Lifted only while the plan is ahead of the robot at that time or within kLiftLookaheadS of it (Task 1 review I1: a
+  // planned stop or wait is never crept through, nor the samples' end passed), and then to at least the breakaway
+  // (Task 2, user's option 1: below it the base does not move at all; the plan's own speed from rest is below it).
+  // The look-ahead: at a fresh plan's start the plan and the robot are at one place (projection noise of millimetres);
+  // F2's plans from rest move 1-3 cm in their first 0.5 s.
+  constexpr double kLiftLookaheadS = 0.5;
+  if (!(s < medium.arc_at_time(tau + kLiftLookaheadS))) return arc;
+  return std::max(arc, breakaway_mps);
 }
 
 Eigen::Matrix<double, 6, 1> MediumReference::posture_at(double s) const
