@@ -237,7 +237,10 @@ results.md, roadmap.
 - [ ] **Step 2: Gate** (spec "Slice 1, revised"): gap stalls below 74/160 (Fisher p < 0.05), no new contacts (no
   contact run other than Task 0's `e3_gap_turn_4` s2, 1 tick; reported with ticks and the deepest plant clearance,
   Task 2 review I5), door not worse than 59/60 and no cell failing clearly more (`sets --against`), beam 20/20; F2's cycle
-  p99 (summary `medium_solve_s`) against Task 0's. The door turn (`medium_diag.py turn`) recorded for Task 6.
+  p99 (summary `medium_solve_s`) against Task 0's; **time to goal** on the runs reached in both Task 0 and the
+  variant (median ratio, and the last metre's time), reported for checkpoint 1 (Task 2a review I1: the trajectory
+  reading took the 15 gap seeds reached with skid alone 1.28x longer, the base entering the goal tolerance at
+  0.03 m/s instead of 0.06). The door turn (`medium_diag.py turn`) recorded for Task 6.
 - [ ] **Step 3: Commit; stop for checkpoint 1:** the user rules the defaults. On "yes", the defaults in
   `medium.yaml` (and `wholebody_mpc.yaml` if Task 2a changed B5) in their own commit, the reference logs regenerated.
 

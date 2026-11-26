@@ -105,10 +105,12 @@ standstill seeds and the 9 door seeds of Task 2b (r4_from_west 7, 8, 11, 17, 18;
 | 9 door seeds | 8 | 2 | 9 |
 | Contact runs | 0 | 0 | 0 |
 
-The two contact seeds of `s1_skid_only` (e3_gap_turn_3 s15, e3_gap_turn_4 s14): no contact (min clearance 0.047 m);
-turn_3 s15 reaches (failed in Task 0), turn_4 s14 fails without contact (as in Task 0). The hallway misses and the door
-standstills under skid 5000 were the same arc reading: Task 2b's candidates are not needed on these seeds (the gate's
-ensembles decide).
+The two contact seeds of `s1_skid_only` (e3_gap_turn_3 s15, e3_gap_turn_4 s14): no contact (B5's min clearance
+0.047 m; the plant's for turn_4 s14 0.040 m); turn_3 s15 reaches (failed in Task 0), turn_4 s14 fails without contact
+(as in Task 0). The hallway misses and the door standstills under skid 5000 are resolved by the same change on all 9
+seeds; that they were the same arc reading is inferred from the fix, not diagnosed run by run: Task 2b's candidates
+are not needed on these seeds (the gate's ensembles decide). The cost: on the 15 gap seeds reached with skid alone, the
+runs take 1.28x as long (median; the base enters the goal tolerance at 0.03 m/s instead of 0.06; Task 2a review I1).
 
 ### Problems and resolutions (Task 2a)
 
