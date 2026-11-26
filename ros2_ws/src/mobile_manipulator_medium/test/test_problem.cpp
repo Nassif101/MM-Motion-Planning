@@ -89,7 +89,8 @@ TEST(MediumConfig, DefaultsLoad)
   EXPECT_DOUBLE_EQ(c.speed_fraction, d.speed_fraction);
   EXPECT_DOUBLE_EQ(c.qp_tolerance, 1e-6);
   EXPECT_DOUBLE_EQ(c.weights.progress, d.weights.progress);
-  EXPECT_DOUBLE_EQ(c.weights.skid, d.weights.skid);
+  EXPECT_DOUBLE_EQ(c.weights.skid, 5000.0);  // Phase 5B slice 1 (user 2026-11-26): the struct's 50 slid at passages
+  EXPECT_DOUBLE_EQ(d.weights.skid, 50.0);
   EXPECT_DOUBLE_EQ(c.weights.slack, d.weights.slack);
   EXPECT_DOUBLE_EQ(c.scp.trust_init, d.scp.trust_init);
   EXPECT_DOUBLE_EQ(c.scp.merit_tol, d.scp.merit_tol);
@@ -119,9 +120,14 @@ TEST(MediumConfig, SideHysteresisLoadsAndDefaultsToTheHomotopyOne)
 
 TEST(MediumConfig, SampleDtLoadsOffByDefaultAndRefusesANegativeValue)
 {
-  // Phase 5B Task 2a: samples also by time (B5's trajectory index); 0 = off, today's arc and yaw samples
+  // Phase 5B Task 2a: samples also by time (B5's trajectory index); 0 = off (the struct's default, arc and yaw
+  // samples only); the shipped profiles 0.2 with skid 5000 since slice 1 (user 2026-11-26)
   EXPECT_DOUBLE_EQ(mmd::MediumConfig{}.sample_dt, 0.0);
-  EXPECT_DOUBLE_EQ(mmd::load_medium_config(share("mobile_manipulator_medium") + "/config/medium.yaml").sample_dt, 0.0);
+  for (const char * name : {"medium.yaml", "medium_5hz.yaml", "medium_4joint.yaml"}) {
+    const auto c = mmd::load_medium_config(share("mobile_manipulator_medium") + "/config/" + name);
+    EXPECT_DOUBLE_EQ(c.sample_dt, 0.2) << name;
+    EXPECT_DOUBLE_EQ(c.weights.skid, 5000.0) << name;
+  }
   const auto dir = std::filesystem::temp_directory_path();
   const auto good = dir / ("medium_dt_" + std::to_string(::getpid()) + ".yaml");
   std::ofstream(good) << "sample_dt: 0.2\n";

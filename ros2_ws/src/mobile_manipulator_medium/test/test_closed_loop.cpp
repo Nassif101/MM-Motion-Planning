@@ -24,7 +24,14 @@ mmn::Box wall(double x0, double x1, double y0, double y1, double z0 = 0.0, doubl
 
 struct Rig
 {
-  explicit Rig(mmd::MediumConfig config = {}) : medium_config(std::move(config)) { make_planner(); }
+  // B5's reading paired with F2's samples (Phase 5B, as the session requires): the trajectory index with time samples
+  // (the shipped medium.yaml), the arc index without them (MediumConfig's defaults).
+  explicit Rig(mmd::MediumConfig config = {}) : medium_config(std::move(config))
+  {
+    b5_config.medium_speed_index =
+      medium_config.sample_dt > 0.0 ? mmm::MediumSpeedIndex::Trajectory : mmm::MediumSpeedIndex::Arc;
+    make_planner();
+  }
 
   mmm::MpcConfig b5_config = mmm::load_mpc_config(share("mobile_manipulator_mpc") + "/config/wholebody_mpc.yaml");
   std::unique_ptr<mmm::Controller> b5 =

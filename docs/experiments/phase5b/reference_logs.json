@@ -1,6 +1,6 @@
 {
- "description": "Phase 5B fixes Task 0: logs of main 8a12cd2's build (branch phase5b-fixes before any code change), for the check that every new switch at its old value leaves the logs unchanged (medium_diag.log_fingerprint: every frame after the Hello). Run in the container from /workspaces/mm-motion-planning with the binary below and --out DIR; the logs are in experiment_runs/phase5b/reference/<name>/run.mmlog. The logs' Hello records 8c8e7f1 (dirty): the branch head when they were run; its code is 8a12cd2's (8a12cd2..8c8e7f1 change only the spec and the plan, the dirt was the uncommitted Task 0 tools), so the binary is 8a12cd2's.",
- "build": "8a12cd2",
+ "description": "Phase 5B fixes, checkpoint 1: logs of the slice 1 defaults (wholebody_mpc.yaml medium_speed_index: trajectory; medium.yaml skid 5000, sample_dt 0.2), for the check that every later switch at its old value leaves the logs unchanged (medium_diag.log_fingerprint: every frame after the Hello). Run in the container from /workspaces/mm-motion-planning with the binary below and --out DIR; the logs are in experiment_runs/phase5b/reference_slice1/<name>/run.mmlog. 'previous': Task 0's reference (main 8a12cd2's defaults), which the branch reproduces with the pre-slice-1 settings.",
+ "build": "phase5b-fixes slice 1 defaults (checkpoint 1, user 2026-11-26)",
  "binary": "ros2_ws/install/mobile_manipulator_campaign/lib/mobile_manipulator_campaign/plant_campaign",
  "runs": {
   "e3_gap_turn_2-s3": {
@@ -13,7 +13,7 @@
     "3",
     "--prediction"
    ],
-   "fingerprint": "7a45a416263283c4395f406a99514ab8abc88a8b4d07c8e39e684bc10da11691"
+   "fingerprint": "2bacdd84e2097efd1445135f43f8525512735304ff4953eabbcae4171e02756b"
   },
   "v2_room_r4_nav-lattice-s1": {
    "args": [
@@ -29,7 +29,7 @@
     "30",
     "--prediction"
    ],
-   "fingerprint": "376dddaab217f32a9abca8a95ff0c13e6c5fa8bd322cf7b046978584d86fdadf"
+   "fingerprint": "36bb155d862173199847c402dae4c5dd52648fb1ac4f96018a101991aacc51c7"
   },
   "e3_gap_turn_4-s14": {
    "args": [
@@ -41,7 +41,16 @@
     "14",
     "--prediction"
    ],
-   "fingerprint": "d39227aaa05228d258e9b0e65bdd0e431cd1ff2fc5d5f12232b6baed3d2ea7b8"
+   "fingerprint": "1d0872878e87ae7bf8f28a9904d908235489619e508e4c94f380cca3dd6e82ae"
+  }
+ },
+ "previous": {
+  "build": "8a12cd2",
+  "description": "Phase 5B fixes Task 0: logs of main 8a12cd2's build (branch phase5b-fixes before any code change), for the check that every new switch at its old value leaves the logs unchanged (medium_diag.log_fingerprint: every frame after the Hello). Run in the container from /workspaces/mm-motion-planning with the binary below and --out DIR; the logs are in experiment_runs/phase5b/reference/<name>/run.mmlog. The logs' Hello records 8c8e7f1 (dirty): the branch head when they were run; its code is 8a12cd2's (8a12cd2..8c8e7f1 change only the spec and the plan, the dirt was the uncommitted Task 0 tools), so the binary is 8a12cd2's.",
+  "fingerprints": {
+   "e3_gap_turn_2-s3": "7a45a416263283c4395f406a99514ab8abc88a8b4d07c8e39e684bc10da11691",
+   "v2_room_r4_nav-lattice-s1": "376dddaab217f32a9abca8a95ff0c13e6c5fa8bd322cf7b046978584d86fdadf",
+   "e3_gap_turn_4-s14": "d39227aaa05228d258e9b0e65bdd0e431cd1ff2fc5d5f12232b6baed3d2ea7b8"
   }
  }
 }

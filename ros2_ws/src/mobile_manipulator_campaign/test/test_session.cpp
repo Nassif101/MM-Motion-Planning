@@ -1500,10 +1500,39 @@ TEST(Session, ForkedRunMatchesUpToTheForkTime)
   EXPECT_TRUE(later_differs) << "the setting must change the run after the fork";
 }
 
+namespace
+{
+// The installed wholebody_mpc.yaml with medium_speed_index `index`, the installed medium.yaml with sample_dt `dt`.
+std::string b5_index_variant(const std::string & index)
+{
+  std::ifstream in(shipped_b5_yaml());
+  const auto path = std::filesystem::temp_directory_path() / ("b5_index_" + index + ".yaml");
+  std::ofstream out(path);
+  for (std::string line; std::getline(in, line);)
+    out << (line.rfind("medium_speed_index:", 0) == 0 ? "medium_speed_index: " + index : line) << "\n";
+  return path.string();
+}
+// The installed medium.yaml with sample_dt `dt` (and skid `skid` when given): dt 0 and skid 50 are F2 before slice 1.
+std::string medium_dt_variant(double dt, double skid = -1.0)
+{
+  std::ifstream in(ament_index_cpp::get_package_share_directory("mobile_manipulator_medium") + "/config/medium.yaml");
+  const auto path = std::filesystem::temp_directory_path() /
+                    ("medium_dt_" + std::to_string(dt) + "_skid_" + std::to_string(skid) + ".yaml");
+  std::ofstream out(path);
+  for (std::string line; std::getline(in, line);) {
+    if (line.rfind("sample_dt:", 0) == 0) line = "sample_dt: " + std::to_string(dt);
+    if (skid >= 0.0 && line.rfind("  skid:", 0) == 0) line = "  skid: " + std::to_string(skid);
+    out << line << "\n";
+  }
+  return path.string();
+}
+}  // namespace
+
 TEST(Session, ForkSkidReachesThePlanner)
 {
   // Phase 5B Task 2: the skid fork applies to F2 at the fork: the run equal before 1.0 s, its plans different after
-  const ForkRun plain = run_fork({}), forked = run_fork(fork_at(1.0, {{"skid", "5000"}}));
+  // (the shipped skid is 5000 since slice 1: the fork sets the old 50)
+  const ForkRun plain = run_fork({}), forked = run_fork(fork_at(1.0, {{"skid", "50"}}));
   bool plans_differ = false;
   for (size_t i = 1; i < std::min(plain.frames.size(), forked.frames.size()); ++i) {
     const json & a = std::get<1>(plain.frames[i]);
@@ -1590,11 +1619,13 @@ TEST(Session, ForkAppliesInAGeneratedRun)
 TEST(Session, ForkB5LimitReachesTheStepper)
 {
   // e3_gap_turn_4 seed 14 (the stalled reference): F2 infeasible from 14.4 s, B5 falls back ("infeasible") 2 s later;
-  // with b5_max_infeasible_s -1 from 14.0 s B5 keeps following F2's plans
+  // with b5_max_infeasible_s -1 from 14.0 s B5 keeps following F2's plans (the configuration before slice 1)
   auto run = [](const mmc::ForkConfig & fork) {
     auto c = ideal();
     c.mode = mmp::PlantMode::Realistic;
     c.fork = fork;
+    c.b5_config = b5_index_variant("arc");
+    c.medium_config = medium_dt_variant(0.0, 50.0);
     mmc::Session s(c);
     s.reset("e3_gap_turn_4", "", std::nullopt, 14);
     std::vector<double> fallbacks;
@@ -1626,6 +1657,9 @@ TEST(Session, ForkB5SpeedIndexReachesTheStepper)
     auto c = ideal();
     c.mode = mmp::PlantMode::Realistic;
     c.fork = fork;
+    // the standstill's configuration (before slice 1: B5 by arc, F2 with skid 50 and no time samples)
+    c.b5_config = b5_index_variant("arc");
+    c.medium_config = medium_dt_variant(0.0, 50.0);
     mmc::Session s(c);
     s.reset("e3_gap_turn_2", "", std::nullopt, 12);
     while (s.time() < 15.28 && s.step_cycle()) {
@@ -1641,27 +1675,6 @@ TEST(Session, ForkB5SpeedIndexReachesTheStepper)
   EXPECT_GT(forked, 2.5 * plain);
 }
 
-namespace
-{
-// The installed wholebody_mpc.yaml with medium_speed_index `index`, the installed medium.yaml with sample_dt `dt`.
-std::string b5_index_variant(const std::string & index)
-{
-  std::ifstream in(shipped_b5_yaml());
-  const auto path = std::filesystem::temp_directory_path() / ("b5_index_" + index + ".yaml");
-  std::ofstream out(path);
-  for (std::string line; std::getline(in, line);)
-    out << (line.rfind("medium_speed_index:", 0) == 0 ? "medium_speed_index: " + index : line) << "\n";
-  return path.string();
-}
-std::string medium_dt_variant(double dt)
-{
-  std::ifstream in(ament_index_cpp::get_package_share_directory("mobile_manipulator_medium") + "/config/medium.yaml");
-  const auto path = std::filesystem::temp_directory_path() / ("medium_dt_" + std::to_string(dt) + ".yaml");
-  std::ofstream out(path);
-  out << in.rdbuf() << "\nsample_dt: " << dt << "\n";
-  return path.string();
-}
-}  // namespace
 
 TEST(Session, TrajectoryIndexAndTimeSamplesComeTogether)
 {
@@ -1676,13 +1689,16 @@ TEST(Session, TrajectoryIndexAndTimeSamplesComeTogether)
     mmc::Session s(c);
     s.reset("v2_door_105_nav", "", std::nullopt, 1);
   };
-  EXPECT_THROW(reset_with(b5_index_variant("trajectory"), ""), std::invalid_argument);
-  EXPECT_THROW(reset_with("", medium_dt_variant(0.2)), std::invalid_argument);
-  EXPECT_NO_THROW(reset_with(b5_index_variant("trajectory"), medium_dt_variant(0.2)));
-  EXPECT_NO_THROW(reset_with("", ""));
+  const std::string arc = b5_index_variant("arc"), trajectory = b5_index_variant("trajectory");
+  EXPECT_THROW(reset_with(trajectory, medium_dt_variant(0.0)), std::invalid_argument);
+  EXPECT_THROW(reset_with(arc, medium_dt_variant(0.2)), std::invalid_argument);
+  EXPECT_NO_THROW(reset_with(trajectory, medium_dt_variant(0.2)));
+  EXPECT_NO_THROW(reset_with(arc, medium_dt_variant(0.0)));
+  EXPECT_NO_THROW(reset_with("", "")) << "the shipped defaults (slice 1) are paired";
   // a fork to the trajectory index: without time samples a mismatch after the fork, with them one before it
-  EXPECT_THROW(reset_with("", "", fork_at(1.0, {{"b5_medium_speed_index", "trajectory"}})), std::invalid_argument);
-  EXPECT_THROW(reset_with("", medium_dt_variant(0.2), fork_at(1.0, {{"b5_medium_speed_index", "trajectory"}})),
+  EXPECT_THROW(reset_with(arc, medium_dt_variant(0.0), fork_at(1.0, {{"b5_medium_speed_index", "trajectory"}})),
+               std::invalid_argument);
+  EXPECT_THROW(reset_with(arc, medium_dt_variant(0.2), fork_at(1.0, {{"b5_medium_speed_index", "trajectory"}})),
                std::invalid_argument);
 }
 

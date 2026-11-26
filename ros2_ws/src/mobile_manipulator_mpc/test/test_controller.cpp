@@ -2856,6 +2856,8 @@ MpcConfig medium_config()
 {
   MpcConfig c = config();
   c.reference_source = "medium";
+  // the arc reading these tests' plans (without sample times) are built for; the trajectory tests set their own index
+  c.medium_speed_index = MediumSpeedIndex::Arc;
   return c;
 }
 }  // namespace

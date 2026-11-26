@@ -141,3 +141,9 @@ docs/experiments/phase5b/medium_skid5000_dt.yaml` (a82e42c: trajectory index, sk
 - The slowdown is mostly the final approach: B5 now follows F2's own speed into the goal (F2's taper) instead of its
   own taper and breakaway floor.
 
+**Checkpoint 1 (user, 2026-11-26): the defaults moved.** `wholebody_mpc.yaml` `medium_speed_index: trajectory`; F2's
+three profiles (`medium.yaml`, `medium_5hz.yaml`, `medium_4joint.yaml`) skid 5000 and `sample_dt` 0.2. The reference
+logs are regenerated under them (`experiment_runs/phase5b/reference_slice1`, `reference_logs.json`); the slower
+arrival (1.23-1.25x) accepted for now. Experiment configs from before slice 1 (full copies without `sample_dt`) are
+refused by the session's pairing check under the new B5 default: rerun them with an arc B5 variant.
+
