@@ -219,3 +219,30 @@ Slice 1's defaults stay; neither s2a nor s2c becomes a default. The planning ext
 | A planning buffer (F2 at 0.07 m) | F2 flags plans infeasible even with room; B5 follows them and holds | rejected (s2a worse, p = 0.0007); kept in the code, off |
 | The geometry check's turn span ran past the braces | a NaN hint projected onto the segments' infinite lines | `project_range` over the whole route (Task 3 review I1) |
 
+
+## F2 analysis and the iteration budget (2026-11-27)
+
+An independent analysis (Opus, max effort, 14 single runs; docs/reviews/phase5b-fixes/f2-analysis.md, not tracked)
+found that the 31 gap stalls after slice 1 are a posture-commitment failure. In every stall the panel never turned
+edge-on, and every run in those cells that turned edge-on passed (Task 0: 70 of 74 failures never turned). F2's 8 s
+objective has no cost-to-go: driving in with the panel face-on and parking at the brace is feasible and cheapest, while
+the edge-on seeds were feasible on the approach but cost 3.5-12x more. Every plant run caps F2 at 30 SCP iterations per
+cycle (`SessionConfig::iteration_budget`), and single runs at 90 passed 5 of 6 failing seeds. The geometry check
+measured `vertical_carry`, not F2's own tilted edge-on posture, so "geometry-bound" is not established. Both door
+failures are the base against the frame post, not the panel.
+
+The budget on slice 1's defaults (`ensembles.sh variant s1_b90|s1_b60 --iteration-budget N`, 240 runs each):
+
+| Set | Budget 30 (`s1_traj`) | 60 (`s1_b60`) | 90 (`s1_b90`) |
+|---|---|---|---|
+| Gap, all | 129/160 | 133/160 (p = 0.33) | 138/160 (p = 0.11) |
+| Gap, cells with room | 115/120 | 118/120 | 119/120 |
+| 0.42 m cells (straight_4, turn_4) | 6, 8 | 7, 8 | 8, 11 |
+| Door | 58/60 | 58/60 | 54/60 (p = 0.14; 3 `ok_plan_b5_creep` at r4_from_c1) |
+| Beam | 20/20 | 20/20 | 20/20 |
+| Contact runs | 0 | 0 | 0 |
+| F2 cycle p99 / max (gap; 0.28 s cap; parallel runs) | 119 / 200 ms | 214 / 275 ms | 275 / 369 ms (0.8 % over the cap) |
+
+(Fisher one-sided, better than budget 30.) The budget helps a little and is not significant on 160 runs; 90 is at the
+cap on the Mac and the door is no better. The single-run rescues do not carry over to the ensembles: more search does
+not change which plan is cheapest. The budget stays at 30.
