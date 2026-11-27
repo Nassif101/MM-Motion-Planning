@@ -57,9 +57,11 @@ struct CommitmentCandidate
 // The eligible ones: feasible and not blocked (passable false) if any such; else every feasible one.
 std::vector<bool> commitment_eligible(const std::vector<CommitmentCandidate> & candidates);
 // Phase 5B slice 3b (Task 7b review I2): whether the published plan counts as waiting: `waits` (MediumPlanner::waits),
-// or a plan that does not move (`moves` false) that the commitment rule chose over a cheaper feasible plan
-// (`rule_chose_costlier`): the reconfigure help (the waiting share, every pose seed, holding first) then starts.
-bool waits_under_commitment(bool waits, bool rule_chose_costlier, bool moves);
+// or a plan that does not move (`moves` false) and that the class never judged (`judged` false: a judged passable plan
+// slowed by the speed schedule in a passage is the plan to follow, Task 7c review I1) which the commitment rule chose
+// over a cheaper feasible blocked plan (`rule_chose_costlier`): the reconfigure help (the waiting share, every pose
+// seed, holding first) then starts.
+bool waits_under_commitment(bool waits, bool rule_chose_costlier, bool judged, bool moves);
 
 struct PlanOutput
 {
@@ -217,7 +219,7 @@ private:
   std::optional<Trajectory> last_;  // the published solution and when it was planned
   double last_now_ = 0.0;
   std::string incumbent_;
-  bool waiting_ = false;  // the last published ok plan waits (waits)
+  bool waiting_ = false;  // the last published ok plan waits (waits, or waits_under_commitment with the rule)
   bool commitment_rule_ = false;  // set_commitment_rule (the constructor: passage.commitment)
   bool blocked_ = false;  // the last published plan ends committed with a blocked posture (with the rule)
   std::string last_side_;  // the side of the last published plan that had one ("left", "right")

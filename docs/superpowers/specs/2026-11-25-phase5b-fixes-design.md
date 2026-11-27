@@ -273,15 +273,17 @@ homotopy hysteresis compared `+pass`/`+blocked` too, so cheaper plans lost to a 
   (`waiting_iterations`, the rest to the pose seeds, as while waiting); its seeds hold the base first from the next
   cycle (a same-cycle hold was built and dropped: it cost the door, the Task 7b bisection).
 - **A short plan the rule chose waits** (Task 7b review I2, replacing a "no passable plan" preference that was dead
-  code: a plan stopping before the commit zone is never judged, so never blocked): a plan that does not move, chosen
-  by the rule over a cheaper feasible blocked plan, counts as waiting, so the reconfigure help starts.
+  code: a plan stopping before the commit zone is never judged, so never blocked): an unjudged plan that does not
+  move, chosen by the rule over a cheaper feasible blocked plan, counts as waiting, so the reconfigure help starts (not
+  a judged passable plan slowed in the passage: Task 7c review I1). The Task 7 review's "no passable plan" case (every
+  feasible plan blocked: the cheapest blocked one drives in) stays open.
 - Tests on posts 1.05 m apart (a skewed end at the post blocked, an aligned crossing plan not; a mutant without the
   heading condition fails), the hysteresis on the bare label (a cheaper crossing `comfort` plan replaces a
   `comfort+pass` incumbent), the hold flag per seed, the eligible filter with an incumbent; `medium_diag`: the robot's
   progress when the last wedge is replaced. Then the six failing door seeds as single runs, then all three ensembles
   (`variant s3b2`), gated as below.
-- If B5-side failures remain (west s20: B5's own prediction turned the base at the mouth while F2 crossed), a lead term
-  on the base's heading and offset to the passage axis over the last metre, with 3c's machinery.
+- If B5-side failures remain (west s6 since Task 7c: B5 turns the base away at the mouth while F2's plan crosses), a
+  lead term on the base's heading and offset to the passage axis over the last metre, with 3c's machinery.
 
 **3c. Early turn (only if 3b leaves the door's half-turn below about 3 s).** Candidate (c) of the first slice 3,
 retargeted: a cost on the distance to the passable posture (the winning passable plan's posture at the passage, kept
@@ -293,8 +295,10 @@ comfort release at 3 m, only as a compared variant; (b), the larger clearance ta
   posture metric shows the stalls that remain.
 - Door: the executed half-turn about 3 s or more before the plane (median); the R4 door goal reached 58/60 or better
   (the base fix is in slice 3 since 2026-11-27). The goal scripts' first goals (the hallway stop) are reported apart
-  (user 2026-11-27): they fail by arriving 4-19 cm beside the goal line after a turn-around (B5's tolerance 0.15 m;
-  half of slice 1's r4_from_east arrivals were already 0.13-0.15 m off), an arrival-alignment problem, not the door.
+  (user 2026-11-27): they fail by arriving 16-19 cm beside the goal line after a turn-around (B5's tolerance 0.15 m;
+  6 of slice 1's 20 r4_from_east arrivals were already 0.13-0.15 m off). The switch causes them (Task 7b review I3:
+  60/60 in every slice 1 set, 54-59/60 with the switch on; the loop passes R5's door mouth, a passage for some 30 s);
+  the arrival line-up after slice 3 is measured with the switch on.
 - Beam: 20/20; swing-free passes and `fold_back` winning cycles not down.
 - No new contact run; F2's cycle p99 within `solve_cap_s`; the 5 Hz door smoke run.
 - Ensembles at the session's iteration budget 30 (the measured stand-in).

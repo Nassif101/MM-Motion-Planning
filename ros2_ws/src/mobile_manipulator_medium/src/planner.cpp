@@ -331,7 +331,10 @@ std::vector<bool> commitment_eligible(const std::vector<CommitmentCandidate> & c
   return out;
 }
 
-bool waits_under_commitment(bool waits, bool rule_chose_costlier, bool moves) { return waits || (rule_chose_costlier && !moves); }
+bool waits_under_commitment(bool waits, bool rule_chose_costlier, bool judged, bool moves)
+{
+  return waits || (rule_chose_costlier && !judged && !moves);
+}
 
 // Phase 5B slice 3: the passable cache's posture resolution (rad) and the passage's (m)
 constexpr double kPassableCacheRad = 0.05, kPassableCacheM = 0.05;
@@ -710,12 +713,14 @@ const PlanOutput & MediumPlanner::plan(double now, const mmm::State & measured, 
   last_ = results[best].traj;
   last_now_ = now;
   incumbent_ = label;
-  // Task 7b review I2: a plan that does not move, chosen by the rule over a cheaper feasible (blocked) one, waits
+  // Task 7b review I2: an unjudged plan that does not move, chosen by the rule over a cheaper feasible blocked one,
+  // waits (not a judged passable one: Task 7c review I1)
   bool rule_chose_costlier = false;
   if (commitment_rule_ && any_feasible)
     for (const int i : kept)
       rule_chose_costlier = rule_chose_costlier || (results[i].feasible && blocked(i) && results[i].merit < results[best].merit);
-  waiting_ = any_feasible && waits_under_commitment(waits(out.samples, task), rule_chose_costlier, moving(out.samples, task));
+  waiting_ = any_feasible && waits_under_commitment(waits(out.samples, task), rule_chose_costlier,
+                                                    out.seeds[best].passable.has_value(), moving(out.samples, task));
   blocked_ = blocked(best);
   if (any_feasible && !side_of(label).empty()) last_side_ = side_of(label);  // an ok plan's side only
   resume_.erase(out.seed);  // the published one goes on as the incumbent

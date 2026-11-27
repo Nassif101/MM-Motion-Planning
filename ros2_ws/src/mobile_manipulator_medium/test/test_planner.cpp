@@ -1230,10 +1230,14 @@ TEST(Planner, AShortPlanTheRuleChoseOverACheaperOneWaits)
   // Phase 5B slice 3b (Task 7b review I2): a plan that does not move, chosen by the commitment rule over a cheaper
   // feasible blocked plan, counts as waiting (the reconfigure help starts) even where waits() exempts it as short for
   // a turn in place; without the rule's choice nothing changes
-  EXPECT_TRUE(mmd::waits_under_commitment(false, true, false)) << "short, the rule chose it over a cheaper plan";
-  EXPECT_FALSE(mmd::waits_under_commitment(false, true, true)) << "it moves";
-  EXPECT_FALSE(mmd::waits_under_commitment(false, false, false)) << "the cheapest anyway: waits() decides";
-  EXPECT_TRUE(mmd::waits_under_commitment(true, false, false)) << "waits() already says so";
+  // (waits, rule chose a costlier plan, the winner was judged, it moves)
+  EXPECT_TRUE(mmd::waits_under_commitment(false, true, false, false)) << "short, unjudged, the rule chose it";
+  EXPECT_FALSE(mmd::waits_under_commitment(false, true, false, true)) << "it moves";
+  EXPECT_FALSE(mmd::waits_under_commitment(false, false, false, false)) << "the cheapest anyway: waits() decides";
+  EXPECT_TRUE(mmd::waits_under_commitment(true, false, true, true)) << "waits() already says so";
+  // Task 7c review I1: a judged (passable) winner is the plan to follow, slowed by the speed schedule in the passage,
+  // not a stall: it does not wait
+  EXPECT_FALSE(mmd::waits_under_commitment(false, true, true, false)) << "a passable winner slowed in the gap";
 }
 
 TEST(Planner, ACommittedBlockedPlanIsNotEligible)
