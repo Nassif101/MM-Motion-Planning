@@ -321,71 +321,99 @@ results.md, roadmap.
 - [ ] **Step 4: Stop for checkpoint 2:** the user picks 2a, 2c or both and the extra; that default in its own commit
   (reference logs re-recorded).
 
-### Task 6: Slice 3 code: passage onset, the sticky passage pose, candidates (a) and (b)
+### Task 6: Slice 3a: the passage and the posture class (revised 2026-11-27, spec "Slice 3, revised")
 
-**Revision 2026-11-26:** first re-measure the door turn on slice 1's drivable plans (Task 2c's door set,
-`medium_diag.py turn`); if the executed half-turn is already >= ~3 s before the plane, Tasks 6-8 shrink to what the
-seeds and the sticky pose still need (rule and ledger).
+The first Tasks 6-9 (onset multistart, sticky pose, candidates (a)/(b)) are superseded by the spec's revision; the door
+turn was re-measured by the F2 analysis (executed half-turn 1.78 s on `s1_traj`).
 
 **Files:**
-- Modify: `mobile_manipulator_medium` (`planner.hpp/.cpp`: the passage state; `problem.hpp/.cpp`: `kComfortAheadM`
-  -> config, the release option, the passage clearance target; `medium_config.cpp`; both yaml files),
-  `mobile_manipulator_campaign/src/session.cpp` (fork keys), `tools/plant/fork_replay.py` (a mode for a key set on the
-  door runs), `test_fork_replay.py`
-- Test: `test_planner.cpp`, `test_problem.cpp`, `test_session.cpp`
+- Modify: `mobile_manipulator_medium`: `problem.hpp/.cpp` (`Passage`, `RouteTask::passage`, `schedule_speed`,
+  `MediumProblem::passable`), `planner.hpp/.cpp` (`SeedStats::passable`, the label suffix, `PlanOutput::passage`),
+  `medium_config.cpp` and `config/medium*.yaml` (`passage.commitment`, `passage.commit_m`); `mobile_manipulator_campaign/
+  src/session.cpp` (the Plans header); `tools/plant/medium_diag.py` (the posture metric)
+- Test: `test_problem.cpp`, `test_planner.cpp`, `test_medium_config` (in `test_problem.cpp`), `test_session.cpp`,
+  `tools/plant/test_medium_diag.py`
 
 **Interfaces:**
-- Produces (all defaults = today): `MediumConfig::passage_seeds` (bool, false), `passage_hysteresis` (double, -1 off;
-  start 0.5), `comfort_ahead_m` (1.5), `comfort_off_in_release` (bool, false), `passage_clearance_target_m` (-1: the
-  global `clearance_target_m`); a passage = from the first cycle whose `RouteTask::comfort_scale` has a value < 1
-  within the horizon until no such value lies ahead of the robot's arc position; `PlanOutput::passage_onset` (bool)
-  and the passage's kept homotopy in the plan frame (written only when `passage_seeds`); fork keys
-  `comfort_ahead_m`, `comfort_off_in_release`, `passage_clearance_target_m`, `passage_seeds`, `passage_hysteresis`.
+- Produces: `struct Passage { double s_start, s_end, s_narrowest; }` (route arc lengths); `RouteTask::passage`
+  (`std::optional<Passage>`), set by `schedule_speed` only with `MediumConfig::passage_commitment`: the first stretch
+  of its comfort-pose samples (`free_c`) below 0 from the start on, `s_narrowest` the least `free_c`;
+  `bool MediumProblem::passable(const Joints & q, const RouteTask & task, const mmm::World & world, double now) const`:
+  the base on the route at `s_narrowest`, offsets -0.10..0.10 m (0.02 m) sideways and -0.15..0.15 rad (0.05 rad) in
+  heading, one `collision_.rows` call over the grid; true if some state's obstacle rows all keep `distance -
+  b5_margin(row) >= 0` (true without a passage); `SeedStats::passable` (`std::optional<bool>`: the posture at the
+  sample nearest `s_narrowest`, else the last sample); with a passage, the label gains `+pass` or `+blocked`;
+  `PlanOutput::passage` (the task's); `MediumConfig::passage_commitment` (false), `commit_m` (1.0, > 0), yaml
+  `passage: {commitment, commit_m}`. The Plans header gets `passage` ([s_start, s_end, s_narrowest]), `s0` and per
+  seed row `passable` only with the switch.
+- Consumes: `schedule_speed`'s comfort samples (problem.cpp ~254-277), `b5_margin`, `homotopy_label` (planner.cpp ~187).
 
 - [ ] **Step 1: Failing tests:**
-  - `Planner.PassageOnsetRequestsAFullMultistart`: the first cycle with a conflict in the horizon solves every pose
-    seed (`fold_back` included) across that cycle and the following ones when capped; the next conflict-free cycle
-    clears the passage.
-  - `Planner.SecondPassageGetsItsOwnOnset` (Review Focus 4).
-  - `Planner.PassagePoseIsKeptUnlessClearlyCheaper`: with hysteresis 0.5 a pose 30 % cheaper does not replace the
-    kept one; 60 % cheaper does; the kept one infeasible at B5's margin is replaced.
-  - `Problem.ComfortReleaseDistanceIsConfigurable` (3.0 m releases the pull 3 m before the conflict) and
-    `Problem.ComfortOffInReleaseZeroesTheWeakTerm`.
-  - `Problem.PassageClearanceTargetAppliesInsideTheRelease` (0.40 m inside, 0.25 m outside).
-  - `Session.PassageForkKeysApply`.
-- [ ] **Step 2-4:** run (FAIL), implement, run the new tests and the full suites (PASS), fingerprints at defaults.
-- [ ] **Step 5: Commit.**
+  - `Problem.PassageIsTheFirstComfortConflictAhead`: E3's braces (the `test_planner` 0.42 m world) on
+    `straight_route(-2, 2)`, from x = -1.5: with the switch, `s_start < s_narrowest < s_end`, `s_narrowest` within
+    0.1 m of the braces' centre (s = 2.0), `s_start` before 1.8; without the switch, no passage.
+  - `Problem.FaceOnIsBlockedAndEdgeOnPassesTheGap` (0.54 m braces): `passable(pose("carry"))` false,
+    `passable(pose("vertical_carry"))` true; no passage: true.
+  - `Planner.SeedRowsCarryThePassabilityOnlyWithTheSwitch`: a cycle in front of the 0.54 m braces: every solved
+    seed's `passable` set and its label ending `+pass`/`+blocked` with the switch; unset and today's labels without.
+  - `MediumConfig.PassageKeysLoadOffByDefaultAndRefuseABadCommit`.
+  - `Session.PlanFrameCarriesThePassageOnlyWithTheSwitch`.
+  - `test_passable_before_the_passage`: `medium_diag.passage_posture(frames)` gives, per run, the winner's
+    `passable` on the last cycle whose `s0` is before `s_start` (None without passage headers); `sets` reports the
+    reached share split by it.
+- [ ] **Step 2: Run:** FAIL.
+- [ ] **Step 3: Implement** to the interfaces. Record the cost of `passable` per cycle (`medium_bench` on a gap cell,
+  p99): the spec allows about 20 ms; a coarser grid or a cache per posture is the fix if it is over.
+- [ ] **Step 4: Run** the new tests and the four suites: PASS; reference fingerprints EQUAL (switch off).
+- [ ] **Step 5: Commit;** review prompt `task6-prompt.md`.
 
-### Task 7: Slice 3 replays: candidates (a) and (b), the seeds and the sticky pose
+### Task 7: Slice 3b: the commitment rule, runs
 
-**Files:** Modify `results.md`; experiment configs under `docs/experiments/phase5b/`.
+**Files:** `planner.hpp/.cpp`, `test_planner.cpp`; `docs/experiments/phase5b/medium_s3b.yaml` (`passage.commitment:
+true`); results.md.
 
-- [ ] **Step 1:** Door ensembles (60) on slices 1-2's defaults: `passage_seeds` + hysteresis 0.5 alone; then with
-  (a) (`comfort_ahead_m` 3.0, `comfort_off_in_release` true); then with (b) (`passage_clearance_target_m` 0.40).
-  `medium_diag.py turn` on each: executed half-turn median, plan pose agreement per lead.
-- [ ] **Step 2:** Pick: a candidate with the executed half-turn median >= 3.0 s and door 60/60 goes to Task 9; if
-  neither reaches 3.0 s, Task 8. Record either way. **Commit.**
+**Interfaces:**
+- Produces: in `MediumPlanner::plan`, with the switch: a solved seed is *committed* when its last sample's base is at
+  or past `s_start - commit_m` and not past `s_end`; a feasible committed seed whose `passable` is false is not
+  eligible while another feasible seed is (applied before the slowing/moving filter, planner.cpp ~584-603); the
+  incumbent *blocked* (`passable` false with a passage) builds the pose seeds hold-first (`pose_seed(..., hold)`,
+  today `waiting_` only, planner.cpp ~435) and adds every pose seed in turn (the rule at ~526-532 extended).
+- Consumes: Task 6's `Passage`, `passable`, `SeedStats::passable`.
 
-### Task 8 (only if Task 7 misses the bar): candidate (c), the lead-time term
+- [ ] **Step 1: Failing tests:**
+  - `Planner.ACommittedBlockedPlanIsNotEligible`: two feasible solutions in front of the 0.54 m braces, the cheaper
+    one ending within `commit_m` with a blocked posture: with the switch the other wins; without, the cheaper.
+  - `Planner.ABlockedPlanThatCrossesThePassageIsJudgedByItsRows`: a plan that crosses the whole passage within the
+    horizon is not filtered (its rows judge it).
+  - `Planner.ABlockedIncumbentBuildsHoldFirstSeedsAndTriesThemAll`: every pose seed in the cycle's rows, each holding
+    the base for its first samples.
+- [ ] **Step 2-4:** run (FAIL), implement, run (PASS); the four suites; fingerprints EQUAL.
+- [ ] **Step 5:** `ensembles.sh variant s3b --medium-config docs/experiments/phase5b/medium_s3b.yaml` (gap, door, beam;
+  240 runs); `medium_diag.py sets --against s1_traj`, the posture split, the door turn (`medium_diag.py turn`), F2's
+  cycle p99. Results, problem/cause/resolution rows. **Commit;** review prompt `task7-prompt.md`.
 
-**Files:** `mobile_manipulator_medium` (`problem.hpp/.cpp`, `medium_config.cpp`, yaml), `test_problem.cpp`.
+### Task 8 (only if Task 7 leaves the door's half-turn below about 3 s): Slice 3c, the lead term
 
-**Interfaces:** `Weights::lead` (0 off), `MediumConfig::lead_s` (3.5): a residual `w.lead * dt * |q_k - q_pass|^2` on
-the samples from `lead_s` before the first conflict sample to it, `q_pass` = the kept passage pose (Task 6) at its
-first conflict sample in the incumbent; off without a kept pose.
+**Files:** `problem.hpp/.cpp`, `planner.cpp`, `medium_config.cpp`, yaml (`passage.lead_s`, `weights.passage_lead`),
+`test_problem.cpp`; `docs/experiments/phase5b/medium_s3c.yaml`.
 
-- [ ] **Step 1: Failing tests** `Problem.LeadTermActsFromLeadSBeforeTheConflict` (zero before the window, nonzero
-  inside, zero with `lead` 0) and `Problem.LeadTermNeedsAKeptPose`.
-- [ ] **Step 2-4:** run (FAIL), implement, run (PASS); fingerprints at defaults.
-- [ ] **Step 5:** Door ensembles with `lead` at 1.0, 3.0 (start values; one more step if the median is between);
-  `turn`; **commit.**
+- [ ] **Step 1: Failing tests** `Problem.LeadTermActsFromLeadSBeforeThePassage` (zero on samples before the window,
+  nonzero inside, zero without a kept posture) and `Planner.TheKeptPostureIsTheWinningPassablePlans` (kept for the
+  passage, cleared when the passage is behind).
+- [ ] **Step 2-4:** run (FAIL), implement (the cost on the joint distance to the kept passable posture on the samples
+  from `lead_s` before the passage's first sample; the kept posture = the winning passable plan's posture at the
+  passage), run (PASS); fingerprints EQUAL.
+- [ ] **Step 5:** door ensembles at `lead_s` 3.5 and one more value if the median is between; the comfort release at
+  3 m as a compared variant only; then the chosen one on all three sets (`variant s3c`). **Commit;** review prompt.
 
 ### Task 9: Slice 3 gate, defaults and checkpoint 3
 
-- [ ] **Step 1:** The chosen slice 3 setting on all three ensembles (`variant s3`).
-- [ ] **Step 2: Gate:** executed half-turn median >= about 3 s; door 60/60; beam 20/20 with side-swing-free passes and
-  `fold_back` winning cycles both not below Task 0's; gap cells not worse than slice 2 (Fisher, p < 0.05 the other
-  way counts as worse); no new contacts; the 2.5 Hz cycle p99 within `solve_cap_s` (the summaries' timing); a 5-seed door smoke run with `medium_5hz.yaml` ends without a config or timing error.
-- [ ] **Step 3:** results, problem/cause/resolution table, roadmap entry, ADR 0021 amended if the contract changed.
-  **Commit.** **Stop for checkpoint 3:** the user rules on the defaults (its own commit, references re-recorded), then
-  the whole-branch review and, on the user's word, push/merge. Next: the F1/F3 spec.
+- [ ] **Step 1: Gate** (spec "Slice 3, revised"): gap, all eight cells, fewer stalls than slice 1's 31/160 (one-sided
+  Fisher p < 0.05), per cell; the door's executed half-turn median about 3 s or more and reached not below 58/60; beam
+  20/20 with swing-free passes and `fold_back` winning cycles not down; no new contact run; F2's cycle p99 within
+  `solve_cap_s`; a 5-seed door smoke run with `medium_5hz.yaml` (the passage keys on) without a config or timing error.
+  All at the session's iteration budget 30.
+- [ ] **Step 2:** results, problem/cause/resolution table, roadmap entry, ADR 0021 amended (F2 commits to a passable
+  posture before a passage). **Commit.** **Stop for checkpoint 3:** the user rules on the defaults (their own commit,
+  references re-recorded), then the whole-branch review and, on the user's word, push/merge. Recorded for after 5B:
+  the door's base against the frame post, reverse motion, the goal taper, plans riding the margin; then the F1/F3 spec.
