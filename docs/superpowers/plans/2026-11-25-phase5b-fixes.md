@@ -405,7 +405,9 @@ true`); results.md.
   `bool MediumProblem::base_wedged(const mmm::State & x, const RouteTask & task, const mmm::World & world, double now)
   const` (a base obstacle row within B5's base margin + 0.01 m and a heading more than 0.3 rad off the route's at
   `s_narrowest`); `passes()` returns false for a wedged last state; a blocked incumbent (`blocked_`) gets
-  `waiting_iterations_`; the all-seeds trigger builds its seeds holding first in that cycle; `SeedStats::held`.
+  `waiting_iterations_`; the all-seeds trigger's seeds hold first from the next cycle (the same-cycle hold dropped
+  after the bisection); `SeedStats::held`. Task 7b review: the uncommitted tier removed (dead code); a short plan the
+  rule chose over a cheaper blocked one waits (`waits_under_commitment`).
 
 - [ ] **Step 1: Failing tests:** `Planner.SameHomotopyIgnoresThePassageClass`, `Planner.CommitmentEligiblePrefersPassable
   ThenUncommitted`, `Problem.ASkewedBaseAtADoorPostIsWedged` (posts 1.05 m apart; aligned not wedged: a mutant without

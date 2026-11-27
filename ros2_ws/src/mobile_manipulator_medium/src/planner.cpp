@@ -324,17 +324,14 @@ bool same_homotopy(const std::string & a, const std::string & b)
 
 std::vector<bool> commitment_eligible(const std::vector<CommitmentCandidate> & candidates)
 {
-  auto any = [&](auto && test) { return std::any_of(candidates.begin(), candidates.end(), test); };
-  const bool unblocked = any([](const auto & c) { return c.feasible && c.passable != std::optional<bool>(false); });
-  const bool uncommitted = any([](const auto & c) { return c.feasible && !c.committed; });
+  auto unblocked = [](const CommitmentCandidate & c) { return c.feasible && c.passable != std::optional<bool>(false); };
+  const bool any = std::any_of(candidates.begin(), candidates.end(), unblocked);
   std::vector<bool> out;
-  for (const auto & c : candidates) {
-    if (unblocked) out.push_back(c.feasible && c.passable != std::optional<bool>(false));
-    else if (uncommitted) out.push_back(c.feasible && !c.committed);
-    else out.push_back(c.feasible);
-  }
+  for (const auto & c : candidates) out.push_back(any ? unblocked(c) : c.feasible);
   return out;
 }
+
+bool waits_under_commitment(bool waits, bool rule_chose_costlier, bool moves) { return waits || (rule_chose_costlier && !moves); }
 
 // Phase 5B slice 3: the passable cache's posture resolution (rad) and the passage's (m)
 constexpr double kPassableCacheRad = 0.05, kPassableCacheM = 0.05;
@@ -476,8 +473,8 @@ const PlanOutput & MediumPlanner::plan(double now, const mmm::State & measured, 
     for (const auto & name : cfg.seeds)
       if (name != "previous") poses.push_back(name);
   // A pose seed: on from its last iterate when the cap cut its last turn short (live campaign A: under load the swing
-  // seeds never finished from a cold start), else from the pose; while the published plan waits, holding first (a seed
-  // that drives while it swings would put the panel into the frame it waits at).
+  // seeds never finished from a cold start), else from the pose; while the published plan waits or is blocked
+  // (holding_first), holding first (a seed that drives while it swings would put the panel into the frame it waits at).
   std::set<std::string> resumed, held;
   auto pose_seed_named = [&](const std::string & name, bool hold) {
     const auto it = resume_.find(name);  // removed once the seed is solved (a widened cycle may not reach it)
@@ -647,9 +644,7 @@ const PlanOutput & MediumPlanner::plan(double now, const mmm::State & measured, 
   std::vector<bool> allowed(results.size());
   {
     std::vector<CommitmentCandidate> candidates(results.size());
-    for (const int i : kept)
-      candidates[i] = {results[i].feasible, out.seeds[i].passable,
-                       task.passage && task.s0 + out.seeds[i].progress_m >= task.passage->s_start - cfg.commit_m};
+    for (const int i : kept) candidates[i] = {results[i].feasible, out.seeds[i].passable};
     const auto eligible_now = commitment_eligible(candidates);
     for (size_t i = 0; i < results.size(); ++i) allowed[i] = commitment_rule_ ? eligible_now[i] : results[i].feasible;
   }
@@ -715,7 +710,12 @@ const PlanOutput & MediumPlanner::plan(double now, const mmm::State & measured, 
   last_ = results[best].traj;
   last_now_ = now;
   incumbent_ = label;
-  waiting_ = any_feasible && waits(out.samples, task);
+  // Task 7b review I2: a plan that does not move, chosen by the rule over a cheaper feasible (blocked) one, waits
+  bool rule_chose_costlier = false;
+  if (commitment_rule_ && any_feasible)
+    for (const int i : kept)
+      rule_chose_costlier = rule_chose_costlier || (results[i].feasible && blocked(i) && results[i].merit < results[best].merit);
+  waiting_ = any_feasible && waits_under_commitment(waits(out.samples, task), rule_chose_costlier, moving(out.samples, task));
   blocked_ = blocked(best);
   if (any_feasible && !side_of(label).empty()) last_side_ = side_of(label);  // an ok plan's side only
   resume_.erase(out.seed);  // the published one goes on as the incumbent

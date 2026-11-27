@@ -1214,17 +1214,26 @@ TEST(Planner, SameHomotopyIgnoresThePassageClass)
   EXPECT_FALSE(mmd::same_homotopy("left", "left+lowered"));
 }
 
-TEST(Planner, CommitmentEligiblePrefersPassableThenUncommitted)
+TEST(Planner, CommitmentEligibleDropsTheBlockedWhileAnotherIsFeasible)
 {
-  // Phase 5B slice 3b revised (Task 7 review I4): feasible and not blocked if any; else feasible and not committed (the
-  // robot stops before the passage) if any; else every feasible one (today's choice)
+  // Phase 5B slice 3b: feasible and not blocked if any such; else every feasible one (Task 7b review I1: a tier for
+  // plans stopping before the passage was dead code, such a plan is never judged and so never blocked)
   using C = mmd::CommitmentCandidate;
-  const std::vector<C> mixed{{true, false, true}, {true, std::nullopt, false}, {false, true, true}, {true, true, true}};
+  const std::vector<C> mixed{{true, false}, {true, std::nullopt}, {false, true}, {true, true}};
   EXPECT_EQ(mmd::commitment_eligible(mixed), (std::vector<bool>{false, true, false, true}));
-  const std::vector<C> blocked{{true, false, true}, {true, false, false}, {false, true, true}};
-  EXPECT_EQ(mmd::commitment_eligible(blocked), (std::vector<bool>{false, true, false}));
-  const std::vector<C> all_committed{{true, false, true}, {true, false, true}, {false, std::nullopt, false}};
-  EXPECT_EQ(mmd::commitment_eligible(all_committed), (std::vector<bool>{true, true, false}));
+  const std::vector<C> blocked{{true, false}, {true, false}, {false, std::nullopt}};
+  EXPECT_EQ(mmd::commitment_eligible(blocked), (std::vector<bool>{true, true, false}));
+}
+
+TEST(Planner, AShortPlanTheRuleChoseOverACheaperOneWaits)
+{
+  // Phase 5B slice 3b (Task 7b review I2): a plan that does not move, chosen by the commitment rule over a cheaper
+  // feasible blocked plan, counts as waiting (the reconfigure help starts) even where waits() exempts it as short for
+  // a turn in place; without the rule's choice nothing changes
+  EXPECT_TRUE(mmd::waits_under_commitment(false, true, false)) << "short, the rule chose it over a cheaper plan";
+  EXPECT_FALSE(mmd::waits_under_commitment(false, true, true)) << "it moves";
+  EXPECT_FALSE(mmd::waits_under_commitment(false, false, false)) << "the cheapest anyway: waits() decides";
+  EXPECT_TRUE(mmd::waits_under_commitment(true, false, false)) << "waits() already says so";
 }
 
 TEST(Planner, ACommittedBlockedPlanIsNotEligible)

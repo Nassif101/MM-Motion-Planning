@@ -341,8 +341,35 @@ runs are Task 7b's ensembles (`experiment_runs/phase5b/b7_hold_now`):
 | F2 cycle p99 / max (gap) | 119 / 200 ms | 120 / 163 ms |
 
 - **The hallway first goal** (r4_from_east, a turn-around before a west-facing goal): every arrival is at B5's 0.15 m
-  tolerance edge; the robot reaches the route's end 0.04-0.15 m beside the goal line in slice 1 (half 0.13-0.15) and
-  0.157-0.191 m beside it in the four misses, and a forward-only skid base cannot close a sideways offset at the goal.
-  An arrival-alignment problem, not the door: by the user's ruling (2026-11-27) slice 3's door gate counts the R4 door
-  goal and the line-up fix is its own step after slice 3.
+  tolerance edge; the robot reaches the route's end 0.04-0.15 m beside the goal line in slice 1 (6 of 20 at 0.13-0.15)
+  and 0.157-0.191 m beside it in the four misses, and a forward-only skid base cannot close a sideways offset at the
+  goal. **The switch causes the misses** (Task 7b review I3): the first goals are 60/60 in slice 1 at budgets 30, 60
+  and 90 and 54-59/60 in every switch-on variant (s3b 59, the final 7b 56; east 16/20 against 20/20, p = 0.053): the
+  turn-around loops near R5's door mouth, which counts as a passage for some 30 s, and a few blocked cycles there move
+  the loop by a few centimetres (east s15 ends at y 12.84 against slice 1's 12.80). By the user's ruling (2026-11-27)
+  slice 3's door gate counts the R4 door goal; the arrival line-up is the step after slice 3 and is measured with the
+  switch on.
+- The bisection's door differences are modest on 60 runs: without the same-cycle hold 54 against 47 (one-sided Fisher
+  p = 0.066); the R4 goal 58 against 50 (p = 0.015, about 0.06 after four comparisons). Enough to drop the change, not a
+  proof. The beam's `fold_back` winning cycles: 19 (slice 1 18, s3b 29).
 - The door's half-turn is below about 3 s: Task 8 (3c, the lead term) applies.
+
+## Task 7c: the Task 7b review's fixes (2026-11-27)
+
+The "stops before the commit zone" tier removed (dead code: such a plan is never judged, so never blocked); a plan that
+does not move, chosen by the rule over a cheaper feasible blocked plan, counts as waiting (`waits_under_commitment`:
+the reconfigure help starts; review I2). The wedge check kept: on this build the door set with it reached the R4 goal
+in 59/60, without it (a temporary switch) 55/60 (p = 0.10). Ensembles (`experiment_runs/phase5b/c7_wedge_on`):
+
+| Set | Slice 1 | Task 7b | Task 7c |
+|---|---|---|---|
+| Gap | 129/160 | 155/160 | **155/160** (straight 20 20 20 16, turn 20 20 20 19; p < 0.0001 against slice 1) |
+| Door: R4 door goal | 58/60 | 58/60 | **59/60** (r4_from_west s6: B5 turns the base away at the mouth) |
+| Door: full goal script | 58/60 | 54/60 | 55/60 (four hallway first-goal misses) |
+| Door half-turn (median) | 1.78 s | 2.39 s | 2.40 s |
+| Beam | 20/20 (14 swing-free, 18 fold_back wins) | 20/20 (20, 19) | 20/20 (20, 19) |
+| Contact runs | 0 | 0 | 0 |
+| F2 cycle p99 (gap) | 119 ms | 120 ms | 127 ms (one 506 ms cycle of 17906: a host hiccup, 63 ms when rerun alone) |
+
+The clean build reproduces the switch-on door run of the wedge-on set byte for byte (r4_from_west s6). The half-turn is
+below about 3 s: Task 8 (3c) applies.

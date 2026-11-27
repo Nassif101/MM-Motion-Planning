@@ -270,10 +270,11 @@ homotopy hysteresis compared `+pass`/`+blocked` too, so cheaper plans lost to a 
   0.01 m of an obstacle and a heading more than 0.3 rad off the route's at the passage's narrowest point is blocked
   (one collision pass on one state; with the arm's check, either makes it blocked).
 - **Reconfigure first, for real:** a blocked incumbent gets the waiting incumbent's iteration share
-  (`waiting_iterations`, the rest to the pose seeds, as while waiting), and the seeds its cycle adds are built holding
-  the base first in that cycle (today only from the next).
-- **No passable plan:** when every feasible plan is blocked, one that ends before the commit zone (`s_start -
-  commit_m`) is preferred; with none, today's choice.
+  (`waiting_iterations`, the rest to the pose seeds, as while waiting); its seeds hold the base first from the next
+  cycle (a same-cycle hold was built and dropped: it cost the door, the Task 7b bisection).
+- **A short plan the rule chose waits** (Task 7b review I2, replacing a "no passable plan" preference that was dead
+  code: a plan stopping before the commit zone is never judged, so never blocked): a plan that does not move, chosen
+  by the rule over a cheaper feasible blocked plan, counts as waiting, so the reconfigure help starts.
 - Tests on posts 1.05 m apart (a skewed end at the post blocked, an aligned crossing plan not; a mutant without the
   heading condition fails), the hysteresis on the bare label (a cheaper crossing `comfort` plan replaces a
   `comfort+pass` incumbent), the hold flag per seed, the eligible filter with an incumbent; `medium_diag`: the robot's

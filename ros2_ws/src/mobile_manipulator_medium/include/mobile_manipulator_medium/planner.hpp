@@ -48,17 +48,18 @@ struct SeedStats
 // (`+pass` / `+blocked`); the hysteresis compares labels with it, the class decides eligibility only.
 bool same_homotopy(const std::string & a, const std::string & b);
 
-// Phase 5B slice 3b revised: a solved seed for the commitment rule; `committed`: it ends within commit_m before the
-// passage or inside it.
+// Phase 5B slice 3b: a solved seed for the commitment rule (passable: MediumPlanner::passes, unset when not judged).
 struct CommitmentCandidate
 {
   bool feasible = false;
   std::optional<bool> passable;
-  bool committed = false;
 };
-// The eligible ones: feasible and not blocked (passable false) if any; else feasible and not committed (it stops before
-// the passage) if any; else every feasible one.
+// The eligible ones: feasible and not blocked (passable false) if any such; else every feasible one.
 std::vector<bool> commitment_eligible(const std::vector<CommitmentCandidate> & candidates);
+// Phase 5B slice 3b (Task 7b review I2): whether the published plan counts as waiting: `waits` (MediumPlanner::waits),
+// or a plan that does not move (`moves` false) that the commitment rule chose over a cheaper feasible plan
+// (`rule_chose_costlier`): the reconfigure help (the waiting share, every pose seed, holding first) then starts.
+bool waits_under_commitment(bool waits, bool rule_chose_costlier, bool moves);
 
 struct PlanOutput
 {
