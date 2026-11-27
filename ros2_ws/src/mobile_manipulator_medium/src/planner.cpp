@@ -312,30 +312,28 @@ double MediumPlanner::progress(const Trajectory & t, const RouteTask & task) con
 // Phase 5B slice 3: the passable cache's posture resolution (rad) and the passage's (m)
 constexpr double kPassableCacheRad = 0.05, kPassableCacheM = 0.05;
 
-bool MediumPlanner::passes(const Trajectory & t, const RouteTask & task, const mmm::World & world, double now)
+std::optional<bool> MediumPlanner::passes(const Trajectory & t, const RouteTask & task, const mmm::World & world,
+                                          double now)
 {
-  if (!task.passage) return true;
+  if (!task.passage) return std::nullopt;
   const auto & p = *task.passage;
-  // the posture where the plan is at the narrowest arc length, else where it ends
-  int at = problem_.samples() - 1;
-  double best = std::numeric_limits<double>::infinity();
-  for (int k = 0; k < problem_.samples(); ++k) {
-    const mmm::State x = problem_.state_at(t, k);
-    const double s = task.route->project_range(x.head<2>(), 0.0, task.route->length()).s;
-    if (s >= p.s_start - 1e-9 && std::abs(s - p.s_narrowest) < best) best = std::abs(s - p.s_narrowest), at = k;
-  }
-  const Joints q = problem_.state_at(t, at).tail<6>();
-  const std::vector<long> passage{static_cast<long>(route_id_), std::lround(p.s_start / kPassableCacheM),
-                                  std::lround(p.s_end / kPassableCacheM)};
+  // the plan's own collision rows judge it up to its end; its last posture over the rest of the passage (Task 6 review
+  // I1: a plan that lowers the arm under a beam or turns through a door changes its posture inside the passage)
+  const double end_s = task.s0 + progress(t, task);
+  if (end_s >= p.s_end) return std::nullopt;  // it crosses the whole passage: its rows judged it
+  if (end_s < p.s_start - problem_.config().commit_m) return std::nullopt;  // not committed: not judged
+  const Joints q = problem_.state_at(t, problem_.samples() - 1).tail<6>();
+  const std::vector<long> passage{static_cast<long>(route_id_), std::lround(p.s_end / kPassableCacheM)};
   if (passage != passable_key_) {
     passable_cache_.clear();
     passable_key_ = passage;
   }
-  std::vector<long> key(6);
+  std::vector<long> key(7);
   for (int j = 0; j < 6; ++j) key[j] = std::lround(q(j) / kPassableCacheRad);
+  key[6] = std::lround(std::max(end_s, p.s_start) / kPassableCacheM);  // where the check starts
   const auto hit = passable_cache_.find(key);
   if (hit != passable_cache_.end()) return hit->second;
-  return passable_cache_[key] = problem_.passable(q, task, world, now);
+  return passable_cache_[key] = problem_.passable(q, task, world, now, end_s);
 }
 
 // Samples closer than this in arc length (a turn on the spot) share one.
@@ -517,11 +515,11 @@ const PlanOutput & MediumPlanner::plan(double now, const mmm::State & measured, 
     SeedStats st;
     st.name = name;
     st.homotopy = homotopy_label(r.traj);
-    // Phase 5B slice 3a: the posture class at the passage, for the seeds that end within commit_m of it or beyond (the
-    // ones the commitment rule judges; a plan ending further back is not committed and keeps its label)
-    if (task.passage && r.iterations > 0 && task.s0 + progress(r.traj, task) >= task.passage->s_start - cfg.commit_m) {
+    // Phase 5B slice 3a: the posture class at the passage, for the solved seeds that end committed to it (within
+    // commit_m before it or inside it; passes: unset for a plan that crosses it or ends further back)
+    if (task.passage && r.iterations > 0 && !r.interrupted) {
       st.passable = passes(r.traj, task, world, now);
-      st.homotopy += *st.passable ? "+pass" : "+blocked";
+      if (st.passable) st.homotopy += *st.passable ? "+pass" : "+blocked";
     }
     st.merit = r.merit;
     st.slack = r.violations.soft();
@@ -585,6 +583,8 @@ const PlanOutput & MediumPlanner::plan(double now, const mmm::State & measured, 
       out_.homotopy_switched = false;
       out_.solve_s = since(t0);
       out_.waiting = waiting_;
+      out_.passage = out.passage;  // Task 6 review: this cycle's passage and start, with this cycle's seeds
+      out_.s0 = out.s0;
       out_.display.clear();  // spec 4B-2 Task 1 review M1: its times count from the old planned_at
       return out_;
     }

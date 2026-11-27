@@ -22,8 +22,9 @@ constexpr double kPassageDs = 0.2, kPassageLateralM = 0.1, kPassageLateralStepM 
                  kPassageYawStepRad = 0.075, kPassageDeepestTolM = 0.001;
 // A posture is blocked when at some arc length of the passage even its best offset misses B5's margins by more than
 // this: it needs a large reconfiguration to pass. The check judges the posture a plan is at where it ends, which may be
-// mid-turn; measured on E3's braces (0.54 and 0.42 m gaps, the planner's solutions): the edge-on seeds mid-turn miss by
-// 0.02-0.07 m, level_extension by 0.115-0.17 m, the face-on and folded postures by 0.39-0.45 m.
+// mid-turn; measured on E3's braces (0.54 and 0.42 m gaps, the planner's solutions and e3_gap_straight_4 s1/s5 on the
+// plant): the edge-on postures miss by 0.02-0.07 m, level_extension by 0.115-0.17 m, the face-on and folded ones by
+// 0.2-0.7 m.
 constexpr double kBlockedDepthM = 0.10;
 constexpr double kRegularization = 1e-6;  // on the parameter block of H: strictly positive definite (DAQP)
 constexpr double kFixedRowGradient = 1e-12;
@@ -285,11 +286,12 @@ void MediumProblem::schedule_speed(RouteTask & task, const mmm::State & measured
       if (at_c[i] >= s - kBehindM - 1e-9 && at_c[i] <= s + kComfortAheadM + 1e-9) tightest = std::min(tightest, free_c[i]);
     task.comfort_scale.push_back(std::clamp(tightest / full, 0.0, 1.0));
   }
-  // Phase 5B slice 3: the passage, the first stretch of comfort-pose samples below B5's margins from the robot on
+  // Phase 5B slice 3: the passage, the first stretch of comfort-pose samples below B5's margins from the robot on (not
+  // the samples behind it: a passage whose end is behind the robot is gone, Task 6 review I2)
   task.passage.reset();
   if (!config_.passage_commitment) return;
   size_t first = 0;
-  while (first < at_c.size() && !(free_c[first] < 0.0)) ++first;
+  while (first < at_c.size() && (at_c[first] < task.s0 - 1e-9 || !(free_c[first] < 0.0))) ++first;
   if (first == at_c.size()) return;
   size_t last = first;
   while (last + 1 < at_c.size() && free_c[last + 1] < 0.0) ++last;
@@ -654,10 +656,13 @@ double MediumProblem::clearance(const Trajectory & t, const mmm::World & world, 
   return least;
 }
 
-bool MediumProblem::passable(const Joints & q, const RouteTask & task, const mmm::World & world, double now) const
+bool MediumProblem::passable(const Joints & q, const RouteTask & task, const mmm::World & world, double now,
+                             double from_s) const
 {
   if (!task.passage || task.route == nullptr) return true;
-  const auto & p = *task.passage;
+  Passage p = *task.passage;
+  if (!std::isnan(from_s)) p.s_start = std::max(p.s_start, from_s);  // the plan's rows judge it up to its end
+  if (p.s_start > p.s_end + 1e-9) return true;
   const int nl = static_cast<int>(std::lround(kPassageLateralM / kPassageLateralStepM));
   const int ny = static_cast<int>(std::lround(kPassageYawRad / kPassageYawStepRad));
   const int per_s = (2 * nl + 1) * (2 * ny + 1);

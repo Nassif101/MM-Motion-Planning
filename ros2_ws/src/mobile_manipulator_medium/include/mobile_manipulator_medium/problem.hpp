@@ -290,7 +290,10 @@ public:
   // route every kPassageDs over the passage, at each arc length the best over a small sideways and heading search;
   // blocked when at some arc length that best misses B5's margins on the obstacle rows by more than kBlockedDepthM
   // (0.1 m; generous: a posture mid-turn towards a passing one is not called blocked). True without a passage.
-  bool passable(const Joints & q, const RouteTask & task, const mmm::World & world, double now) const;
+  // `from_s`: where the check starts (the plan's end; its own rows judge it up to there); NaN: the passage's start. True
+  // when nothing of the passage is left beyond it.
+  bool passable(const Joints & q, const RouteTask & task, const mmm::World & world, double now,
+                double from_s = std::numeric_limits<double>::quiet_NaN()) const;
   // violations(t).soft(): the shared slack the QP needs at dp = 0.
   double max_slack(const Trajectory & t, const mmm::World & world, double now) const;
   // True when the hull rows hold at `t` (within the QP backends' 1e-6).

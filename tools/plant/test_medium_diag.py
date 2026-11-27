@@ -121,18 +121,17 @@ def test_plans_infeasible_at_f2s_margin_but_feasible_for_b5_are_not_the_fork(tmp
     assert md.infeasible_followed(md.cycles(frames)) == 0
 
 
-def passage_plan(t, s0, passage, winner_passable, seed="previous"):
+def passage_plan(t, s0, passage, winner_passable, seed="previous", status="ok"):
     """A Plans frame with Phase 5B slice 3a's passage fields: the winner `seed` and one other seed."""
     rows = [[seed, 1.0, 1, 1.0, 0], ["fold", 2.0, 1, 0.5, 0]]
-    return ps.encode(ps.PLANS, {"t": t, "status": "ok", "seed": seed, "full_multistart": False, "waiting": False,
+    return ps.encode(ps.PLANS, {"t": t, "status": status, "seed": seed, "full_multistart": False, "waiting": False,
                                 "seeds": rows, "s0": s0, "passage": list(passage),
                                 "passable": [winner_passable, not winner_passable]}, [[], []])
 
 
 def test_passage_posture_is_whether_the_winner_was_passable_near_the_passage(tmp_path):
-    # Phase 5B slice 3a: the winner's posture class on the last cycle from commit_m before the passage to its end; a
-    # winner that turns passable only once the base is inside the passage counts (the F2 analysis: "just after" also
-    # passed)
+    # Phase 5B slice 3a: the winner's posture class on the last judged cycle with the base from commit_m before the
+    # passage to its narrowest point; a winner that turns passable only once the base is inside the passage counts
     far = [passage_plan(0.4 * i, 0.3 * i, (4.3, 5.9, 5.0), False) for i in range(5)]  # s0 up to 1.2: not yet near
     turning = [passage_plan(10.0 + 0.4 * i, 3.5 + 0.2 * i, (4.3, 5.9, 5.0), i >= 5) for i in range(8)]
     stuck = [passage_plan(10.0 + 0.4 * i, 3.5 + 0.2 * i, (4.3, 5.9, 5.0), False) for i in range(8)]
@@ -144,6 +143,14 @@ def test_passage_posture_is_whether_the_winner_was_passable_near_the_passage(tmp
     # a brief passable winner that falls back to blocked (the stalled straight_4 s1: 2 cycles of 151) is blocked
     flicker = [passage_plan(10.0 + 0.4 * i, 3.5 + 0.2 * i, (4.3, 5.9, 5.0), i in (1, 2)) for i in range(8)]
     assert md.passage_posture(load_frames(tmp_path, [hello()] + far + flicker, "e.mmlog")) is False
+    # passable before the narrowest point and blocked at the exit (Task 6 review: the exit flicker) is passable
+    exit_flicker = [passage_plan(10.0 + 0.4 * i, 4.3 + 0.2 * i, (4.3, 5.9, 5.0), i < 4) for i in range(6)]
+    assert md.passage_posture(load_frames(tmp_path, [hello()] + far + exit_flicker, "f.mmlog")) is True
+    # a robot stuck just before the narrowest point: its later infeasible winners do not count (e3_gap_straight_4 s1
+    # with the passage scanned from the robot on: the passage's start and narrowest point move with a robot inside it)
+    stuck_inside = [passage_plan(10.0 + 0.4 * i, 4.4 + 0.1 * i, (4.4 + 0.1 * i, 5.9, 5.2), False) for i in range(5)]
+    late = [passage_plan(12.0 + 0.4 * i, 4.9, (4.9, 5.9, 5.3), True, status="infeasible") for i in range(5)]
+    assert md.passage_posture(load_frames(tmp_path, [hello()] + far + stuck + stuck_inside + late, "g.mmlog")) is False
     # no passage fields (the switch off): None
     assert md.passage_posture(load_frames(tmp_path, [hello(), plan(0.0), plan(0.4)], "d.mmlog")) is None
 

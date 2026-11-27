@@ -754,6 +754,7 @@ TEST(Problem, PassageIsTheFirstComfortConflictAhead)
   EXPECT_LT(on.passage->s_narrowest, on.passage->s_end);
   EXPECT_LT(on.passage->s_start, 1.8) << "the comfort panel reaches the braces before the base does";
   EXPECT_GT(on.passage->s_end, 2.0);
+  EXPECT_NEAR(on.passage->s_narrowest, 2.0, 0.3) << "the deepest conflict is about the braces' centre";
   // no obstacle: no passage
   mmd::RouteTask open = task_on(route);
   open.s0 = 0.5;
@@ -786,6 +787,43 @@ TEST(Problem, FaceOnIsBlockedAndEdgeOnPassesTheGap)
   EXPECT_TRUE(p.passable(pose("vertical_carry"), t42, tight, 0.0));
   EXPECT_FALSE(p.passable(pose("carry"), t42, tight, 0.0));
   EXPECT_FALSE(p.passable(pose("level_extension"), t42, tight, 0.0));
+}
+
+TEST(Problem, APassageBehindTheRobotIsDropped)
+{
+  // Task 6 review I2: the passage is scanned from the robot on; inside it the passage starts at the robot, past its
+  // end there is none
+  const auto route = straight_route(-2.0, 2.0);
+  const auto world = braces(0.42);
+  const auto p = problem(passage_on());
+  mmd::RouteTask before = task_on(route), inside = task_on(route), past = task_on(route);
+  before.s0 = 0.5;
+  p.schedule_speed(before, state(-1.5, 0.0, 0.0, pose("vertical_carry")), world, 0.0);
+  ASSERT_TRUE(before.passage.has_value());
+  inside.s0 = 2.0;
+  p.schedule_speed(inside, state(0.0, 0.0, 0.0, pose("vertical_carry")), world, 0.0);
+  ASSERT_TRUE(inside.passage.has_value());
+  EXPECT_GE(inside.passage->s_start, 2.0 - 1e-9);
+  EXPECT_NEAR(inside.passage->s_end, before.passage->s_end, 0.11);
+  past.s0 = before.passage->s_end + 0.15;
+  p.schedule_speed(past, state(past.s0 - 2.0, 0.0, 0.0, pose("vertical_carry")), world, 0.0);
+  EXPECT_FALSE(past.passage.has_value()) << "end " << before.passage->s_end;
+}
+
+TEST(Problem, PassableJudgesThePassageFromWhereThePlanEnds)
+{
+  // Task 6 review I1: a plan's own collision rows judge it up to its end; the check holds its last posture over the
+  // rest of the passage only (a plan that lowers the arm under a beam changes its posture inside the passage)
+  const auto route = straight_route(-2.0, 2.0);
+  const auto world = braces(0.42);
+  const auto p = problem(passage_on());
+  mmd::RouteTask task = task_on(route);
+  task.s0 = 0.5;
+  p.schedule_speed(task, state(-1.5, 0.0, 0.0, pose("carry")), world, 0.0);
+  ASSERT_TRUE(task.passage.has_value());
+  EXPECT_FALSE(p.passable(pose("carry"), task, world, 0.0, task.passage->s_start));
+  EXPECT_FALSE(p.passable(pose("carry"), task, world, 0.0, 1.9)) << "the braces are still ahead";
+  EXPECT_TRUE(p.passable(pose("carry"), task, world, 0.0, task.passage->s_end + 0.05)) << "nothing of it left";
 }
 
 TEST(Problem, ClearanceIsKeptOverB5sMarginWithAPlanningExtra)

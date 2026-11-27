@@ -1737,7 +1737,7 @@ TEST(Session, PlanFrameCarriesThePassageOnlyWithTheSwitch)
   ASSERT_FALSE(plain.empty());
   ASSERT_FALSE(on.empty());
   for (const auto & h : plain) EXPECT_FALSE(h.contains("s0") || h.contains("passage") || h.contains("passable"));
-  int with_passage = 0;
+  int with_passage = 0, judged = 0;
   for (const auto & h : on) {
     ASSERT_TRUE(h.contains("s0"));
     if (!h.contains("passage")) continue;
@@ -1745,8 +1745,10 @@ TEST(Session, PlanFrameCarriesThePassageOnlyWithTheSwitch)
     ASSERT_EQ(h.at("passage").size(), 3u);
     ASSERT_TRUE(h.contains("passable"));
     EXPECT_EQ(h.at("passable").size(), h.at("seeds").size());
+    for (const auto & v : h.at("passable")) judged += v.is_boolean();
   }
   EXPECT_GT(with_passage, 0) << "the 0.42 m gap is a passage for the face-on comfort pose";
+  EXPECT_GT(judged, 0) << "seeds that end committed to it are judged (Task 6 review)";
 }
 
 TEST(Session, PlanFrameCarriesFeasibleB5OnlyWithExtra)

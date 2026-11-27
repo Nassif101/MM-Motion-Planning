@@ -38,8 +38,8 @@ struct SeedStats
   Violations violations;  // the solution's, per kind, with the deepest collision row (medium diagnosis Task 1)
   bool interrupted = false;  // the cap cut this turn short (the seed is dropped this cycle)
   std::map<std::string, double> cost_terms;  // the solution's cost terms (set_record_cost_terms; Task 4b)
-  // Phase 5B slice 3: with a passage ahead (passage_commitment) and the solution ending within commit_m of it or
-  // beyond, whether its posture at the passage passes it (MediumProblem::passable); unset otherwise
+  // Phase 5B slice 3: with a passage ahead (passage_commitment) and the solution ending committed to it, whether its
+  // last posture passes the rest of it (MediumPlanner::passes); unset otherwise
   std::optional<bool> passable;
 };
 
@@ -167,9 +167,10 @@ private:
   bool waits(const std::vector<PlanSample> & samples, const RouteTask & task, double share = 0.5) const;
   // How far along the route (from task.s0) the trajectory ends.
   double progress(const Trajectory & t, const RouteTask & task) const;
-  // Phase 5B slice 3: whether t's posture at task.passage (its sample nearest the narrowest arc length, else its last)
-  // passes it (MediumProblem::passable, cached per posture to kPassableCacheRad and passage)
-  bool passes(const Trajectory & t, const RouteTask & task, const mmm::World & world, double now);
+  // Phase 5B slice 3: for a plan that ends committed to task.passage (within commit_m before it or inside it), whether
+  // its last posture passes the rest of the passage from the plan's end (MediumProblem::passable, cached per posture to
+  // kPassableCacheRad, the check's start and the passage); none for a plan that crosses it or ends further back
+  std::optional<bool> passes(const Trajectory & t, const RouteTask & task, const mmm::World & world, double now);
 
   MediumProblem problem_;
   std::unique_ptr<DenseQpSolver> solver_;

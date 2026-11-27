@@ -379,26 +379,32 @@ def fewer_stalls_p(stalled, runs, base_stalled, base_runs):
     return float(fisher_exact(table, alternative="less").pvalue)
 
 
+kPassageAheadM = 0.05  # passage_posture: a passage starting this far beyond the robot is still ahead of it
+
+
 def passage_posture(frames, commit_m=1.0):
     """Phase 5B slice 3a: whether the published winner was passable (the Plans header's `passable`, per seed) on the
-    last cycle with the base from `commit_m` before the passage's start to its end (`s0`, `passage`): where the run
-    crossed or stopped (a passable winner that fell back to blocked is blocked); None without the passage fields
-    (passage.commitment off) or without a cycle near a passage."""
-    seen = None
+    last cycle with a feasible ("ok"), judged winner while the base was from `commit_m` before the passage's start to
+    its narrowest point (`s0`, `passage`): the class the robot went in with (a passable winner that fell back to
+    blocked is blocked). The narrowest point is the one seen while the robot was still before the passage (inside it the
+    passage is scanned from the robot on, so its start and narrowest point move with the robot). A run through several
+    passages gives the last one's. None without the passage fields (passage.commitment off) or without such a cycle."""
+    seen, narrowest = None, None
     for kind, h, _ in frames:
         if kind != ps.PLANS or "passage" not in h or "s0" not in h:
             continue
-        start, end = h["passage"][0], h["passage"][1]
-        if not (start - commit_m <= h["s0"] <= end):
+        start = h["passage"][0]
+        if start > h["s0"] + kPassageAheadM:
+            narrowest = h["passage"][2]
+        if narrowest is None or h.get("status") != "ok" or not (start - commit_m <= h["s0"] < narrowest):
             continue
         names = [row[0] for row in h.get("seeds", [])]
         flags = h.get("passable", [])
         if h.get("seed") not in names or names.index(h["seed"]) >= len(flags):
             continue
         flag = flags[names.index(h["seed"])]
-        if flag is None:
-            continue
-        seen = bool(flag)
+        if flag is not None:
+            seen = bool(flag)
     return seen
 
 
