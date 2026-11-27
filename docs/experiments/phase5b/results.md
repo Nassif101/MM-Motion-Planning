@@ -309,3 +309,40 @@ stopping before the zone preferred when none passes):
   passage from inside it is not judged) and infeasible. Three r4_from_east runs time out on the hallway goal at 150 s
   and then reach R4.
 - Which of Task 7b's four changes costs the door is not yet known (next: bisection on the door set).
+
+### Task 7b bisection and the final 7b build (2026-11-27)
+
+Door sets (60 runs) with one of Task 7b's changes off each (temporary switches, never committed):
+
+| Door, 60 runs | Full goal script | R4 door goal | First goal (hallway) |
+|---|---|---|---|
+| Slice 1 (`s1_traj`) | 58 | 58 | 60 |
+| s3b (Task 7) | 55 | 56 | 59 |
+| s3b2 (all of Task 7b) | 47 | 50 | 56 |
+| without the waiting share | 49 | | |
+| **without the same-cycle hold-first** | **54** | **58** | 56 |
+| without `same_homotopy` | 47 | | |
+| without the uncommitted preference | 47 | | |
+| without the wedge check | 50 | | |
+
+The same-cycle hold-first (the seeds a blocked incumbent's cycle adds, built holding the base first in that cycle) is
+what cost the door; it is dropped (the seeds hold first from the next cycle, as in Task 7). The clean build without it
+reproduces the bisection variant's logs byte for byte (r4_from_west s6, e3_gap_straight_4 s1), so that variant's 240
+runs are Task 7b's ensembles (`experiment_runs/phase5b/b7_hold_now`):
+
+| Set | Slice 1 | Task 7b final |
+|---|---|---|
+| Gap | 129/160 | **155/160** (straight 20 20 20 16, turn 20 20 20 19) |
+| Door: R4 door goal | 58/60 | **58/60** |
+| Door: full goal script | 58/60 | 54/60 (4 hallway first-goal timeouts) |
+| Door half-turn (median) | 1.78 s | 2.39 s |
+| Beam | 20/20 (14 swing-free) | 20/20 (20 swing-free) |
+| Contact runs | 0 | 0 |
+| F2 cycle p99 / max (gap) | 119 / 200 ms | 120 / 163 ms |
+
+- **The hallway first goal** (r4_from_east, a turn-around before a west-facing goal): every arrival is at B5's 0.15 m
+  tolerance edge; the robot reaches the route's end 0.04-0.15 m beside the goal line in slice 1 (half 0.13-0.15) and
+  0.157-0.191 m beside it in the four misses, and a forward-only skid base cannot close a sideways offset at the goal.
+  An arrival-alignment problem, not the door: by the user's ruling (2026-11-27) slice 3's door gate counts the R4 door
+  goal and the line-up fix is its own step after slice 3.
+- The door's half-turn is below about 3 s: Task 8 (3c, the lead term) applies.

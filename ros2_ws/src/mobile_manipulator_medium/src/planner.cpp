@@ -595,7 +595,9 @@ const PlanOutput & MediumPlanner::plan(double now, const mmm::State & measured, 
       for (size_t i = 0; i < poses.size(); ++i) {
         const std::string & other = poses[(rotation_ + i) % poses.size()];
         if (std::none_of(seeds.begin(), seeds.end(), [&](const auto & s) { return s.first == other; }))
-          seeds.emplace_back(other, pose_seed_named(other, holding_first() || incumbent_blocked));
+          // holding first as the cycle's other seeds (from the next cycle once blocked: the same-cycle hold cost the
+          // door 47/60 against 54/60 in the Task 7b bisection, the gap unchanged)
+          seeds.emplace_back(other, pose_seed_named(other, holding_first()));
       }
     }
   }

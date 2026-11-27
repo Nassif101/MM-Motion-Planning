@@ -290,14 +290,19 @@ comfort release at 3 m, only as a compared variant; (b), the larger clearance ta
 **Gate (checkpoint 3).**
 - Gap: all eight cells, fewer stalls than slice 1's 31/160 (one-sided Fisher p < 0.05), per cell reported; the
   posture metric shows the stalls that remain.
-- Door: the executed half-turn about 3 s or more before the plane (median); reached 58/60 or better (the base fix is in
-  slice 3 since 2026-11-27).
+- Door: the executed half-turn about 3 s or more before the plane (median); the R4 door goal reached 58/60 or better
+  (the base fix is in slice 3 since 2026-11-27). The goal scripts' first goals (the hallway stop) are reported apart
+  (user 2026-11-27): they fail by arriving 4-19 cm beside the goal line after a turn-around (B5's tolerance 0.15 m;
+  half of slice 1's r4_from_east arrivals were already 0.13-0.15 m off), an arrival-alignment problem, not the door.
 - Beam: 20/20; swing-free passes and `fold_back` winning cycles not down.
 - No new contact run; F2's cycle p99 within `solve_cap_s`; the 5 Hz door smoke run.
 - Ensembles at the session's iteration budget 30 (the measured stand-in).
 
-**Out of this slice, recorded:** reverse motion; the constant-deceleration
-goal taper; plans riding the margin (B5 keeps no extra).
+**Next after this slice (user 2026-11-27):** the arrival line-up (the base onto the route line over the last metre
+before a goal, e.g. the route-following pull ramped up as the goal position's) with the constant-deceleration goal
+taper, measured on its own.
+
+**Out of this slice, recorded:** reverse motion; plans riding the margin (B5 keeps no extra).
 
 ## Constraints
 
