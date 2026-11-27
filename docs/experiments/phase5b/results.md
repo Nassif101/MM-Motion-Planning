@@ -394,3 +394,20 @@ older than slice 3). Ensembles (`experiment_runs/phase5b/c7d`):
 
 The logged `waiting` flag includes the rule's waits since Task 7c, so `medium_diag`'s `f2_waiting` class is not
 comparable with slice 1's.
+
+## Task 8: slice 3c, the lead term (2026-11-28)
+
+`weights.passage_lead` pulls the joints towards the posture kept for the passage (the first published feasible plan
+that passes it) from `passage.lead_s` before the passage to its end. Door sets (60 runs) on Task 7d's build:
+
+| Door, 60 runs | Half-turn median (quartiles) | Runs >= 3 s | R4 door goal | First goal (hallway) | Full script |
+|---|---|---|---|---|---|
+| Task 7d (`c7d`, no lead term) | 2.40 s (1.94-2.72) | 8 % | **59** | 56 | 55 |
+| s3c: weight 5, lead_s 3.5 | **2.96 s** (2.47-3.98) | 48 % | 52 | 54 | 47 |
+| s3c_w2: weight 2, lead_s 3.5 | 2.60 s (2.19-3.12) | 31 % | 54 | 54 | 48 |
+| s3c_l25: weight 5, lead_s 2.5 | 2.54 s (2.12-3.38) | 39 % | 54 | 53 | 47 |
+
+0 contact runs in every set. The lead term moves the door turn to the bar (about 3 s at weight 5) but costs the R4
+door goal 5-7 runs in every variant: the new failures are base wedges at the DoorR4Frame posts again (the base about
+0.9 rad off the door axis, every feasible plan blocked: the open "no passable plan" case). No variant meets both parts
+of the door gate (the half-turn about 3 s and the R4 goal 58/60 or better); checkpoint 3 decides.
