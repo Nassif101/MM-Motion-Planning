@@ -43,6 +43,9 @@ no sideways motion — after fixing its two consequences; the time index stays o
   the door plane (1.3 s today).
 - Low beam (`v2_low_beam_123_nav`, 20 runs): 20 of 20 or better, `fold_back` chosen where it fits.
 - Every judgement on perturbed-run ensembles, never single runs.
+- Revision 2026-11-27: slice 3's gate covers all eight gap cells again (the geometry exclusion of the 0.42 m cells is not
+  established: F2 passes with its own tilted posture, not the qualified pose the check measured); the door's 60/60
+  waits for the base-at-the-post fix (out of slice 3), slice 3 keeps 58/60 or better.
 
 ## Non-goals, anti-goals
 
@@ -72,6 +75,19 @@ Slice 3, the late turn and late commitment:
    (c) an explicit lead-time term toward the chosen passage pose. Expected winner (c); (a) and (b) are small code
    changes behind keys (the 1.5 m release is a constant, the clearance target one global value), tested first.
 2. A comfort fade alone (the first proposal): the release exists already; dropped.
+
+Slice 3, revised (2026-11-27, after the F2 analysis, docs/reviews/phase5b-fixes/f2-analysis.md, not tracked):
+1. **Passage commitment (chosen, user 2026-11-27):** a plan that ends committed in front of a passage with a
+   posture that cannot pass it is not eligible; F2 then reconfigures before the passage (hold-first seeds) instead of
+   driving into the dead end; a lead term pulls toward the passable posture early.
+2. A cost-to-go term (a terminal cost estimating how hard the passage is from the plan's end): the principled form of
+   the same idea, but its scale against comfort, smoothness and progress is the problem the analysis found; not chosen
+   first.
+3. More iterations or a longer horizon: measured (the budget at 60 and 90: gap 133 and 138/160 against 129, not
+   significant; 90 at the Mac's cap); more search does not change which plan is cheapest. Not chosen.
+4. The first slice 3 (onset multistart, sticky pose, comfort release, clearance target): the analysis expects the
+   sticky pose to lock the face-on posture in (the label cannot see the panel) and the larger clearance target to make
+   the edge-on passage costlier still; superseded.
 
 ## Design
 
@@ -172,7 +188,9 @@ Built and kept behind `medium_speed_index: arc` (the default), with the breakawa
 - Gate: gap stalls below Task 0's count by a one-sided Fisher exact test at p < 0.05 on the 160 runs (my call for
   "clearly fewer"), no new contacts; door and beam not worse; the choice between 2a, 2c or both on these numbers.
 
-### Slice 3: passage seeds, a sticky passage pose, the early-turn term
+### Slice 3 as first designed: passage seeds, a sticky passage pose, the early-turn term (superseded 2026-11-27)
+
+Superseded by "Slice 3, revised" below (user, 2026-11-27, after the F2 analysis).
 
 Revision 2026-11-26: the door turn is re-measured on slice 1's drivable plans first (`medium_diag.py turn`); the
 candidates below only if it still misses the bar.
@@ -200,6 +218,61 @@ candidates below only if it still misses the bar.
 - Gate: the executed half-turn ≥ about 3 s before the plane (median); door 60/60. Beam 20/20, and "`fold_back` where it
   fits" read as: beam runs that pass without a side swing (5 of 20 today) and `fold_back` winning cycles both up, not
   down (my call, question 6). The gap cells not worse than after slice 2.
+
+### Slice 3, revised (2026-11-27): passage commitment
+
+**Why.** The F2 analysis measured the 31 gap stalls after slice 1 as a commitment failure: in every one the panel never
+turned edge-on, and every run in those cells that turned edge-on passed (Task 0: 70 of 74 failures never turned).
+F2's 8 s objective has no cost-to-go. A plan that drives in with the panel face-on and ends at the brace face at
+t = 8 s is feasible and cheapest; the edge-on seeds were feasible on the approach but cost 3.5-12x more. The door turn
+is late for the same reason: nothing rewards turning early (executed half-turn 1.78 s before the plane on slice 1's
+plans).
+
+**3a. Passage and posture in the logs (observability first).**
+- **The passage:** the route stretch where the comfort pose on the route conflicts (`free_c < 0`, the test behind
+  `comfort_scale` in `schedule_speed`), the first one within the schedule's reach; its start, end and narrowest arc
+  length go into the `RouteTask` and, behind the switch, the Plans header.
+- **Posture class:** for each solved seed, whether its posture at the passage (the sample at the narrowest arc length,
+  else its last sample) is *passable* (below). Under the switch, the class joins the homotopy label (`+pass` /
+  `+blocked`) while a passage is in the horizon, so the hysteresis and the seed rows can tell edge-on from face-on
+  (the side tracker reads the side part of the label only).
+- **Metric (`medium_diag.py`):** per run, whether the executed posture was passable before the base reached the
+  passage's narrowest point; per set, the pass rate split by that (the analysis's separation, as a tool).
+
+**3b. Commitment.**
+- **Passable:** the posture, placed at the passage's narrowest arc length, keeps at least B5's arm margin against the
+  obstacle rows for some base offset and heading in a small search around the route (`mmd::passage_room`'s probe with
+  a coarse grid). The base primitives are part of the check. The check must add at most about 20 ms to a cycle's p99
+  (the grid and any caching are the builder's call within that).
+- **Committed:** a plan whose last sample's base is within `commit_m` (new key, start 1.0 m; the analysis found passing
+  and failing runs identical until about 0.8 m) before the passage start, or inside the passage.
+- **Rule:** a feasible plan that ends committed with a blocked posture is not eligible while any other feasible plan
+  is. A plan that crosses the whole passage inside the horizon is judged by its own collision rows as today.
+- **Reconfigure first:** while a passage is within reach and the incumbent is blocked, the pose seeds are built
+  hold-first (today only while the published plan waits, planner.cpp ~435), and every pose seed is tried in turn
+  within the cap (the existing rule at planner.cpp ~526-532, extended to "incumbent blocked").
+- **No passable plan:** the eligible plan that stops before the commit zone wins (the robot waits in front of the
+  passage, the existing waiting state), and the seeds go on hold-first. Reverse motion stays out of 5B.
+- The first slice 3's onset multistart and sticky pose are dropped; the ineligibility does what the sticky pose was
+  for, keyed on the posture class.
+- Switch `passage_commitment` (default false: logs byte-identical).
+
+**3c. Early turn (only if 3b leaves the door's half-turn below about 3 s).** Candidate (c) of the first slice 3,
+retargeted: a cost on the distance to the passable posture (the winning passable plan's posture at the passage, kept
+for that passage) on the samples from `lead_s` (start 3.5 s) before the passage's first sample on. Candidate (a), the
+comfort release at 3 m, only as a compared variant; (b), the larger clearance target, dropped.
+
+**Gate (checkpoint 3).**
+- Gap: all eight cells, fewer stalls than slice 1's 31/160 (one-sided Fisher p < 0.05), per cell reported; the
+  posture metric shows the stalls that remain.
+- Door: the executed half-turn about 3 s or more before the plane (median); reached not below slice 1's 58/60.
+- Beam: 20/20; swing-free passes and `fold_back` winning cycles not down.
+- No new contact run; F2's cycle p99 within `solve_cap_s`; the 5 Hz door smoke run.
+- Ensembles at the session's iteration budget 30 (the measured stand-in).
+
+**Out of this slice, recorded:** the door's two failures (the base against the frame post, heading 0.85-0.9 rad off the
+door axis: the lattice route finishes its turn about 0.2 m before the plane); reverse motion; the constant-deceleration
+goal taper; plans riding the margin (B5 keeps no extra).
 
 ## Constraints
 
