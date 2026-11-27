@@ -275,8 +275,9 @@ homotopy hysteresis compared `+pass`/`+blocked` too, so cheaper plans lost to a 
 - **A short plan the rule chose waits** (Task 7b review I2, replacing a "no passable plan" preference that was dead
   code: a plan stopping before the commit zone is never judged, so never blocked): an unjudged plan that does not
   move, chosen by the rule over a cheaper feasible blocked plan, counts as waiting, so the reconfigure help starts (not
-  a judged passable plan slowed in the passage: Task 7c review I1). The Task 7 review's "no passable plan" case (every
-  feasible plan blocked: the cheapest blocked one drives in) stays open.
+  a judged plan: Task 7c review I1; a judged blocked winner already gets the reconfigure help through the blocked
+  incumbent). The Task 7 review's "no passable plan" case (every feasible plan blocked: a blocked plan, the cheapest
+  or the one the hysteresis keeps, drives in) stays open.
 - Tests on posts 1.05 m apart (a skewed end at the post blocked, an aligned crossing plan not; a mutant without the
   heading condition fails), the hysteresis on the bare label (a cheaper crossing `comfort` plan replaces a
   `comfort+pass` incumbent), the hold flag per seed, the eligible filter with an incumbent; `medium_diag`: the robot's

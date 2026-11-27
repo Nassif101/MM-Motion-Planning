@@ -1302,6 +1302,38 @@ TEST(Planner, ABlockedIncumbentTriesEveryPoseSeedHoldingFirst)
     if (seed.name != "previous") EXPECT_TRUE(seed.held) << seed.name << " built without holding the base first";
 }
 
+TEST(Planner, TheKeptPostureIsTheWinningPassablePlans)
+{
+  // Phase 5B slice 3c: the posture of the first published plan that passes the passage (judged passable, or crossing
+  // it) is kept for that passage (the Task 7b review: passable winners near a door are rare and flicker) and handed to
+  // the next cycles' lead term; none before one wins, cleared once the passage is behind
+  const auto world = gap_world(0.54);
+  auto c = test_config();
+  c.passage_commitment = true;
+  c.weights.passage_lead = 5.0;
+  c.seeds_per_cycle = 0;
+  auto pl = planner(c);
+  pl.set_route(straight_route(-2.0, 4.0), {4.0, 0.0, 0.0}, 1);
+  EXPECT_FALSE(pl.kept_passage_pose().has_value());
+  Loop loop{pl, state(-1.5, 0.0, 0.0, pose("carry"))};
+  const auto & first = loop.step(world);
+  ASSERT_EQ(first.status, "ok");
+  bool passes = false;
+  for (const auto & seed : first.seeds)
+    if (seed.name == first.seed && !seed.merged) passes = seed.passable != std::optional<bool>(false);
+  ASSERT_TRUE(passes) << first.seed << " " << first.homotopy;
+  ASSERT_TRUE(pl.kept_passage_pose().has_value());
+  EXPECT_GT(std::abs((*pl.kept_passage_pose())(0)), 0.3) << "the kept posture is the edge-on (panned) one";
+  // past the gap: the passage is behind and the kept posture gone (a route update for the same goal, as when the robot
+  // has moved on, so the start is projected over the whole route rather than near the last cycle's)
+  pl.set_route(straight_route(-2.0, 4.0), {4.0, 0.0, 0.0}, 2);
+  Loop past{pl, state(2.6, 0.0, 0.0, pose("vertical_carry"))};
+  past.now = loop.now;
+  const auto & later = past.step(world);
+  EXPECT_FALSE(later.passage.has_value());
+  EXPECT_FALSE(pl.kept_passage_pose().has_value());
+}
+
 TEST(Planner, MaxIterSetterMatchesAConstructedPlanner)
 {
   auto c = test_config();

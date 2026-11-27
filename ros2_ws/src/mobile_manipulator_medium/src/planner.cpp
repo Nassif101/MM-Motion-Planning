@@ -129,6 +129,8 @@ bool MediumPlanner::set_route(const mmm::Route & route, const mobile_manipulator
     incumbent_.clear();
     waiting_ = false;
     blocked_ = false;
+    kept_pose_.reset();
+    kept_key_.clear();
     last_side_.clear();
     resume_.clear();
     out_ = PlanOutput{};
@@ -460,6 +462,17 @@ const PlanOutput & MediumPlanner::plan(double now, const mmm::State & measured, 
                                  : route_->project(measured.head<2>(), s0_hint_, 1.0).s;
   s0_hint_ = task.s0;
   problem_.schedule_speed(task, measured, world, now);
+  // Phase 5B slice 3c: the posture kept for this passage (a new passage or none clears it), the lead term's target
+  {
+    const std::vector<long> key = task.passage ? std::vector<long>{static_cast<long>(route_id_),
+                                                                   std::lround(task.passage->s_end / kPassableCacheM)}
+                                               : std::vector<long>{};
+    if (key != kept_key_) {
+      kept_pose_.reset();
+      kept_key_ = key;
+    }
+    task.passage_pose = kept_pose_;
+  }
 
   const bool periodic = cfg.seeds_per_cycle == 0 && now - last_full_ >= cfg.full_multistart_period_s;
   // A route update for the same goal keeps the incumbent (set_route); with the pose seeds in turn it needs no full
@@ -721,6 +734,23 @@ const PlanOutput & MediumPlanner::plan(double now, const mmm::State & measured, 
       rule_chose_costlier = rule_chose_costlier || (results[i].feasible && blocked(i) && results[i].merit < results[best].merit);
   waiting_ = any_feasible && waits_under_commitment(waits(out.samples, task), rule_chose_costlier,
                                                     out.seeds[best].passable.has_value(), moving(out.samples, task));
+  // Phase 5B slice 3c: the first published feasible plan that passes the passage (judged passable, or crossing it)
+  // gives the posture kept for it: its posture at the sample nearest the narrowest point past the start, else its last
+  if (task.passage && any_feasible && !kept_pose_) {
+    const auto & p = *task.passage;
+    const double end_s = task.s0 + progress(results[best].traj, task);
+    const bool crosses = !out.seeds[best].passable && end_s >= p.s_end;
+    if (out.seeds[best].passable.value_or(false) || crosses) {
+      int at = problem_.samples() - 1;
+      double nearest = std::numeric_limits<double>::infinity();
+      for (int k = 0; k < problem_.samples(); ++k) {
+        const mmm::State x = problem_.state_at(results[best].traj, k);
+        const double s = route_->project_range(x.head<2>(), task.s0, route_->length()).s;
+        if (s >= p.s_start - 1e-9 && std::abs(s - p.s_narrowest) < nearest) nearest = std::abs(s - p.s_narrowest), at = k;
+      }
+      kept_pose_ = problem_.state_at(results[best].traj, at).tail<6>();
+    }
+  }
   blocked_ = blocked(best);
   if (any_feasible && !side_of(label).empty()) last_side_ = side_of(label);  // an ok plan's side only
   resume_.erase(out.seed);  // the published one goes on as the incumbent

@@ -847,6 +847,75 @@ TEST(Problem, ASkewedBaseAtADoorPostIsWedged)
   EXPECT_FALSE(p.base_wedged(state(-0.4, 0.15, 0.9, q), none, world, 0.0)) << "no passage";
 }
 
+TEST(MediumConfig, PassageLeadKeysLoadOffByDefault)
+{
+  // Phase 5B slice 3c: passage.lead_s (> 0, 3.5 s) and weights.passage_lead (>= 0; 0: off, the shipped value)
+  EXPECT_DOUBLE_EQ(mmd::MediumConfig{}.lead_s, 3.5);
+  EXPECT_DOUBLE_EQ(mmd::MediumConfig{}.weights.passage_lead, 0.0);
+  const auto shipped = mmd::load_medium_config(share("mobile_manipulator_medium") + "/config/medium.yaml");
+  EXPECT_DOUBLE_EQ(shipped.weights.passage_lead, 0.0);
+  const auto dir = std::filesystem::temp_directory_path();
+  const auto good = dir / ("medium_lead_" + std::to_string(::getpid()) + ".yaml");
+  std::ofstream(good) << "passage:\n  lead_s: 2.0\nweights:\n  passage_lead: 5.0\n";
+  const auto c = mmd::load_medium_config(good.string());
+  EXPECT_DOUBLE_EQ(c.lead_s, 2.0);
+  EXPECT_DOUBLE_EQ(c.weights.passage_lead, 5.0);
+  const auto bad = dir / ("medium_lead_bad_" + std::to_string(::getpid()) + ".yaml");
+  std::ofstream(bad) << "passage:\n  lead_s: 0.0\n";
+  EXPECT_THROW(mmd::load_medium_config(bad.string()), std::runtime_error);
+}
+
+TEST(Problem, LeadTermActsFromLeadSBeforeThePassage)
+{
+  // Phase 5B slice 3c: the joints pulled towards the kept passable posture on the samples from lead_s (at the seeds'
+  // speed there) before the passage's start to its end; zero before that window and without a kept posture
+  mmd::MediumConfig c = passage_on();
+  c.weights.passage_lead = 5.0;
+  const auto p = problem(c);
+  const auto route = straight_route(0.0, 10.0);
+  mmd::RouteTask task = task_on(route);
+  task.passage = mmd::Passage{4.0, 4.8, 4.4};
+  const double lead_m = c.lead_s * c.speed_fraction * p.limits().v_max;  // no speed schedule: the full share
+  auto lead = [&](double x0, double speed, const std::optional<Joints> & kept) {
+    mmd::RouteTask t = task;
+    t.s0 = x0;
+    t.passage_pose = kept;
+    return p.cost_terms(moving(p, state(x0, 0.0, 0.0, pose("carry")), speed), t, world_of({}), 0.0).at("passage_lead");
+  };
+  EXPECT_DOUBLE_EQ(lead(0.0, 0.1, pose("vertical_carry")), 0.0) << "the plan ends (0.8 m) before the window (" << 4.0 - lead_m << ")";
+  // standing still lead_m / 2 before the passage: inside the window, not yet in the passage
+  EXPECT_GT(lead(4.0 - 0.5 * lead_m, 0.0, pose("vertical_carry")), 0.0) << "inside the window, before the passage";
+  EXPECT_DOUBLE_EQ(lead(4.0 - 1.5 * lead_m, 0.0, pose("vertical_carry")), 0.0) << "standing before the window";
+  EXPECT_DOUBLE_EQ(lead(4.0 - 0.5 * lead_m, 0.0, std::nullopt), 0.0) << "no kept posture";
+  EXPECT_NEAR(lead(4.0 - 0.5 * lead_m, 0.0, pose("carry")), 0.0, 1e-12) << "already at the kept posture (to the fit's rounding)";
+}
+
+TEST(Problem, LeadTermGradientPredictsTheMeritChange)
+{
+  // the term enters the QP as the comfort term does (Gauss-Newton on q - q_kept): its linear term is the merit's gradient
+  mmd::MediumConfig c = passage_on();
+  c.weights.passage_lead = 5.0;
+  const auto p = problem(c), p0 = problem(passage_on());
+  const auto route = straight_route(0.0, 10.0, 0.1);
+  mmd::RouteTask task = task_on(route);
+  task.passage = mmd::Passage{1.2, 2.0, 1.6};
+  task.passage_pose = pose("vertical_carry");
+  const auto world = world_of({});
+  const mmd::Trajectory t = moving(p, state(0.0, 0.0, 0.05, pose("carry")), 0.2);
+  const mmd::MediumQp lin = p.linearize(t, task, world, 0.0, 1.0), lin0 = p0.linearize(t, task, world, 0.0, 1.0);
+  std::mt19937 rng(7);
+  std::normal_distribution<double> g(0.0, 1.0);
+  Eigen::VectorXd v(lin.parameters);
+  for (int i = 0; i < v.size(); ++i) v(i) = g(rng);
+  v.normalize();
+  const double eps = 1e-4;
+  auto term = [&](const mmd::Trajectory & x) { return p.cost_terms(x, task, world, 0.0).at("passage_lead"); };
+  const double fd = (term(p.apply(t, eps * v)) - term(p.apply(t, -eps * v))) / (2 * eps);
+  const double g_term = (lin.qp.g.head(lin.parameters) - lin0.qp.g.head(lin0.parameters)).dot(v);
+  ASSERT_GT(std::abs(fd), 1e-6) << "the step moves the term";
+  EXPECT_NEAR(g_term, fd, 1e-3 * std::max(1.0, std::abs(fd)));
+}
+
 TEST(Problem, ClearanceIsKeptOverB5sMarginWithAPlanningExtra)
 {
   // Task 4 review M2: the kept clearance medium_bench reports is over B5's margin, not F2's planning margin

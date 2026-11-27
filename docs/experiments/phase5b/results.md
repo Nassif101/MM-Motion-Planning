@@ -378,7 +378,9 @@ below about 3 s: Task 8 (3c) applies.
 
 The rule's wait fired also on judged passable winners that the gap's speed schedule slows (`moving` compares against
 the nominal reach): in e3_gap_turn_4, 7 of 20 runs were slower (median 43.6 to 49.4 s). Now only an unjudged winner
-waits (`waits_under_commitment(..., judged, ...)`). Ensembles (`experiment_runs/phase5b/c7d`):
+waits (`waits_under_commitment(..., judged, ...)`; a judged blocked winner gets the reconfigure help as a blocked
+incumbent). `waits()` itself still counts a passable winner slowed in a passage as waiting (271 cycles in 56 gap runs,
+older than slice 3). Ensembles (`experiment_runs/phase5b/c7d`):
 
 | Set | Slice 1 | Task 7c | Task 7d |
 |---|---|---|---|
@@ -388,7 +390,7 @@ waits (`waits_under_commitment(..., judged, ...)`). Ensembles (`experiment_runs/
 | Door half-turn (median) | 1.78 s | 2.40 s | 2.40 s |
 | Beam | 20/20 (14 swing-free) | 20/20 (20) | 20/20 (20) |
 | Contact runs | 0 | 0 | 0 |
-| F2 cycle p99 / max (gap) | 119 / 200 ms | 127 / 506 ms | 110 / 140 ms |
+| F2 cycle p99 / max (gap) | 119 / 200 ms | 127 / 506 ms | 110 / 140 ms (the drop is host load: cells with identical decisions fell as much) |
 
 The logged `waiting` flag includes the rule's waits since Task 7c, so `medium_diag`'s `f2_waiting` class is not
 comparable with slice 1's.

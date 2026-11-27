@@ -58,7 +58,8 @@ struct CommitmentCandidate
 std::vector<bool> commitment_eligible(const std::vector<CommitmentCandidate> & candidates);
 // Phase 5B slice 3b (Task 7b review I2): whether the published plan counts as waiting: `waits` (MediumPlanner::waits),
 // or a plan that does not move (`moves` false) and that the class never judged (`judged` false: a judged passable plan
-// slowed by the speed schedule in a passage is the plan to follow, Task 7c review I1) which the commitment rule chose
+// slowed by the speed schedule in a passage is the plan to follow, Task 7c review I1; a judged blocked one gets the
+// reconfigure help as a blocked incumbent) which the commitment rule chose
 // over a cheaper feasible blocked plan (`rule_chose_costlier`): the reconfigure help (the waiting share, every pose
 // seed, holding first) then starts.
 bool waits_under_commitment(bool waits, bool rule_chose_costlier, bool judged, bool moves);
@@ -155,6 +156,9 @@ public:
   void set_commitment_rule(bool on) { commitment_rule_ = on; }
   // Whether this cycle's pose seeds are built holding the base first (the published plan waits, or it is blocked).
   bool holding_first() const { return waiting_ || blocked_; }
+  // Phase 5B slice 3c: the passable posture kept for the passage ahead (the first published plan that passes it),
+  // the lead term's target; none without a passage or before such a plan.
+  const std::optional<Joints> & kept_passage_pose() const { return kept_pose_; }
   const MediumProblem & problem() const { return problem_; }
   // The solution the last plan published (none before the first plan or after a new route).
   const Trajectory * last_trajectory() const { return last_ ? &*last_ : nullptr; }
@@ -227,6 +231,8 @@ private:
   std::map<std::string, std::pair<Trajectory, double>> resume_;
   std::map<std::vector<long>, bool> passable_cache_;  // passes(): per quantized posture, for passable_key_
   std::vector<long> passable_key_;                    // the passage (and route) the cache is for
+  std::optional<Joints> kept_pose_;                   // kept_passage_pose
+  std::vector<long> kept_key_;                        // the passage (and route) it is kept for
   PlanOutput out_;
 };
 }  // namespace mobile_manipulator_medium

@@ -52,6 +52,9 @@ struct MediumWeights
   double smooth_base = 1.0;    // integral of the squared acceleration of x, y and yaw
   double smooth_arm = 1.0;     // ... and of the masked joints
   double skid = 50.0;          // squared body-frame lateral velocity
+  // Phase 5B slice 3c: the joints towards the kept passable posture (RouteTask::passage_pose) from lead_s before the
+  // passage to its end; 0: off (the shipped value; the cost terms then carry no passage_lead)
+  double passage_lead = 0.0;
   double slack = 1000.0;       // L1 weight of the shared slack (and of a violation in the merit)
   double slack_quadratic = 1e4;
 };
@@ -89,6 +92,9 @@ struct MediumConfig
   bool passage_commitment = false;
   // a plan ending this far before the passage's start, or inside it, is committed to it (m, > 0)
   double commit_m = 1.0;
+  // Phase 5B slice 3c: the lead term (weights.passage_lead) acts from this long before the passage, at the seeds'
+  // speed there (s, > 0)
+  double lead_s = 3.5;
   // B5's collision.contact_points for the SCP's rows and merit: hull points within contact_band_m of each pair's
   // distance get their own rows (Task 9 CP: one closest-point row mispredicts turns at parallel faces). Off until the
   // seeding question is settled (Task 9 CP, 2026-10-30: on R4 they cost about 45 % more time for no feasibility gain).
@@ -212,6 +218,8 @@ struct RouteTask
   double scale_s0 = 0.0, scale_ds = 0.1;
   // the passage ahead (schedule_speed, only with MediumConfig::passage_commitment)
   std::optional<Passage> passage;
+  // Phase 5B slice 3c: the passable posture kept for that passage (MediumPlanner), the lead term's target
+  std::optional<Joints> passage_pose;
 };
 
 class MediumProblem
@@ -269,6 +277,9 @@ public:
   // task.comfort_scale at arc length s (its nearest entry; 0 when empty): 1 where the comfort pose on the route has
   // clearance_target_m - arm margin beyond its margins over the next kComfortAheadM, 0 at a conflict.
   double comfort_scale(const RouteTask & task, double s) const;
+  // Phase 5B slice 3c: the lead term's weight at arc length s (weights.passage_lead from lead_s before task.passage's
+  // start, at the seeds' speed there, to its end; 0 without a passage, a kept posture or the weight).
+  double lead_weight(const RouteTask & task, double s) const;
 
   // `rows` (optional): the collision pass of `nominal` against (world, now), as merit() hands it out; computed when null.
   MediumQp linearize(const Trajectory & nominal, const RouteTask & task, const mmm::World & world, double now,

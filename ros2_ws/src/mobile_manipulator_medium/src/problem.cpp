@@ -314,6 +314,15 @@ std::pair<double, double> MediumProblem::speed_bounds(double v0, double t) const
   return {std::min(0.0, v0 + limits_.decel * t), std::max(limits_.v_max, v0 - limits_.decel * t)};
 }
 
+double MediumProblem::lead_weight(const RouteTask & task, double s) const
+{
+  const double w = config_.weights.passage_lead;
+  if (!(w > 0.0) || !task.passage || !task.passage_pose) return 0.0;
+  const double lead_m =
+    config_.lead_s * config_.speed_fraction * limits_.v_max * speed_scale(task, task.passage->s_start);
+  return s >= task.passage->s_start - lead_m && s <= task.passage->s_end ? w : 0.0;
+}
+
 double MediumProblem::comfort_scale(const RouteTask & task, double s) const
 {
   if (task.comfort_scale.empty()) return 0.0;
@@ -388,6 +397,11 @@ MediumQp MediumProblem::linearize(const Trajectory & nominal, const RouteTask & 
       add_residual(qp.H, qp.g, (w.comfort + w.comfort_free * comfort_scale(task, proj.s)) * dt,
                    X[k](3 + joints_[m]) - q_comfort_(joints_[m]),
                    J(3 + static_cast<int>(m), 0, k));
+    // Phase 5B slice 3c: the lead term, towards the kept passable posture ahead of the passage
+    if (const double lw = lead_weight(task, proj.s); lw > 0.0)
+      for (size_t m = 0; m < joints_.size(); ++m)
+        add_residual(qp.H, qp.g, lw * dt, X[k](3 + joints_[m]) - (*task.passage_pose)(joints_[m]),
+                     J(3 + static_cast<int>(m), 0, k));
     // skid: body-frame lateral velocity
     const double c = std::cos(X[k](2)), s = std::sin(X[k](2));
     add_residual(qp.H, qp.g, w.skid * dt, -s * V[k](0) + c * V[k](1),
@@ -602,6 +616,14 @@ MediumProblem::Evaluation MediumProblem::evaluate(const Trajectory & t, const Ro
     for (const int j : joints_) {
       const double d = X[k](3 + j) - q_comfort_(j);
       e.terms["comfort"] += 0.5 * comfort_weight * dt * d * d;
+    }
+    if (w.passage_lead > 0.0) {  // Phase 5B slice 3c (the term only when it is on: the logs stay as they were)
+      double & lead = e.terms["passage_lead"];
+      if (const double lw = lead_weight(*task, proj.s); lw > 0.0)
+        for (const int j : joints_) {
+          const double d = X[k](3 + j) - (*task->passage_pose)(j);
+          lead += 0.5 * lw * dt * d * d;
+        }
     }
     const double lateral = -std::sin(X[k](2)) * V[k](0) + std::cos(X[k](2)) * V[k](1);
     e.terms["skid"] += 0.5 * w.skid * dt * lateral * lateral;

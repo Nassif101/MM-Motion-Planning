@@ -100,7 +100,7 @@ MediumConfig load_medium_config(const std::string & yaml_path)
   if (root.contains("weights")) {
     const auto & w = root.at("weights");
     only(w, {"progress", "contour", "goal_position", "goal_heading", "clearance", "comfort", "comfort_free", "smooth_base",
-             "smooth_arm", "skid", "slack", "slack_quadratic"},
+             "smooth_arm", "skid", "passage_lead", "slack", "slack_quadratic"},
          where + ": weights");
     auto & o = c.weights;
     o.progress = number(w, "progress", o.progress, where);
@@ -113,6 +113,9 @@ MediumConfig load_medium_config(const std::string & yaml_path)
     o.smooth_base = number(w, "smooth_base", o.smooth_base, where);
     o.smooth_arm = number(w, "smooth_arm", o.smooth_arm, where);
     o.skid = number(w, "skid", o.skid, where);
+    o.passage_lead = number(w, "passage_lead", o.passage_lead, where);
+    if (!(std::isfinite(o.passage_lead) && o.passage_lead >= 0.0))
+      throw std::runtime_error(where + ": weights.passage_lead must be finite and >= 0");
     o.slack = number(w, "slack", o.slack, where);
     o.slack_quadratic = number(w, "slack_quadratic", o.slack_quadratic, where);
   }
@@ -140,11 +143,13 @@ MediumConfig load_medium_config(const std::string & yaml_path)
   if (!(c.sample_dt >= 0.0)) throw std::runtime_error(where + ": sample_dt must be >= 0 (0: off)");
   if (root.contains("passage")) {  // Phase 5B slice 3: passage commitment
     const auto & m = root.at("passage");
-    only(m, {"commitment", "commit_m"}, where + ": passage");
+    only(m, {"commitment", "commit_m", "lead_s"}, where + ": passage");
     c.passage_commitment = boolean(m, "commitment", c.passage_commitment, where);
     c.commit_m = number(m, "commit_m", c.commit_m, where);
     if (!(std::isfinite(c.commit_m) && c.commit_m > 0.0))
       throw std::runtime_error(where + ": passage.commit_m must be finite and > 0");
+    c.lead_s = number(m, "lead_s", c.lead_s, where);
+    if (!(std::isfinite(c.lead_s) && c.lead_s > 0.0)) throw std::runtime_error(where + ": passage.lead_s must be finite and > 0");
   }
   if (root.contains("torque_limits_nm")) {
     const auto & t = root.at("torque_limits_nm");
