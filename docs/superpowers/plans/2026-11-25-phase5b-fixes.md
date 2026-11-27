@@ -392,6 +392,29 @@ true`); results.md.
   240 runs); `medium_diag.py sets --against s1_traj`, the posture split, the door turn (`medium_diag.py turn`), F2's
   cycle p99. Results, problem/cause/resolution rows. **Commit;** review prompt `task7-prompt.md`.
 
+### Task 7b: Slice 3b revised: the Task 7 review fixes and the door's base dead end (spec "3b, revised")
+
+**Files:** `planner.hpp/.cpp`, `problem.hpp/.cpp`, `test_planner.cpp`, `test_problem.cpp`; `tools/plant/medium_diag.py`
+(the wedge metric), `test_medium_diag.py`; results.md.
+
+**Interfaces:**
+- Produces: `bool same_homotopy(const std::string & a, const std::string & b)` (labels equal without the `+pass`/
+  `+blocked` suffix; the homotopy hysteresis uses it); `struct CommitmentCandidate { bool feasible; std::optional<bool>
+  passable; bool committed; }` and `std::vector<bool> commitment_eligible(const std::vector<CommitmentCandidate> &)`
+  (feasible and not blocked if any such; else feasible and not committed if any such; else feasible);
+  `bool MediumProblem::base_wedged(const mmm::State & x, const RouteTask & task, const mmm::World & world, double now)
+  const` (a base obstacle row within B5's base margin + 0.01 m and a heading more than 0.3 rad off the route's at
+  `s_narrowest`); `passes()` returns false for a wedged last state; a blocked incumbent (`blocked_`) gets
+  `waiting_iterations_`; the all-seeds trigger builds its seeds holding first in that cycle; `SeedStats::held`.
+
+- [ ] **Step 1: Failing tests:** `Planner.SameHomotopyIgnoresThePassageClass`, `Planner.CommitmentEligiblePrefersPassable
+  ThenUncommitted`, `Problem.ASkewedBaseAtADoorPostIsWedged` (posts 1.05 m apart; aligned not wedged: a mutant without
+  the heading condition fails), `Planner.ABlockedIncumbentTriesEveryPoseSeedHoldingFirst` asserting `held` per seed
+  (a mutant building them with `waiting_` fails), `test_wedge_replaced_progress`.
+- [ ] **Step 2-4:** run (FAIL), implement, run (PASS); the four suites; fingerprints EQUAL.
+- [ ] **Step 5:** the six failing door seeds (s3b c1 s11, east s19, west s18, s20; s1_traj east s2, s7) as single
+  runs; then `variant s3b2` on all three sets; results. **Commit;** review prompt `task7b-prompt.md`.
+
 ### Task 8 (only if Task 7 leaves the door's half-turn below about 3 s): Slice 3c, the lead term
 
 **Files:** `problem.hpp/.cpp`, `planner.cpp`, `medium_config.cpp`, yaml (`passage.lead_s`, `weights.passage_lead`),

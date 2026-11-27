@@ -257,6 +257,31 @@ plans).
   for, keyed on the posture class.
 - Switch `passage_commitment` (default false: logs byte-identical).
 
+**3b, revised (2026-11-27, after Task 7's runs and review; user: the door's base fix into slice 3).** s3b: gap
+148/160 (slice 1 129), beam 20/20 with 20 swing-free, door 55/60. The door's stalls are F2 *wedges*: an 8 s plan that
+ends with the base skewed 0.8-1.0 rad against a DoorR4Frame post at B5's base margin (the door is a slot: posts 1.05 m
+apart, wheels 0.73 m wide, base margin 0.12 m, about 4 cm a side). Every run plans wedges; a run passes when a plan
+that crosses replaces the wedge with the robot at least about 0.7 m short of the door, and fails when it follows the
+wedge into the mouth (all six failures, slice 1's two included). The labels made the wedges last longer: the
+homotopy hysteresis compared `+pass`/`+blocked` too, so cheaper plans lost to a wedge by 0.5-2 %. Changes:
+- **The class does not enter the hysteresis:** the homotopy and side hysteresis compare the label without its
+  passage suffix; the class only decides eligibility.
+- **A base dead end is blocked:** a committed plan whose last state has a base primitive within B5's base margin +
+  0.01 m of an obstacle and a heading more than 0.3 rad off the route's at the passage's narrowest point is blocked
+  (one collision pass on one state; with the arm's check, either makes it blocked).
+- **Reconfigure first, for real:** a blocked incumbent gets the waiting incumbent's iteration share
+  (`waiting_iterations`, the rest to the pose seeds, as while waiting), and the seeds its cycle adds are built holding
+  the base first in that cycle (today only from the next).
+- **No passable plan:** when every feasible plan is blocked, one that ends before the commit zone (`s_start -
+  commit_m`) is preferred; with none, today's choice.
+- Tests on posts 1.05 m apart (a skewed end at the post blocked, an aligned crossing plan not; a mutant without the
+  heading condition fails), the hysteresis on the bare label (a cheaper crossing `comfort` plan replaces a
+  `comfort+pass` incumbent), the hold flag per seed, the eligible filter with an incumbent; `medium_diag`: the robot's
+  progress when the last wedge is replaced. Then the six failing door seeds as single runs, then all three ensembles
+  (`variant s3b2`), gated as below.
+- If B5-side failures remain (west s20: B5's own prediction turned the base at the mouth while F2 crossed), a lead term
+  on the base's heading and offset to the passage axis over the last metre, with 3c's machinery.
+
 **3c. Early turn (only if 3b leaves the door's half-turn below about 3 s).** Candidate (c) of the first slice 3,
 retargeted: a cost on the distance to the passable posture (the winning passable plan's posture at the passage, kept
 for that passage) on the samples from `lead_s` (start 3.5 s) before the passage's first sample on. Candidate (a), the
@@ -265,13 +290,13 @@ comfort release at 3 m, only as a compared variant; (b), the larger clearance ta
 **Gate (checkpoint 3).**
 - Gap: all eight cells, fewer stalls than slice 1's 31/160 (one-sided Fisher p < 0.05), per cell reported; the
   posture metric shows the stalls that remain.
-- Door: the executed half-turn about 3 s or more before the plane (median); reached not below slice 1's 58/60.
+- Door: the executed half-turn about 3 s or more before the plane (median); reached 58/60 or better (the base fix is in
+  slice 3 since 2026-11-27).
 - Beam: 20/20; swing-free passes and `fold_back` winning cycles not down.
 - No new contact run; F2's cycle p99 within `solve_cap_s`; the 5 Hz door smoke run.
 - Ensembles at the session's iteration budget 30 (the measured stand-in).
 
-**Out of this slice, recorded:** the door's two failures (the base against the frame post, heading 0.85-0.9 rad off the
-door axis: the lattice route finishes its turn about 0.2 m before the plane); reverse motion; the constant-deceleration
+**Out of this slice, recorded:** reverse motion; the constant-deceleration
 goal taper; plans riding the margin (B5 keeps no extra).
 
 ## Constraints

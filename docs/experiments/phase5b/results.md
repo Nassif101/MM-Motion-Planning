@@ -258,7 +258,7 @@ passage, the posture classes, the commitment rule), 240 runs, against slice 1 (`
 | Gap per cell (straight 1-4, turn 1-4) | 20 20 15 6, 20 20 20 8 | 20 20 20 11, 20 20 20 17 |
 | Gap stalls by class | 25 infeasible_b5_fallback, 6 infeasible_gate_hold | 10 infeasible_b5_fallback, 2 infeasible_gate_hold |
 | Gap by the posture the robot went in with | (not recorded) | passable 145/145 reached, blocked 3/15 |
-| Door | 58/60 | 55/60 (p = 0.14 worse; below the gate's 58/60) |
+| Door | 58/60 | 55/60 (one-sided Fisher p = 0.22 worse; below the gate's 58/60) |
 | Door half-turn before the plane (median) | 1.78 s | 2.31 s |
 | Beam | 20/20, 14 swing-free, 18 fold_back wins | 20/20, 20 swing-free, 29 fold_back wins |
 | Contact runs (all sets) | 0 | 0 |
@@ -269,7 +269,9 @@ passage, the posture classes, the commitment rule), 240 runs, against slice 1 (`
 - **The door:** slice 1's two failures (r4_from_east s2, s7) pass. Four new ones stop at the same place, the door
   mouth at about (7.8, 13.4): r4_from_c1 s11, r4_from_east s19, r4_from_west s18, s20. In each the binding body is the
   base (`base_link` or a wheel) against a `DoorR4Frame` post, with the robot 0.6-0.9 rad off the door axis: the
-  base-at-the-post failure the spec keeps out of slice 3, now met more often. The fifth, r4_from_east s3, timed out on
+  base-at-the-post failure the spec then kept out of slice 3 (4 against 2 is not significant, p = 0.34). The Task 7
+  review traced it to F2 *wedges* (plans ending with the base skewed against a post) that the label hysteresis kept
+  alive; the fix is Task 7b (spec "3b, revised", the door's base fix pulled into slice 3 by the user). The fifth, r4_from_east s3, timed out on
   its first goal (the hallway stop) at 150 s and then reached R4.
 - **The door turn** moved earlier (1.78 to 2.31 s) but is below about 3 s: Task 8 (3c, the lead term) applies.
 - With the switch on, the labels also enter F2's homotopy hysteresis (Task 6 review), so the rule is not the only
