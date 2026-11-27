@@ -97,7 +97,8 @@ MediumPlanner::MediumPlanner(MediumProblem problem, std::unique_ptr<DenseQpSolve
   solver_(std::move(solver)),
   seed_poses_(std::move(seed_poses)),
   panel_half_(panel_half_size),
-  cap_s_(problem_.config().solve_cap_s)
+  cap_s_(problem_.config().solve_cap_s),
+  commitment_rule_(problem_.config().passage_commitment)
 {
   if (!solver_) throw std::invalid_argument("MediumPlanner: no QP solver");
   for (const auto & name : problem_.config().seeds)
@@ -127,6 +128,7 @@ bool MediumPlanner::set_route(const mmm::Route & route, const mobile_manipulator
     last_.reset();
     incumbent_.clear();
     waiting_ = false;
+    blocked_ = false;
     last_side_.clear();
     resume_.clear();
     out_ = PlanOutput{};
@@ -459,7 +461,7 @@ const PlanOutput & MediumPlanner::plan(double now, const mmm::State & measured, 
         return shifted(traj, at, now, measured, rate);
       }
     }
-    return pose_seed(seed_pose(name), measured, rate, task, waiting_);
+    return pose_seed(seed_pose(name), measured, rate, task, holding_first());
   };
   if (full) {
     for (const auto & name : poses) seeds.emplace_back(name, pose_seed_named(name));
@@ -558,7 +560,9 @@ const PlanOutput & MediumPlanner::plan(double now, const mmm::State & measured, 
     // waits: every other pose seed too (one seed in turn may be the wrong side at a gate; one seed a cycle never
     // finished in front of the gates and doors live), in turn order within the cap; while an incumbent stays
     // infeasible the seeds go on in turn (a start inside a margin: every cycle would be a full multi-start).
-    if (index == 0 && !full && ((last_ok && !results[0].feasible) || waiting_)) {
+    // Phase 5B slice 3b: an incumbent that ends committed with a blocked posture too (with the commitment rule).
+    const bool incumbent_blocked = commitment_rule_ && index == 0 && out.seeds.back().passable && !*out.seeds.back().passable;
+    if (index == 0 && !full && ((last_ok && !results[0].feasible) || waiting_ || incumbent_blocked)) {
       for (size_t i = 0; i < poses.size(); ++i) {
         const std::string & other = poses[(rotation_ + i) % poses.size()];
         if (std::none_of(seeds.begin(), seeds.end(), [&](const auto & s) { return s.first == other; }))
@@ -605,10 +609,16 @@ const PlanOutput & MediumPlanner::plan(double now, const mmm::State & measured, 
     return out_;
   }
 
-  // The cheapest feasible distinct solution, else the one with the least slack; then the homotopy hysteresis.
+  // The cheapest feasible distinct solution, else the one with the least slack; then the homotopy hysteresis. Phase 5B
+  // slice 3b (the commitment rule): a feasible one that ends committed with a blocked posture is not eligible while
+  // another feasible one is.
+  auto blocked = [&](int i) { return commitment_rule_ && out.seeds[i].passable && !*out.seeds[i].passable; };
+  bool unblocked_feasible = false;
+  for (const int i : kept) unblocked_feasible = unblocked_feasible || (results[i].feasible && !blocked(i));
+  auto eligible_feasible = [&](int i) { return results[i].feasible && (!unblocked_feasible || !blocked(i)); };
   int best = -1;
   for (const int i : kept)
-    if (results[i].feasible && (best < 0 || results[i].merit < results[best].merit)) best = i;
+    if (eligible_feasible(i) && (best < 0 || results[i].merit < results[best].merit)) best = i;
   bool any_feasible = best >= 0;
   if (!any_feasible)
     for (const int i : kept)
@@ -620,7 +630,7 @@ const PlanOutput & MediumPlanner::plan(double now, const mmm::State & measured, 
   // among them and on the last published side too (SideTracker: right -> comfort -> left is a switch).
   std::vector<int> eligible;
   for (const int i : kept)
-    if (results[i].feasible) eligible.push_back(i);
+    if (eligible_feasible(i)) eligible.push_back(i);
   if (any_feasible && waits(samples_of(results[best].traj), task, kSlowingShare)) {
     const double reached = progress(results[best].traj, task);
     std::vector<int> movers;
@@ -668,6 +678,7 @@ const PlanOutput & MediumPlanner::plan(double now, const mmm::State & measured, 
   last_now_ = now;
   incumbent_ = label;
   waiting_ = any_feasible && waits(out.samples, task);
+  blocked_ = blocked(best);
   if (any_feasible && !side_of(label).empty()) last_side_ = side_of(label);  // an ok plan's side only
   resume_.erase(out.seed);  // the published one goes on as the incumbent
   if (!out.capped) {

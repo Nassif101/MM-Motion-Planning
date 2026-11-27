@@ -129,6 +129,12 @@ public:
   void set_waiting_iterations(int iterations);
   // Medium diagnosis Task 4b: each seed's SeedStats::cost_terms (an extra evaluation per seed; the plans unchanged).
   void set_record_cost_terms(bool on) { record_cost_terms_ = on; }
+  // Phase 5B slice 3b: the commitment rule (default: passage.commitment). With it, a feasible plan that ends committed
+  // with a blocked posture (SeedStats::passable false) is not eligible while another feasible plan is, and a blocked
+  // incumbent makes the cycle try every pose seed, holding the base first. Off, the classes are still recorded.
+  void set_commitment_rule(bool on) { commitment_rule_ = on; }
+  // Whether this cycle's pose seeds are built holding the base first (the published plan waits, or it is blocked).
+  bool holding_first() const { return waiting_ || blocked_; }
   const MediumProblem & problem() const { return problem_; }
   // The solution the last plan published (none before the first plan or after a new route).
   const Trajectory * last_trajectory() const { return last_ ? &*last_ : nullptr; }
@@ -194,6 +200,8 @@ private:
   double last_now_ = 0.0;
   std::string incumbent_;
   bool waiting_ = false;  // the last published ok plan waits (waits)
+  bool commitment_rule_ = false;  // set_commitment_rule (the constructor: passage.commitment)
+  bool blocked_ = false;  // the last published plan ends committed with a blocked posture (with the rule)
   std::string last_side_;  // the side of the last published plan that had one ("left", "right")
   // The pose seeds the cap cut short, their last iterate and when: the next turn goes on from it (within kResumeMaxAgeS).
   std::map<std::string, std::pair<Trajectory, double>> resume_;

@@ -1192,6 +1192,78 @@ TEST(Planner, SeedRowsCarryThePassabilityOnlyWithTheSwitch)
   }
 }
 
+namespace
+{
+// E3's braces around a gap `width` wide at x = 0 (raised above the base, from 0.75 m up)
+mmm::World gap_world(double width)
+{
+  const double half = 0.5 * width + 0.5;
+  return world_of({{"brace_left", Eigen::Vector3d(0.0, half, 1.475), Eigen::Vector3d(0.4, 1.0, 1.45), 0.0},
+                   {"brace_right", Eigen::Vector3d(0.0, -half, 1.475), Eigen::Vector3d(0.4, 1.0, 1.45), 0.0}});
+}
+}  // namespace
+
+TEST(Planner, ACommittedBlockedPlanIsNotEligible)
+{
+  // Phase 5B slice 3b: in front of the 0.54 m gap the face-on plan that drives in is cheapest and feasible but ends
+  // committed with a blocked posture; with the rule the cheapest passable (or unjudged) feasible plan wins instead
+  const auto world = gap_world(0.54);
+  for (const bool rule : {true, false}) {
+    auto c = test_config();
+    c.passage_commitment = true;  // the classes in both; the rule below only when on
+    c.seeds_per_cycle = 0;
+    auto pl = planner(c);
+    pl.set_commitment_rule(rule);
+    pl.set_route(straight_route(-2.0, 2.0), {2.0, 0.0, 0.0}, 1);
+    Loop loop{pl, state(-1.5, 0.0, 0.0, pose("carry"))};
+    const auto & out = loop.step(world);
+    ASSERT_EQ(out.status, "ok");
+    const mmd::SeedStats * winner = nullptr;
+    double cheapest_blocked = std::numeric_limits<double>::infinity();
+    for (const auto & seed : out.seeds) {
+      if (seed.name == out.seed && !seed.merged) winner = &seed;
+      if (seed.feasible && !seed.merged && seed.passable && !*seed.passable)
+        cheapest_blocked = std::min(cheapest_blocked, seed.merit);
+    }
+    ASSERT_NE(winner, nullptr);
+    ASSERT_TRUE(std::isfinite(cheapest_blocked)) << "a blocked feasible plan in the cycle";
+    if (rule) {
+      EXPECT_NE(winner->passable, std::optional<bool>(false)) << out.seed << " " << out.homotopy;
+      EXPECT_GT(winner->merit, cheapest_blocked) << "the rule chose a costlier plan over the blocked one";
+    } else {
+      EXPECT_EQ(winner->passable, std::optional<bool>(false)) << "without the rule the blocked plan is cheapest";
+    }
+  }
+}
+
+TEST(Planner, ABlockedIncumbentTriesEveryPoseSeedHoldingFirst)
+{
+  // Phase 5B slice 3b: an incumbent that ends committed with a blocked posture makes the next cycle try every pose
+  // seed (as an infeasible incumbent does), each built holding the base first
+  const auto world = gap_world(0.54);
+  auto c = test_config();
+  c.passage_commitment = true;
+  c.seeds_per_cycle = 1;
+  auto pl = planner(c);
+  pl.set_commitment_rule(true);
+  pl.set_pose_seeds({"fold", "fold_back"});  // first cycle: only blocked candidates (the folded panel is face-on)
+  pl.set_route(straight_route(-2.0, 2.0), {2.0, 0.0, 0.0}, 1);
+  Loop loop{pl, state(-1.5, 0.0, 0.0, pose("carry"))};
+  const auto & first = loop.step(world);
+  ASSERT_EQ(first.status, "ok");
+  bool blocked = false;
+  for (const auto & seed : first.seeds)
+    if (seed.name == first.seed && seed.passable) blocked = !*seed.passable;
+  ASSERT_TRUE(blocked) << "the first winner is blocked: " << first.seed << " " << first.homotopy;
+  pl.set_pose_seeds({"fold", "fold_back", "vertical_carry", "vertical_carry_right"});
+  const auto & second = loop.step(world);
+  std::set<std::string> tried;
+  for (const auto & seed : second.seeds) tried.insert(seed.name);
+  for (const std::string name : {"fold", "fold_back", "vertical_carry", "vertical_carry_right"})
+    EXPECT_TRUE(tried.count(name)) << name << " not tried (seeds_per_cycle 1 would try one)";
+  EXPECT_TRUE(pl.holding_first()) << "the pose seeds hold the base first while the incumbent is blocked";
+}
+
 TEST(Planner, MaxIterSetterMatchesAConstructedPlanner)
 {
   auto c = test_config();
