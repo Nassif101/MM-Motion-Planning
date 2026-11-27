@@ -3,7 +3,7 @@
 //   plant_campaign --scenario NAME [--bag DIR] --mode ideal|realistic [--b5-only] [--medium-config FILE] [--seed N]
 //                  [--lidar] [--profile FILE] [--timeout-s T] [--profile-timing] [--stall-s 45] [--cell NAME] --out DIR
 //                  [--routes recorded|lattice] [--goals FILE] [--sim-time-limit S] [--prediction] [--seed-detail]
-//                  [--fork-at T --fork-set KEY=VALUE ... [--fork-cycles N]]
+//                  [--fork-at T --fork-set KEY=VALUE ... [--fork-cycles N]] [--iteration-budget N (default 30)]
 // Spec 4B-2: --prediction adds B5's Prediction frames to the run log (off by default; the run is unchanged).
 //   plant_campaign --print-routing-fingerprint (the routing inputs' fingerprint of this build, for resume)
 // Spec 2 Task 8: --routes lattice plans the routes with the Smac Lattice port (no bag): the scenario's destination, or
@@ -93,6 +93,10 @@ int main(int argc, char ** argv)
       else if (a == "--timeout-s") config.timeout_s = std::stod(next());
       else if (a == "--profile-timing") config.profile_timing = true;
       else if (a == "--stall-s") config.stall_s = std::stod(next());
+      else if (a == "--iteration-budget") {  // Phase 5B: F2's SCP iterations per cycle (the session's default 30)
+        config.iteration_budget = std::stoi(next());
+        if (config.iteration_budget < 1) throw std::invalid_argument("--iteration-budget must be a positive integer");
+      }
       else if (a == "--cell") config.cell = next();
       else if (a == "--out") out = next();
       else if (a == "--routes") routes = next();

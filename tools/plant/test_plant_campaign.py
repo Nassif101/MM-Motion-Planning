@@ -443,6 +443,19 @@ def test_medium_config_reaches_the_command_line(tmp_path):
         pc.runs_of(cells, seeds=1, mode="realistic", kinds=("f2",), medium_config="docs/x/medium_slow.yaml")
 
 
+def test_iteration_budget_reaches_the_command_line(tmp_path):
+    # Phase 5B (F2 analysis): F2's iteration budget per cycle (the session's default 30) is a variant: passed to every
+    # run, needs a tag, a positive integer
+    cells = pc.load_corpus(corpus(tmp_path))
+    runs = pc.runs_of(cells, seeds=1, mode="realistic", kinds=("f2",), iteration_budget=90, tag="b90")
+    assert runs and all(r["args"][r["args"].index("--iteration-budget") + 1] == "90" for r in runs)
+    assert all("--iteration-budget" not in r["args"] for r in pc.runs_of(cells, seeds=1, mode="realistic", kinds=("f2",)))
+    with pytest.raises(ValueError, match="tag"):
+        pc.runs_of(cells, seeds=1, mode="realistic", kinds=("f2",), iteration_budget=90)
+    with pytest.raises(ValueError, match="iteration_budget"):
+        pc.runs_of(cells, seeds=1, mode="realistic", kinds=("f2",), iteration_budget=0, tag="b0")
+
+
 def test_lattice_routes_drop_the_bag_and_pass_the_goal_script():
     cells = [{"cell": "c1", "scenario": "v2_open_yard_nav", "bag": "bags/x", "goals": "tools/plant/goals.json"},
              {"cell": "c2", "scenario": "v2_spine_nav", "bag": "bags/y"}]

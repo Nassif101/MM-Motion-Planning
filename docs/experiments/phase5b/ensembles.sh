@@ -10,7 +10,8 @@
 #   gap   E3's eight gap cells (corpus_e3_tight.json, their own scenario routes, tag m050), 160 runs
 #   door  corpus_door.json (R4's goal after a stop in the hallway: C1's mouth, west, east), lattice routes, 60 runs
 #   beam  the 1.23 m low beam (corpus_diag.json, v2_low_beam_123_nav), lattice routes, 20 runs
-# variant passes --b5-config FILE and/or --medium-config FILE (repository-relative) to every run, tagged with NAME
+# variant passes --b5-config FILE, --medium-config FILE (repository-relative) and/or --iteration-budget N (F2's
+# iterations per cycle, default 30) to every run, tagged with NAME
 # (plant_campaign needs a tag for a variant; the gap runs keep m050 in front: m050_NAME). SETS=gap,door,beam picks the
 # sets.
 set -euo pipefail
@@ -22,13 +23,13 @@ extra=()
 if [[ "${mode}" == "variant" ]]; then
   while [[ $# -gt 0 ]]; do
     case "$1" in
-      --b5-config|--medium-config) extra+=("$1" "$2"); shift 2 ;;
+      --b5-config|--medium-config|--iteration-budget) extra+=("$1" "$2"); shift 2 ;;
       *) echo "unknown option $1" >&2; exit 2 ;;
     esac
   done
-  [[ ${#extra[@]} -gt 0 ]] || { echo "variant needs --b5-config and/or --medium-config" >&2; exit 2; }
+  [[ ${#extra[@]} -gt 0 ]] || { echo "variant needs --b5-config, --medium-config and/or --iteration-budget" >&2; exit 2; }
 elif [[ "${mode}" != "baseline" || $# -gt 0 ]]; then
-  echo "usage: ensembles.sh baseline NAME | variant NAME [--b5-config F] [--medium-config F]" >&2; exit 2
+  echo "usage: ensembles.sh baseline NAME | variant NAME [--b5-config F] [--medium-config F] [--iteration-budget N]" >&2; exit 2
 fi
 gap_tag=(--tag m050)
 var_tag=()
