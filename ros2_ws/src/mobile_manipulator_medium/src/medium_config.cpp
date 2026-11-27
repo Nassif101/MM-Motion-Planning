@@ -69,7 +69,7 @@ MediumConfig load_medium_config(const std::string & yaml_path)
   only(root, {"rate_hz", "bezier", "arm_joints", "collision_dt", "torque_dt", "margins", "contact_points",
               "contact_band_m", "clearance_target_m", "speed_fraction", "tight_speed_scale", "weights", "scp", "slack_feasible_m", "homotopy_hysteresis", "side_hysteresis", "solve_cap_s",
               "full_multistart_period_s", "seeds_per_cycle", "sample_ds", "sample_dyaw", "sample_dt", "torque_limits_nm", "seeds", "qp_backend",
-              "qp_tolerance"},
+              "qp_tolerance", "passage"},
        where);
   c.rate_hz = number(root, "rate_hz", c.rate_hz, where);
   if (root.contains("bezier")) {
@@ -138,6 +138,14 @@ MediumConfig load_medium_config(const std::string & yaml_path)
   c.sample_dyaw = number(root, "sample_dyaw", c.sample_dyaw, where);
   c.sample_dt = number(root, "sample_dt", c.sample_dt, where);
   if (!(c.sample_dt >= 0.0)) throw std::runtime_error(where + ": sample_dt must be >= 0 (0: off)");
+  if (root.contains("passage")) {  // Phase 5B slice 3: passage commitment
+    const auto & m = root.at("passage");
+    only(m, {"commitment", "commit_m"}, where + ": passage");
+    c.passage_commitment = boolean(m, "commitment", c.passage_commitment, where);
+    c.commit_m = number(m, "commit_m", c.commit_m, where);
+    if (!(std::isfinite(c.commit_m) && c.commit_m > 0.0))
+      throw std::runtime_error(where + ": passage.commit_m must be finite and > 0");
+  }
   if (root.contains("torque_limits_nm")) {
     const auto & t = root.at("torque_limits_nm");
     if (!t.is_array() || t.size() != 6) throw std::runtime_error(where + ": torque_limits_nm must list six values");

@@ -1160,6 +1160,38 @@ TEST(Planner, PublishedPlanCarriesItsFeasibilityForB5)
   }
 }
 
+TEST(Planner, SeedRowsCarryThePassabilityOnlyWithTheSwitch)
+{
+  // Phase 5B slice 3a: in front of a passage every solved seed's posture is judged passable or blocked and its label
+  // says so (+pass / +blocked), the plan carries the passage; without the switch nothing changes
+  const auto world = world_of({{"brace_left", Eigen::Vector3d(0.0, 0.77, 1.475), Eigen::Vector3d(0.4, 1.0, 1.45), 0.0},
+                               {"brace_right", Eigen::Vector3d(0.0, -0.77, 1.475), Eigen::Vector3d(0.4, 1.0, 1.45), 0.0}});
+  for (const bool on : {true, false}) {
+    auto c = test_config();
+    c.passage_commitment = on;
+    c.seeds_per_cycle = 0;  // every pose seed this cycle
+    auto pl = planner(c);
+    pl.set_route(straight_route(-2.0, 2.0), {2.0, 0.0, 0.0}, 1);
+    Loop loop{pl, state(-1.5, 0.0, 0.0, pose("carry"))};
+    const auto & out = loop.step(world);
+    ASSERT_NE(out.status, "stale_reused");
+    EXPECT_EQ(out.passage.has_value(), on);
+    int pass = 0, blocked = 0;
+    for (const auto & seed : out.seeds) {
+      if (seed.interrupted) continue;
+      const bool tagged = seed.homotopy.size() >= 5 &&
+                          (seed.homotopy.find("+pass") != std::string::npos || seed.homotopy.find("+blocked") != std::string::npos);
+      EXPECT_EQ(seed.passable.has_value(), on) << seed.name;
+      EXPECT_EQ(tagged, on) << seed.name << " " << seed.homotopy;
+      if (seed.passable) (*seed.passable ? pass : blocked) += 1;
+    }
+    if (on) {
+      EXPECT_GT(pass, 0) << "the edge-on seeds pass the 0.54 m gap";
+      EXPECT_GT(blocked, 0) << "the face-on incumbent does not";
+    }
+  }
+}
+
 TEST(Planner, MaxIterSetterMatchesAConstructedPlanner)
 {
   auto c = test_config();

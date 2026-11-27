@@ -38,6 +38,9 @@ struct SeedStats
   Violations violations;  // the solution's, per kind, with the deepest collision row (medium diagnosis Task 1)
   bool interrupted = false;  // the cap cut this turn short (the seed is dropped this cycle)
   std::map<std::string, double> cost_terms;  // the solution's cost terms (set_record_cost_terms; Task 4b)
+  // Phase 5B slice 3: with a passage ahead (passage_commitment) and the solution ending within commit_m of it or
+  // beyond, whether its posture at the passage passes it (MediumProblem::passable); unset otherwise
+  std::optional<bool> passable;
 };
 
 struct PlanOutput
@@ -55,6 +58,8 @@ struct PlanOutput
   // Phase 5B slice 2: the published solution is feasible at B5's margins (feasible_for_b5; with plan_extra_arm_m 0 the
   // same as status ok); false for a cycle the cap cut before any solve, a stale_reused plan keeps the last's.
   bool feasible_b5 = false;
+  std::optional<Passage> passage;  // Phase 5B slice 3: the cycle's passage (RouteTask::passage)
+  double s0 = 0.0;                 // the cycle's start arc length (RouteTask::s0)
   std::vector<PlanSample> samples;
   std::vector<SeedStats> seeds;
   // Spec 4B-2: the plan every kDisplayStepS from 0 to the horizon, [t, x, y, yaw, q0..q5], for display only (B5 reads
@@ -162,6 +167,9 @@ private:
   bool waits(const std::vector<PlanSample> & samples, const RouteTask & task, double share = 0.5) const;
   // How far along the route (from task.s0) the trajectory ends.
   double progress(const Trajectory & t, const RouteTask & task) const;
+  // Phase 5B slice 3: whether t's posture at task.passage (its sample nearest the narrowest arc length, else its last)
+  // passes it (MediumProblem::passable, cached per posture to kPassableCacheRad and passage)
+  bool passes(const Trajectory & t, const RouteTask & task, const mmm::World & world, double now);
 
   MediumProblem problem_;
   std::unique_ptr<DenseQpSolver> solver_;
@@ -188,6 +196,8 @@ private:
   std::string last_side_;  // the side of the last published plan that had one ("left", "right")
   // The pose seeds the cap cut short, their last iterate and when: the next turn goes on from it (within kResumeMaxAgeS).
   std::map<std::string, std::pair<Trajectory, double>> resume_;
+  std::map<std::vector<long>, bool> passable_cache_;  // passes(): per quantized posture, for passable_key_
+  std::vector<long> passable_key_;                    // the passage (and route) the cache is for
   PlanOutput out_;
 };
 }  // namespace mobile_manipulator_medium

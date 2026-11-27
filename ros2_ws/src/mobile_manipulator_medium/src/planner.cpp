@@ -309,6 +309,35 @@ double MediumPlanner::progress(const Trajectory & t, const RouteTask & task) con
   return task.route->project_range(end, task.s0, task.route->length()).s - task.s0;
 }
 
+// Phase 5B slice 3: the passable cache's posture resolution (rad) and the passage's (m)
+constexpr double kPassableCacheRad = 0.05, kPassableCacheM = 0.05;
+
+bool MediumPlanner::passes(const Trajectory & t, const RouteTask & task, const mmm::World & world, double now)
+{
+  if (!task.passage) return true;
+  const auto & p = *task.passage;
+  // the posture where the plan is at the narrowest arc length, else where it ends
+  int at = problem_.samples() - 1;
+  double best = std::numeric_limits<double>::infinity();
+  for (int k = 0; k < problem_.samples(); ++k) {
+    const mmm::State x = problem_.state_at(t, k);
+    const double s = task.route->project_range(x.head<2>(), 0.0, task.route->length()).s;
+    if (s >= p.s_start - 1e-9 && std::abs(s - p.s_narrowest) < best) best = std::abs(s - p.s_narrowest), at = k;
+  }
+  const Joints q = problem_.state_at(t, at).tail<6>();
+  const std::vector<long> passage{static_cast<long>(route_id_), std::lround(p.s_start / kPassableCacheM),
+                                  std::lround(p.s_end / kPassableCacheM)};
+  if (passage != passable_key_) {
+    passable_cache_.clear();
+    passable_key_ = passage;
+  }
+  std::vector<long> key(6);
+  for (int j = 0; j < 6; ++j) key[j] = std::lround(q(j) / kPassableCacheRad);
+  const auto hit = passable_cache_.find(key);
+  if (hit != passable_cache_.end()) return hit->second;
+  return passable_cache_[key] = problem_.passable(q, task, world, now);
+}
+
 // Samples closer than this in arc length (a turn on the spot) share one.
 constexpr double kSameArcM = 1e-3;
 
@@ -448,6 +477,8 @@ const PlanOutput & MediumPlanner::plan(double now, const mmm::State & measured, 
   out.route_id = route_id_;
   out.plan_id = ++plan_id_;
   out.full_multistart = full;
+  out.passage = task.passage;
+  out.s0 = task.s0;
   std::vector<ScpResult> results;
   std::vector<int> kept;  // indices into results of the distinct solutions
   std::set<std::string> completed;  // the seeds whose SCP the cap did not cut
@@ -486,6 +517,12 @@ const PlanOutput & MediumPlanner::plan(double now, const mmm::State & measured, 
     SeedStats st;
     st.name = name;
     st.homotopy = homotopy_label(r.traj);
+    // Phase 5B slice 3a: the posture class at the passage, for the seeds that end within commit_m of it or beyond (the
+    // ones the commitment rule judges; a plan ending further back is not committed and keeps its label)
+    if (task.passage && r.iterations > 0 && task.s0 + progress(r.traj, task) >= task.passage->s_start - cfg.commit_m) {
+      st.passable = passes(r.traj, task, world, now);
+      st.homotopy += *st.passable ? "+pass" : "+blocked";
+    }
     st.merit = r.merit;
     st.slack = r.violations.soft();
     st.progress_m = progress(r.traj, task);

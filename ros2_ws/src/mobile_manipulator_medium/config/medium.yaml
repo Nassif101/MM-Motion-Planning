@@ -56,6 +56,11 @@ seeds_per_cycle: 1       # pose seeds beside the incumbent each cycle, in turn (
 sample_ds: 0.1           # MediumPlan samples every this arc length ...
 sample_dyaw: 0.1         # ... or this yaw change
 sample_dt: 0.2           # ... and at least every this plan time (B5 follows the plan by time; 0 = off, arc only)
+# Phase 5B slice 3 (passage commitment): in front of a passage a plan that ends committed (within commit_m of it, or
+# inside it) with a posture that cannot pass is not eligible, and the seeds reconfigure first; false: today
+passage:
+  commitment: false
+  commit_m: 1.0
 # Static torque limits (N m) in the model's joint order, null: none. 60 % of the URDF efforts (160, 90, 40, 30, 20; the
 # Unity arm drives' force limits), 40 % left for dynamic loads; every qualified pose, the hold-only level_extension
 # included, is within them (user decision 2026-10-30, replacing 1.10 x the driving poses' largest; phase5a.md).

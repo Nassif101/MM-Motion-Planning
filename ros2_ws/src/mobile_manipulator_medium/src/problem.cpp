@@ -15,6 +15,16 @@ namespace mobile_manipulator_medium
 namespace
 {
 constexpr double kInf = std::numeric_limits<double>::infinity();
+// Phase 5B slice 3: the passage check's grid (MediumProblem::passable) and the passage's deepest samples' tolerance
+// (coarse: about 225 poses for a 1.6 m passage, one collision pass of about 3 ms; the blocked postures miss by tens of
+// centimetres, so a coarse grid does not blur the class)
+constexpr double kPassageDs = 0.2, kPassageLateralM = 0.1, kPassageLateralStepM = 0.05, kPassageYawRad = 0.15,
+                 kPassageYawStepRad = 0.075, kPassageDeepestTolM = 0.001;
+// A posture is blocked when at some arc length of the passage even its best offset misses B5's margins by more than
+// this: it needs a large reconfiguration to pass. The check judges the posture a plan is at where it ends, which may be
+// mid-turn; measured on E3's braces (0.54 and 0.42 m gaps, the planner's solutions): the edge-on seeds mid-turn miss by
+// 0.02-0.07 m, level_extension by 0.115-0.17 m, the face-on and folded postures by 0.39-0.45 m.
+constexpr double kBlockedDepthM = 0.10;
 constexpr double kRegularization = 1e-6;  // on the parameter block of H: strictly positive definite (DAQP)
 constexpr double kFixedRowGradient = 1e-12;
 constexpr double kHullTolerance = 1e-6;   // the QP backends' accuracy on an active bound
@@ -275,6 +285,22 @@ void MediumProblem::schedule_speed(RouteTask & task, const mmm::State & measured
       if (at_c[i] >= s - kBehindM - 1e-9 && at_c[i] <= s + kComfortAheadM + 1e-9) tightest = std::min(tightest, free_c[i]);
     task.comfort_scale.push_back(std::clamp(tightest / full, 0.0, 1.0));
   }
+  // Phase 5B slice 3: the passage, the first stretch of comfort-pose samples below B5's margins from the robot on
+  task.passage.reset();
+  if (!config_.passage_commitment) return;
+  size_t first = 0;
+  while (first < at_c.size() && !(free_c[first] < 0.0)) ++first;
+  if (first == at_c.size()) return;
+  size_t last = first;
+  while (last + 1 < at_c.size() && free_c[last + 1] < 0.0) ++last;
+  double deepest = kInf;
+  for (size_t i = first; i <= last; ++i) deepest = std::min(deepest, free_c[i]);
+  // the middle of the deepest samples (a penetration depth saturates over a run of them)
+  size_t lo = last, hi = first;
+  for (size_t i = first; i <= last; ++i)
+    if (free_c[i] <= deepest + kPassageDeepestTolM) lo = std::min(lo, i), hi = std::max(hi, i);
+  auto clamped = [&](double s) { return std::clamp(s, 0.0, length); };
+  task.passage = Passage{clamped(at_c[first]), clamped(at_c[last]), clamped(0.5 * (at_c[lo] + at_c[hi]))};
 }
 
 std::pair<double, double> MediumProblem::speed_bounds(double v0, double t) const
@@ -626,6 +652,41 @@ double MediumProblem::clearance(const Trajectory & t, const mmm::World & world, 
   for (const auto & row : collision_.rows(X, config_.collision_dt, now, world, nullptr))
     if (row.stage > 0 && is_obstacle_row(row)) least = std::min(least, row.distance - b5_margin(row));
   return least;
+}
+
+bool MediumProblem::passable(const Joints & q, const RouteTask & task, const mmm::World & world, double now) const
+{
+  if (!task.passage || task.route == nullptr) return true;
+  const auto & p = *task.passage;
+  const int nl = static_cast<int>(std::lround(kPassageLateralM / kPassageLateralStepM));
+  const int ny = static_cast<int>(std::lround(kPassageYawRad / kPassageYawStepRad));
+  const int per_s = (2 * nl + 1) * (2 * ny + 1);
+  const int ns = std::max(1, static_cast<int>(std::ceil((p.s_end - p.s_start) / kPassageDs - 1e-9))) + 1;
+  std::vector<mmm::State> X;
+  X.reserve(static_cast<size_t>(ns * per_s));
+  for (int i = 0; i < ns; ++i) {
+    const double s = std::min(p.s_end, p.s_start + i * kPassageDs);
+    const Eigen::Vector2d at = task.route->at(s);
+    const double heading = task.route->heading_at(s);
+    const Eigen::Vector2d normal(-std::sin(heading), std::cos(heading));
+    for (int l = -nl; l <= nl; ++l)
+      for (int y = -ny; y <= ny; ++y) {
+        mmm::State x = mmm::State::Zero();
+        x.head<2>() = at + l * kPassageLateralStepM * normal;
+        x(2) = heading + y * kPassageYawStepRad;
+        x.tail<6>() = q;
+        X.push_back(x);
+      }
+  }
+  // every pose's least obstacle distance beyond B5's margins (one pass; dt 0: the world as it is now)
+  std::vector<double> free(X.size(), kInf);
+  for (const auto & row : collision_.rows(X, 0.0, now, world, nullptr))
+    if (is_obstacle_row(row) && !row.midstage) free[row.stage] = std::min(free[row.stage], row.distance - b5_margin(row));
+  for (int i = 0; i < ns; ++i) {
+    const auto begin = free.begin() + i * per_s;
+    if (*std::max_element(begin, begin + per_s) < -kBlockedDepthM) return false;  // every pose here misses widely
+  }
+  return true;
 }
 
 double MediumProblem::hull_violation(const Trajectory & t) const

@@ -614,6 +614,16 @@ mmd::ClosedLoopOptions Session::loop_options()
           {"homotopy_switched", out.homotopy_switched}, {"seeds", seed_rows(out.seeds, config_.seed_detail)}};
     // Phase 5B slice 2: B5's judgement of the plan, only when F2 plans wider than B5 (default logs unchanged)
     if (medium_ && medium_->problem().config().plan_extra_arm_m > 0.0) header["feasible_b5"] = out.feasible_b5;
+    // Phase 5B slice 3a: the passage and each seed's posture class, only with passage.commitment (logs unchanged off)
+    if (medium_ && medium_->problem().config().passage_commitment) {
+      header["s0"] = out.s0;
+      if (out.passage) {
+        header["passage"] = {out.passage->s_start, out.passage->s_end, out.passage->s_narrowest};
+        json passable = json::array();
+        for (const auto & st : out.seeds) passable.push_back(st.passable ? json(*st.passable) : json(nullptr));
+        header["passable"] = passable;
+      }
+    }
     if (config_.generated_routes && goal_manager_ && goal_manager_->current()) {
       const auto & token = goal_manager_->current()->search_token;
       header["epoch"] = token.epoch;

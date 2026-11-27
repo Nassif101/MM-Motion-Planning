@@ -16,6 +16,7 @@
 #include <limits>
 #include <string>
 #include <utility>
+#include <optional>
 #include <vector>
 
 #include <Eigen/Core>
@@ -83,6 +84,11 @@ struct MediumConfig
   // Phase 5B slice 2: F2 plans with arm_margin_m + this in its collision rows only (margins.plan_extra_arm; 0: today);
   // B5's margin (arm_margin_m) stays the speed and comfort schedules' and the plans' judgement for B5 (feasible_b5).
   double plan_extra_arm_m = 0.0;
+  // Phase 5B slice 3 (passage commitment, yaml passage.commitment / passage.commit_m): the passage ahead in the route
+  // task (schedule_speed), each seed's posture judged passable or blocked; false: today (logs byte-identical).
+  bool passage_commitment = false;
+  // a plan ending this far before the passage's start, or inside it, is committed to it (m, > 0)
+  double commit_m = 1.0;
   // B5's collision.contact_points for the SCP's rows and merit: hull points within contact_band_m of each pair's
   // distance get their own rows (Task 9 CP: one closest-point row mispredicts turns at parallel faces). Off until the
   // seeding question is settled (Task 9 CP, 2026-10-30: on R4 they cost about 45 % more time for no feasibility gain).
@@ -185,6 +191,13 @@ struct Violations
 // One collision pass of a trajectory (mmm::CollisionModel::rows over its samples), handed from merit() to linearize().
 using CollisionRows = std::vector<mmm::DistanceRow>;
 
+// Phase 5B slice 3: the route stretch where the comfort pose on the route conflicts (keeps less than B5's margins),
+// the first one from the robot on: its arc lengths (start, end, and the middle of its deepest samples).
+struct Passage
+{
+  double s_start = 0.0, s_end = 0.0, s_narrowest = 0.0;
+};
+
 struct RouteTask
 {
   const mmm::Route * route = nullptr;
@@ -197,6 +210,8 @@ struct RouteTask
   // The comfort pull's share along the route (weights.comfort_free), on the same grid; empty: 0 everywhere.
   std::vector<double> comfort_scale;
   double scale_s0 = 0.0, scale_ds = 0.1;
+  // the passage ahead (schedule_speed, only with MediumConfig::passage_commitment)
+  std::optional<Passage> passage;
 };
 
 class MediumProblem
@@ -271,6 +286,11 @@ public:
   // The least distance beyond B5's margin (b5_margin: without the planning extra, Task 4 review M2) over t's obstacle
   // rows after the start (negative inside a margin; +infinity with no obstacle within the activation distance).
   double clearance(const Trajectory & t, const mmm::World & world, double now) const;
+  // Phase 5B slice 3: whether the arm at `q` can pass task.passage without a large reconfiguration: the base on the
+  // route every kPassageDs over the passage, at each arc length the best over a small sideways and heading search;
+  // blocked when at some arc length that best misses B5's margins on the obstacle rows by more than kBlockedDepthM
+  // (0.1 m; generous: a posture mid-turn towards a passing one is not called blocked). True without a passage.
+  bool passable(const Joints & q, const RouteTask & task, const mmm::World & world, double now) const;
   // violations(t).soft(): the shared slack the QP needs at dp = 0.
   double max_slack(const Trajectory & t, const mmm::World & world, double now) const;
   // True when the hull rows hold at `t` (within the QP backends' 1e-6).

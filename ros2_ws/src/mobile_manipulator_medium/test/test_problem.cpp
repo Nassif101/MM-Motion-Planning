@@ -706,6 +706,88 @@ TEST(Problem, PlanningMarginWidensOnlyTheCollisionRows)
   EXPECT_EQ(a.comfort_scale, b.comfort_scale);
 }
 
+// Phase 5B slice 3a: E3's braces (raised above the base, 0.4 m deep, from 0.75 m up) around a gap `width` wide at x = 0.
+static mmm::World braces(double width)
+{
+  const double half = 0.5 * width + 0.5;
+  return world_of({mmn::Box{"brace_left", Eigen::Vector3d(0.0, half, 1.475), Eigen::Vector3d(0.4, 1.0, 1.45), 0.0},
+                   mmn::Box{"brace_right", Eigen::Vector3d(0.0, -half, 1.475), Eigen::Vector3d(0.4, 1.0, 1.45), 0.0}});
+}
+
+static mmd::MediumConfig passage_on()
+{
+  mmd::MediumConfig c;
+  c.passage_commitment = true;
+  return c;
+}
+
+TEST(MediumConfig, PassageKeysLoadOffByDefaultAndRefuseABadCommit)
+{
+  // Phase 5B slice 3: passage.commitment (off: today) and passage.commit_m (> 0)
+  EXPECT_FALSE(mmd::MediumConfig{}.passage_commitment);
+  EXPECT_DOUBLE_EQ(mmd::MediumConfig{}.commit_m, 1.0);
+  EXPECT_FALSE(mmd::load_medium_config(share("mobile_manipulator_medium") + "/config/medium.yaml").passage_commitment);
+  const auto dir = std::filesystem::temp_directory_path();
+  const auto good = dir / ("medium_passage_" + std::to_string(::getpid()) + ".yaml");
+  std::ofstream(good) << "passage:\n  commitment: true\n  commit_m: 0.8\n";
+  const auto c = mmd::load_medium_config(good.string());
+  EXPECT_TRUE(c.passage_commitment);
+  EXPECT_DOUBLE_EQ(c.commit_m, 0.8);
+  const auto bad = dir / ("medium_passage_bad_" + std::to_string(::getpid()) + ".yaml");
+  std::ofstream(bad) << "passage:\n  commit_m: 0.0\n";
+  EXPECT_THROW(mmd::load_medium_config(bad.string()), std::runtime_error);
+}
+
+TEST(Problem, PassageIsTheFirstComfortConflictAhead)
+{
+  // the route stretch where the comfort pose on the route conflicts (free below B5's margin), only with the switch
+  const auto route = straight_route(-2.0, 2.0);
+  const auto world = braces(0.42);
+  const auto x = state(-1.5, 0.0, 0.0, pose("carry"));
+  mmd::RouteTask on = task_on(route), off = task_on(route);
+  on.s0 = off.s0 = 0.5;
+  problem(passage_on()).schedule_speed(on, x, world, 0.0);
+  problem().schedule_speed(off, x, world, 0.0);
+  EXPECT_FALSE(off.passage.has_value());
+  ASSERT_TRUE(on.passage.has_value());
+  EXPECT_LT(on.passage->s_start, on.passage->s_narrowest);
+  EXPECT_LT(on.passage->s_narrowest, on.passage->s_end);
+  EXPECT_LT(on.passage->s_start, 1.8) << "the comfort panel reaches the braces before the base does";
+  EXPECT_GT(on.passage->s_end, 2.0);
+  // no obstacle: no passage
+  mmd::RouteTask open = task_on(route);
+  open.s0 = 0.5;
+  problem(passage_on()).schedule_speed(open, x, world_of({}), 0.0);
+  EXPECT_FALSE(open.passage.has_value());
+}
+
+TEST(Problem, FaceOnIsBlockedAndEdgeOnPassesTheGap)
+{
+  // the posture placed through the passage with a small sideways and heading search keeps B5's margin, or not
+  const auto route = straight_route(-2.0, 2.0);
+  const auto world = braces(0.54);
+  const auto p = problem(passage_on());
+  mmd::RouteTask task = task_on(route);
+  task.s0 = 0.5;
+  p.schedule_speed(task, state(-1.5, 0.0, 0.0, pose("carry")), world, 0.0);
+  ASSERT_TRUE(task.passage.has_value());
+  EXPECT_FALSE(p.passable(pose("carry"), task, world, 0.0));
+  EXPECT_TRUE(p.passable(pose("vertical_carry"), task, world, 0.0));
+  EXPECT_TRUE(p.passable(pose("vertical_carry_right"), task, world, 0.0));
+  mmd::RouteTask none = task_on(route);
+  EXPECT_TRUE(p.passable(pose("carry"), none, world, 0.0)) << "without a passage every posture passes";
+  // E3's tightest gap: the edge-on panel keeps about 0.056 m at its best offset (Task 3), between the check's grid
+  // points; F2's own passing postures execute about 0.047 m (the F2 analysis): the check must not call them blocked
+  const auto tight = braces(0.42);
+  mmd::RouteTask t42 = task_on(route);
+  t42.s0 = 0.5;
+  p.schedule_speed(t42, state(-1.5, 0.0, 0.0, pose("carry")), tight, 0.0);
+  ASSERT_TRUE(t42.passage.has_value());
+  EXPECT_TRUE(p.passable(pose("vertical_carry"), t42, tight, 0.0));
+  EXPECT_FALSE(p.passable(pose("carry"), t42, tight, 0.0));
+  EXPECT_FALSE(p.passable(pose("level_extension"), t42, tight, 0.0));
+}
+
 TEST(Problem, ClearanceIsKeptOverB5sMarginWithAPlanningExtra)
 {
   // Task 4 review M2: the kept clearance medium_bench reports is over B5's margin, not F2's planning margin

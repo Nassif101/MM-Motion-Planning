@@ -1702,6 +1702,53 @@ TEST(Session, TrajectoryIndexAndTimeSamplesComeTogether)
                std::invalid_argument);
 }
 
+TEST(Session, PlanFrameCarriesThePassageOnlyWithTheSwitch)
+{
+  // Phase 5B slice 3a: with passage.commitment the Plans header names the cycle's start arc length (s0) and, with a
+  // passage ahead, the passage ([s_start, s_end, s_narrowest]) and each seed's passable (null: not judged); without the
+  // switch none of them (the default logs stay byte-identical)
+  auto plans = [](const std::string & medium) {
+    auto c = ideal();
+    c.medium_config = medium;
+    mmc::Session s(c);
+    s.reset("e3_gap_straight_4", "", std::nullopt, 1);  // E3's 0.42 m gap about 5 m ahead of the start
+    const auto & x = s.start_state();
+    s.set_goal({x(0) + 7.0 * std::cos(x(2)), x(1) + 7.0 * std::sin(x(2)), x(2)});
+    for (int k = 0; k < 500 && s.step_cycle(); ++k) {  // 10 s of 20 ms steps: the gap enters F2's reach at about 6 s
+    }
+    std::vector<json> out;
+    for (const auto & f : s.take_frames()) {
+      mmp::FrameType type{};
+      json h;
+      std::vector<std::vector<float>> b;
+      size_t used = 0;
+      if (mmp::decode(f, type, h, b, used) && type == mmp::FrameType::Plans) out.push_back(h);
+    }
+    return out;
+  };
+  std::ifstream in(ament_index_cpp::get_package_share_directory("mobile_manipulator_medium") + "/config/medium.yaml");
+  const auto path = std::filesystem::temp_directory_path() / "medium_passage_on.yaml";
+  {
+    std::ofstream out(path);
+    for (std::string line; std::getline(in, line);)
+      out << (line.rfind("  commitment:", 0) == 0 ? std::string("  commitment: true") : line) << "\n";
+  }
+  const auto plain = plans(""), on = plans(path.string());
+  ASSERT_FALSE(plain.empty());
+  ASSERT_FALSE(on.empty());
+  for (const auto & h : plain) EXPECT_FALSE(h.contains("s0") || h.contains("passage") || h.contains("passable"));
+  int with_passage = 0;
+  for (const auto & h : on) {
+    ASSERT_TRUE(h.contains("s0"));
+    if (!h.contains("passage")) continue;
+    ++with_passage;
+    ASSERT_EQ(h.at("passage").size(), 3u);
+    ASSERT_TRUE(h.contains("passable"));
+    EXPECT_EQ(h.at("passable").size(), h.at("seeds").size());
+  }
+  EXPECT_GT(with_passage, 0) << "the 0.42 m gap is a passage for the face-on comfort pose";
+}
+
 TEST(Session, PlanFrameCarriesFeasibleB5OnlyWithExtra)
 {
   // Phase 5B slice 2: the Plans frame header names feasible_b5 only with margins.plan_extra_arm > 0 (the default logs
