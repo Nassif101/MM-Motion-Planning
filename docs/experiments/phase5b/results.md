@@ -285,3 +285,27 @@ passage, the posture classes, the commitment rule), 240 runs, against slice 1 (`
 | The passable check called working plans blocked (beam, doors) | one posture held over the whole passage, while plans change posture inside it | judge the plan's last posture over the rest of the passage only (Task 6 review I1) |
 | A strict "keeps 5 cm" called edge-on plans blocked | plans end mid-turn | blocked = misses by more than 0.10 m (measured separation) |
 | Door 55/60 | the base against the frame post at the door mouth, 0.6-0.9 rad off axis | open: outside slice 3 (spec); for checkpoint 3 |
+
+## Task 7b: slice 3b revised (2026-11-27)
+
+`ensembles.sh variant s3b2 --medium-config docs/experiments/phase5b/medium_s3b.yaml` on Task 7b's build (the class out of
+the hysteresis, the base wedge blocked, a blocked incumbent with the waiting share and hold-first seeds, a plan
+stopping before the zone preferred when none passes):
+
+| Set | Slice 1 | s3b | s3b2 |
+|---|---|---|---|
+| Gap | 129/160 | 148/160 | **154/160** (better than slice 1, p < 0.0001) |
+| Gap per cell (straight 1-4, turn 1-4) | 20 20 15 6, 20 20 20 8 | 20 20 20 11, 20 20 20 17 | 20 19 20 18, 20 20 19 18 |
+| Door | 58/60 | 55/60 | **47/60** (worse than slice 1, p = 0.002) |
+| Door half-turn (median) | 1.78 s | 2.31 s | 2.37 s |
+| Beam | 20/20 (14 swing-free) | 20/20 (20) | 20/20 (20) |
+| Contact runs | 0 | 0 | 0 |
+| F2 cycle p99 / max (gap) | 119 / 200 ms | 109 / 143 ms | 113 / 151 ms |
+
+- The six door seeds that failed in s1_traj or s3b all reached as single runs; the ensemble's 13 failures are other
+  seeds, every one of them reached in s1_traj.
+- Ten stall in the door mouth (y 13.2-13.45) with a wheel or the base against a DoorR4Frame post, about 0.9-1.0 rad off
+  the door axis; their winners there are mostly unjudged ("left", "right", "comfort": a plan claiming to cross the
+  passage from inside it is not judged) and infeasible. Three r4_from_east runs time out on the hallway goal at 150 s
+  and then reach R4.
+- Which of Task 7b's four changes costs the door is not yet known (next: bisection on the door set).
