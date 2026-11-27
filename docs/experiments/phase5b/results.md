@@ -204,3 +204,18 @@ infeasible limit off, `medium_max_infeasible_s: -1`), both on slice 1's defaults
   room; 0.42 m: 0.056 m), not from the hand-over between F2 and B5.
 - The plan's extra-0.01 set (Step 1) was not run: s2a's stalls are B5 holds, not F2 infeasible at 0.07 m, and 0.02
   hurt cells with ample room (checkpoint 2).
+
+### Checkpoint 2 (user 2026-11-27: "go with A")
+
+Slice 1's defaults stay; neither s2a nor s2c becomes a default. The planning extra, `feasible_b5` and
+`medium_feasibility: b5` remain in the code, off. Next: slice 3 (the door turn), re-measured on slice 1's plans first.
+[ADR 0021](../../adr/0021-medium-b5-hand-over.md) records the contract.
+
+### Problems and resolutions (slice 2)
+
+| Problem | Cause | Resolution |
+|---|---|---|
+| 31 gap stalls after slice 1 (all in the 0.48 m and 0.42 m cells) | F2 infeasible at B5's 0.05 m in the tightest gaps; B5 then holds or falls back | open: not a hand-over effect (s2c changed nothing); F2's tight-passage infeasibility is a later fix |
+| A planning buffer (F2 at 0.07 m) | F2 flags plans infeasible even with room; B5 follows them and holds | rejected (s2a worse, p = 0.0007); kept in the code, off |
+| The geometry check's turn span ran past the braces | a NaN hint projected onto the segments' infinite lines | `project_range` over the whole route (Task 3 review I1) |
+

@@ -1793,6 +1793,27 @@ Keep old variant as baseline? the representation and backend options remain in `
 Follow-up: Task 12 (closed loop): motion quality for both arm masks; Phase 6: tilted openings, contact points.
 References: [phase5a.md](experiments/medium-horizon/phase5a.md) "Open-loop bench, solver and seeds".
 
+## 2026-11-27 - Phase 5B fixes, slice 2: one margin for F2 and B5 (checkpoint 2)
+
+Phase: 5B, stage 1 (the F2/B5 hand-over), Tasks 3-5
+Component: `mobile_manipulator_medium` (`margins.plan_extra_arm`, `feasible_b5`, `medium_bench geometry`),
+`mobile_manipulator_mpc` (`medium_feasibility`), `mobile_manipulator_campaign`, `tools/plant/medium_diag.py`
+Problem / hypothesis: the 31 gap stalls left after slice 1 come from the hand-over margins: F2 plans at B5's own
+0.05 m, so B5's tracking error trips its constraints; or B5 abandons F2's infeasible plans too soon (2 s).
+Variants considered: s2a (F2 plans at 0.05 + 0.02 m, B5 judges a plan by `feasible_b5`); s2c (B5's infeasible
+limit off); an extra of 0.01 m (not run: s2a's stalls were B5 holds, and 0.02 hurt cells with ample room).
+Decision: (user, 2026-11-27, option A) neither: slice 1's defaults stay; the new settings remain in the code, off.
+Reason: s2a worse in the cells with room (99/120 against 115/120, p = 0.0007); s2c the same (115/120).
+Benchmark scenario(s): E3's eight gap cells, `corpus_door.json`, `v2_low_beam_123_nav`.
+Metrics before / after: gap 129/160 (slice 1), s2a 102/160, s2c 129/160; door 58/60 and beam 20/20 in all three; 0
+contact runs. Geometry: the edge-on panel keeps 0.146/0.116/0.086/0.056 m in the 0.60/0.54/0.48/0.42 m gaps; no other
+qualified pose fits.
+Trade-offs / regressions: none (no default changed).
+Keep old variant as baseline? Yes: slice 1 (`s1_traj`).
+Follow-up: slice 3 (the door turn), re-measured on slice 1's plans first; later, F2's infeasibility in the 0.48 m and
+0.42 m gaps (posture switch timing, heading, the solver).
+References: [results.md](experiments/phase5b/results.md), [ADR 0021](adr/0021-medium-b5-hand-over.md).
+
 ## 2026-11-26 - Phase 5B fixes, slice 1: drivable F2 plans that B5 follows by time (gate)
 
 Phase: 5B, stage 1 (the F2/B5 hand-over), Tasks 2a and 2c
