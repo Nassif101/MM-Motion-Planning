@@ -292,6 +292,10 @@ public:
   // (0.1 m; generous: a posture mid-turn towards a passing one is not called blocked). True without a passage.
   // `from_s`: where the check starts (the plan's end; its own rows judge it up to there); NaN: the passage's start. True
   // when nothing of the passage is left beyond it.
+  // Phase 5B slice 3b revised (the door wedges): whether the base at `x` is wedged at task.passage: a base primitive
+  // within B5's base margin + kWedgeSlackM of an obstacle and a heading more than kWedgeHeadingRad off the route's at
+  // the passage's narrowest point. False without a passage.
+  bool base_wedged(const mmm::State & x, const RouteTask & task, const mmm::World & world, double now) const;
   bool passable(const Joints & q, const RouteTask & task, const mmm::World & world, double now,
                 double from_s = std::numeric_limits<double>::quiet_NaN()) const;
   // violations(t).soft(): the shared slack the QP needs at dp = 0.

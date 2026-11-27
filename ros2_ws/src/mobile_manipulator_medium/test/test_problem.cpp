@@ -826,6 +826,27 @@ TEST(Problem, PassableJudgesThePassageFromWhereThePlanEnds)
   EXPECT_TRUE(p.passable(pose("carry"), task, world, 0.0, task.passage->s_end + 0.05)) << "nothing of it left";
 }
 
+TEST(Problem, ASkewedBaseAtADoorPostIsWedged)
+{
+  // Phase 5B slice 3b revised (the Task 7 review's door wedges): a base within B5's base margin (+ 0.01 m) of an
+  // obstacle AND more than 0.3 rad off the route's heading at the passage is wedged; aligned it is not, even that close
+  // (R4's door: posts 1.05 m apart, the wheels 0.73 m wide, the base margin 0.12 m: about 4 cm a side)
+  const auto route = straight_route(-3.0, 2.0);
+  const auto world = world_of({mmn::Box{"post_left", Eigen::Vector3d(0.0, 0.625, 1.0), Eigen::Vector3d(0.1, 0.2, 2.0), 0.0},
+                               mmn::Box{"post_right", Eigen::Vector3d(0.0, -0.625, 1.0), Eigen::Vector3d(0.1, 0.2, 2.0), 0.0}});
+  const auto p = problem(passage_on());
+  mmd::RouteTask task = task_on(route);
+  task.s0 = 1.0;
+  p.schedule_speed(task, state(-2.0, 0.0, 0.0, pose("vertical_carry")), world, 0.0);
+  task.passage = mmd::Passage{2.6, 3.4, 3.0};  // the door at x = 0 (s = 3)
+  const auto q = pose("vertical_carry");
+  EXPECT_TRUE(p.base_wedged(state(-0.4, 0.15, 0.9, q), task, world, 0.0)) << "skewed into the post";
+  EXPECT_FALSE(p.base_wedged(state(-0.4, 0.06, 0.0, q), task, world, 0.0)) << "aligned, close to the post";
+  EXPECT_FALSE(p.base_wedged(state(-2.0, 0.0, 0.9, q), task, world, 0.0)) << "skewed, far from the posts";
+  mmd::RouteTask none = task_on(route);
+  EXPECT_FALSE(p.base_wedged(state(-0.4, 0.15, 0.9, q), none, world, 0.0)) << "no passage";
+}
+
 TEST(Problem, ClearanceIsKeptOverB5sMarginWithAPlanningExtra)
 {
   // Task 4 review M2: the kept clearance medium_bench reports is over B5's margin, not F2's planning margin

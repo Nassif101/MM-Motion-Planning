@@ -311,6 +311,31 @@ double MediumPlanner::progress(const Trajectory & t, const RouteTask & task) con
   return task.route->project_range(end, task.s0, task.route->length()).s - task.s0;
 }
 
+bool same_homotopy(const std::string & a, const std::string & b)
+{
+  auto bare = [](const std::string & label) {
+    for (const std::string suffix : {"+pass", "+blocked"})
+      if (label.size() >= suffix.size() && label.compare(label.size() - suffix.size(), suffix.size(), suffix) == 0)
+        return label.substr(0, label.size() - suffix.size());
+    return label;
+  };
+  return bare(a) == bare(b);
+}
+
+std::vector<bool> commitment_eligible(const std::vector<CommitmentCandidate> & candidates)
+{
+  auto any = [&](auto && test) { return std::any_of(candidates.begin(), candidates.end(), test); };
+  const bool unblocked = any([](const auto & c) { return c.feasible && c.passable != std::optional<bool>(false); });
+  const bool uncommitted = any([](const auto & c) { return c.feasible && !c.committed; });
+  std::vector<bool> out;
+  for (const auto & c : candidates) {
+    if (unblocked) out.push_back(c.feasible && c.passable != std::optional<bool>(false));
+    else if (uncommitted) out.push_back(c.feasible && !c.committed);
+    else out.push_back(c.feasible);
+  }
+  return out;
+}
+
 // Phase 5B slice 3: the passable cache's posture resolution (rad) and the passage's (m)
 constexpr double kPassableCacheRad = 0.05, kPassableCacheM = 0.05;
 
@@ -324,7 +349,9 @@ std::optional<bool> MediumPlanner::passes(const Trajectory & t, const RouteTask 
   const double end_s = task.s0 + progress(t, task);
   if (end_s >= p.s_end) return std::nullopt;  // it crosses the whole passage: its rows judged it
   if (end_s < p.s_start - problem_.config().commit_m) return std::nullopt;  // not committed: not judged
-  const Joints q = problem_.state_at(t, problem_.samples() - 1).tail<6>();
+  const mmm::State last = problem_.state_at(t, problem_.samples() - 1);
+  if (problem_.base_wedged(last, task, world, now)) return false;  // the base ends skewed against an obstacle (door)
+  const Joints q = last.tail<6>();
   const std::vector<long> passage{static_cast<long>(route_id_), std::lround(p.s_end / kPassableCacheM)};
   if (passage != passable_key_) {
     passable_cache_.clear();
@@ -451,8 +478,8 @@ const PlanOutput & MediumPlanner::plan(double now, const mmm::State & measured, 
   // A pose seed: on from its last iterate when the cap cut its last turn short (live campaign A: under load the swing
   // seeds never finished from a cold start), else from the pose; while the published plan waits, holding first (a seed
   // that drives while it swings would put the panel into the frame it waits at).
-  std::set<std::string> resumed;
-  auto pose_seed_named = [&](const std::string & name) {
+  std::set<std::string> resumed, held;
+  auto pose_seed_named = [&](const std::string & name, bool hold) {
     const auto it = resume_.find(name);  // removed once the seed is solved (a widened cycle may not reach it)
     if (it != resume_.end()) {
       const auto [traj, at] = it->second;
@@ -461,15 +488,16 @@ const PlanOutput & MediumPlanner::plan(double now, const mmm::State & measured, 
         return shifted(traj, at, now, measured, rate);
       }
     }
-    return pose_seed(seed_pose(name), measured, rate, task, holding_first());
+    if (hold) held.insert(name);
+    return pose_seed(seed_pose(name), measured, rate, task, hold);
   };
   if (full) {
-    for (const auto & name : poses) seeds.emplace_back(name, pose_seed_named(name));
+    for (const auto & name : poses) seeds.emplace_back(name, pose_seed_named(name, holding_first()));
     rotation_ = 0;
   } else {
     for (int i = 0; i < cfg.seeds_per_cycle && i < static_cast<int>(poses.size()); ++i) {
       const std::string & name = poses[rotation_++ % poses.size()];
-      seeds.emplace_back(name, pose_seed_named(name));
+      seeds.emplace_back(name, pose_seed_named(name, holding_first()));
     }
   }
 
@@ -491,7 +519,7 @@ const PlanOutput & MediumPlanner::plan(double now, const mmm::State & measured, 
       break;
     }
     ScpResult r;
-    if (index == 0 && waiting_) {
+    if (index == 0 && (waiting_ || blocked_)) {  // Phase 5B slice 3b: a blocked incumbent too (Task 7 review I3)
       // the incumbent goes on from a plan that does not get anywhere: a few iterations, the rest to the pose seeds; cut
       // by this share it is a solution as at max_iter, not one the cap interrupted
       int share = budget ? std::min(*budget, waiting_iterations_) : waiting_iterations_;
@@ -527,6 +555,7 @@ const PlanOutput & MediumPlanner::plan(double now, const mmm::State & measured, 
     st.slack = r.violations.soft();
     st.progress_m = progress(r.traj, task);
     st.resumed = resumed.count(name) > 0;
+    st.held = held.count(name) > 0;
     st.solve_s = r.solve_s;
     st.iterations = r.iterations;
     st.converged = r.converged;
@@ -566,7 +595,7 @@ const PlanOutput & MediumPlanner::plan(double now, const mmm::State & measured, 
       for (size_t i = 0; i < poses.size(); ++i) {
         const std::string & other = poses[(rotation_ + i) % poses.size()];
         if (std::none_of(seeds.begin(), seeds.end(), [&](const auto & s) { return s.first == other; }))
-          seeds.emplace_back(other, pose_seed_named(other));
+          seeds.emplace_back(other, pose_seed_named(other, holding_first() || incumbent_blocked));
       }
     }
   }
@@ -613,9 +642,16 @@ const PlanOutput & MediumPlanner::plan(double now, const mmm::State & measured, 
   // slice 3b (the commitment rule): a feasible one that ends committed with a blocked posture is not eligible while
   // another feasible one is.
   auto blocked = [&](int i) { return commitment_rule_ && out.seeds[i].passable && !*out.seeds[i].passable; };
-  bool unblocked_feasible = false;
-  for (const int i : kept) unblocked_feasible = unblocked_feasible || (results[i].feasible && !blocked(i));
-  auto eligible_feasible = [&](int i) { return results[i].feasible && (!unblocked_feasible || !blocked(i)); };
+  std::vector<bool> allowed(results.size());
+  {
+    std::vector<CommitmentCandidate> candidates(results.size());
+    for (const int i : kept)
+      candidates[i] = {results[i].feasible, out.seeds[i].passable,
+                       task.passage && task.s0 + out.seeds[i].progress_m >= task.passage->s_start - cfg.commit_m};
+    const auto eligible_now = commitment_eligible(candidates);
+    for (size_t i = 0; i < results.size(); ++i) allowed[i] = commitment_rule_ ? eligible_now[i] : results[i].feasible;
+  }
+  auto eligible_feasible = [&](int i) { return results[i].feasible && allowed[i]; };
   int best = -1;
   for (const int i : kept)
     if (eligible_feasible(i) && (best < 0 || results[i].merit < results[best].merit)) best = i;
@@ -658,8 +694,8 @@ const PlanOutput & MediumPlanner::plan(double now, const mmm::State & measured, 
       label = out.seeds[best].homotopy;
     }
   };
-  if (!incumbent_.empty() && label != incumbent_ && any_feasible)
-    keep_if_close([&](int i) { return out.seeds[i].homotopy == incumbent_; }, cfg.homotopy_hysteresis);
+  if (!incumbent_.empty() && !same_homotopy(label, incumbent_) && any_feasible)
+    keep_if_close([&](int i) { return same_homotopy(out.seeds[i].homotopy, incumbent_); }, cfg.homotopy_hysteresis);
   if (any_feasible && !last_side_.empty() && !side_of(label).empty() && side_of(label) != last_side_)
     keep_if_close([&](int i) { return side_of(out.seeds[i].homotopy) == last_side_; },
                   cfg.side_hysteresis < 0.0 ? cfg.homotopy_hysteresis : cfg.side_hysteresis);

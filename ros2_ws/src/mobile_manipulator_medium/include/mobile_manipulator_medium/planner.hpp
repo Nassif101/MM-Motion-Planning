@@ -41,7 +41,24 @@ struct SeedStats
   // Phase 5B slice 3: with a passage ahead (passage_commitment) and the solution ending committed to it, whether its
   // last posture passes the rest of it (MediumPlanner::passes); unset otherwise
   std::optional<bool> passable;
+  bool held = false;  // Phase 5B slice 3b: a pose seed built holding the base first
 };
+
+// Phase 5B slice 3b revised (Task 7 review I1): two homotopy labels name the same homotopy without their passage class
+// (`+pass` / `+blocked`); the hysteresis compares labels with it, the class decides eligibility only.
+bool same_homotopy(const std::string & a, const std::string & b);
+
+// Phase 5B slice 3b revised: a solved seed for the commitment rule; `committed`: it ends within commit_m before the
+// passage or inside it.
+struct CommitmentCandidate
+{
+  bool feasible = false;
+  std::optional<bool> passable;
+  bool committed = false;
+};
+// The eligible ones: feasible and not blocked (passable false) if any; else feasible and not committed (it stops before
+// the passage) if any; else every feasible one.
+std::vector<bool> commitment_eligible(const std::vector<CommitmentCandidate> & candidates);
 
 struct PlanOutput
 {

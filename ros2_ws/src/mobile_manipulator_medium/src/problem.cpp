@@ -26,6 +26,10 @@ constexpr double kPassageDs = 0.2, kPassageLateralM = 0.1, kPassageLateralStepM 
 // plant): the edge-on postures miss by 0.02-0.07 m, level_extension by 0.115-0.17 m, the face-on and folded ones by
 // 0.2-0.7 m.
 constexpr double kBlockedDepthM = 0.10;
+// Phase 5B slice 3b revised: a wedged base (MediumProblem::base_wedged): within B5's base margin + this of an obstacle
+// and further than this off the route's heading at the passage (the door wedges: 0.8-1.0 rad; passing runs enter
+// within about 0.1 rad of the door axis; the gap's passing bases are yawed 0.07-0.17 rad, the Task 7 review)
+constexpr double kWedgeSlackM = 0.01, kWedgeHeadingRad = 0.3;
 constexpr double kRegularization = 1e-6;  // on the parameter block of H: strictly positive definite (DAQP)
 constexpr double kFixedRowGradient = 1e-12;
 constexpr double kHullTolerance = 1e-6;   // the QP backends' accuracy on an active bound
@@ -654,6 +658,17 @@ double MediumProblem::clearance(const Trajectory & t, const mmm::World & world, 
   for (const auto & row : collision_.rows(X, config_.collision_dt, now, world, nullptr))
     if (row.stage > 0 && is_obstacle_row(row)) least = std::min(least, row.distance - b5_margin(row));
   return least;
+}
+
+bool MediumProblem::base_wedged(const mmm::State & x, const RouteTask & task, const mmm::World & world, double now) const
+{
+  if (!task.passage || task.route == nullptr) return false;
+  const double off = std::atan2(std::sin(x(2) - task.route->heading_at(task.passage->s_narrowest)),
+                                std::cos(x(2) - task.route->heading_at(task.passage->s_narrowest)));
+  if (std::abs(off) <= kWedgeHeadingRad) return false;
+  for (const auto & row : collision_.rows({x}, 0.0, now, world, nullptr))
+    if (row.base && is_obstacle_row(row) && row.distance - b5_margin(row) < kWedgeSlackM) return true;
+  return false;
 }
 
 bool MediumProblem::passable(const Joints & q, const RouteTask & task, const mmm::World & world, double now,

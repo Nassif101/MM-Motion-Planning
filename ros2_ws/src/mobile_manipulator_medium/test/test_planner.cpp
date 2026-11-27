@@ -1203,6 +1203,30 @@ mmm::World gap_world(double width)
 }
 }  // namespace
 
+TEST(Planner, SameHomotopyIgnoresThePassageClass)
+{
+  // Phase 5B slice 3b revised (Task 7 review I1): the hysteresis compares the label without its passage class
+  EXPECT_TRUE(mmd::same_homotopy("comfort", "comfort+pass"));
+  EXPECT_TRUE(mmd::same_homotopy("comfort+blocked", "comfort+pass"));
+  EXPECT_TRUE(mmd::same_homotopy("left+lowered+blocked", "left+lowered"));
+  EXPECT_FALSE(mmd::same_homotopy("left+pass", "right+pass"));
+  EXPECT_FALSE(mmd::same_homotopy("comfort", "lowered"));
+  EXPECT_FALSE(mmd::same_homotopy("left", "left+lowered"));
+}
+
+TEST(Planner, CommitmentEligiblePrefersPassableThenUncommitted)
+{
+  // Phase 5B slice 3b revised (Task 7 review I4): feasible and not blocked if any; else feasible and not committed (the
+  // robot stops before the passage) if any; else every feasible one (today's choice)
+  using C = mmd::CommitmentCandidate;
+  const std::vector<C> mixed{{true, false, true}, {true, std::nullopt, false}, {false, true, true}, {true, true, true}};
+  EXPECT_EQ(mmd::commitment_eligible(mixed), (std::vector<bool>{false, true, false, true}));
+  const std::vector<C> blocked{{true, false, true}, {true, false, false}, {false, true, true}};
+  EXPECT_EQ(mmd::commitment_eligible(blocked), (std::vector<bool>{false, true, false}));
+  const std::vector<C> all_committed{{true, false, true}, {true, false, true}, {false, std::nullopt, false}};
+  EXPECT_EQ(mmd::commitment_eligible(all_committed), (std::vector<bool>{true, true, false}));
+}
+
 TEST(Planner, ACommittedBlockedPlanIsNotEligible)
 {
   // Phase 5B slice 3b: in front of the 0.54 m gap the face-on plan that drives in is cheapest and feasible but ends
@@ -1261,7 +1285,8 @@ TEST(Planner, ABlockedIncumbentTriesEveryPoseSeedHoldingFirst)
   for (const auto & seed : second.seeds) tried.insert(seed.name);
   for (const std::string name : {"fold", "fold_back", "vertical_carry", "vertical_carry_right"})
     EXPECT_TRUE(tried.count(name)) << name << " not tried (seeds_per_cycle 1 would try one)";
-  EXPECT_TRUE(pl.holding_first()) << "the pose seeds hold the base first while the incumbent is blocked";
+  for (const auto & seed : second.seeds)
+    if (seed.name != "previous") EXPECT_TRUE(seed.held) << seed.name << " built without holding the base first";
 }
 
 TEST(Planner, MaxIterSetterMatchesAConstructedPlanner)
