@@ -246,3 +246,40 @@ The budget on slice 1's defaults (`ensembles.sh variant s1_b90|s1_b60 --iteratio
 (Fisher one-sided, better than budget 30.) The budget helps a little and is not significant on 160 runs; 90 is at the
 cap on the Mac and the door is no better. The single-run rescues do not carry over to the ensembles: more search does
 not change which plan is cheapest. The budget stays at 30.
+
+## Task 7: slice 3b, passage commitment (2026-11-27)
+
+`ensembles.sh variant s3b --medium-config docs/experiments/phase5b/medium_s3b.yaml` (`passage.commitment: true`: the
+passage, the posture classes, the commitment rule), 240 runs, against slice 1 (`s1_traj`):
+
+| Set | Slice 1 | s3b |
+|---|---|---|
+| Gap, all eight cells | 129/160 | **148/160** (one-sided Fisher p = 0.0014) |
+| Gap per cell (straight 1-4, turn 1-4) | 20 20 15 6, 20 20 20 8 | 20 20 20 11, 20 20 20 17 |
+| Gap stalls by class | 25 infeasible_b5_fallback, 6 infeasible_gate_hold | 10 infeasible_b5_fallback, 2 infeasible_gate_hold |
+| Gap by the posture the robot went in with | (not recorded) | passable 145/145 reached, blocked 3/15 |
+| Door | 58/60 | 55/60 (p = 0.14 worse; below the gate's 58/60) |
+| Door half-turn before the plane (median) | 1.78 s | 2.31 s |
+| Beam | 20/20, 14 swing-free, 18 fold_back wins | 20/20, 20 swing-free, 29 fold_back wins |
+| Contact runs (all sets) | 0 | 0 |
+| F2 cycle p99 / max (gap) | 119 / 200 ms | 109 / 143 ms |
+
+- **The gap is the commitment failure, fixed:** every run whose plan went in with a passable posture reached the goal.
+  The 12 left are in the 0.42 m cells (straight_4 9, turn_4 3); 12 of the 15 that went in blocked stalled.
+- **The door:** slice 1's two failures (r4_from_east s2, s7) pass. Four new ones stop at the same place, the door
+  mouth at about (7.8, 13.4): r4_from_c1 s11, r4_from_east s19, r4_from_west s18, s20. In each the binding body is the
+  base (`base_link` or a wheel) against a `DoorR4Frame` post, with the robot 0.6-0.9 rad off the door axis: the
+  base-at-the-post failure the spec keeps out of slice 3, now met more often. The fifth, r4_from_east s3, timed out on
+  its first goal (the hallway stop) at 150 s and then reached R4.
+- **The door turn** moved earlier (1.78 to 2.31 s) but is below about 3 s: Task 8 (3c, the lead term) applies.
+- With the switch on, the labels also enter F2's homotopy hysteresis (Task 6 review), so the rule is not the only
+  change in these runs.
+
+### Problems and resolutions (slice 3a-b)
+
+| Problem | Cause | Resolution |
+|---|---|---|
+| 31 gap stalls after slice 1 | F2 drove in face-on: the 8 s plan into the brace face was feasible and cheapest (no cost-to-go) | a plan ending committed with a blocked posture is not eligible; reconfigure first (gap 129 to 148/160) |
+| The passable check called working plans blocked (beam, doors) | one posture held over the whole passage, while plans change posture inside it | judge the plan's last posture over the rest of the passage only (Task 6 review I1) |
+| A strict "keeps 5 cm" called edge-on plans blocked | plans end mid-turn | blocked = misses by more than 0.10 m (measured separation) |
+| Door 55/60 | the base against the frame post at the door mouth, 0.6-0.9 rad off axis | open: outside slice 3 (spec); for checkpoint 3 |
