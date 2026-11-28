@@ -726,7 +726,10 @@ TEST(MediumConfig, PassageKeysLoadOffByDefaultAndRefuseABadCommit)
   // Phase 5B slice 3: passage.commitment (off: today) and passage.commit_m (> 0)
   EXPECT_FALSE(mmd::MediumConfig{}.passage_commitment);
   EXPECT_DOUBLE_EQ(mmd::MediumConfig{}.commit_m, 1.0);
-  EXPECT_FALSE(mmd::load_medium_config(share("mobile_manipulator_medium") + "/config/medium.yaml").passage_commitment);
+  // the shipped profiles turn it on since Phase 5B checkpoint 3 (user 2026-11-28); the code default stays off
+  for (const std::string profile : {"medium.yaml", "medium_5hz.yaml", "medium_4joint.yaml"})
+    EXPECT_TRUE(mmd::load_medium_config(share("mobile_manipulator_medium") + "/config/" + profile).passage_commitment)
+      << profile;
   const auto dir = std::filesystem::temp_directory_path();
   const auto good = dir / ("medium_passage_" + std::to_string(::getpid()) + ".yaml");
   std::ofstream(good) << "passage:\n  commitment: true\n  commit_m: 0.8\n";

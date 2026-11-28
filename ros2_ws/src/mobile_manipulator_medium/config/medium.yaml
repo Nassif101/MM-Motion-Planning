@@ -60,7 +60,7 @@ sample_dt: 0.2           # ... and at least every this plan time (B5 follows the
 # Phase 5B slice 3 (passage commitment): in front of a passage a plan that ends committed (within commit_m of it, or
 # inside it) with a posture that cannot pass is not eligible, and the seeds reconfigure first; false: today
 passage:
-  commitment: false
+  commitment: true       # the default since Phase 5B checkpoint 3 (user 2026-11-28)
   commit_m: 1.0
   lead_s: 3.5            # the lead term (weights.passage_lead) from this long before the passage
 # Static torque limits (N m) in the model's joint order, null: none. 60 % of the URDF efforts (160, 90, 40, 30, 20; the

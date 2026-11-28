@@ -246,11 +246,14 @@ class TestMediumHorizonNode(unittest.TestCase):
         # (its planning stamp kept), then solves.
         self.announce(30, 4.0)
         time.sleep(1.0)
-        with self.lock:
-            before = [m for t, m in self.plans if m.route_id == 30][-1]
         since = self.announce(31, 4.0)
         first = self.wait_for(self.plans, lambda m: m.route_id == 31, since, 1.0)
         self.assertIsNotNone(first, "no plan for route 31")
+        # the plan carried on is the last one published for route 30 before it (a route-30 cycle may still publish
+        # between the announcement and the node taking it: a race at 5 Hz, Phase 5B checkpoint 3)
+        with self.lock:
+            arrived = [t for t, m in self.plans if m is first][0]
+            before = [m for t, m in self.plans if m.route_id == 30 and t <= arrived][-1]
         self.assertEqual((first.header.stamp.sec, first.header.stamp.nanosec),
                          (before.header.stamp.sec, before.header.stamp.nanosec), "the first plan for 31 is a new solve")
         self.assertGreater(first.plan_id, before.plan_id)

@@ -1512,7 +1512,8 @@ std::string b5_index_variant(const std::string & index)
     out << (line.rfind("medium_speed_index:", 0) == 0 ? "medium_speed_index: " + index : line) << "\n";
   return path.string();
 }
-// The installed medium.yaml with sample_dt `dt` (and skid `skid` when given): dt 0 and skid 50 are F2 before slice 1.
+// The installed medium.yaml with sample_dt `dt` (and skid `skid` when given), passage commitment off: dt 0 and skid 50
+// are F2 before slice 1.
 std::string medium_dt_variant(double dt, double skid = -1.0)
 {
   std::ifstream in(ament_index_cpp::get_package_share_directory("mobile_manipulator_medium") + "/config/medium.yaml");
@@ -1522,6 +1523,8 @@ std::string medium_dt_variant(double dt, double skid = -1.0)
   for (std::string line; std::getline(in, line);) {
     if (line.rfind("sample_dt:", 0) == 0) line = "sample_dt: " + std::to_string(dt);
     if (skid >= 0.0 && line.rfind("  skid:", 0) == 0) line = "  skid: " + std::to_string(skid);
+    // the older configurations these variants rebuild had no passage commitment (on by default since checkpoint 3)
+    if (line.rfind("  commitment:", 0) == 0) line = "  commitment: false";
     out << line << "\n";
   }
   return path.string();
@@ -1726,14 +1729,17 @@ TEST(Session, PlanFrameCarriesThePassageOnlyWithTheSwitch)
     }
     return out;
   };
-  std::ifstream in(ament_index_cpp::get_package_share_directory("mobile_manipulator_medium") + "/config/medium.yaml");
-  const auto path = std::filesystem::temp_directory_path() / "medium_passage_on.yaml";
-  {
+  // the switch both ways on the shipped profile (on by default since Phase 5B checkpoint 3)
+  auto with_switch = [](bool on) {
+    std::ifstream in(ament_index_cpp::get_package_share_directory("mobile_manipulator_medium") + "/config/medium.yaml");
+    const auto path = std::filesystem::temp_directory_path() / (on ? "medium_passage_on.yaml" : "medium_passage_off.yaml");
     std::ofstream out(path);
     for (std::string line; std::getline(in, line);)
-      out << (line.rfind("  commitment:", 0) == 0 ? std::string("  commitment: true") : line) << "\n";
-  }
-  const auto plain = plans(""), on = plans(path.string());
+      out << (line.rfind("  commitment:", 0) == 0 ? std::string(on ? "  commitment: true" : "  commitment: false") : line)
+          << "\n";
+    return path.string();
+  };
+  const auto plain = plans(with_switch(false)), on = plans(with_switch(true));
   ASSERT_FALSE(plain.empty());
   ASSERT_FALSE(on.empty());
   for (const auto & h : plain) EXPECT_FALSE(h.contains("s0") || h.contains("passage") || h.contains("passable"));
