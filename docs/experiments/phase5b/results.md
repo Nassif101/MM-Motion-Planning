@@ -484,3 +484,87 @@ door plane (c7d n = 59, s3c_k n = 34). Reference logs regenerated at the new def
 | Late door turn (2.40 s) | holding the passage pose costs comfort; an earlier arm turn wedges the base in the slot | open: lead term and comfort variants all cost the door; a base-heading term later |
 | Hallway first goal 56/60 | the switch on a marginal turn-around arrival | open: the arrival line-up (next) |
 
+
+## Task 11: the passage side (2026-11-28)
+
+The fix of the arm-turn analysis, in three steps behind switches (all off by default; the reference logs stay equal).
+The door bar is a distance since 2026-11-28: the executed half-turn done with the base at least 0.7 m of its path before
+the door plane (median; `medium_diag` `exec_half_m`, `door_half_turn_m`). Sets: 60 door runs each, iteration budget 30;
+p values one-sided Fisher against `c7d` (the shipped defaults). 0 contact runs in every set; F2 cycle p99 0.13-0.14 s
+on the door sets (cap 0.28 s).
+
+**Step 1, the baseline in metres.** `c7d`: 0.59 m (quartiles 0.50-0.67, n = 59 crossings; 10 runs at 0.7 m or more),
+2.40 s.
+
+**The switches.**
+- `passage.inside_side_seed`: at a passage after a turn of the route (the route's heading change summed from 1.5 m
+  before the passage's start to its narrowest point, 0.3 rad or more), the side seeds on the outside of the turn are not
+  offered; the side is kept for the passage.
+- `passage.edge_pose` with `passage.edge_seed`: the compact edge-on pose (R4's crossing posture, q = 0.34, 0.92, -1.31,
+  0.92, 1.63, 0.04; F2 configuration, not a qualified pose; within the static torque limits) and its mirror as pose
+  seeds in front of a passage, the inside one after a turn.
+- `passage.lead_edge` with `weights.passage_lead`: the lead term pulls to that pose where it passes the passage (it does
+  at R4's door; not at a 0.54 m gap or under the beam: no target there).
+
+| Door, 60 runs | Setting | Half-turn, m (quartiles) | Crossings at 0.7 m or more | Half-turn, s | R4 door goal (p worse) | First goal (hallway) | Full script |
+|---|---|---|---|---|---|---|---|
+| `c7d` | shipped defaults | 0.59 (0.50-0.67) | 10 of 59 | 2.40 | 59 | 56 | 55 |
+| `c_weakoff` (Task 9) | weak pull off | 0.63 (0.55-0.95) | 18 of 46 | 3.00 | 46 (0.0003) | 60 | 46 |
+| `t11_in` | inside side seed | 0.53 (0.46-0.60) | 5 of 58 | 2.07 | 58 (0.50) | 56 | 54 |
+| `t11_in_w0` | inside side seed, weak pull off | 0.68 (0.53-0.85) | 27 of 54 | 3.75 | 54 (0.057) | 55 | 51 |
+| `t11_edge` | inside side seed + edge seed | 0.54 (0.48-0.63) | 6 of 60 | 2.20 | **60** (1.00) | 56 | 56 |
+| `t11_edge_lead` | + lead to the edge pose, weight 5, lead_s 3.5 | **1.34** (1.26-1.40) | 44 of 44 | 7.93 | 47 (0.0004) | 58 | 47 |
+| `t11_edge_lead_l15` | the same, lead_s 1.5 | **1.21** (1.10-1.30) | 50 of 50 | 6.78 | 51 (0.008) | 60 | 51 |
+
+(Half-turn medians over the runs that crossed the door plane with a turn of 0.2 rad or more.)
+
+**What the steps show.**
+- *The inside side seed works as built, and is not enough.* The outside seed is gone at R4's passage (0 and 26 seed
+  rows in 4435 and 4554 passage cycles; `c7d` 1409, `c_weakoff` 1717). With the weak pull off the R4 door goal rises
+  from 46 to 54 (p = 0.04), but an outside pan still appears: other seeds' solutions swing to the outside by themselves
+  (c1 s12: `fold_back`'s solution comes back as `right+pass` and wins). 4 of the 6 failures are outside pans, one an
+  inside pan, one never reaches the door. With the shipped pulls nothing pans at the door in either set (60 of 60 runs
+  without a pan beyond 0.8 rad at the mouth), so the switch changes little there (58/60; failures: c1 s10
+  `ok_plan_b5_creep`, west s13 `infeasible_gate_hold`, both with the base 0.9-1.0 rad short of the axis at y 13.4).
+- *The edge seed reaches the door 60/60 and does not move the turn.* An edge seed wins cycles in all 60 runs (914
+  winning cycles), yet the half-turn stays at 0.54 m: the seed is taken when the passage is close, as the turned posture
+  was before.
+- *The fixed lead target meets the distance bar by a wide margin and costs the door.* Every crossing turns early
+  (1.21-1.34 m; 0 of 94 below 0.7 m), in the compact posture (no pan beyond 0.8 rad at the mouth in any run). The R4
+  door goal still falls to 47 and 51. The failures end at x 7.74-7.87, y 13.37-13.44 with the base 0.6-1.0 rad short of
+  the door axis, the arm in the edge pose: the base wedge, not the arm (classes, `t11_edge_lead`: 7
+  `infeasible_gate_hold`, 3 `infeasible_b5_fallback`, 2 `ok_plan_b5_creep`, 1 `other_stall`; one run never reaches the
+  door). With the arm ready early the plans are no longer blocked on the approach (blocked share of the published plans
+  in the 12 s before y 13.2: 0.07 against 0.67 in `c7d`) and the base no longer creeps (0.0 s below 0.08 m/s against
+  2.2 s; 0.12-0.15 m/s against 0.09 at y 12.9-13.0): the stop-short plans were what gave the base its room to turn in
+  front of the door. The arm-turn analysis expected the compact posture to pass equally early or late; it does not at
+  this door once the creep is gone. Its caveat (a generic base wedge remains) is the result.
+- The hallway first goal is 58 and 60 of 60 with the lead term (56 without; p = 0.059 for 60).
+
+**Step 4, the gate.** No setting meets it: the two that meet the distance bar miss the R4 door goal (47, 51 against 58),
+the three that keep the door miss the bar (0.53-0.54 m against 0.7 m). The setting that is nowhere worse, `t11_edge`,
+on the other sets:
+
+| Gate item | `c7d` | `t11_edge` | Met? |
+|---|---|---|---|
+| Door: half-turn 0.7 m or more before the plane (median) | 0.59 m | 0.54 m | **no** |
+| Door: R4 door goal 58/60 or better | 59/60 | 60/60 | yes |
+| Hallway first goal not worse | 56/60 | 56/60 | yes |
+| Gap not worse | 155/160 | 158/160 (fewer stalls p = 0.22; no cell failing more) | yes |
+| Beam not worse | 20/20, 20 swing-free, 19 fold_back wins | 20/20, 20 swing-free, 15 fold_back wins | yes (the wins 4 down) |
+| No new contact run | 0 | 0 | yes |
+| F2 cycle p99 within 0.28 s | 0.110 s (gap) | 0.134 s (gap), 0.129 s (door) | yes |
+
+Gap failures of `t11_edge`: turn_4 two runs (`infeasible_b5_fallback`, `ok_plan_b5_held`); straight_4 20/20 (`c7d`
+16/20). By the posture the robot went in with: passable 155/156, blocked 3/4.
+
+**Not measured:** the lead term without the edge seed (`medium_t11_lead.yaml` exists, not run); weights below 5; the
+lead settings on gap and beam (they miss the door); 5 Hz.
+
+### Problems and resolutions (Task 11)
+
+| Problem | Cause | Resolution |
+|---|---|---|
+| Outside pans with the weak pull off although the outside seed is not offered | other seeds' SCP solutions swing to the outside | open: an eligibility rule on the plan's side would be needed; moot with the shipped pulls (no pan) |
+| The edge pose as a qualified pose | `qualified_payload.json` records poses qualified in the Unity arm qualification | the pose is F2 configuration (`passage.edge_pose`), torque-tested; qualifying it is the user's call if it ships |
+| Early compact arm turn, door 47-51/60 | without blocked plans the base does not stop short and under-turns at the posts | open: the base's approach (a base-heading term to the door axis, or a route approach pose); the arm side is done |
