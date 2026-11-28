@@ -1,4 +1,4 @@
-# Phase 5B (the comfort pulls, user 2026-11-28): medium_s3b.yaml (passage commitment on) with weights.comfort 0 (the weak pull off; comfort_free 5 kept)
+# Phase 5B (the comfort pulls, user 2026-11-28): medium_s3b.yaml (Task 7, passage commitment on; the shipped default since checkpoint 3) with weights.comfort 0 (the weak pull off; comfort_free 5 kept)
 # Phase 5B Task 7 (slice 3b, s3b): medium.yaml with passage.commitment: true (the passage, the posture classes and the
 # commitment rule); everything else the shipped default.
 # The medium-horizon layer above B5 (Phase 5A, F2 piecewise Bezier; spec docs/superpowers/specs/

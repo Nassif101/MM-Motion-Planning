@@ -1,6 +1,7 @@
 # ADR 0021: The hand-over between F2 (medium planner) and B5 (whole-body MPC)
 
-Date: 2026-11-27. Status: accepted (checkpoint 2, user 2026-11-27: "go with A"). Design:
+Date: 2026-11-27, amended 2026-11-28. Status: accepted (checkpoint 2, user 2026-11-27: "go with A"; amended at
+checkpoint 3, user 2026-11-28: "A"). Design:
 [Phase 5B fixes design](../superpowers/specs/2026-11-25-phase5b-fixes-design.md); plan:
 [Phase 5B fixes](../superpowers/plans/2026-11-25-phase5b-fixes.md); record:
 [results.md](../experiments/phase5b/results.md), [root_cause.md](../experiments/phase5b/root_cause.md). Builds on
@@ -62,11 +63,15 @@ gaps") is superseded: the room existed; F2 committed to a posture that could not
   that does not move, chosen by the rule over a cheaper blocked plan, counts as waiting.
 - The homotopy hysteresis compares labels without the passage class.
 - The lead term (`weights.passage_lead`, toward a kept passable posture) stays in the code, off: every variant moved the
-  door turn earlier but cost the R4 door goal (52-54/60, and 37/60 as designed), as did removing the comfort pulls.
+  door turn earlier but cost the R4 door goal (52-54/60 in three sets that measured a target the kept-posture bug kept
+  re-taking, and 37/60 as designed once fixed), as did removing the comfort pulls.
+- The switch is on in the three shipped profiles; the code default (`MediumConfig::passage_commitment`) stays false.
 
 **Consequences.**
 - Gap 155/160 (slice 1 129, Task 0 86); R4 door goal 59/60 (58); beam 20/20, all 20 without a side swing (14); no
   contact run; F2's cycle p99 within its cap; the 5 Hz profile runs.
+- The 5 gap stalls left are in the 0.42 m cells; 3 of them went in with a passable posture and stopped on B5's side (its
+  gate held or it fell back), 2 went in blocked.
 - The door's half-turn is 2.40 s before the plane (Task 0 1.30 s, slice 1 1.78 s), short of the ~3 s bar: an earlier
   arm turn overlaps the base's last turn in R4's 4 cm-a-side slot and wedges the base.
 - The hallway first goal is 56/60 (slice 1 60/60): the switch moves the turn-around near R5's door mouth by a few
@@ -76,5 +81,7 @@ gaps") is superseded: the room existed; F2 committed to a posture that could not
 
 ## Revisit when
 
-- F2's infeasibility in tight passages is addressed (posture switch timing, heading through the gap, the solver).
+- A base-heading term before narrow doors lets the arm turn earlier without wedging the base (the ~3 s door-turn bar).
+- Reverse motion, or a plan for the case where every feasible plan is blocked (a blocked plan still drives in).
+- The arrival step (Task 10) changes how the base reaches a goal: recheck the hallway goals with the switch on.
 - B5's tracking error grows (a heavier payload, a faster profile), so that a planning buffer could pay for itself.

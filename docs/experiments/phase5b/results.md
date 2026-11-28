@@ -442,7 +442,8 @@ one (`comfort_free`, where the carry pose has room, released 1.5 m before a conf
 | `c_nopull` | 0 / 0 | 4.10 s (3.66-5.02) | 91 % | 47 | 51 |
 | `c_weakonly` | 0.05 / 0 | 2.30 s (2.10-2.62) | 13 % | 53 | 55 |
 
-0 contact runs. Every variant that turns the arm earlier costs the R4 door goal, as the lead term did: the failures
+0 contact runs. Every variant that turns the arm earlier costs the R4 door goal, as the lead term did (the weak pull
+alone turned later, 2.30 s, and still lost 6 R4 goals, p = 0.03; 4 of `c_nopull`'s R4 failures never reached R4's door): the failures
 end with a wheel or the base against a DoorR4Frame post and the base under-turned (0.5-1.24 rad against the door
 axis's 1.57; weak pull off: 10 of 14). The door turn and the base's last turn overlap in the door's 4 cm slot; an earlier
 arm turn needs the base aligned first (a base-heading term: future work). Both pulls stay; the checkpoint 3 ruling
@@ -451,8 +452,10 @@ arm turn needs the base aligned first (a base-heading term: future work). Both p
 ## Task 9: slice 3 gate and checkpoint 3 (2026-11-28)
 
 Checkpoint 3 (user, option A): slice 3 ships as passage commitment without the lead term; `passage.commitment: true`
-in the three shipped profiles. The shipped defaults reproduce the c7d runs byte for byte (r4_from_west s6), so c7d's
-240 runs are the gate's ensembles:
+in the three shipped profiles (the code default stays false, as slice 1's defaults moved). The shipped defaults reproduce
+the c7d run r4_from_west s6 to the log fingerprint (the frames; the raw files differ by 75 bytes in the Hello's config
+path); one run suffices because the code between Task 7d and the defaults acts only when `passage_lead > 0` and the
+configs match, so c7d's 240 runs are the gate's ensembles:
 
 | Gate item | Slice 1 | Slice 3 (c7d) | Met? |
 |---|---|---|---|
@@ -462,10 +465,13 @@ in the three shipped profiles. The shipped defaults reproduce the c7d runs byte 
 | Beam 20/20, swing-free passes and fold_back wins not down | 20/20, 14, 18 | 20/20, 20, 19 | yes |
 | No new contact run | 0 | 0 | yes |
 | F2 cycle p99 within solve_cap_s (0.28 s) | 119 ms | 110 ms (gap) | yes |
-| 5 Hz door smoke run (5 seeds x 3 cells) | | 15/15 end without a config or timing error; all reach R4 | yes |
+| 5 Hz door smoke run (5 seeds x 3 cells) | | 15/15 end without a config or timing error; all reach R4; full scripts 14/15 (r4_from_east s5's hallway goal: stopped 0.22 m past and 0.17 m beside it) | yes |
+| Gap by the posture the robot went in with (passage_split) | | passable 149/152 reached, blocked 6/8; 3 of the 5 stalls went in passable (straight_4 s3, s9; turn_4 s1: B5 held or fell back) | reported |
 
-Reported apart (user 2026-11-27): the hallway first goal 56/60 (slice 1 60/60), caused by the switch on a marginal
-arrival; the arrival line-up is the next step. Reference logs regenerated at the new defaults (reference_logs.json).
+Reported apart (user 2026-11-27): the hallway first goal 56/60 (slice 1 60/60; p = 0.059 on its own), with the switch
+and the weak comfort pull together (`c_weakoff` reached 60/60 with the switch on) on a marginal arrival; the arrival
+step is next, its gate counting full goal scripts at 2.5 and 5 Hz. Half-turn medians count the runs that crossed the
+door plane (c7d n = 59, s3c_k n = 34). Reference logs regenerated at the new defaults (reference_logs.json).
 
 ### Problems and resolutions (slice 3)
 
