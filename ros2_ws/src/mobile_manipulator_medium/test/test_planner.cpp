@@ -1612,3 +1612,146 @@ TEST(Planner, TheInsideSideIsFoundAnewForTheNextPassage)
   EXPECT_FALSE(names.count("vertical_carry"));
   EXPECT_TRUE(names.count("vertical_carry_right"));
 }
+
+// --- Phase 5B Task 11 step 3: the edge-on pose as a seed at a passage and as the lead term's fixed target ---
+
+namespace
+{
+// the posture c7d's runs cross R4's door with (median; the arm-turn analysis), its pan to the left
+Joints edge_pose()
+{
+  Joints q;
+  q << 0.34, 0.92, -1.31, 0.92, 1.63, 0.04;
+  return q;
+}
+}  // namespace
+
+TEST(Planner, MirroredPoseIsTheOtherSidesPose)
+{
+  // the pan and the two wrist rolls negated: the qualified side poses are each other's mirror, and the panel of a
+  // mirrored pose sits mirrored across the base's x-z plane
+  EXPECT_TRUE(mmd::mirrored_pose(pose("vertical_carry")).isApprox(pose("vertical_carry_right"), 1e-12));
+  EXPECT_TRUE(mmd::mirrored_pose(mmd::mirrored_pose(edge_pose())).isApprox(edge_pose(), 1e-12));
+  const Eigen::Vector3d left = mmm::link_pose(mmm::link_index("panel"), state(0.0, 0.0, 0.0, edge_pose())).translation();
+  const Eigen::Vector3d right =
+    mmm::link_pose(mmm::link_index("panel"), state(0.0, 0.0, 0.0, mmd::mirrored_pose(edge_pose()))).translation();
+  EXPECT_NEAR(left.x(), right.x(), 1e-9);
+  EXPECT_NEAR(left.y(), -right.y(), 1e-9);
+  EXPECT_NEAR(left.z(), right.z(), 1e-9);
+  EXPECT_GT(std::abs(left.y()), 0.01) << "the pose is not its own mirror";
+}
+
+TEST(Planner, TheEdgePosesHoldWithinTheStaticTorqueLimits)
+{
+  const auto shipped = mmd::load_medium_config(share("mobile_manipulator_medium") + "/config/medium.yaml");
+  for (const Joints & q : {edge_pose(), mmd::mirrored_pose(edge_pose())}) {
+    const auto tau = statics()->torque(q);
+    for (int j = 0; j < 6; ++j) EXPECT_LE(std::abs(tau(j)), shipped.torque_limits_nm(j)) << "joint " << j;
+  }
+}
+
+TEST(Planner, AtAPassageTheInsideEdgeSeedIsOffered)
+{
+  // passage.edge_seed: in front of a passage the edge-on pose on the inside of the route's turn is a pose seed too
+  // (edge_on: left, edge_on_right: its mirror; both on a straight approach); none without a passage or the switch
+  const auto world = gap_world(0.54);
+  struct Case
+  {
+    const char * what;
+    bool on, gap;
+    int turn;
+    bool left, right;
+  };
+  for (const Case k : {Case{"left turn", true, true, 1, true, false}, Case{"right turn", true, true, -1, false, true},
+                       Case{"straight", true, true, 0, true, true}, Case{"left turn, no passage", true, false, 1, false, false},
+                       Case{"left turn, off", false, true, 1, false, false}}) {
+    auto c = test_config();
+    c.passage_commitment = true;
+    c.edge_pose = edge_pose();
+    c.edge_seed = k.on;
+    c.seeds_per_cycle = 0;
+    auto pl = planner(c);
+    mmm::State start = state(-1.5, 0.0, 0.0, pose("carry"));
+    if (k.turn == 0) {
+      pl.set_route(straight_route(-2.0, 2.0), {2.0, 0.0, 0.0}, 1);
+    } else {
+      pl.set_route(corner_route(k.turn > 0), {2.0, 0.0, 0.0}, 1);
+      start = state(-1.5, k.turn > 0 ? 0.4 : -0.4, k.turn > 0 ? -M_PI / 2 : M_PI / 2, pose("carry"));
+    }
+    Loop loop{pl, start};
+    const auto & out = loop.step(k.gap ? world : world_of({}));
+    ASSERT_EQ(out.passage.has_value(), k.gap) << k.what;
+    const auto names = offered(out);
+    EXPECT_EQ(names.count("edge_on") > 0, k.left) << k.what;
+    EXPECT_EQ(names.count("edge_on_right") > 0, k.right) << k.what;
+    // the side seeds are untouched without passage.inside_side_seed
+    EXPECT_TRUE(names.count("vertical_carry") && names.count("vertical_carry_right")) << k.what;
+  }
+  EXPECT_TRUE(planner([] { auto c = test_config(); c.edge_pose = edge_pose(); return c; }()).seed_pose("edge_on").isApprox(edge_pose()));
+  EXPECT_TRUE(planner([] { auto c = test_config(); c.edge_pose = edge_pose(); return c; }())
+                .seed_pose("edge_on_right").isApprox(mmd::mirrored_pose(edge_pose())));
+  EXPECT_THROW(planner().seed_pose("edge_on"), std::invalid_argument) << "no edge pose configured";
+}
+
+TEST(Planner, TheLeadTargetIsTheInsideEdgePoseWhereItPasses)
+{
+  // passage.lead_edge with weights.passage_lead: the lead term's target is the edge-on pose on the inside of the
+  // route's turn from the first cycle with the passage ahead, when that pose passes the passage; where it does not (a
+  // low beam: the panel on edge is taller), there is no target at all (not the first passable plan's posture either)
+  constexpr double kEdgeGapM = 0.9;  // the edge-on pose passes (it does not pass E3's 0.54 m: no target there)
+  auto config = [](bool lead_edge, double weight) {
+    auto c = test_config();
+    c.passage_commitment = true;
+    c.edge_pose = edge_pose();
+    c.lead_edge = lead_edge;
+    c.weights.passage_lead = weight;
+    c.seeds_per_cycle = 0;
+    return c;
+  };
+  for (const int turn : {1, -1, 0}) {
+    auto pl = planner(config(true, 5.0));
+    mmm::State start = state(-1.5, 0.0, 0.0, pose("carry"));
+    if (turn == 0) {
+      pl.set_route(straight_route(-2.0, 2.0), {2.0, 0.0, 0.0}, 1);
+    } else {
+      pl.set_route(corner_route(turn > 0), {2.0, 0.0, 0.0}, 1);
+      start = state(-1.5, turn > 0 ? 0.4 : -0.4, turn > 0 ? -M_PI / 2 : M_PI / 2, pose("carry"));
+    }
+    Loop loop{pl, start};
+    const auto & out = loop.step(gap_world(kEdgeGapM));
+    ASSERT_TRUE(out.passage.has_value()) << turn;
+    ASSERT_TRUE(pl.kept_passage_pose().has_value()) << turn;
+    const Joints want = turn < 0 ? mmd::mirrored_pose(edge_pose()) : edge_pose();
+    EXPECT_TRUE(pl.kept_passage_pose()->isApprox(want, 1e-12)) << turn << ": " << pl.kept_passage_pose()->transpose();
+    loop.step(gap_world(kEdgeGapM));
+    EXPECT_TRUE(pl.kept_passage_pose()->isApprox(want, 1e-12)) << turn << " (second cycle)";
+  }
+  {  // the weight off: no target
+    auto pl = planner(config(true, 0.0));
+    pl.set_route(corner_route(true), {2.0, 0.0, 0.0}, 1);
+    Loop loop{pl, state(-1.5, 0.4, -M_PI / 2, pose("carry"))};
+    ASSERT_TRUE(loop.step(gap_world(kEdgeGapM)).passage.has_value());
+    EXPECT_FALSE(pl.kept_passage_pose().has_value());
+  }
+  {  // a beam 1.23 m above the floor: the edge-on pose does not pass, so no target, for as long as the passage is ahead
+    const auto beam = world_of({wall(-0.1, 0.1, -2.0, 2.0, 1.23, 2.2)});
+    auto pl = planner(config(true, 5.0));
+    pl.set_route(straight_route(-2.0, 4.0), {4.0, 0.0, 0.0}, 1);
+    Loop loop{pl, state(-1.8, 0.0, 0.0, pose("carry"))};
+    int with_passage = 0;
+    for (int cycle = 0; cycle < 6; ++cycle) {
+      const auto & out = loop.step(beam);
+      if (!out.passage) continue;
+      ++with_passage;
+      EXPECT_FALSE(pl.kept_passage_pose().has_value()) << "cycle " << cycle;
+    }
+    EXPECT_GE(with_passage, 3);
+  }
+  {  // E3's 0.54 m gap: too narrow for the pose, no target
+    auto pl = planner(config(true, 5.0));
+    pl.set_route(straight_route(-2.0, 2.0), {2.0, 0.0, 0.0}, 1);
+    Loop loop{pl, state(-1.5, 0.0, 0.0, pose("carry"))};
+    ASSERT_TRUE(loop.step(gap_world(0.54)).passage.has_value());
+    EXPECT_FALSE(pl.kept_passage_pose().has_value());
+  }
+}

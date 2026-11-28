@@ -1186,3 +1186,33 @@ TEST(MediumConfig, InsideSideSeedLoadsOffByDefault)
   std::ofstream(bad) << "passage:\n  inside_side_seed: 1.5\n";
   EXPECT_THROW(mmd::load_medium_config(bad.string()), std::runtime_error);
 }
+
+TEST(MediumConfig, EdgePoseKeysLoadOffByDefault)
+{
+  // Phase 5B Task 11 step 3: passage.edge_pose (six joint values, the left edge-on pose; none: off), passage.edge_seed
+  // and passage.lead_edge (false; each needs the pose)
+  EXPECT_FALSE(mmd::MediumConfig{}.edge_pose.has_value());
+  EXPECT_FALSE(mmd::MediumConfig{}.edge_seed);
+  EXPECT_FALSE(mmd::MediumConfig{}.lead_edge);
+  for (const std::string name : {"medium.yaml", "medium_5hz.yaml", "medium_4joint.yaml"}) {
+    const auto shipped = mmd::load_medium_config(share("mobile_manipulator_medium") + "/config/" + name);
+    EXPECT_FALSE(shipped.edge_pose.has_value()) << name;
+    EXPECT_FALSE(shipped.edge_seed || shipped.lead_edge) << name;
+  }
+  const auto dir = std::filesystem::temp_directory_path();
+  const auto good = dir / ("medium_edge_" + std::to_string(::getpid()) + ".yaml");
+  std::ofstream(good) << "passage:\n  edge_pose: [0.34, 0.92, -1.31, 0.92, 1.63, 0.04]\n  edge_seed: true\n  lead_edge: true\n";
+  const auto c = mmd::load_medium_config(good.string());
+  ASSERT_TRUE(c.edge_pose.has_value());
+  EXPECT_DOUBLE_EQ((*c.edge_pose)(0), 0.34);
+  EXPECT_DOUBLE_EQ((*c.edge_pose)(5), 0.04);
+  EXPECT_TRUE(c.edge_seed);
+  EXPECT_TRUE(c.lead_edge);
+  int n = 0;
+  for (const std::string text : {"passage:\n  edge_pose: [0.34, 0.92, -1.31, 0.92, 1.63]\n", "passage:\n  edge_seed: true\n",
+                                 "passage:\n  lead_edge: true\n", "passage:\n  edge_pose: [0, 0, 0, 0, 0, x]\n"}) {
+    const auto bad = dir / ("medium_edge_bad_" + std::to_string(::getpid()) + "_" + std::to_string(n++) + ".yaml");
+    std::ofstream(bad) << text;
+    EXPECT_THROW(mmd::load_medium_config(bad.string()), std::runtime_error) << text;
+  }
+}

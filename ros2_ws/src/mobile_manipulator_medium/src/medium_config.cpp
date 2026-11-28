@@ -155,7 +155,22 @@ MediumConfig load_medium_config(const std::string & yaml_path)
     throw std::runtime_error(where + ": goal_taper_decel_share must be in (0, 1]");
   if (root.contains("passage")) {  // Phase 5B slice 3: passage commitment
     const auto & m = root.at("passage");
-    only(m, {"commitment", "commit_m", "lead_s", "inside_side_seed"}, where + ": passage");
+    only(m, {"commitment", "commit_m", "lead_s", "inside_side_seed", "edge_pose", "edge_seed", "lead_edge"}, where + ": passage");
+    if (m.contains("edge_pose") && !m.at("edge_pose").is_null()) {  // Phase 5B Task 11 step 3
+      const auto & e = m.at("edge_pose");
+      if (!e.is_array() || e.size() != 6) throw std::runtime_error(where + ": passage.edge_pose must list six joint values");
+      Joints q;
+      for (int j = 0; j < 6; ++j) {
+        if (!e[j].is_number() || !std::isfinite(e[j].get<double>()))
+          throw std::runtime_error(where + ": passage.edge_pose entries must be numbers");
+        q(j) = e[j].get<double>();
+      }
+      c.edge_pose = q;
+    }
+    c.edge_seed = boolean(m, "edge_seed", c.edge_seed, where);
+    c.lead_edge = boolean(m, "lead_edge", c.lead_edge, where);
+    if ((c.edge_seed || c.lead_edge) && !c.edge_pose)
+      throw std::runtime_error(where + ": passage.edge_seed and passage.lead_edge need passage.edge_pose");
     c.inside_side_seed = boolean(m, "inside_side_seed", c.inside_side_seed, where);
     c.passage_commitment = boolean(m, "commitment", c.passage_commitment, where);
     c.commit_m = number(m, "commit_m", c.commit_m, where);

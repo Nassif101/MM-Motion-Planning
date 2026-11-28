@@ -102,6 +102,13 @@ struct MediumConfig
   // (the pan beyond kPanSideRad: vertical_carry, vertical_carry_right) only the one on the inside of that turn is
   // offered (MediumPlanner, passage_turn); false: today (logs byte-identical)
   bool inside_side_seed = false;
+  // Phase 5B Task 11 step 3 (yaml passage.edge_pose, six joint values; none: off): the compact edge-on pose, its pan
+  // to the left (the planner's seed pose "edge_on"; "edge_on_right" is its mirror, mirrored_pose).
+  // edge_seed: in front of a passage the one on the inside of the route's turn is a pose seed (both on a straight
+  // approach). lead_edge: the lead term (weights.passage_lead) pulls to that pose, where it passes the passage, instead
+  // of to the first passable plan's posture. Both false: today.
+  std::optional<Joints> edge_pose;
+  bool edge_seed = false, lead_edge = false;
   // Phase 5B Task 10 (the steady braking): the progress reference's taper towards the goal (mmm::goal_taper_speed),
   // a = goal_taper_decel_share x the envelope's deceleration for decel; linear: today
   mmm::GoalTaper goal_taper = mmm::GoalTaper::Linear;

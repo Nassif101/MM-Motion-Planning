@@ -133,6 +133,7 @@ bool MediumPlanner::set_route(const mmm::Route & route, const mobile_manipulator
     kept_at_.reset();
     inside_side_ = 0;
     inside_at_.reset();
+    edge_judged_at_.reset();
     last_side_.clear();
     resume_.clear();
     out_ = PlanOutput{};
@@ -153,9 +154,18 @@ bool MediumPlanner::set_route(const mmm::Route & route, const mobile_manipulator
 Joints MediumPlanner::seed_pose(const std::string & name) const
 {
   const size_t plus = name.find('+');
-  const auto base = seed_poses_.find(name.substr(0, plus));
-  if (base == seed_poses_.end()) throw std::invalid_argument("MediumPlanner: seed " + name + " is not a known pose");
-  Joints q = base->second;
+  const std::string stem = name.substr(0, plus);
+  Joints q;
+  // Phase 5B Task 11 step 3: the configured edge-on pose and its mirror (passage.edge_pose; no qualified pose)
+  if (problem_.config().edge_pose && stem == kEdgeSeed) {
+    q = *problem_.config().edge_pose;
+  } else if (problem_.config().edge_pose && stem == kEdgeSeedRight) {
+    q = mirrored_pose(*problem_.config().edge_pose);
+  } else {
+    const auto base = seed_poses_.find(stem);
+    if (base == seed_poses_.end()) throw std::invalid_argument("MediumPlanner: seed " + name + " is not a known pose");
+    q = base->second;
+  }
   for (size_t at = plus; at != std::string::npos;) {
     const size_t next = name.find('+', at + 1);
     const std::string part = name.substr(at + 1, next == std::string::npos ? std::string::npos : next - at - 1);
@@ -335,6 +345,15 @@ std::vector<bool> commitment_eligible(const std::vector<CommitmentCandidate> & c
   return out;
 }
 
+Joints mirrored_pose(const Joints & q)
+{
+  Joints m = q;
+  m(0) = -q(0);
+  m(3) = -q(3);
+  m(5) = -q(5);
+  return m;
+}
+
 double passage_turn(const mmm::Route & route, const Passage & passage)
 {
   constexpr double kStep = 0.05;
@@ -496,6 +515,54 @@ const PlanOutput & MediumPlanner::plan(double now, const mmm::State & measured, 
       kept_at_.reset();
     }
   }
+  // Phase 5B Task 11: the inside of the route's turn at the passage (passage_inside_side), kept for the passage
+  // (identified by its narrowest point in the world, as the kept posture's): a route update starting at the robot no
+  // longer has the turn behind it.
+  const bool lead_edge = cfg.lead_edge && cfg.weights.passage_lead > 0.0;
+  if (cfg.inside_side_seed || cfg.edge_seed || lead_edge) {
+    if (!task.passage) {
+      inside_side_ = 0;
+      inside_at_.reset();
+    } else {
+      if (inside_at_) {
+        const double s = route_->project_range(*inside_at_, 0.0, route_->length()).s;
+        if (task.passage->s_start > s + kNewPassageM || task.passage->s_end < s - kNewPassageM) {
+          inside_side_ = 0;
+          inside_at_.reset();
+        }
+      }
+      if (inside_side_ == 0) {
+        inside_side_ = inside_side(passage_turn(*route_, *task.passage));
+        if (inside_side_ != 0) inside_at_ = route_->at(task.passage->s_narrowest);
+      }
+    }
+  }
+  // Step 3 (passage.lead_edge): the lead term's target is the edge-on pose on the inside of the turn (the left one
+  // first on a straight approach) when it passes the passage, judged once per passage and side; where it does not
+  // pass (a beam) there is no target (the first passable plan's posture is not kept either, below)
+  if (lead_edge) {
+    if (!task.passage) {
+      edge_judged_at_.reset();
+    } else if (!kept_pose_) {
+      bool judged = false;
+      if (edge_judged_at_ && edge_judged_side_ == inside_side_) {
+        const double s = route_->project_range(*edge_judged_at_, 0.0, route_->length()).s;
+        judged = !(task.passage->s_start > s + kNewPassageM || task.passage->s_end < s - kNewPassageM);
+      }
+      if (!judged) {
+        edge_judged_at_ = route_->at(task.passage->s_narrowest);
+        edge_judged_side_ = inside_side_;
+        for (const int side : {1, -1}) {
+          if (inside_side_ == -side) continue;
+          const Joints q = side > 0 ? *cfg.edge_pose : mirrored_pose(*cfg.edge_pose);
+          if (!problem_.passable(q, task, world, now)) continue;
+          kept_pose_ = q;
+          kept_at_ = route_->at(task.passage->s_narrowest);
+          break;
+        }
+      }
+    }
+  }
   task.passage_pose = kept_pose_;
 
   const bool periodic = cfg.seeds_per_cycle == 0 && now - last_full_ >= cfg.full_multistart_period_s;
@@ -514,30 +581,17 @@ const PlanOutput & MediumPlanner::plan(double now, const mmm::State & measured, 
       if (name != "previous") poses.push_back(name);
   // Phase 5B Task 11: at a passage after a turn of the route, the side seeds on the outside of the turn are not offered
   // (the arm-turn analysis: a pan to the outside makes the plan cut the corner into the door post, R4 13/31 against
-  // 20/21 to the inside). The side is kept for the passage (identified by its narrowest point in the world, as the
-  // kept posture's): a route update starting at the robot no longer has the turn behind it.
-  if (cfg.inside_side_seed) {
-    if (!task.passage) {
-      inside_side_ = 0;
-      inside_at_.reset();
-    } else {
-      if (inside_at_) {
-        const double s = route_->project_range(*inside_at_, 0.0, route_->length()).s;
-        if (task.passage->s_start > s + kNewPassageM || task.passage->s_end < s - kNewPassageM) {
-          inside_side_ = 0;
-          inside_at_.reset();
-        }
-      }
-      if (inside_side_ == 0) {
-        inside_side_ = inside_side(passage_turn(*route_, *task.passage));
-        if (inside_side_ != 0) inside_at_ = route_->at(task.passage->s_narrowest);
-      }
-    }
-    if (inside_side_ != 0)
-      poses.erase(std::remove_if(poses.begin(), poses.end(), [&](const std::string & name) {
-                    const double pan = seed_pose(name)(0);
-                    return inside_side_ > 0 ? pan < -kPanSideRad : pan > kPanSideRad;
-                  }), poses.end());
+  // 20/21 to the inside)
+  if (cfg.inside_side_seed && inside_side_ != 0)
+    poses.erase(std::remove_if(poses.begin(), poses.end(), [&](const std::string & name) {
+                  const double pan = seed_pose(name)(0);
+                  return inside_side_ > 0 ? pan < -kPanSideRad : pan > kPanSideRad;
+                }), poses.end());
+  // Step 3 (passage.edge_seed): in front of a passage the edge-on pose on the inside of the turn is a pose seed too
+  // (both on a straight approach)
+  if (cfg.edge_seed && task.passage) {
+    if (inside_side_ >= 0) poses.push_back(kEdgeSeed);
+    if (inside_side_ <= 0) poses.push_back(kEdgeSeedRight);
   }
   // A pose seed: on from its last iterate when the cap cut its last turn short (live campaign A: under load the swing
   // seeds never finished from a cold start), else from the pose; while the published plan waits or is blocked
@@ -787,7 +841,8 @@ const PlanOutput & MediumPlanner::plan(double now, const mmm::State & measured, 
                                                     out.seeds[best].passable.has_value(), moving(out.samples, task));
   // Phase 5B slice 3c: the first published feasible plan that passes the passage (judged passable, or crossing it)
   // gives the posture kept for it: its posture at the sample nearest the narrowest point past the start, else its last
-  if (cfg.weights.passage_lead > 0.0 && task.passage && any_feasible && !kept_pose_) {  // (review M1: only when on)
+  // (Task 11 step 3: not with passage.lead_edge, whose target is the fixed edge-on pose or none)
+  if (cfg.weights.passage_lead > 0.0 && !cfg.lead_edge && task.passage && any_feasible && !kept_pose_) {  // (review M1: only when on)
     const auto & p = *task.passage;
     const double end_s = task.s0 + progress(results[best].traj, task);
     const bool crosses = !out.seeds[best].passable && end_s >= p.s_end;

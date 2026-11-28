@@ -108,6 +108,13 @@ double passage_turn(const mmm::Route & route, const Passage & passage);
 constexpr double kPassageTurnRad = 0.3;
 int inside_side(double turn);
 
+// Phase 5B Task 11 step 3: an arm pose mirrored across the base's x-z plane (the pan and the two wrist rolls,
+// wrist_1 and wrist_3, negated): vertical_carry_right is vertical_carry's.
+Joints mirrored_pose(const Joints & q);
+// The seed poses of passage.edge_pose (MediumPlanner::seed_pose): the pose and its mirror.
+inline const char * const kEdgeSeed = "edge_on";
+inline const char * const kEdgeSeedRight = "edge_on_right";
+
 // The iterations an incumbent that waits gets before the pose seeds (the rest of the budget goes to them).
 constexpr int kWaitingIncumbentIterations = 5;
 
@@ -249,6 +256,8 @@ private:
   std::optional<Eigen::Vector2d> kept_at_;            // where its passage's narrowest point was (the world, not arc)
   int inside_side_ = 0;                               // passage_inside_side
   std::optional<Eigen::Vector2d> inside_at_;          // where that passage's narrowest point was (the world)
+  std::optional<Eigen::Vector2d> edge_judged_at_;     // passage.lead_edge: the passage the edge pose was judged for ...
+  int edge_judged_side_ = 0;                          // ... and the inside side then
   PlanOutput out_;
 };
 }  // namespace mobile_manipulator_medium

@@ -64,6 +64,10 @@ passage:
   commit_m: 1.0
   lead_s: 3.5            # the lead term (weights.passage_lead) from this long before the passage
   inside_side_seed: false  # Phase 5B Task 11: at a passage only the side seed on the inside of the route's turn
+  edge_pose: null        # Task 11 step 3: the compact edge-on pose (six joint values, the pan to the left; the planner
+                         # mirrors it for the right), e.g. [0.34, 0.92, -1.31, 0.92, 1.63, 0.04]: R4's crossing posture
+  edge_seed: false       # ... as a pose seed in front of a passage (the one on the inside of the route's turn)
+  lead_edge: false       # ... as the lead term's target where it passes the passage (needs weights.passage_lead > 0)
 # Static torque limits (N m) in the model's joint order, null: none. 60 % of the URDF efforts (160, 90, 40, 30, 20; the
 # Unity arm drives' force limits), 40 % left for dynamic loads; every qualified pose, the hold-only level_extension
 # included, is within them (user decision 2026-10-30, replacing 1.10 x the driving poses' largest; phase5a.md).
