@@ -1171,3 +1171,18 @@ TEST(Problem, ComfortPullHoldsInFreeSpaceAndReleasesBeforeAConflict)
   const double conflict_cost = p.cost_terms(t, conflict_task, world_of({}), 0.0).at("comfort");
   EXPECT_NEAR(free_cost / conflict_cost, (c.weights.comfort + 2.0) / c.weights.comfort, 1e-6);
 }
+
+TEST(MediumConfig, InsideSideSeedLoadsOffByDefault)
+{
+  // Phase 5B Task 11: passage.inside_side_seed (false: today, in the code and in the shipped profiles)
+  EXPECT_FALSE(mmd::MediumConfig{}.inside_side_seed);
+  for (const std::string name : {"medium.yaml", "medium_5hz.yaml", "medium_4joint.yaml"})
+    EXPECT_FALSE(mmd::load_medium_config(share("mobile_manipulator_medium") + "/config/" + name).inside_side_seed) << name;
+  const auto dir = std::filesystem::temp_directory_path();
+  const auto good = dir / ("medium_inside_" + std::to_string(::getpid()) + ".yaml");
+  std::ofstream(good) << "passage:\n  inside_side_seed: true\n";
+  EXPECT_TRUE(mmd::load_medium_config(good.string()).inside_side_seed);
+  const auto bad = dir / ("medium_inside_bad_" + std::to_string(::getpid()) + ".yaml");
+  std::ofstream(bad) << "passage:\n  inside_side_seed: 1.5\n";
+  EXPECT_THROW(mmd::load_medium_config(bad.string()), std::runtime_error);
+}

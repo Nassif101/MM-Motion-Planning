@@ -99,6 +99,15 @@ constexpr double kMergeTolerance = 0.02;
 // A heading error beyond this stops the base to turn in place (the seeds' pacing).
 constexpr double kTurnInPlaceRad = 0.5;
 
+// Phase 5B Task 11: the route's turn at a passage: its signed heading change (rad; left, counter-clockwise, positive;
+// summed along the route, so a turn-around is +-pi) from kPassageApproachM before the passage's start to its narrowest
+// point. (R4's door: the passage starts 0.7 m of arc before the door plane, inside the route's last turn.)
+constexpr double kPassageApproachM = 1.5;
+double passage_turn(const mmm::Route & route, const Passage & passage);
+// The inside of a turn: +1 left, -1 right; 0 for a turn below kPassageTurnRad (a straight approach: no side).
+constexpr double kPassageTurnRad = 0.3;
+int inside_side(double turn);
+
 // The iterations an incumbent that waits gets before the pose seeds (the rest of the budget goes to them).
 constexpr int kWaitingIncumbentIterations = 5;
 
@@ -159,6 +168,11 @@ public:
   // Phase 5B slice 3c: the passable posture kept for the passage ahead (the first published plan that passes it),
   // the lead term's target; none without a passage or before such a plan.
   const std::optional<Joints> & kept_passage_pose() const { return kept_pose_; }
+  // Phase 5B Task 11 (passage.inside_side_seed): the inside of the route's turn at the passage ahead (+1 left, -1
+  // right; 0: no passage, a straight approach or the switch off). The side pose seeds on the other side (the pan beyond
+  // kPanSideRad the other way) are not offered while it is set. Kept for the passage once found (a route update that
+  // starts at the robot drops the turn behind it).
+  int passage_inside_side() const { return inside_side_; }
   const MediumProblem & problem() const { return problem_; }
   // The solution the last plan published (none before the first plan or after a new route).
   const Trajectory * last_trajectory() const { return last_ ? &*last_ : nullptr; }
@@ -233,6 +247,8 @@ private:
   std::vector<long> passable_key_;                    // the passage (and route) the cache is for
   std::optional<Joints> kept_pose_;                   // kept_passage_pose
   std::optional<Eigen::Vector2d> kept_at_;            // where its passage's narrowest point was (the world, not arc)
+  int inside_side_ = 0;                               // passage_inside_side
+  std::optional<Eigen::Vector2d> inside_at_;          // where that passage's narrowest point was (the world)
   PlanOutput out_;
 };
 }  // namespace mobile_manipulator_medium

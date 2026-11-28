@@ -155,7 +155,8 @@ MediumConfig load_medium_config(const std::string & yaml_path)
     throw std::runtime_error(where + ": goal_taper_decel_share must be in (0, 1]");
   if (root.contains("passage")) {  // Phase 5B slice 3: passage commitment
     const auto & m = root.at("passage");
-    only(m, {"commitment", "commit_m", "lead_s"}, where + ": passage");
+    only(m, {"commitment", "commit_m", "lead_s", "inside_side_seed"}, where + ": passage");
+    c.inside_side_seed = boolean(m, "inside_side_seed", c.inside_side_seed, where);
     c.passage_commitment = boolean(m, "commitment", c.passage_commitment, where);
     c.commit_m = number(m, "commit_m", c.commit_m, where);
     if (!(std::isfinite(c.commit_m) && c.commit_m > 0.0))

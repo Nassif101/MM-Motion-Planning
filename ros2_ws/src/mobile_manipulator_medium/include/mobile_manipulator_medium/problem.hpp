@@ -98,6 +98,10 @@ struct MediumConfig
   // Phase 5B slice 3c: the lead term (weights.passage_lead) acts from this long before the passage, at the seeds'
   // speed there (s, > 0)
   double lead_s = 3.5;
+  // Phase 5B Task 11 (yaml passage.inside_side_seed): at a passage after a turn of the route, of the side pose seeds
+  // (the pan beyond kPanSideRad: vertical_carry, vertical_carry_right) only the one on the inside of that turn is
+  // offered (MediumPlanner, passage_turn); false: today (logs byte-identical)
+  bool inside_side_seed = false;
   // Phase 5B Task 10 (the steady braking): the progress reference's taper towards the goal (mmm::goal_taper_speed),
   // a = goal_taper_decel_share x the envelope's deceleration for decel; linear: today
   mmm::GoalTaper goal_taper = mmm::GoalTaper::Linear;

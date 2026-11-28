@@ -131,6 +131,8 @@ bool MediumPlanner::set_route(const mmm::Route & route, const mobile_manipulator
     blocked_ = false;
     kept_pose_.reset();
     kept_at_.reset();
+    inside_side_ = 0;
+    inside_at_.reset();
     last_side_.clear();
     resume_.clear();
     out_ = PlanOutput{};
@@ -333,6 +335,22 @@ std::vector<bool> commitment_eligible(const std::vector<CommitmentCandidate> & c
   return out;
 }
 
+double passage_turn(const mmm::Route & route, const Passage & passage)
+{
+  constexpr double kStep = 0.05;
+  const double a = std::max(0.0, passage.s_start - kPassageApproachM), b = std::min(route.length(), passage.s_narrowest);
+  double turn = 0.0, heading = route.heading_at(a);
+  for (double s = a; s < b;) {
+    s = std::min(b, s + kStep);
+    const double next = route.heading_at(s);
+    turn += wrap(next - heading);
+    heading = next;
+  }
+  return turn;
+}
+
+int inside_side(double turn) { return turn >= kPassageTurnRad ? 1 : turn <= -kPassageTurnRad ? -1 : 0; }
+
 bool waits_under_commitment(bool waits, bool rule_chose_costlier, bool judged, bool moves)
 {
   return waits || (rule_chose_costlier && !judged && !moves);
@@ -494,6 +512,33 @@ const PlanOutput & MediumPlanner::plan(double now, const mmm::State & measured, 
   else
     for (const auto & name : cfg.seeds)
       if (name != "previous") poses.push_back(name);
+  // Phase 5B Task 11: at a passage after a turn of the route, the side seeds on the outside of the turn are not offered
+  // (the arm-turn analysis: a pan to the outside makes the plan cut the corner into the door post, R4 13/31 against
+  // 20/21 to the inside). The side is kept for the passage (identified by its narrowest point in the world, as the
+  // kept posture's): a route update starting at the robot no longer has the turn behind it.
+  if (cfg.inside_side_seed) {
+    if (!task.passage) {
+      inside_side_ = 0;
+      inside_at_.reset();
+    } else {
+      if (inside_at_) {
+        const double s = route_->project_range(*inside_at_, 0.0, route_->length()).s;
+        if (task.passage->s_start > s + kNewPassageM || task.passage->s_end < s - kNewPassageM) {
+          inside_side_ = 0;
+          inside_at_.reset();
+        }
+      }
+      if (inside_side_ == 0) {
+        inside_side_ = inside_side(passage_turn(*route_, *task.passage));
+        if (inside_side_ != 0) inside_at_ = route_->at(task.passage->s_narrowest);
+      }
+    }
+    if (inside_side_ != 0)
+      poses.erase(std::remove_if(poses.begin(), poses.end(), [&](const std::string & name) {
+                    const double pan = seed_pose(name)(0);
+                    return inside_side_ > 0 ? pan < -kPanSideRad : pan > kPanSideRad;
+                  }), poses.end());
+  }
   // A pose seed: on from its last iterate when the cap cut its last turn short (live campaign A: under load the swing
   // seeds never finished from a cold start), else from the pose; while the published plan waits or is blocked
   // (holding_first), holding first (a seed that drives while it swings would put the panel into the frame it waits at).

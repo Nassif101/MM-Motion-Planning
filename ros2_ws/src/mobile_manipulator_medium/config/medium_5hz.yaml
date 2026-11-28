@@ -63,6 +63,7 @@ passage:
   commitment: true       # the default since Phase 5B checkpoint 3 (user 2026-11-28)
   commit_m: 1.0
   lead_s: 3.5            # the lead term (weights.passage_lead) from this long before the passage
+  inside_side_seed: false  # Phase 5B Task 11: at a passage only the side seed on the inside of the route's turn
 # Static torque limits (N m) in the model's joint order, null: none. 60 % of the URDF efforts (160, 90, 40, 30, 20; the
 # Unity arm drives' force limits), 40 % left for dynamic loads; every qualified pose, the hold-only level_extension
 # included, is within them (user decision 2026-10-30, replacing 1.10 x the driving poses' largest; phase5a.md).

@@ -1468,3 +1468,147 @@ TEST(Planner, WaitingIterationsSetterGivesTheWaitingIncumbentMore)
   auto pl = planner();
   EXPECT_THROW(pl.set_waiting_iterations(0), std::invalid_argument);
 }
+
+// --- Phase 5B Task 11: at a passage only the side seed on the inside of the route's turn ---
+
+namespace
+{
+// Towards the gap at x = 0 along +x after a corner at (-1.5, 0): from the north (a left turn) or the south (a right one)
+mmm::Route corner_route(bool left, double end = 2.0)
+{
+  return mmm::Route({{-1.5, left ? 2.0 : -2.0}, {-1.5, 0.0}, {end, 0.0}});
+}
+
+std::set<std::string> offered(const mmd::PlanOutput & out)
+{
+  std::set<std::string> names;
+  for (const auto & seed : out.seeds) names.insert(seed.name);
+  return names;
+}
+}  // namespace
+
+TEST(Planner, PassageTurnIsTheRoutesSignedHeadingChangeOnTheApproach)
+{
+  // the heading change of the route from kPassageApproachM before the passage's start to its narrowest point, left
+  // (counter-clockwise) positive, summed along the route (a turn-around is +-pi, not wrapped away)
+  const mmd::Passage gap{2.4, 3.9, 3.5};  // on corner_route: the corner at s = 2.0, the gap at s = 3.5
+  EXPECT_NEAR(mmd::passage_turn(corner_route(true), gap), M_PI / 2, 1e-6);
+  EXPECT_NEAR(mmd::passage_turn(corner_route(false), gap), -M_PI / 2, 1e-6);
+  EXPECT_NEAR(mmd::passage_turn(straight_route(-2.0, 2.0), mmd::Passage{1.0, 2.5, 2.0}), 0.0, 1e-9);
+  // a corner further back than the approach is not the passage's turn
+  EXPECT_NEAR(mmd::passage_turn(corner_route(true), mmd::Passage{2.2 + mmd::kPassageApproachM, 5.0, 4.5}), 0.0, 1e-9);
+  // a corner beyond the narrowest point is not on the approach
+  EXPECT_NEAR(mmd::passage_turn(corner_route(true), mmd::Passage{0.5, 2.5, 1.5}), 0.0, 1e-9);
+  // three left corners (a turn-around and one more): the sum along the route, 3 pi / 2, not the end headings'
+  // difference (-pi / 2, a right turn)
+  const mmm::Route around({{0.0, 0.0}, {1.0, 0.0}, {1.0, 0.5}, {0.0, 0.5}, {0.0, 0.2}});
+  EXPECT_NEAR(mmd::passage_turn(around, mmd::Passage{1.2, 2.8, 2.7}), 1.5 * M_PI, 1e-6);
+  // the side: left +1, right -1, none below kPassageTurnRad
+  EXPECT_EQ(mmd::inside_side(0.6), 1);
+  EXPECT_EQ(mmd::inside_side(-0.6), -1);
+  EXPECT_EQ(mmd::inside_side(0.5 * mmd::kPassageTurnRad), 0);
+  EXPECT_EQ(mmd::inside_side(-0.5 * mmd::kPassageTurnRad), 0);
+}
+
+TEST(Planner, AtAPassageOnlyTheInsideSideSeedIsOffered)
+{
+  // In front of a passage after a left turn of the route only the left side seed (vertical_carry, pan +1.57) is offered,
+  // after a right turn only the right one; both on a straight approach, without a passage and with the switch off. The
+  // other pose seeds are always offered.
+  const auto world = gap_world(0.54);
+  struct Case
+  {
+    const char * what;
+    bool on, gap;
+    int turn;  // +1 left, -1 right, 0 straight
+    bool left, right;  // offered
+  };
+  for (const Case k : {Case{"left turn", true, true, 1, true, false}, Case{"right turn", true, true, -1, false, true},
+                       Case{"straight", true, true, 0, true, true}, Case{"left turn, no passage", true, false, 1, true, true},
+                       Case{"left turn, off", false, true, 1, true, true}}) {
+    auto c = test_config();
+    c.passage_commitment = true;
+    c.inside_side_seed = k.on;
+    c.seeds_per_cycle = 0;  // every pose seed offered this cycle
+    auto pl = planner(c);
+    mmm::State start = state(-1.5, 0.0, 0.0, pose("carry"));
+    if (k.turn == 0) {
+      pl.set_route(straight_route(-2.0, 2.0), {2.0, 0.0, 0.0}, 1);
+    } else {
+      pl.set_route(corner_route(k.turn > 0), {2.0, 0.0, 0.0}, 1);
+      start = state(-1.5, k.turn > 0 ? 0.4 : -0.4, k.turn > 0 ? -M_PI / 2 : M_PI / 2, pose("carry"));
+    }
+    Loop loop{pl, start};
+    const auto & out = loop.step(k.gap ? world : world_of({}));
+    ASSERT_NE(out.status, "stale_reused") << k.what;
+    ASSERT_EQ(out.passage.has_value(), k.gap) << k.what;
+    const auto names = offered(out);
+    EXPECT_EQ(names.count("vertical_carry") > 0, k.left) << k.what;
+    EXPECT_EQ(names.count("vertical_carry_right") > 0, k.right) << k.what;
+    for (const std::string other : {"fold", "fold_back", "level_extension"}) EXPECT_TRUE(names.count(other)) << k.what << " " << other;
+    EXPECT_EQ(pl.passage_inside_side(), k.on && k.gap ? k.turn : 0) << k.what;
+  }
+}
+
+TEST(Planner, TheInsideSideStaysWhenARouteUpdateDropsTheTurn)
+{
+  // A route update for the same goal starts where the robot is (B5 announces every replan): past the corner the new
+  // route is straight, but the passage is the same one, so the side stays; it is gone with the passage
+  const auto world = gap_world(0.54);
+  auto c = test_config();
+  c.passage_commitment = true;
+  c.inside_side_seed = true;
+  c.seeds_per_cycle = 0;
+  auto pl = planner(c);
+  pl.set_route(corner_route(true, 4.0), {4.0, 0.0, 0.0}, 1);
+  Loop loop{pl, state(-1.5, 0.4, -M_PI / 2, pose("carry"))};
+  loop.step(world);
+  ASSERT_EQ(pl.passage_inside_side(), 1);
+  pl.set_route(straight_route(-1.4, 4.0), {4.0, 0.0, 0.0}, 2);
+  Loop after{pl, state(-1.4, 0.0, 0.0, pose("carry"))};
+  after.now = loop.now;
+  const auto & out = after.step(world);
+  ASSERT_TRUE(out.passage.has_value());
+  EXPECT_EQ(pl.passage_inside_side(), 1);
+  const auto names = offered(out);
+  EXPECT_TRUE(names.count("vertical_carry"));
+  EXPECT_FALSE(names.count("vertical_carry_right"));
+  // past the gap (the same goal: the planner's state is not reset): no passage, no side
+  pl.set_route(straight_route(-1.4, 4.0), {4.0, 0.0, 0.0}, 3);
+  Loop past{pl, state(2.6, 0.0, 0.0, pose("vertical_carry"))};
+  past.now = after.now;
+  const auto & later = past.step(world);
+  EXPECT_FALSE(later.passage.has_value());
+  EXPECT_EQ(pl.passage_inside_side(), 0);
+}
+
+TEST(Planner, TheInsideSideIsFoundAnewForTheNextPassage)
+{
+  // Two gaps on one route, the first after a left turn, the second after a right turn: the side kept for the first is
+  // not the second's (a passage starting more than 1 m beyond the kept one's narrowest point is another passage)
+  const double half = 0.5 * 0.54 + 0.5;
+  const auto world = world_of({{"brace_left", Eigen::Vector3d(0.0, half, 1.475), Eigen::Vector3d(0.4, 1.0, 1.45), 0.0},
+                               {"brace_right", Eigen::Vector3d(0.0, -half, 1.475), Eigen::Vector3d(0.4, 1.0, 1.45), 0.0},
+                               {"brace_east", Eigen::Vector3d(3.0 + half, -1.5, 1.475), Eigen::Vector3d(1.0, 0.4, 1.45), 0.0},
+                               {"brace_west", Eigen::Vector3d(3.0 - half, -1.5, 1.475), Eigen::Vector3d(1.0, 0.4, 1.45), 0.0}});
+  const mmm::Route route({{-1.5, 2.0}, {-1.5, 0.0}, {3.0, 0.0}, {3.0, -3.5}});
+  auto c = test_config();
+  c.passage_commitment = true;
+  c.inside_side_seed = true;
+  c.seeds_per_cycle = 0;
+  auto pl = planner(c);
+  pl.set_route(route, {3.0, -3.5, -M_PI / 2}, 1);
+  Loop loop{pl, state(-1.5, 0.4, -M_PI / 2, pose("carry"))};
+  loop.step(world);
+  ASSERT_EQ(pl.passage_inside_side(), 1);
+  // between the gaps (a route update for the same goal: the start is projected over the whole route)
+  pl.set_route(route, {3.0, -3.5, -M_PI / 2}, 2);
+  Loop next{pl, state(2.0, 0.0, 0.0, pose("carry"))};
+  next.now = loop.now;
+  const auto & out = next.step(world);
+  ASSERT_TRUE(out.passage.has_value());
+  EXPECT_EQ(pl.passage_inside_side(), -1);
+  const auto names = offered(out);
+  EXPECT_FALSE(names.count("vertical_carry"));
+  EXPECT_TRUE(names.count("vertical_carry_right"));
+}
