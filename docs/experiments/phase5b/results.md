@@ -447,3 +447,34 @@ end with a wheel or the base against a DoorR4Frame post and the base under-turne
 axis's 1.57; weak pull off: 10 of 14). The door turn and the base's last turn overlap in the door's 4 cm slot; an earlier
 arm turn needs the base aligned first (a base-heading term: future work). Both pulls stay; the checkpoint 3 ruling
 (A) stands. (With the weak pull off the hallway first goal reached 60/60: the hallway arrivals are sensitive to it.)
+
+## Task 9: slice 3 gate and checkpoint 3 (2026-11-28)
+
+Checkpoint 3 (user, option A): slice 3 ships as passage commitment without the lead term; `passage.commitment: true`
+in the three shipped profiles. The shipped defaults reproduce the c7d runs byte for byte (r4_from_west s6), so c7d's
+240 runs are the gate's ensembles:
+
+| Gate item | Slice 1 | Slice 3 (c7d) | Met? |
+|---|---|---|---|
+| Gap, all eight cells (fewer stalls than slice 1, Fisher p < 0.05) | 129/160 | 155/160 (p < 0.0001) | yes |
+| Door: R4 door goal 58/60 or better | 58/60 | 59/60 | yes |
+| Door: half-turn about 3 s or more (median) | 1.78 s | 2.40 s | no (recorded) |
+| Beam 20/20, swing-free passes and fold_back wins not down | 20/20, 14, 18 | 20/20, 20, 19 | yes |
+| No new contact run | 0 | 0 | yes |
+| F2 cycle p99 within solve_cap_s (0.28 s) | 119 ms | 110 ms (gap) | yes |
+| 5 Hz door smoke run (5 seeds x 3 cells) | | 15/15 end without a config or timing error; all reach R4 | yes |
+
+Reported apart (user 2026-11-27): the hallway first goal 56/60 (slice 1 60/60), caused by the switch on a marginal
+arrival; the arrival line-up is the next step. Reference logs regenerated at the new defaults (reference_logs.json).
+
+### Problems and resolutions (slice 3)
+
+| Problem | Cause | Resolution |
+|---|---|---|
+| 31 gap stalls after slice 1 | F2 committed face-on (no cost-to-go) | passage commitment: gap 155/160 |
+| Door wedges (base against the post) | plans ending with the base skewed at the post | the wedge check (R4 59/60 against 55 without) |
+| Same-cycle hold-first | built the seeds holding the base at the door mouth | dropped (bisection: door 47 to 54) |
+| The rule's wait on passable plans | moving() against the nominal reach in a slowed passage | only unjudged winners wait (Task 7d) |
+| Late door turn (2.40 s) | holding the passage pose costs comfort; an earlier arm turn wedges the base in the slot | open: lead term and comfort variants all cost the door; a base-heading term later |
+| Hallway first goal 56/60 | the switch on a marginal turn-around arrival | open: the arrival line-up (next) |
+

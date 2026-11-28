@@ -45,6 +45,35 @@ Slice 2 then asked whether the two layers' margins should differ.
 - The remaining gap stalls are F2 going infeasible at 0.05 m in the two tightest gaps (0.48 m with 0.086 m of room,
   0.42 m with 0.056 m), not a hand-over effect.
 
+## Amendment 2026-11-28: passage commitment (slice 3, checkpoint 3)
+
+**Context.** An independent analysis of F2 (2026-11-27) found that the remaining gap stalls were not a margin problem:
+F2's 8 s objective has no cost-to-go, so a plan that drives in with the panel face-on and ends at the brace face was
+feasible and cheapest. The previous section's last consequence ("F2 going infeasible at 0.05 m in the two tightest
+gaps") is superseded: the room existed; F2 committed to a posture that could not use it.
+
+**Decision** (user, checkpoint 3, option A; `passage.commitment: true` in the shipped profiles):
+- F2 detects the passage ahead (the route stretch where its comfort pose would conflict) and judges each plan that
+  ends committed to it (within 1 m before it or inside it): its last posture must pass the rest of the passage within
+  0.10 m of B5's margins, and its base must not end wedged (within the base margin of an obstacle and more than 0.3 rad
+  off the route's heading). A plan crossing the whole passage is judged by its own collision rows.
+- A committed plan that is blocked is not eligible while another feasible plan is; a blocked incumbent makes the next
+  cycle try every pose seed, holding the base first, with the waiting incumbent's iteration share; an unjudged plan
+  that does not move, chosen by the rule over a cheaper blocked plan, counts as waiting.
+- The homotopy hysteresis compares labels without the passage class.
+- The lead term (`weights.passage_lead`, toward a kept passable posture) stays in the code, off: every variant moved the
+  door turn earlier but cost the R4 door goal (52-54/60, and 37/60 as designed), as did removing the comfort pulls.
+
+**Consequences.**
+- Gap 155/160 (slice 1 129, Task 0 86); R4 door goal 59/60 (58); beam 20/20, all 20 without a side swing (14); no
+  contact run; F2's cycle p99 within its cap; the 5 Hz profile runs.
+- The door's half-turn is 2.40 s before the plane (Task 0 1.30 s, slice 1 1.78 s), short of the ~3 s bar: an earlier
+  arm turn overlaps the base's last turn in R4's 4 cm-a-side slot and wedges the base.
+- The hallway first goal is 56/60 (slice 1 60/60): the switch moves the turn-around near R5's door mouth by a few
+  centimetres on an arrival that was already marginal (0.15 m tolerance); the arrival line-up is the next step.
+- Open: when every feasible plan is blocked, a blocked plan still drives in; reverse motion; a base-heading term before
+  narrow doors.
+
 ## Revisit when
 
 - F2's infeasibility in tight passages is addressed (posture switch timing, heading through the gap, the solver).

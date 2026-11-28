@@ -1793,6 +1793,28 @@ Keep old variant as baseline? the representation and backend options remain in `
 Follow-up: Task 12 (closed loop): motion quality for both arm masks; Phase 6: tilted openings, contact points.
 References: [phase5a.md](experiments/medium-horizon/phase5a.md) "Open-loop bench, solver and seeds".
 
+## 2026-11-28 - Phase 5B fixes, slice 3: passage commitment (checkpoint 3)
+
+Phase: 5B, stage 1 (the F2/B5 hand-over), Tasks 6-9 (slice 3 re-scoped after an independent F2 analysis)
+Component: `mobile_manipulator_medium` (the passage, the posture class, the commitment rule, the wedge check, the lead
+term off), `mobile_manipulator_campaign` (the Plans header's passage fields, `--iteration-budget`), `tools/plant`
+(`medium_diag` passage posture, `plant_campaign.py --iteration-budget`)
+Problem / hypothesis: the 31 gap stalls after slice 1 were a posture-commitment failure (F2 drove in face-on: a plan
+ending at the brace face was feasible and cheapest, no cost-to-go); the door's late turn the same cost structure.
+Variants considered: the iteration budget at 60 and 90 (not significant); passage commitment (chosen); the first slice
+3 (onset multistart, sticky pose, comfort release, clearance target: superseded); the lead term at three settings and
+as designed (rejected); the comfort pulls off (rejected).
+Decision: (user, 2026-11-28, option A) `passage.commitment: true` in the shipped profiles; the lead term off.
+Reason: gap 129 to 155/160 (p < 0.0001), R4 door goal 59/60, beam all swing-free; every earlier-turn variant cost the door.
+Benchmark scenario(s): E3's eight gap cells, `corpus_door.json`, `v2_low_beam_123_nav`.
+Metrics before / after: gap 129 -> 155/160; R4 door goal 58 -> 59/60 (full scripts 58 -> 55: hallway arrivals); door
+half-turn 1.78 -> 2.40 s (bar ~3 s missed); beam swing-free 14 -> 20/20; contact runs 0; F2 p99 within the cap; 5 Hz runs.
+Trade-offs / regressions: the hallway first goal 60 -> 56/60 (the turn-around near R5's door counts as a passage).
+Keep old variant as baseline? Yes: slice 1 (`s1_traj`), the switch off.
+Follow-up: the arrival line-up step (next, measured with the switch on); later the all-blocked case, reverse motion, a
+base-heading term before narrow doors.
+References: [results.md](experiments/phase5b/results.md), [ADR 0021](adr/0021-medium-b5-hand-over.md).
+
 ## 2026-11-27 - Phase 5B fixes, slice 2: one margin for F2 and B5 (checkpoint 2)
 
 Phase: 5B, stage 1 (the F2/B5 hand-over), Tasks 3-5
