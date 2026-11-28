@@ -408,7 +408,7 @@ The chosen one then runs on gap and beam.
 Then the user rules on the defaults.
 
 **Out:** the base's approach heading (future work, unless this shows it is what still blocks the bar). The goal
-refusal (the 0.90 m core doors) is Task 13.
+refusal for the 0.90 m core doors is not fixed (user 2026-11-28: they avoid those two doors).
 
 ## Constraints
 
