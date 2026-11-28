@@ -353,6 +353,63 @@ and at 5 Hz (the 5 Hz smoke's miss stopped 0.22 m past and 0.17 m beside the goa
 goal, gap and beam not worse, no new contact run; with Part 2 the last metre faster than slice 3's 8.1 s. **Out:** reverse motion, a
 correction after arrival.
 
+### Slice 3, the passage clearance (Task 12, user 2026-11-28, after the viewer sessions)
+
+**Why.** The user's viewer sessions and the 60 `c7d` door runs (experiment_runs/viewer-2026-11-28/first_pass.py):
+- **F2 has a passing plan early and loses it.** A passable plan first wins at a median 2.80 m before R4's door. The
+  winner is passable for good only from 0.55 m (12 of 59 runs never), which is the late half-turn. 146 passable winners
+  were lost the next cycle, in 54 of 59 runs:
+  - 127 times the warm-started `previous` re-optimized back to a blocked (carry) end posture;
+  - 19 times it went infeasible;
+  - 74 times the winning seed was not retried (2-3 of 6 pose seeds per cycle).
+  A feasible passable plan never lost to a blocked one: the commitment rule holds, the loss is upstream.
+- **The passing posture skims the frame.** It is the cheapest blend, e.g. door B: pan 0.5, wrist_1 0.9, wrist_2 1.6,
+  with the panel 0.58 m across the door. With the base centred it clears the jamb by 0.059 m (executed 0.063 m, no
+  contact); `vertical_carry` clears it by 0.28 m.
+- **Clearance barely enters the choice.** Over 634 cycles where a passable `vertical_carry` plan lost to a passable
+  winner, it cost more in comfort (median +0.089, q3 +0.42) and smooth (+0.039); the clearance term was even (median
+  0). The hinge counts only while the door is inside the plan, and only on each sample's closest row, while the comfort
+  pull is paid over the whole plan.
+
+**Design** (each part a switch; off keeps the logs byte-identical):
+1. **The passage clearance term** (`weights.passage_clearance`, 0 = off; `passage.clearance_m`):
+   - **What it prices:** with passage commitment on and a passage ahead, the hinge `0.5 w max(0, clearance_m - d)^2`
+     on the plan's posture where it passes the passage's narrowest point.
+   - **Which posture:** the plan's own sample nearest to the narrowest point when the plan reaches it. Otherwise the
+     plan's last posture placed at the narrowest point on the route, at the passable check's lateral and heading
+     offset that gives it the most room.
+   - **d:** the least distance of the arm and panel rows (not the base's) to the obstacles there.
+   - **Where it acts:** linearized in the QP through that sample's state, and in the merit and the cost terms
+     (`passage_clearance`, only when on).
+   - **It is soft.** The passable filter stays at B5's margins: a posture that passes only within the target still
+     passes, at a cost. Where no posture reaches the target (cluttered hallways and odd passages that need a tilt,
+     the user's concern), the cheapest passing one still wins.
+2. **Retry the passing seed** (`passage.retry_passable_seed`): the pose seed whose plan last won passable for the passage
+   ahead is among the next cycles' seeds until that passage is behind. It is carried through `previous`, which keeps
+   its plan's origin seed, and comes on top of the rotation (at most one more solve per cycle).
+3. **A lower carry pull** (the user): `weights.comfort_free` 1.0 instead of 5.0, as a variant on top of the better of
+   1 and 2. Earlier results: both pulls off turned the arm at 4.1 s but reached R4 only 47/60; `comfort_free` 0.5 and
+   2 switched side at `gate_right_swing`, so that cell joins this variant's check.
+
+**Variants** (door set first, 60 runs each):
+- `t12_retry`: 2 only;
+- `t12_c10`: 1 at 0.10 m, plus 2;
+- `t12_c15`: 1 at 0.15 m, plus 2;
+- `t12_cf1`: the better of `t12_c10` and `t12_c15`, plus `comfort_free` 1.0.
+The weight starts at 200: a 0.10 m shortfall then costs about 1, above the upright plans' comfort excess (q3 0.42).
+The chosen one then runs on gap and beam.
+
+**Measured:**
+- the door bar (the executed half-turn done at least 0.7 m before the door plane, median);
+- the R4 door goal (58/60 or better) and the hallway first goal;
+- where the winner becomes passable for good, and how many passable winners were lost;
+- the panel's clearance to the frame and its width across the door at the crossing;
+- gap and beam not worse, no new contact run, F2's cycle p99 within `solve_cap_s`.
+Then the user rules on the defaults.
+
+**Out:** the base's approach heading (future work, unless this shows it is what still blocks the bar). The goal
+refusal (the 0.90 m core doors) is Task 13.
+
 ## Constraints
 
 - Ownership: the ROS-free framework (`mobile_manipulator_medium`, `mobile_manipulator_mpc`, `mobile_manipulator_campaign`)

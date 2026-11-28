@@ -478,3 +478,69 @@ variants; results.md.
 - [ ] **Step 4:** the chosen setting on gap and beam (and the door's hallway goals); results, ledger; the user rules on
   the defaults.
 
+### Task 12: the passage clearance (spec "Slice 3, the passage clearance", user 2026-11-28)
+
+**Files:**
+- `mobile_manipulator_medium`:
+  - `problem.hpp/.cpp`: the term;
+  - `planner.hpp/.cpp`: the retried seed and the origin seed carried through `previous`;
+  - `medium_config.cpp` and the three shipped yaml files: the keys, off;
+  - tests in `test_problem.cpp`, `test_planner.cpp`, and the config tests where the passage keys are tested.
+- `tools/plant/medium_diag.py`: `passable_commit`, with its test.
+- `tools/plant/panel_clearance.py` (new): forward kinematics from the plant's `robot.xml` and the site's `boxes.yaml`,
+  with its test.
+- `docs/experiments/phase5b/`: `medium_t12_*.yaml` and results.md.
+
+**Interfaces:**
+- **Config:**
+  - `MediumWeights::passage_clearance` (yaml `weights.passage_clearance`, default 0 = off; refused unless finite >= 0);
+  - `MediumConfig::passage_clearance_m` (yaml `passage.clearance_m`, default 0.10; refused unless above
+    `arm_margin_m`);
+  - `MediumConfig::retry_passable_seed` (yaml `passage.retry_passable_seed`, default false).
+- **`MediumProblem::passage_clearance(const Trajectory &, const RouteTask &, const mmm::World &, double now) const`**
+  returns `std::optional<PassageClearance>{double distance_m; int sample; mmm::State at;}`:
+  - nullopt without a passage, or when the plan's end is past the passage's end;
+  - `sample` is -1 when the end posture is placed at the narrowest point.
+  `cost_terms` gains `passage_clearance` only when the weight is > 0.
+- **`medium_diag.passable_commit(frames, plane_y=DOOR_PLANE_Y)`** returns
+  `{"first_m", "good_m", "lost": {"relaxed", "infeasible", "not_retried"}}`, in route metres to the last passage's
+  narrowest point before the crossing (first_pass.py's definitions).
+- **`panel_clearance.py`:** `crossing(frames, door)` returns the panel's least clearance to the door's boxes and its
+  width across the door while the base crosses.
+
+- [ ] **Step 1: The two diagnostics, tests first.**
+  - `passable_commit` on synthetic Plans frames: first, good and each kind of loss.
+  - `panel_clearance`:
+    - `carry`'s panel extent matches `footprint_profiles.yaml` less its 0.02 m allowance (x -0.68..0.52,
+      y ±0.60), and `vertical_carry`'s panel lies within the wheels' ±0.385 m;
+    - at door B with the base centred, `vertical_carry` clears its jamb by 0.28 m and the executed blend by 0.059 m.
+  - Run them on `c7d`. Expected: first 2.80 m, good 0.55 m, 146 lost. **Commit.**
+- [ ] **Step 2: Failing tests for the term.**
+  - `Problem.PassageClearanceIsOffWithoutTheWeightOrAPassage`.
+  - `Problem.PassageClearancePricesTheEndPostureAtTheNarrowestPoint`, in a two-jamb door world: the blend pays,
+    `vertical_carry` at the target pays nothing.
+  - `Problem.PassageClearanceUsesThePlansSampleOnceItReachesTheNarrowestPoint`.
+  - `Problem.PassageClearanceIgnoresTheBaseRows`.
+  - `Problem.PassageClearanceGradientPredictsTheMeritChange`.
+  - `MediumConfig.PassageClearanceKeysLoadOffByDefault`, which also checks the refusals.
+- [ ] **Step 3: Failing tests for the retry.**
+  - `Planner.TheLastPassableWinnersSeedIsRetriedWhileThePassageIsAhead`, including when `previous` carried it.
+  - `Planner.TheRetriedSeedIsDroppedOnceThePassageIsBehind`.
+- [ ] **Step 4: Implement, then the gates.** Run (FAIL), implement, run (PASS). Each test must fail against a mutant:
+  - the base rows counted;
+  - the end posture always used;
+  - the seed never dropped;
+  - the origin not carried.
+  Then:
+  - the medium, campaign and tools suites (mpc skipped: unchanged);
+  - the reference fingerprints EQUAL x3, everything off.
+  **Commit** (code).
+- [ ] **Step 5: Door sets** (caffeinated), each against `c7d`, with the measures from the spec's "Measured" list:
+  - first `t12_retry`, `t12_c10`, `t12_c15`;
+  - then `t12_cf1` on the better of `t12_c10` and `t12_c15`.
+  Results. **Commit.**
+- [ ] **Step 6: Gap, beam and the review.**
+  - Run the chosen setting on gap and beam, plus `gate_right_swing` x20 if `comfort_free` changed.
+  - Results and the ledger; review prompt; subagent review.
+  - The user rules on the defaults.
+
