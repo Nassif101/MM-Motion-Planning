@@ -442,3 +442,25 @@ true`); results.md.
   posture before a passage). **Commit.** **Stop for checkpoint 3:** the user rules on the defaults (their own commit,
   references re-recorded), then the whole-branch review and, on the user's word, push/merge. Recorded for after 5B:
   the door's base against the frame post, reverse motion, the goal taper, plans riding the margin; then the F1/F3 spec.
+
+### Task 10: the arrival step (spec "The arrival step", user 2026-11-28)
+
+**Files:** `mobile_manipulator_medium` (`problem.hpp/.cpp`: the contour ramp, `target_speed`; `medium_config.cpp`; yaml),
+`mobile_manipulator_mpc` (`formulation.hpp/.cpp`: `progress_speed_at`'s cap; the config loader; `wholebody_mpc.yaml`),
+tests in `test_problem.cpp`, `test_formulation.cpp` / `test_controller.cpp`; `docs/experiments/phase5b/` variants.
+
+**Interfaces:**
+- `MediumWeights::goal_contour` (yaml `weights.goal_contour`, 0 = off): the contour weight is `contour + (goal_contour -
+  contour) * goal_approach(goal_s, s)` when `goal_contour > contour`, else `contour`.
+- `MediumConfig::goal_taper` and `MpcConfig::goal_taper` (`linear` default | `decel`), with `goal_taper_decel_share`
+  (start 0.5 of the envelope's deceleration): the reference speed `max(breakaway, min(v_nom, sqrt(2 a d)))` for `decel`.
+
+- [ ] **Step 1: Failing tests:** `Problem.GoalContourRampsInOverTheLastMetre` (the contour term's weight at 2 m, 0.5 m and
+  at the goal), `Problem.GoalContourGradientPredictsTheMeritChange`, `Problem.DecelTaperIsAConstantDecelerationProfile`
+  (sqrt(2 a d) above the floor, linear unchanged), the B5 counterpart for `progress_speed_at`, the config keys (off by
+  default, bad values refused).
+- [ ] **Step 2-4:** run (FAIL), implement, run (PASS); medium, mpc (it changes), campaign suites; fingerprints EQUAL.
+- [ ] **Step 5:** door sets: Part 1 (goal_contour 20), Part 2 (decel), both; then gap and beam for the chosen one;
+  results; **commit**; review prompt and subagent review.
+- [ ] **Step 6:** the user rules on the defaults; their own commit, references re-recorded.
+

@@ -310,6 +310,26 @@ taper, measured on its own.
 
 **Out of this slice, recorded:** reverse motion; plans riding the margin (B5 keeps no extra).
 
+### The arrival step (Task 10, approved by the user 2026-11-28)
+
+**Why.** The hallway first goal fails when the robot reaches the route's end 0.16-0.19 m beside the goal line after a
+turn-around: F2's plans end there too (they cannot close a purely sideways offset going forward only), B5's tolerance is
+0.15 m. Separately, arrivals are about 1.25x slower since slice 1: F2's reference speed near the goal falls linearly
+with the distance (0.24 d), an exponential approach that B5 now follows in time.
+
+**Part 1, line-up:** F2's contour weight ramps from `weights.contour` up to `weights.goal_contour` over the last
+`kProgressTaperM` (1 m) before the goal, as the goal position's ramp (`goal_approach`); `goal_contour` 0 = off (today).
+B5 unchanged (it follows F2's plan by time).
+
+**Part 2, steady braking:** `goal_taper: linear | decel` in F2 (`target_speed`) and B5 (`progress_speed_at`'s cap):
+`decel` = min(v_nom, sqrt(2 a d)) with the breakaway floor, `a` the envelope's deceleration times a key's share;
+`linear` = today.
+
+**Measured** each part alone and together, with passage commitment on (the default): the door set first (the hallway
+goal), then gap and beam. **Gate:** the hallway first goal 59/60 or better (today 56/60), the R4 door goal, gap and beam
+not worse, no new contact run; with Part 2 the last metre faster than slice 3's 8.1 s. **Out:** reverse motion, a
+correction after arrival.
+
 ## Constraints
 
 - Ownership: the ROS-free framework (`mobile_manipulator_medium`, `mobile_manipulator_mpc`, `mobile_manipulator_campaign`)
