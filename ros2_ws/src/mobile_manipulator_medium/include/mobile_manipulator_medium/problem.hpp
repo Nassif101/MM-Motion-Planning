@@ -55,6 +55,9 @@ struct MediumWeights
   // Phase 5B slice 3c: the joints towards the kept passable posture (RouteTask::passage_pose) from lead_s before the
   // passage to its end; 0: off (the shipped value; the cost terms then carry no passage_lead)
   double passage_lead = 0.0;
+  // Phase 5B Task 10 (the line-up): the contour weight rises from `contour` to this over the last kProgressTaperM
+  // before the goal (as goal_position's ramp), so the base arrives on the route's line; 0 (or <= contour): off
+  double goal_contour = 0.0;
   double slack = 1000.0;       // L1 weight of the shared slack (and of a violation in the merit)
   double slack_quadratic = 1e4;
 };
@@ -95,6 +98,10 @@ struct MediumConfig
   // Phase 5B slice 3c: the lead term (weights.passage_lead) acts from this long before the passage, at the seeds'
   // speed there (s, > 0)
   double lead_s = 3.5;
+  // Phase 5B Task 10 (the steady braking): the progress reference's taper towards the goal (mmm::goal_taper_speed),
+  // a = goal_taper_decel_share x the envelope's deceleration for decel; linear: today
+  mmm::GoalTaper goal_taper = mmm::GoalTaper::Linear;
+  double goal_taper_decel_share = 0.5;
   // B5's collision.contact_points for the SCP's rows and merit: hull points within contact_band_m of each pair's
   // distance get their own rows (Task 9 CP: one closest-point row mispredicts turns at parallel faces). Off until the
   // seeding question is settled (Task 9 CP, 2026-10-30: on R4 they cost about 45 % more time for no feasibility gain).
@@ -303,12 +310,15 @@ public:
   // (0.1 m; generous: a posture mid-turn towards a passing one is not called blocked). True without a passage.
   // `from_s`: where the check starts (the plan's end; its own rows judge it up to there); NaN: the passage's start. True
   // when nothing of the passage is left beyond it.
+  bool passable(const Joints & q, const RouteTask & task, const mmm::World & world, double now,
+                double from_s = std::numeric_limits<double>::quiet_NaN()) const;
   // Phase 5B slice 3b revised (the door wedges): whether the base at `x` is wedged at task.passage: a base primitive
   // within B5's base margin + kWedgeSlackM of an obstacle and a heading more than kWedgeHeadingRad off the route's at
   // the passage's narrowest point. False without a passage.
   bool base_wedged(const mmm::State & x, const RouteTask & task, const mmm::World & world, double now) const;
-  bool passable(const Joints & q, const RouteTask & task, const mmm::World & world, double now,
-                double from_s = std::numeric_limits<double>::quiet_NaN()) const;
+  // The progress reference speed at arc length s: v_nom tapered towards the goal (config goal_taper: linear over the
+  // last kProgressTaperM or a constant deceleration, Phase 5B Task 10), never below the breakaway before it, 0 at it.
+  double target_speed(double s, const RouteTask & task) const;
   // violations(t).soft(): the shared slack the QP needs at dp = 0.
   double max_slack(const Trajectory & t, const mmm::World & world, double now) const;
   // True when the hull rows hold at `t` (within the QP backends' 1e-6).
@@ -321,9 +331,6 @@ private:
   // The cost terms (with a task) and the violations of `t`, from one collision pass.
   Evaluation evaluate(const Trajectory & t, const RouteTask * task, const mmm::World & world, double now,
                       CollisionRows * rows = nullptr) const;
-  // The progress reference speed at arc length s: v_nom tapered over the last kProgressTaperM, never below the
-  // breakaway before the goal, 0 at it.
-  double target_speed(double s, const RouteTask & task) const;
   double hull_violation(const Trajectory & t) const;
 
   MediumConfig config_;

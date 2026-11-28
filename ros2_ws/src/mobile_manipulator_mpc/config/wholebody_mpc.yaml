@@ -29,6 +29,10 @@ medium_max_infeasible_s: 2.0
 # Phase 5B slice 2: B5's infeasible limit (medium_max_infeasible_s) judges a plan by F2's status (at F2's planning
 # margin) or by its feasible_b5 (at B5's own margins; with medium.yaml margins.plan_extra_arm > 0).
 medium_feasibility: status
+# Phase 5B Task 10: B5's progress cap towards the goal: linear (v_max * d over the last metre) or decel (a constant
+# deceleration, sqrt(2 a d), a = goal_taper_decel_share x the envelope's deceleration); linear: today
+goal_taper: linear
+goal_taper_decel_share: 0.5
 medium_speed_index: trajectory  # the default since Phase 5B slice 1 (user 2026-11-26)
 # E2 Task 4b (spec Amendment 1, user decision 2026-11-12): the output stage lifts a sub-breakaway command from rest to
 # the breakaway only in the direction the plan asks for. false: the frozen stage, which lifts in the clamped command's

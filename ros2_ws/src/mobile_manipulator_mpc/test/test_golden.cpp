@@ -318,6 +318,19 @@ TEST(MpcConfig, MidstageKeysLoadAndAreValidated)
 
 // Phase 5B Task 1 review M5: medium_speed_index is arc (the frozen behaviour) unless set; arc or time, else refused
 // with the file's message (a non-string included).
+TEST(MpcConfig, GoalTaperLoadsLinearByDefaultAndIsValidated)
+{
+  // Phase 5B Task 10: B5's progress cap towards the goal: linear (today) or a constant deceleration
+  EXPECT_EQ(frozen().goal_taper, GoalTaper::Linear);
+  EXPECT_EQ(load_with("", "goal_taper: decel\n").goal_taper, GoalTaper::Decel);
+  EXPECT_DOUBLE_EQ(frozen().goal_taper_decel_share, 0.5);
+  EXPECT_DOUBLE_EQ(load_with("", "goal_taper_decel_share: 0.3\n").goal_taper_decel_share, 0.3);
+  for (const char * bad : {"sqrt", "1"})
+    EXPECT_THROW(load_with("", std::string("goal_taper: ") + bad + "\n"), std::runtime_error) << bad;
+  for (const char * bad : {"0.0", "1.5", ".nan"})
+    EXPECT_THROW(load_with("", std::string("goal_taper_decel_share: ") + bad + "\n"), std::runtime_error) << bad;
+}
+
 TEST(MpcConfig, MediumSpeedIndexLoadsAndIsValidated)
 {
   EXPECT_EQ(frozen().medium_speed_index, MediumSpeedIndex::Arc);

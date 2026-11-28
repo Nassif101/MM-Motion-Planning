@@ -919,6 +919,83 @@ TEST(Problem, LeadTermGradientPredictsTheMeritChange)
   EXPECT_NEAR(g_term, fd, 1e-3 * std::max(1.0, std::abs(fd)));
 }
 
+TEST(MediumConfig, ArrivalKeysLoadOffByDefault)
+{
+  // Phase 5B Task 10: weights.goal_contour (0: off), goal_taper (linear | decel), goal_taper_decel_share (0, 1]
+  const mmd::MediumConfig d;
+  EXPECT_DOUBLE_EQ(d.weights.goal_contour, 0.0);
+  EXPECT_EQ(d.goal_taper, mmm::GoalTaper::Linear);
+  EXPECT_DOUBLE_EQ(d.goal_taper_decel_share, 0.5);
+  const auto shipped = mmd::load_medium_config(share("mobile_manipulator_medium") + "/config/medium.yaml");
+  EXPECT_DOUBLE_EQ(shipped.weights.goal_contour, 0.0);
+  EXPECT_EQ(shipped.goal_taper, mmm::GoalTaper::Linear);
+  const auto dir = std::filesystem::temp_directory_path();
+  const auto good = dir / ("medium_arrival_" + std::to_string(::getpid()) + ".yaml");
+  std::ofstream(good) << "weights:\n  goal_contour: 20.0\ngoal_taper: decel\ngoal_taper_decel_share: 0.4\n";
+  const auto c = mmd::load_medium_config(good.string());
+  EXPECT_DOUBLE_EQ(c.weights.goal_contour, 20.0);
+  EXPECT_EQ(c.goal_taper, mmm::GoalTaper::Decel);
+  EXPECT_DOUBLE_EQ(c.goal_taper_decel_share, 0.4);
+  for (const std::string bad : {"goal_taper: sqrt\n", "goal_taper_decel_share: 0.0\n", "weights:\n  goal_contour: -1.0\n"}) {
+    const auto f = dir / ("medium_arrival_bad_" + std::to_string(::getpid()) + ".yaml");
+    std::ofstream(f) << bad;
+    EXPECT_THROW(mmd::load_medium_config(f.string()), std::runtime_error) << bad;
+  }
+}
+
+TEST(Problem, GoalContourRampsInOverTheLastMetre)
+{
+  // Part 1, the line-up: the contour weight rises from weights.contour to weights.goal_contour over the last
+  // kProgressTaperM before the goal (as the goal position's ramp); off (0) it is weights.contour everywhere
+  mmd::MediumConfig c;
+  c.weights.goal_contour = 20.0;
+  const auto p = problem(c), p0 = problem();
+  auto contour = [&](const mmd::MediumProblem & q, double goal_x) {
+    const auto route = straight_route(0.0, goal_x, 0.0);
+    // the robot 0.1 m beside the route, standing: the contour term is its offset's
+    return q.cost_terms(moving(q, state(0.0, 0.1, 0.0, pose("carry")), 0.0), task_on(route), world_of({}), 0.0)
+      .at("contour");
+  };
+  EXPECT_NEAR(contour(p, 5.0), contour(p0, 5.0), 1e-12) << "far from the goal: the plain weight";
+  EXPECT_GT(contour(p, 0.5), 5.0 * contour(p0, 0.5)) << "half way into the ramp";
+  EXPECT_GT(contour(p, 0.1), contour(p, 0.5)) << "nearer the goal, more";
+}
+
+TEST(Problem, GoalContourEntersTheQpNearTheGoalOnly)
+{
+  // the QP's contour residual carries the ramped weight (Gauss-Newton with the weight frozen at the nominal, as the
+  // goal position's ramp): near the goal its linear term differs from the plain weight's, far from it not
+  mmd::MediumConfig c;
+  c.weights.goal_contour = 20.0;
+  const auto p = problem(c), p0 = problem();
+  auto g = [&](const mmd::MediumProblem & q, double goal_x) {
+    const auto route = straight_route(0.0, goal_x, 0.0);
+    const mmd::Trajectory t = moving(q, state(0.0, 0.1, 0.0, pose("carry")), 0.05);  // 0.1 m beside the route
+    const mmd::MediumQp lin = q.linearize(t, task_on(route), world_of({}), 0.0, 1.0);
+    return Eigen::VectorXd(lin.qp.g.head(lin.parameters));
+  };
+  EXPECT_LT((g(p, 20.0) - g(p0, 20.0)).lpNorm<Eigen::Infinity>(), 1e-12) << "far from the goal";
+  EXPECT_GT((g(p, 0.8) - g(p0, 0.8)).lpNorm<Eigen::Infinity>(), 1e-3) << "inside the ramp";
+}
+
+TEST(Problem, DecelTaperIsTheTargetSpeedNearTheGoal)
+{
+  // Part 2, the steady braking: the progress reference d before the goal is goal_taper_speed's
+  mmd::MediumConfig c;
+  c.goal_taper = mmm::GoalTaper::Decel;
+  const auto p = problem(c), p0 = problem();
+  const auto route = straight_route(0.0, 10.0);
+  const auto task = task_on(route);
+  const double v_nom = c.speed_fraction * p.limits().v_max, floor = p.limits().breakaway.linear_mps;
+  for (const double d : {0.05, 0.3, 0.8, 3.0}) {
+    EXPECT_NEAR(p.target_speed(10.0 - d, task),
+                mmm::goal_taper_speed(mmm::GoalTaper::Decel, v_nom, d, c.goal_taper_decel_share * p.limits().decel, floor),
+                1e-12) << d;
+    EXPECT_NEAR(p0.target_speed(10.0 - d, task), mmm::goal_taper_speed(mmm::GoalTaper::Linear, v_nom, d, 0.0, floor), 1e-12)
+      << "linear unchanged at " << d;
+  }
+}
+
 TEST(Problem, ClearanceIsKeptOverB5sMarginWithAPlanningExtra)
 {
   // Task 4 review M2: the kept clearance medium_bench reports is over B5's margin, not F2's planning margin

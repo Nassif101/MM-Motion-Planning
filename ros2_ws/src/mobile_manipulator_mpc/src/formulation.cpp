@@ -395,6 +395,15 @@ MpcConfig load_mpc_config(const std::string & yaml_path)
   }
   if (!(std::isfinite(c.medium_max_lead_m) && c.medium_max_lead_m > 0.0))
     throw std::runtime_error(where + ": medium_max_lead_m must be finite and positive");
+  if (root.contains("goal_taper")) {  // Phase 5B Task 10
+    const auto & v = root.at("goal_taper");
+    if (!v.is_string() || (v.get<std::string>() != "linear" && v.get<std::string>() != "decel"))
+      throw std::runtime_error(where + ": goal_taper must be linear or decel");
+    c.goal_taper = v.get<std::string>() == "decel" ? GoalTaper::Decel : GoalTaper::Linear;
+  }
+  c.goal_taper_decel_share = optional(root, "goal_taper_decel_share", c.goal_taper_decel_share);
+  if (!(c.goal_taper_decel_share > 0.0 && c.goal_taper_decel_share <= 1.0))
+    throw std::runtime_error(where + ": goal_taper_decel_share must be in (0, 1]");
 
   if (!(c.medium_max_infeasible_s == -1.0 ||
         (std::isfinite(c.medium_max_infeasible_s) && c.medium_max_infeasible_s >= 0.0)))
@@ -589,11 +598,19 @@ double Formulation::stage0_progress(const Inputs & in) const
   return in.route->project(p, in.s0_hint, progress_window()).s;
 }
 
+void Formulation::set_goal_taper(GoalTaper taper, double decel_share)
+{
+  if (!(decel_share > 0.0 && decel_share <= 1.0))
+    throw std::invalid_argument("Formulation::set_goal_taper: the deceleration share must be in (0, 1]");
+  goal_taper_ = taper;
+  goal_taper_decel_share_ = decel_share;
+}
+
 double Formulation::progress_speed_at(const Inputs & in, double goal_s, double s, int k) const
 {
   if (s >= goal_s) return 0.0;
-  const double own =
-    std::max(limits_.breakaway.linear_mps, limits_.v_max * std::clamp((goal_s - s) / kProgressTaperM, 0.0, 1.0));
+  const double own = goal_taper_speed(goal_taper_, limits_.v_max, goal_s - s, goal_taper_decel_share_ * limits_.decel,
+                                      limits_.breakaway.linear_mps);
   if (in.medium == nullptr) return own;
   const double planned = medium_progress_speed(*in.medium, s, in.medium_age_s + k * dt_, in.medium_speed_index,
                                                limits_.breakaway.linear_mps);

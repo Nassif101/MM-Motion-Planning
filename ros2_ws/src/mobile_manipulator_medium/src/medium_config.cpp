@@ -69,7 +69,7 @@ MediumConfig load_medium_config(const std::string & yaml_path)
   only(root, {"rate_hz", "bezier", "arm_joints", "collision_dt", "torque_dt", "margins", "contact_points",
               "contact_band_m", "clearance_target_m", "speed_fraction", "tight_speed_scale", "weights", "scp", "slack_feasible_m", "homotopy_hysteresis", "side_hysteresis", "solve_cap_s",
               "full_multistart_period_s", "seeds_per_cycle", "sample_ds", "sample_dyaw", "sample_dt", "torque_limits_nm", "seeds", "qp_backend",
-              "qp_tolerance", "passage"},
+              "qp_tolerance", "passage", "goal_taper", "goal_taper_decel_share"},
        where);
   c.rate_hz = number(root, "rate_hz", c.rate_hz, where);
   if (root.contains("bezier")) {
@@ -100,7 +100,7 @@ MediumConfig load_medium_config(const std::string & yaml_path)
   if (root.contains("weights")) {
     const auto & w = root.at("weights");
     only(w, {"progress", "contour", "goal_position", "goal_heading", "clearance", "comfort", "comfort_free", "smooth_base",
-             "smooth_arm", "skid", "passage_lead", "slack", "slack_quadratic"},
+             "smooth_arm", "skid", "passage_lead", "goal_contour", "slack", "slack_quadratic"},
          where + ": weights");
     auto & o = c.weights;
     o.progress = number(w, "progress", o.progress, where);
@@ -114,6 +114,9 @@ MediumConfig load_medium_config(const std::string & yaml_path)
     o.smooth_arm = number(w, "smooth_arm", o.smooth_arm, where);
     o.skid = number(w, "skid", o.skid, where);
     o.passage_lead = number(w, "passage_lead", o.passage_lead, where);
+    o.goal_contour = number(w, "goal_contour", o.goal_contour, where);
+    if (!(std::isfinite(o.goal_contour) && o.goal_contour >= 0.0))
+      throw std::runtime_error(where + ": weights.goal_contour must be finite and >= 0");
     if (!(std::isfinite(o.passage_lead) && o.passage_lead >= 0.0))
       throw std::runtime_error(where + ": weights.passage_lead must be finite and >= 0");
     o.slack = number(w, "slack", o.slack, where);
@@ -141,6 +144,15 @@ MediumConfig load_medium_config(const std::string & yaml_path)
   c.sample_dyaw = number(root, "sample_dyaw", c.sample_dyaw, where);
   c.sample_dt = number(root, "sample_dt", c.sample_dt, where);
   if (!(c.sample_dt >= 0.0)) throw std::runtime_error(where + ": sample_dt must be >= 0 (0: off)");
+  if (root.contains("goal_taper")) {  // Phase 5B Task 10
+    const auto & v = root.at("goal_taper");
+    if (!v.is_string() || (v.get<std::string>() != "linear" && v.get<std::string>() != "decel"))
+      throw std::runtime_error(where + ": goal_taper must be linear or decel");
+    c.goal_taper = v.get<std::string>() == "decel" ? mmm::GoalTaper::Decel : mmm::GoalTaper::Linear;
+  }
+  c.goal_taper_decel_share = number(root, "goal_taper_decel_share", c.goal_taper_decel_share, where);
+  if (!(c.goal_taper_decel_share > 0.0 && c.goal_taper_decel_share <= 1.0))
+    throw std::runtime_error(where + ": goal_taper_decel_share must be in (0, 1]");
   if (root.contains("passage")) {  // Phase 5B slice 3: passage commitment
     const auto & m = root.at("passage");
     only(m, {"commitment", "commit_m", "lead_s"}, where + ": passage");

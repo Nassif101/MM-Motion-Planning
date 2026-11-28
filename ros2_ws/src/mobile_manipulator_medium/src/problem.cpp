@@ -66,6 +66,11 @@ Eigen::Vector2d tangent(const mmm::Route & route, double s)
 double goal_closeness(double goal_s, double s) { return std::clamp(1.0 - (goal_s - s) / mmm::kGoalHeadingM, 0.0, 1.0); }
 // The goal position's: the same over the progress taper (kProgressTaperM).
 double goal_approach(double goal_s, double s) { return std::clamp(1.0 - (goal_s - s) / mmm::kProgressTaperM, 0.0, 1.0); }
+// Phase 5B Task 10: the contour weight at arc length s (weights.goal_contour ramped in as the goal position)
+double contour_weight(const MediumWeights & w, double goal_s, double s)
+{
+  return w.goal_contour > w.contour ? w.contour + (w.goal_contour - w.contour) * goal_approach(goal_s, s) : w.contour;
+}
 }  // namespace
 
 double Violations::penalty(double slack, double slack_quadratic) const
@@ -231,7 +236,9 @@ double MediumProblem::target_speed(double s, const RouteTask & task) const
   // made waiting in front of them cheap, and the plans stalled before a beam or a gate instead of reconfiguring).
   if (s >= task.goal_s) return 0.0;
   const double v_nom = config_.speed_fraction * limits_.v_max;
-  return std::max(limits_.breakaway.linear_mps, v_nom * std::clamp((task.goal_s - s) / mmm::kProgressTaperM, 0.0, 1.0));
+  // Phase 5B Task 10: linear (today) or a constant deceleration towards the goal
+  return mmm::goal_taper_speed(config_.goal_taper, v_nom, task.goal_s - s, config_.goal_taper_decel_share * limits_.decel,
+                               limits_.breakaway.linear_mps);
 }
 
 void MediumProblem::schedule_speed(RouteTask & task, const mmm::State & measured, const mmm::World & world,
@@ -392,6 +399,11 @@ MediumQp MediumProblem::linearize(const Trajectory & nominal, const RouteTask & 
                  tan.x() * J(0, 1, k) + tan.y() * J(1, 1, k));
     // contour: normal offset at the projection
     add_residual(qp.H, qp.g, w.contour * dt, nrm.dot(p - proj.point), nrm.x() * J(0, 0, k) + nrm.y() * J(1, 0, k));
+    // Phase 5B Task 10, the line-up: the ramp's extra contour weight as its own residual, only when it is on (so the
+    // plain term's arithmetic, and the logs, stay as they were with it off)
+    if (w.goal_contour > w.contour)
+      if (const double extra = contour_weight(w, task.goal_s, proj.s) - w.contour; extra > 0.0)
+        add_residual(qp.H, qp.g, extra * dt, nrm.dot(p - proj.point), nrm.x() * J(0, 0, k) + nrm.y() * J(1, 0, k));
     // comfort
     for (size_t m = 0; m < joints_.size(); ++m)
       add_residual(qp.H, qp.g, (w.comfort + w.comfort_free * comfort_scale(task, proj.s)) * dt,
@@ -612,6 +624,8 @@ MediumProblem::Evaluation MediumProblem::evaluate(const Trajectory & t, const Ro
     e.terms["progress"] += 0.5 * w.progress * dt * speed_error * speed_error;
     const double contour = Eigen::Vector2d(-tan.y(), tan.x()).dot(p - proj.point);
     e.terms["contour"] += 0.5 * w.contour * dt * contour * contour;
+    if (w.goal_contour > w.contour)  // Phase 5B Task 10 (see linearize)
+      e.terms["contour"] += 0.5 * (contour_weight(w, task->goal_s, proj.s) - w.contour) * dt * contour * contour;
     const double comfort_weight = w.comfort + w.comfort_free * comfort_scale(*task, proj.s);
     for (const int j : joints_) {
       const double d = X[k](3 + j) - q_comfort_(j);

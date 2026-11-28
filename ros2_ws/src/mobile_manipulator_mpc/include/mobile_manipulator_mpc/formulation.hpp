@@ -36,6 +36,8 @@
 // velocity; yaw uses the smaller accelerating limit both ways); collision rows as slacked
 // inequalities d + gradient * dx >= the row's margin (DistanceRow::margin), a fixed number per stage (stages 1..N; stage 0 is
 // fixed), unused ones padded with satisfied zero rows.
+#include <algorithm>
+#include <cmath>
 #include <limits>
 #include <functional>
 #include <string>
@@ -64,7 +66,18 @@ enum class MediumSpeedIndex { Arc, Time, Trajectory };
 // Phase 5B slice 2: how B5 judges a medium plan's feasibility for medium_max_infeasible_s: by F2's status (at F2's
 // planning margin; the frozen behaviour) or by the plan's feasible_b5 (at B5's own margins).
 enum class MediumFeasibility { Status, B5 };
+// Phase 5B Task 10: how the progress reference tapers towards the goal: linear (v_nom * d / kProgressTaperM, today) or
+// a constant deceleration (sqrt(2 a d)); goal_taper_speed gives it d before the goal, capped at v_nom and floored at
+// `floor` (the breakaway).
+enum class GoalTaper { Linear, Decel };
 constexpr double kProgressTaperM = 1.0;  // the progress speed tapers linearly over the last metre
+// Phase 5B Task 10 (see GoalTaper); inline, so the linear taper compiles where it is used as it did before the switch
+// (an out-of-line call changed the floating-point contraction and with it the logs at rounding level)
+inline double goal_taper_speed(GoalTaper taper, double v_nom, double d, double decel, double floor)
+{
+  if (taper == GoalTaper::Decel) return std::max(floor, std::min(v_nom, std::sqrt(2.0 * decel * std::max(0.0, d))));
+  return std::max(floor, v_nom * std::clamp(d / kProgressTaperM, 0.0, 1.0));
+}
 constexpr double kGoalHeadingM = 0.5;    // stages this close to the goal turn towards the goal heading,
 constexpr double kGoalAlignStartM = 0.25;  // once the measured base is this close to the goal point
 constexpr double kGoalAlignFullM = 0.10;   // (fully from here; the goal checker accepts 0.15 m)
@@ -217,6 +230,9 @@ struct MpcConfig
   double medium_max_lead_m = 0.3;
   // Phase 5B slice 2 (medium_feasibility: status | b5): see MediumFeasibility; status the frozen behaviour.
   MediumFeasibility medium_feasibility = MediumFeasibility::Status;
+  // Phase 5B Task 10 (goal_taper: linear | decel; goal_taper_decel_share in (0, 1] of the envelope's deceleration)
+  GoalTaper goal_taper = GoalTaper::Linear;
+  double goal_taper_decel_share = 0.5;
 };
 MpcConfig load_mpc_config(const std::string & yaml_path);
 
@@ -402,6 +418,9 @@ public:
   double dt() const { return dt_; }
   // E2 Task 7: the tracking model of the prediction (set per cycle by the online correction); identity by default.
   void set_tracking(const TrackingModel & model) { tracking_ = model; }
+  // Phase 5B Task 10: B5's own progress speed's taper towards the goal (MpcConfig::goal_taper); std::invalid_argument
+  // for a share outside (0, 1].
+  void set_goal_taper(GoalTaper taper, double decel_share);
   const TrackingModel & tracking() const { return tracking_; }
   const Limits & limits() const { return limits_; }
   const Weights & weights() const { return weights_; }
@@ -415,6 +434,8 @@ private:
   double dt_;
   Limits limits_;
   TrackingModel tracking_;  // E2: the model every rollout and linearization uses (identity: the unicycle)
+  GoalTaper goal_taper_ = GoalTaper::Linear;  // set_goal_taper
+  double goal_taper_decel_share_ = 0.5;
   Weights weights_;
   CollisionConfig collision_;
 };

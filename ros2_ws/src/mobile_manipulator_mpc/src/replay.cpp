@@ -46,6 +46,7 @@ std::unique_ptr<Controller> build_controller(const MpcConfig & config, const Lim
   if (row_trace_period_s > 0.0) controller.row_trace_period_s = row_trace_period_s;
   Formulation formulation(config.horizon, config.dt, limits, config.weights, config.collision);
   formulation.set_tracking(config.tracking);  // E2 Task 7: the configured tracking model (identity: the unicycle)
+  formulation.set_goal_taper(config.goal_taper, config.goal_taper_decel_share);  // Phase 5B Task 10
   return std::make_unique<Controller>(
     std::move(formulation),
     CollisionModel(mmg::load_primitives(urdf, mmg::payload_from_json(payload)), config.collision),

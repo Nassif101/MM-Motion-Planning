@@ -320,6 +320,38 @@ TEST(Formulation, RateLimitRelativeToLastCommand)
   }
 }
 
+TEST(GoalTaper, LinearOrAConstantDecelerationProfile)
+{
+  // Phase 5B Task 10: the reference speed d before the goal: linear v_nom * d / kProgressTaperM, or sqrt(2 a d); both
+  // capped at v_nom and floored at the breakaway
+  const double v = 0.24, a = 0.25, floor = 0.03;
+  EXPECT_NEAR(goal_taper_speed(GoalTaper::Linear, v, 0.5, a, floor), v * 0.5 / kProgressTaperM, 1e-12);
+  EXPECT_NEAR(goal_taper_speed(GoalTaper::Linear, v, 3.0, a, floor), v, 1e-12);
+  EXPECT_NEAR(goal_taper_speed(GoalTaper::Decel, v, 0.05, a, floor), std::sqrt(2.0 * a * 0.05), 1e-12);
+  EXPECT_NEAR(goal_taper_speed(GoalTaper::Decel, v, 0.5, a, floor), v, 1e-12) << "sqrt(2 a d) above v_nom";
+  EXPECT_NEAR(goal_taper_speed(GoalTaper::Decel, v, 0.001, a, floor), floor, 1e-12);
+  EXPECT_NEAR(goal_taper_speed(GoalTaper::Linear, v, 0.01, a, floor), floor, 1e-12);
+  EXPECT_GT(goal_taper_speed(GoalTaper::Decel, v, 0.3, a, floor), goal_taper_speed(GoalTaper::Linear, v, 0.3, a, floor))
+    << "the constant deceleration keeps speed longer";
+}
+
+TEST(Formulation, ProgressSpeedFollowsTheGoalTaper)
+{
+  // B5's own progress speed (the cap on F2's) uses the formulation's taper; linear unless set
+  Formulation f(config().horizon, config().dt, limits(), config().weights, CollisionConfig{});
+  Inputs in;
+  const double goal_s = 10.0, s = 9.7;
+  const double linear = f.progress_speed_at(in, goal_s, s, 0);
+  EXPECT_NEAR(linear, goal_taper_speed(GoalTaper::Linear, limits().v_max, goal_s - s, limits().decel,
+                                       limits().breakaway.linear_mps), 1e-12);
+  f.set_goal_taper(GoalTaper::Decel, 0.5);
+  EXPECT_NEAR(f.progress_speed_at(in, goal_s, s, 0),
+              goal_taper_speed(GoalTaper::Decel, limits().v_max, goal_s - s, 0.5 * limits().decel,
+                               limits().breakaway.linear_mps), 1e-12);
+  EXPECT_GT(f.progress_speed_at(in, goal_s, s, 0), linear);
+  EXPECT_THROW(f.set_goal_taper(GoalTaper::Decel, 0.0), std::invalid_argument);
+}
+
 TEST(Formulation, TracksStraightRouteAtProgressSpeed)
 {
   Scenario sc = straight(10.0, posture().comfort);
