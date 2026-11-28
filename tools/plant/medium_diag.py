@@ -413,11 +413,63 @@ def passage_posture(frames, commit_m=1.0):
     return seen
 
 
+PASSAGE_NEW_JUMP_M = 0.5  # passable_commit: a cycle whose distance to the narrowest point grows by more than this ...
+PASSAGE_NEW_GAP_S = 2.0   # ... or that comes this long after the one before starts another passage
+
+
+def passable_commit(frames, plane_y=DOOR_PLANE_Y):
+    """Phase 5B Task 12: how early the published winner is passable at the last passage before the base first crosses
+    plane_y (door_turn's crossing), in route metres from s0 to that passage's narrowest point (the Plans header's
+    `passage` and `s0`; cycles with the robot past it are left out). A cycle's winner is passable when the cycle is "ok"
+    and its winning seed's posture was judged passable (an infeasible cycle counts as not passable; an unjudged one,
+    None, is neither).
+
+    first_m: the first passable winner; good_m: the first passable winner after which no winner is judged blocked;
+    lost: the passable winners followed by a blocked one, by why: relaxed (the next cycle's `previous` was judged
+    blocked), infeasible (that `previous` was infeasible), other; not_retried (counted on top): the lost winner's pose
+    seed was not among the next cycle's seeds. None without a crossing or a passage cycle before it."""
+    st = states(frames)
+    cross = next((s["t"] for s in st if s["y"] >= plane_y), None)
+    if cross is None:
+        return None
+    cyc = []
+    for kind, h, _ in frames:
+        if kind != ps.PLANS or not h.get("passage") or "s0" not in h or h["t"] >= cross:
+            continue
+        rows = [seed_row(r) for r in h.get("seeds", [])]
+        flags = list(h.get("passable", [])) + [None] * len(rows)
+        seeds = {r["name"]: (bool(r["feasible"]), flags[i]) for i, r in enumerate(rows)}
+        win = seeds.get(h.get("seed"), (False, None))[1] if h.get("status") == "ok" else False
+        cyc.append({"t": h["t"], "d": h["passage"][2] - h["s0"], "winner": h.get("seed"), "win": win, "seeds": seeds})
+    start = 0
+    for i in range(1, len(cyc)):
+        if cyc[i]["d"] > cyc[i - 1]["d"] + PASSAGE_NEW_JUMP_M or cyc[i]["t"] > cyc[i - 1]["t"] + PASSAGE_NEW_GAP_S:
+            start = i
+    cyc = [c for c in cyc[start:] if c["d"] > 0.0]
+    if not cyc:
+        return None
+    first = next((c["d"] for c in cyc if c["win"] is True), None)
+    good = next((c["d"] for i, c in enumerate(cyc)
+                 if c["win"] is True and all(x["win"] is not False for x in cyc[i + 1:])), None)
+    lost = {"relaxed": 0, "infeasible": 0, "other": 0, "not_retried": 0}
+    for a, b in zip(cyc, cyc[1:]):
+        if a["win"] is not True or b["win"] is not False:
+            continue
+        prev = b["seeds"].get("previous")
+        lost["infeasible" if prev is not None and not prev[0] else
+             "relaxed" if prev is not None and prev[1] is False else "other"] += 1
+        if a["winner"] != "previous" and a["winner"] not in b["seeds"]:
+            lost["not_retried"] += 1
+    return {"first_m": first, "good_m": good, "lost": lost}
+
+
 def set_summary(root):
     """One ensemble set (a directory of runs): runs, reached, the failure classes, runs with a plant contact and their
     contact count, beam side-swing-free passes and fold_back wins, and the door turn (door_turn) where it crosses; with
-    passage fields, passage_split: [reached, runs] by passage_posture (passable, blocked)."""
+    passage fields, passage_split: [reached, runs] by passage_posture (passable, blocked), and (Task 12) the medians of
+    passable_commit's first_m and good_m, the runs never passable for good and the passable winners lost."""
     recs, contacts, swing_free, fb_wins, turns, turns_m = [], [], 0, 0, [], []
+    commits = []
     split = {"passable": [0, 0], "blocked": [0, 0]}  # Phase 5B slice 3a: reached and runs by passage_posture
     for run in sorted(d for d in Path(root).iterdir() if d.is_dir()):
         rec = diagnose_run(run)
@@ -445,6 +497,9 @@ def set_summary(root):
             row = split["passable" if posture else "blocked"]
             row[0] += bool(rec["reached"])
             row[1] += 1
+        commit = passable_commit(frames)
+        if commit is not None:
+            commits.append(commit)
     cells = {}
     for r in recs:
         c = cells.setdefault(r["cell"], [0, 0])
@@ -458,6 +513,13 @@ def set_summary(root):
            "door_crossings": len(turns)}
     if split["passable"][1] or split["blocked"][1]:
         out["passage_split"] = split
+    if commits:
+        firsts = [c["first_m"] for c in commits if c["first_m"] is not None]
+        goods = [c["good_m"] for c in commits if c["good_m"] is not None]
+        out["passable_first_m"] = statistics.median(firsts) if firsts else None
+        out["passable_good_m"] = statistics.median(goods) if goods else None
+        out["passable_never"] = len(commits) - len(goods)
+        out["passable_lost"] = sum(c["lost"]["relaxed"] + c["lost"]["infeasible"] + c["lost"]["other"] for c in commits)
     return out
 
 

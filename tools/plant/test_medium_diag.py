@@ -480,3 +480,62 @@ def test_set_summary_reports_the_median_half_turn_distance(tmp_path):
     write_run(tmp_path, "r4_from_west-f2-realistic-lattice-s1", door_run(),
               {"cell": "r4_from_west", "seed": 1, "reached": True, "script_success": True, "plant_contacts": 0})
     assert abs(md.set_summary(tmp_path)["door_half_turn_m"] - 0.4) < 0.03
+
+
+# --- Phase 5B Task 12: where the winner turns passable for good, and the passable winners lost (passable_commit) ---
+
+def commit_plan(t, s0, narrowest, winner, seeds, status="ok"):
+    """A Plans frame at the passage (narrowest point `narrowest`): `seeds` are (name, feasible, passable) rows."""
+    rows = [[name, 1.0, 1 if feasible else 0, 1.0, 0] for name, feasible, _ in seeds]
+    return ps.encode(ps.PLANS, {"t": t, "status": status, "seed": winner, "full_multistart": False, "waiting": False,
+                                "seeds": rows, "s0": s0, "passage": [narrowest - 0.5, narrowest + 1.0, narrowest],
+                                "passable": [p for _, _, p in seeds]}, [[], []])
+
+
+def commit_run(cycles, cross=True):
+    """An earlier passage (all passable, to be ignored), then `cycles` (winner, seeds) 0.4 s apart at the R4 passage
+    (narrowest point at s 20.0) from s0 17.0 in 0.2 m steps; the base crosses the plane after them when `cross`."""
+    frames = [hello()]
+    frames += [commit_plan(0.4 * i, 1.0 + 0.2 * i, 5.0, "previous", [("previous", True, True)]) for i in range(5)]
+    frames += [commit_plan(10.0 + 0.4 * i, 17.0 + 0.2 * i, 20.0, w, s) for i, (w, s) in enumerate(cycles)]
+    frames.append(door_state(20.0, 13.80 if cross else 13.0, [0.0] * 6))
+    return frames
+
+
+def test_passable_commit_measures_first_good_and_each_kind_of_loss(tmp_path):
+    cycles = [
+        ("vertical_carry", [("previous", True, False), ("vertical_carry", True, True)]),  # d 3.0: first passable
+        ("fold", [("previous", True, False), ("fold", True, False)]),  # relaxed; vertical_carry not retried
+        ("fold_back", [("previous", True, False), ("fold_back", True, True)]),  # d 2.6
+        ("fold", [("previous", False, None), ("fold", True, False)]),  # previous infeasible; fold_back not retried
+        ("previous", [("previous", True, False), ("level_extension", True, False)]),
+        ("vertical_carry", [("previous", True, False), ("vertical_carry", True, True)]),  # d 2.0: passable for good
+        ("previous", [("previous", True, True), ("fold", True, False)]),
+        ("previous", [("previous", True, None), ("fold", True, None)]),  # past the judged stretch: not a loss
+    ]
+    r = md.passable_commit(load_frames(tmp_path, commit_run(cycles)))
+    assert r["first_m"] == pytest.approx(3.0)
+    assert r["good_m"] == pytest.approx(2.0)
+    assert r["lost"] == {"relaxed": 1, "infeasible": 1, "other": 0, "not_retried": 2}
+
+
+def test_passable_commit_counts_an_infeasible_cycle_as_not_passable_and_needs_a_crossing(tmp_path):
+    cycles = [("previous", [("previous", True, True)]), ("previous", [("previous", True, True)])]
+    bad = cycles + [("previous", [("previous", True, True)])]
+    frames = commit_run(cycles)
+    frames.insert(-1, commit_plan(10.8, 17.4, 20.0, "previous", [("previous", False, True)], status="infeasible"))
+    frames.insert(-1, commit_plan(11.2, 17.6, 20.0, "previous", [("previous", True, True)]))
+    r = md.passable_commit(load_frames(tmp_path, frames))
+    assert r["first_m"] == pytest.approx(3.0) and r["good_m"] == pytest.approx(2.4)  # good only after the infeasible one
+    assert md.passable_commit(load_frames(tmp_path, commit_run(bad, cross=False), "b.mmlog")) is None
+
+
+def test_set_summary_reports_the_passable_commit(tmp_path):
+    cycles = [("fold", [("previous", True, False), ("fold", True, False)]),
+              ("vertical_carry", [("previous", True, False), ("vertical_carry", True, True)])]
+    write_run(tmp_path, "r4_from_west-f2-realistic-lattice-s1", commit_run(cycles),
+              {"cell": "r4_from_west", "seed": 1, "reached": True, "script_success": True, "plant_contacts": 0})
+    out = md.set_summary(tmp_path)
+    assert out["passable_first_m"] == pytest.approx(2.8)
+    assert out["passable_good_m"] == pytest.approx(2.8)
+    assert out["passable_never"] == 0 and out["passable_lost"] == 0
