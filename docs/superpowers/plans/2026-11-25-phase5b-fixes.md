@@ -464,3 +464,17 @@ tests in `test_problem.cpp`, `test_formulation.cpp` / `test_controller.cpp`; `do
   results; **commit**; review prompt and subagent review.
 - [ ] **Step 6:** the user rules on the defaults; their own commit, references re-recorded.
 
+### Task 11: the passage side (spec "Slice 3, the passage side", user 2026-11-28)
+
+**Files:** `mobile_manipulator_medium` (`planner.hpp/.cpp`: the side seed at a passage; `medium_config.cpp`, yaml: the
+switch; the named poses in the qualified-pose file F2 loads), tests in `test_planner.cpp` / `test_problem.cpp`;
+`tools/plant/medium_diag.py` (`door_turn`'s half-turn distance, `exec_half_m`) and its test; `docs/experiments/phase5b/`
+variants; results.md.
+
+- [ ] **Step 1:** the half-turn distance metric (medium_diag, test first); the c7d baseline in metres.
+- [ ] **Step 2:** the inside side seed (a switch, default off; tests first: at a passage on a left turn only the left side
+  seed, on a right turn only the right, without a passage both); door sets with the weak pull off and on.
+- [ ] **Step 3 (if the bar is still missed or the door is short):** the named edge-on poses, then the fixed lead target.
+- [ ] **Step 4:** the chosen setting on gap and beam (and the door's hallway goals); results, ledger; the user rules on
+  the defaults.
+

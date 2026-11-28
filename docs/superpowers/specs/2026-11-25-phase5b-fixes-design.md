@@ -310,6 +310,28 @@ taper, measured on its own.
 
 **Out of this slice, recorded:** reverse motion; plans riding the margin (B5 keeps no extra).
 
+### Slice 3, the passage side (Task 11, user 2026-11-28, after an independent arm-turn analysis)
+
+**Why.** The arm-turn analysis (docs/reviews/phase5b-fixes/arm-turn-analysis.md, not tracked) pooled the seven door
+variant sets: the R4 door goal does not follow how early the arm turns (no large pan: early 80/93, late 230/259) but
+the posture it turns to: a pan to the outside of the base's turn reaches 13/31, to the inside 20/21 (p < 0.0001). The
+outside pan makes F2's own plan cut the corner (the base 0.30-0.53 rad off the door axis at y 13.2); B5 follows F2's
+heading within 0.004-0.017 rad. Without a large pan the weak-pull-off runs reach R4 79/84 with half-turns of 2.8-5.8 s.
+
+**The bar, changed (user 2026-11-28).** The door's half-turn bar is a distance, not a time (a time rewards creeping):
+the executed half-turn done with the base at least 0.7 m (of the base's path) before the door plane, i.e. before the
+passage starts (median); c7d: about 0.58 m. The R4 door goal 58/60 or better stays.
+
+**Steps** (each measured on the door set before the next):
+1. **The inside side seed only:** at a passage, of the side pose seeds (`vertical_carry`, `vertical_carry_right`) only
+   the one on the inside of the route's turn at the passage is offered; tested with the weak comfort pull off
+   (`weights.comfort` 0) and on (today).
+2. **Named edge-on poses:** the posture the robot already passes R4 with (median q 0.34, 0.92, -1.31, 0.92, 1.63, 0.04)
+   and its mirror as qualified poses and seeds (the inside one at a passage).
+3. **A fixed lead target:** the lead term (off today) pointed at that pose instead of the first passable plan's.
+Switches keep today's behaviour off (logs byte-identical). The gate: the door bar above, the R4 door goal 58/60 or
+better, gap, beam and hallway goals not worse, no new contact run; then the user rules on the defaults.
+
 ### The arrival step (Task 10, approved by the user 2026-11-28)
 
 **Why.** The hallway first goal fails when the robot reaches the route's end 0.16-0.19 m beside the goal line after a
