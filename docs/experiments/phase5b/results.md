@@ -568,3 +568,23 @@ lead settings on gap and beam (they miss the door); 5 Hz.
 | Outside pans with the weak pull off although the outside seed is not offered | other seeds' SCP solutions swing to the outside | open: an eligibility rule on the plan's side would be needed; moot with the shipped pulls (no pan) |
 | The edge pose as a qualified pose | `qualified_payload.json` records poses qualified in the Unity arm qualification | the pose is F2 configuration (`passage.edge_pose`), torque-tested; qualifying it is the user's call if it ships |
 | Early compact arm turn, door 47-51/60 | without blocked plans the base does not stop short and under-turns at the posts | open: the base's approach (a base-heading term to the door axis, or a route approach pose); the arm side is done |
+
+### Task 11 review (subagent, 2026-11-28): corrections
+
+- **The lead sets' failures (I2):** passing and failing runs of `t11_edge_lead` do not differ in creep, blocked share,
+  speed, posture or route variant; they part only from y 13.2, when the wedge forms. What the logs show: F2's own plan
+  is 0.28 rad off the door axis at y 13.2 (c7d and `t11_edge` 0.11-0.15); the lattice route is 0.37-0.58 rad off it
+  there and lines up only from y 13.53-13.69; 12 of 13 failures end with the base or a wheel against the door frame. The
+  earlier reading ("the base no longer creeps") is a between-set comparison, not a cause.
+- **The inside side seed's costs (I3):** with the shipped pulls it makes the turn later (0.53 m against 0.59 m, p =
+  0.008); with the weak pull off it costs the hallway first goal against its matched control (55/60 against
+  `c_weakoff`'s 60/60, p = 0.029); it also acts at the hallway turn-arounds.
+- **The beam gate item (I4) is missed, not met:** `fold_back` winning cycles 15 against 19 (both edge seeds join the
+  rotation at straight passages: 7 pose seeds instead of 5, which also raises the gap's F2 p99 from 110 to 134 ms).
+- The `t11_edge` and `t11_edge_lead` sets are logged as e027434 with uncommitted changes; they ran on a8ec24a's code
+  (no source change after the build). The lead sets' half-turn distances (1.34 m, 1.21 m) are lower bounds (the 10 s
+  window cuts the earliest turns).
+- **I1 (open, before any further use of the lead target):** the edge pose's passability for the lead is judged once,
+  when the passage is first seen (a single point 3.4 m ahead), and not again as the passage grows; harmless at R4 (the
+  pose passes) but unchecked at other passages; gap and beam were never run with the lead.
+
