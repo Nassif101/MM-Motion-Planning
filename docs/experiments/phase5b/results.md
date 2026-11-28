@@ -429,3 +429,21 @@ Held for the whole passage, the first passable posture drives the door down shar
 panel against the door frame, 3 time out moving; 0 contact runs. The half-turn spreads widely (some runs turn very
 early, some late). The lead term as designed does not meet the door gate and is not proposed as a default.
 
+
+### The comfort pulls (user 2026-11-28, before the checkpoint 3 defaults)
+
+Door sets with passage commitment on and no lead term, the weak pull (`weights.comfort`, everywhere) and the strong
+one (`comfort_free`, where the carry pose has room, released 1.5 m before a conflict) varied:
+
+| Door, 60 runs | comfort / comfort_free | Half-turn median (quartiles) | Runs >= 3 s | R4 door goal | First goal |
+|---|---|---|---|---|---|
+| Task 7d (`c7d`) | 0.05 / 5.0 | 2.40 s (1.94-2.72) | 8 % | **59** | 56 |
+| `c_weakoff` | 0 / 5.0 | **3.00 s** (2.20-5.43) | 50 % | 46 | **60** |
+| `c_nopull` | 0 / 0 | 4.10 s (3.66-5.02) | 91 % | 47 | 51 |
+| `c_weakonly` | 0.05 / 0 | 2.30 s (2.10-2.62) | 13 % | 53 | 55 |
+
+0 contact runs. Every variant that turns the arm earlier costs the R4 door goal, as the lead term did: the failures
+end with a wheel or the base against a DoorR4Frame post and the base under-turned (0.5-1.24 rad against the door
+axis's 1.57; weak pull off: 10 of 14). The door turn and the base's last turn overlap in the door's 4 cm slot; an earlier
+arm turn needs the base aligned first (a base-heading term: future work). Both pulls stay; the checkpoint 3 ruling
+(A) stands. (With the weak pull off the hallway first goal reached 60/60: the hallway arrivals are sensitive to it.)
