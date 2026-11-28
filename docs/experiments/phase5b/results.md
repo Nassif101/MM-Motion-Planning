@@ -588,3 +588,69 @@ lead settings on gap and beam (they miss the door); 5 Hz.
   when the passage is first seen (a single point 3.4 m ahead), and not again as the passage grows; harmless at R4 (the
   pose passes) but unchecked at other passages; gap and beam were never run with the lead.
 
+
+## Task 12: the passage clearance (2026-11-28, after the user's viewer sessions)
+
+**Why.** The user's viewer sessions and the 60 `c7d` door runs (`medium_diag.passable_commit`):
+- F2 has a passable winner at a median 2.80 m before R4's door but keeps one for good only from 0.55 m (12 of 59
+  never).
+- 146 passable winners were lost the next cycle: 127 the warm-started `previous` relaxed back to carry, 19 went
+  infeasible; 74 times the winning seed was not retried.
+- The passing posture is the cheapest blend. The panel passes the R4 frame at 0.053 m (median, least 0.041 m) and is
+  0.45 m wide across the door. The upright panel would keep 0.28 m of door B's posts (`tools/plant/panel_clearance.py`,
+  the plant's robot model). Comfort and smooth outweigh clearance there: the clearance hinge counts only while the door
+  is in the plan.
+
+**Built** (both off by default; logs EQUAL with them off; spec "Slice 3, the passage clearance", as built):
+- the hinge `weights.passage_clearance` below `passage.clearance_m` on the arm and panel's clearance over the states that
+  pass the passage;
+- `passage.retry_passable_seed`.
+
+**Door sets** (60 runs each; the half-turn distance is the bar; "good" is where the winner turns passable for good):
+
+| Set | Settings | Half-turn | R4 | First | Good | Lost | Panel at R4 | Width | F2 p99 |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| `c7d` | today | 0.59 m | 59 | 56 | 0.55 m | 146 | 0.053 m | 0.45 m | 119 ms |
+| `t12_retry` | retry only | 0.63 m | 50 (p 0.004) | 55 | 0.50 m | 112 | 0.053 m | 0.45 m | 147 ms |
+| `t12_c10` | term 0.10 m + retry | 0.64 m | 56 | 53 | 1.20 m | 94 | 0.067 m | 0.42 m | 164 ms |
+| `t12_c15` | term 0.15 m + retry | 0.64 m | 56 | 55 | 1.35 m | 70 | 0.105 m | 0.37 m | 159 ms |
+| `t12_c15n` | term 0.15 m | 0.66 m | 56 | 55 | 1.40 m | 60 | 0.106 m | 0.38 m | 145 ms |
+| `t12_cf1` | c15 + `comfort_free` 1.0 | 0.64 m | 57 | 55 | 1.25 m | 75 | 0.106 m | (bimodal) | 145 ms |
+| `t12_w0` | c15n + `comfort` 0 | **0.75 m** | 57 | **60** | 1.35 m | 89 | 0.101 m | (bimodal) | 133 ms |
+| `t12_np` | c15n + both pulls 0 | 0.79 m | 42 (p < 0.001) | 50 | 1.60 m | 49 | 0.123 m | - | 142 ms |
+
+What the door sets show:
+- **The term works on the plan side.** The winner stays passable for good from 1.2-1.6 m, the losses halve, and the
+  panel passes the frame at about 0.10 m, narrower across the door.
+- **The executed turn does not move with the pulls on (0.64-0.66 m).** Every plan schedules its own half-turn late: a
+  plan made 4 s before the crossing turns 2.1 s before its crossing (`c7d` 2.2 s). The weak pull rewards the delay.
+- **With the weak pull off, the term is what keeps R4.** The same pulls without the term (`c_weakoff`) reached R4 46/60
+  with 13 wedges; `t12_w0` reached 57 with 2.
+- **The retry hurts alone and is neutral with the term.** Alone, R4 failures are the crooked-door wedge, 9 of 10.
+- 0 contact runs in every door set.
+
+**`t12_w0` on gap, beam and the right-swing gate** (20 seeds; the gate against today's defaults, 20 seeds):
+
+| Set | Today | `t12_w0` |
+|---|---|---|
+| Gap | 155/160, 0 contacts | **91/160**. Five cells clearly worse: straight_3 12, straight_4 4, turn_2 8, turn_3 6, turn_4 5 of 20. **1 contact run** (turn_4 s15, 3 contacts) |
+| Beam | 20/20, 20 swing-free, 19 `fold_back` wins | 20/20, **2 swing-free**, 27 `fold_back` wins |
+| Right-swing gate | 20/20: left 14, right 1, a switch after the first in 5 | 20/20: right 15, left 3, a switch in 2 |
+
+**Cause of the gap failures.** The absolute target sits above what the tight passages allow. E3's gaps leave the
+upright panel 0.056-0.116 m (Task 3), so the hinge never clears there. In a failing 0.48 m run the term alone costs
+12-67 against about 1 for the rest of the merit. The plans go infeasible at the braces (classes: `infeasible_gate_hold`
+19, `ok_plan_b5_held` 30, `timeout_moving` 12, `infeasible_b5_fallback` 8). Under the beam the arm swings to the side
+for room. This was the user's concern when the term was proposed (tilted passes in clutter).
+
+**Gate:** not met. The door bar is met by `t12_w0` (R4 57/60, one short of 58), but gap and beam regress and one new
+contact run appeared. Defaults unchanged.
+
+### Problems and resolutions (Task 12)
+
+| Problem | Cause | Resolution |
+|---|---|---|
+| The term's first form (one hinge at the narrowest point) missed the pinch | the panel's rear passes the post 0.26-0.4 m beyond the door line | price the whole passage |
+| A minimum over states had jumping slopes, and appearing stretches made the merit jump | argmin switches; whole 0.2 m stretches at once | a time-weighted sum, faded samples, stretches shrinking with the plan's reach (review I1: pinned by tests) |
+| The executed turn does not move with the term | each plan schedules its own turn late; the weak pull rewards it | the weak pull off (`t12_w0`): bar met at the door |
+| Gap and beam regress with an absolute target | the target exceeds what tight passages allow | open: the user's ruling (a passage-relative target, or stop) |
