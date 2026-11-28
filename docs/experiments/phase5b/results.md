@@ -509,11 +509,11 @@ on the door sets (cap 0.28 s).
 | Door, 60 runs | Setting | Half-turn, m (quartiles) | Crossings at 0.7 m or more | Half-turn, s | R4 door goal (p worse) | First goal (hallway) | Full script |
 |---|---|---|---|---|---|---|---|
 | `c7d` | shipped defaults | 0.59 (0.50-0.67) | 10 of 59 | 2.40 | 59 | 56 | 55 |
-| `c_weakoff` (Task 9) | weak pull off | 0.63 (0.55-0.95) | 18 of 46 | 3.00 | 46 (0.0003) | 60 | 46 |
+| `c_weakoff` (Task 9) | weak pull off | 0.63 (0.55-0.95) | 18 of 46 | 3.00 | 46 (0.0002) | 60 | 46 |
 | `t11_in` | inside side seed | 0.53 (0.46-0.60) | 5 of 58 | 2.07 | 58 (0.50) | 56 | 54 |
 | `t11_in_w0` | inside side seed, weak pull off | 0.68 (0.53-0.85) | 27 of 54 | 3.75 | 54 (0.057) | 55 | 51 |
 | `t11_edge` | inside side seed + edge seed | 0.54 (0.48-0.63) | 6 of 60 | 2.20 | **60** (1.00) | 56 | 56 |
-| `t11_edge_lead` | + lead to the edge pose, weight 5, lead_s 3.5 | **1.34** (1.26-1.40) | 44 of 44 | 7.93 | 47 (0.0004) | 58 | 47 |
+| `t11_edge_lead` | + lead to the edge pose, weight 5, lead_s 3.5 | **1.34** (1.26-1.40) | 44 of 44 | 7.93 | 47 (0.0005) | 58 | 47 |
 | `t11_edge_lead_l15` | the same, lead_s 1.5 | **1.21** (1.10-1.30) | 50 of 50 | 6.78 | 51 (0.008) | 60 | 51 |
 
 (Half-turn medians over the runs that crossed the door plane with a turn of 0.2 rad or more.)
