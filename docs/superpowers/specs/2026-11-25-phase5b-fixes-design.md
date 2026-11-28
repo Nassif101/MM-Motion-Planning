@@ -372,15 +372,21 @@ correction after arrival.
   pull is paid over the whole plan.
 
 **Design** (each part a switch; off keeps the logs byte-identical):
-1. **The passage clearance term** (`weights.passage_clearance`, 0 = off; `passage.clearance_m`):
-   - **What it prices:** with passage commitment on and a passage ahead, the hinge `0.5 w max(0, clearance_m - d)^2`
-     on the plan's posture where it passes the passage's narrowest point.
-   - **Which posture:** the plan's own sample nearest to the narrowest point when the plan reaches it. Otherwise the
-     plan's last posture placed at the narrowest point on the route, at the passable check's lateral and heading
-     offset that gives it the most room.
-   - **d:** the least distance of the arm and panel rows (not the base's) to the obstacles there.
-   - **Where it acts:** linearized in the QP through that sample's state, and in the merit and the cost terms
-     (`passage_clearance`, only when on).
+1. **The passage clearance term** (`weights.passage_clearance`, 0 = off; `passage.clearance_m`), as built (Task 12
+   rulings, 2026-11-28):
+   - **What it prices:** with passage commitment on and a passage ahead or around the robot, the hinge
+     `0.5 w dt max(0, clearance_m - d)^2` summed over the states that pass the passage, each by its time `dt`.
+   - **Which states:**
+     - the plan's own samples within the passage, faded in and out over 0.2 m beyond its ends;
+     - beyond the plan's end, its last posture placed on the route at the passable check's arc lengths, each weighted
+       by the time the seeds' speed takes over the part of its stretch the plan does not reach.
+     The panel binds well past the narrowest point: the blend comes closest 0.26-0.4 m beyond the door line, as its
+     rear passes the post. A single minimum had slopes that jumped between samples, and whole stretches appearing or
+     vanishing made the cost jump; the weights avoid both.
+   - **d:** the least distance of that state's arm and panel rows (not the base's) to the obstacles. The placed posture
+     sits at the route's own pose; an offset search per point would cost about 25 times the rows.
+   - **Where it acts:** in the QP through each state (the placed posture through the last sample's joints only), and in
+     the merit and the cost terms (`passage_clearance`, only when on).
    - **It is soft.** The passable filter stays at B5's margins: a posture that passes only within the target still
      passes, at a cost. Where no posture reaches the target (cluttered hallways and odd passages that need a tilt,
      the user's concern), the cheapest passing one still wins.
@@ -396,7 +402,8 @@ correction after arrival.
 - `t12_c10`: 1 at 0.10 m, plus 2;
 - `t12_c15`: 1 at 0.15 m, plus 2;
 - `t12_cf1`: the better of `t12_c10` and `t12_c15`, plus `comfort_free` 1.0.
-The weight starts at 200: a 0.10 m shortfall then costs about 1, above the upright plans' comfort excess (q3 0.42).
+The weight starts at 200: the blend's pass through a 1.05 m door then costs about 2.5 at a 0.15 m target and 0.4 at
+0.10 m, against the upright plans' comfort excess (median 0.09, q3 0.42).
 The chosen one then runs on gap and beam.
 
 **Measured:**

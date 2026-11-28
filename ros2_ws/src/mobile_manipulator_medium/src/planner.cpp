@@ -134,6 +134,9 @@ bool MediumPlanner::set_route(const mmm::Route & route, const mobile_manipulator
     inside_side_ = 0;
     inside_at_.reset();
     edge_judged_at_.reset();
+    origin_.clear();
+    retry_seed_.clear();
+    retry_at_.reset();
     last_side_.clear();
     resume_.clear();
     out_ = PlanOutput{};
@@ -618,6 +621,24 @@ const PlanOutput & MediumPlanner::plan(double now, const mmm::State & measured, 
       seeds.emplace_back(name, pose_seed_named(name, holding_first()));
     }
   }
+  // Phase 5B Task 12 (passage.retry_passable_seed): the pose seed whose plan last won passable for this passage, on
+  // top of this cycle's, while that passage is ahead (identified by its narrowest point in the world, as the kept
+  // posture's): a warm-started winner relaxes back to a blocked posture within a cycle, its seed must stay in the pool
+  if (cfg.retry_passable_seed) {
+    if (!task.passage) {
+      retry_seed_.clear();
+      retry_at_.reset();
+    } else if (retry_at_) {
+      const double s = route_->project_range(*retry_at_, 0.0, route_->length()).s;
+      if (task.passage->s_start > s + kNewPassageM || task.passage->s_end < s - kNewPassageM) {
+        retry_seed_.clear();
+        retry_at_.reset();
+      }
+    }
+    if (!retry_seed_.empty() && std::find(poses.begin(), poses.end(), retry_seed_) != poses.end() &&
+        std::none_of(seeds.begin(), seeds.end(), [&](const auto & seed) { return seed.first == retry_seed_; }))
+      seeds.emplace_back(retry_seed_, pose_seed_named(retry_seed_, holding_first()));
+  }
 
   PlanOutput out;
   out.route_id = route_id_;
@@ -858,6 +879,15 @@ const PlanOutput & MediumPlanner::plan(double now, const mmm::State & measured, 
       kept_at_ = route_->at(p.s_narrowest);
     }
   }
+  // Phase 5B Task 12: the published plan's origin (a "previous" winner carries its plan's on); a passable winner's
+  // pose seed is the one retried for its passage
+  const std::string origin = out.seed == "previous" ? origin_ : out.seed;
+  if (cfg.retry_passable_seed && task.passage && any_feasible && out.seeds[best].passable.value_or(false) &&
+      std::find(poses.begin(), poses.end(), origin) != poses.end()) {
+    retry_seed_ = origin;
+    retry_at_ = route_->at(task.passage->s_narrowest);
+  }
+  origin_ = origin;
   blocked_ = blocked(best);
   if (any_feasible && !side_of(label).empty()) last_side_ = side_of(label);  // an ok plan's side only
   resume_.erase(out.seed);  // the published one goes on as the incumbent

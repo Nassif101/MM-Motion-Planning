@@ -37,6 +37,8 @@ weights:
   skid: 5000.0           # Phase 5B slice 1 (user 2026-11-26): no sideways motion (50 let F2 resolve passages by sliding)
   passage_lead: 0.0      # Phase 5B slice 3c: the joints towards the kept passable posture ahead of a passage (0: off)
   goal_contour: 0.0      # Phase 5B Task 10: the contour weight ramps up to this over the last metre before a goal (0: off)
+  passage_clearance: 0.0  # Phase 5B Task 12: the hinge on the arm and panel's clearance below passage.clearance_m while a
+                          # plan passes a passage (its samples in it, its last posture beyond its end; 0: off)
   slack: 1000.0
   slack_quadratic: 10000.0
 scp:
@@ -68,6 +70,8 @@ passage:
                          # mirrors it for the right), e.g. [0.34, 0.92, -1.31, 0.92, 1.63, 0.04]: R4's crossing posture
   edge_seed: false       # ... as a pose seed in front of a passage (the one on the inside of the route's turn)
   lead_edge: false       # ... as the lead term's target where it passes the passage (needs weights.passage_lead > 0)
+  clearance_m: 0.10      # Task 12: the passage clearance term's target (m, above margins.arm)
+  retry_passable_seed: false  # Task 12: the seed of the last passable winner is retried until its passage is behind
 # Static torque limits (N m) in the model's joint order, null: none. 60 % of the URDF efforts (160, 90, 40, 30, 20; the
 # Unity arm drives' force limits), 40 % left for dynamic loads; every qualified pose, the hold-only level_extension
 # included, is within them (user decision 2026-10-30, replacing 1.10 x the driving poses' largest; phase5a.md).

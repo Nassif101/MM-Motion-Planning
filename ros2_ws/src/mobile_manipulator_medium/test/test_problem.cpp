@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <random>
+#include <tuple>
 
 #include <Eigen/Eigenvalues>
 #include <Eigen/QR>
@@ -1214,5 +1215,168 @@ TEST(MediumConfig, EdgePoseKeysLoadOffByDefault)
     const auto bad = dir / ("medium_edge_bad_" + std::to_string(::getpid()) + "_" + std::to_string(n++) + ".yaml");
     std::ofstream(bad) << text;
     EXPECT_THROW(mmd::load_medium_config(bad.string()), std::runtime_error) << text;
+  }
+}
+
+// --- Phase 5B Task 12: the passage clearance (spec "Slice 3, the passage clearance") ---
+
+// A door at x = 0 across a route along +x from x = -4 (the door at s = 4): posts 1.05 m apart, 0.06 m thick and 0.22 m
+// deep up to 2.1 m, a header above (door B's and R4's DoorFrame proxies)
+static mmm::World door_world()
+{
+  return world_of({mmn::Box{"jamb_left", Eigen::Vector3d(0.0, 0.555, 1.05), Eigen::Vector3d(0.22, 0.06, 2.1), 0.0},
+                   mmn::Box{"jamb_right", Eigen::Vector3d(0.0, -0.555, 1.05), Eigen::Vector3d(0.22, 0.06, 2.1), 0.0},
+                   mmn::Box{"header", Eigen::Vector3d(0.0, 0.0, 2.55), Eigen::Vector3d(0.22, 1.17, 0.9), 0.0}});
+}
+
+// The posture the robot passed door B with (viewer session 2026-11-28): the panel about half a metre across the door.
+static Joints blend()
+{
+  Joints q;
+  q << 0.48, 0.84, -1.42, 0.97, 1.65, 0.12;
+  return q;
+}
+
+static mmd::MediumConfig clearance_on(double weight = 200.0, double target = 0.15)
+{
+  mmd::MediumConfig c = passage_on();
+  c.weights.passage_clearance = weight;
+  c.passage_clearance_m = target;
+  return c;
+}
+
+static mmd::RouteTask door_task(const mmm::Route & route, double s0)
+{
+  mmd::RouteTask t = task_on(route);
+  t.s0 = s0;
+  t.passage = mmd::Passage{3.4, 4.6, 4.0};
+  return t;
+}
+
+TEST(MediumConfig, PassageClearanceKeysLoadOffByDefault)
+{
+  // weights.passage_clearance (>= 0; 0: off), passage.clearance_m (above the arm margin; 0.10),
+  // passage.retry_passable_seed (false)
+  EXPECT_DOUBLE_EQ(mmd::MediumConfig{}.weights.passage_clearance, 0.0);
+  EXPECT_DOUBLE_EQ(mmd::MediumConfig{}.passage_clearance_m, 0.10);
+  EXPECT_FALSE(mmd::MediumConfig{}.retry_passable_seed);
+  for (const std::string name : {"medium.yaml", "medium_5hz.yaml", "medium_4joint.yaml"}) {
+    const auto shipped = mmd::load_medium_config(share("mobile_manipulator_medium") + "/config/" + name);
+    EXPECT_DOUBLE_EQ(shipped.weights.passage_clearance, 0.0) << name;
+    EXPECT_FALSE(shipped.retry_passable_seed) << name;
+  }
+  const auto dir = std::filesystem::temp_directory_path();
+  const auto good = dir / ("medium_clearance_" + std::to_string(::getpid()) + ".yaml");
+  std::ofstream(good) << "passage:\n  clearance_m: 0.15\n  retry_passable_seed: true\nweights:\n  passage_clearance: 200.0\n";
+  const auto c = mmd::load_medium_config(good.string());
+  EXPECT_DOUBLE_EQ(c.passage_clearance_m, 0.15);
+  EXPECT_TRUE(c.retry_passable_seed);
+  EXPECT_DOUBLE_EQ(c.weights.passage_clearance, 200.0);
+  int n = 0;
+  for (const std::string text : {"passage:\n  clearance_m: 0.05\n", "weights:\n  passage_clearance: -1.0\n"}) {
+    const auto bad = dir / ("medium_clearance_bad_" + std::to_string(::getpid()) + "_" + std::to_string(n++) + ".yaml");
+    std::ofstream(bad) << text;
+    EXPECT_THROW(mmd::load_medium_config(bad.string()), std::runtime_error) << text;
+  }
+}
+
+TEST(Problem, PassageClearanceIsOffWithoutTheWeightOrAPassage)
+{
+  const auto route = straight_route(-4.0, 3.0);
+  const auto world = door_world();
+  const auto p = problem(clearance_on());
+  const mmd::Trajectory still = moving(p, state(-3.0, 0.0, 0.0, blend()), 0.0);
+  // off: no term at all (the cost terms, and so the logs, as before)
+  EXPECT_EQ(problem(passage_on()).cost_terms(still, door_task(route, 1.0), world, 0.0).count("passage_clearance"), 0u);
+  // on, without a passage: nothing to price
+  mmd::RouteTask none = task_on(route);
+  none.s0 = 1.0;
+  EXPECT_FALSE(p.passage_clearance(still, none, world, 0.0).has_value());
+  EXPECT_DOUBLE_EQ(p.cost_terms(still, none, world, 0.0).at("passage_clearance"), 0.0);
+  // on, with the robot past the passage's end: nothing either
+  EXPECT_FALSE(p.passage_clearance(moving(p, state(0.8, 0.0, 0.0, blend()), 0.0), door_task(route, 4.8), world, 0.0)
+                 .has_value());
+}
+
+TEST(Problem, PassageClearancePricesTheEndPostureOverThePassage)
+{
+  // a plan ending before the door: its last posture placed on the route over the passage (s 3.4-4.6, every 0.2 m);
+  // the blend's panel comes within about 0.06 m of a post 0.2-0.4 m past the door line (its rear passes it), the
+  // upright panel keeps 0.18 m of the header and more of the posts
+  const auto route = straight_route(-4.0, 3.0);
+  const auto world = door_world();
+  const auto p = problem(clearance_on(200.0, 0.15));
+  auto plan = [&](const Joints & q) { return moving(p, state(-3.0, 0.0, 0.0, q), 0.0); };
+  const auto b = p.passage_clearance(plan(blend()), door_task(route, 1.0), world, 0.0);
+  const auto v = p.passage_clearance(plan(pose("vertical_carry")), door_task(route, 1.0), world, 0.0);
+  ASSERT_TRUE(b.has_value() && v.has_value());
+  EXPECT_EQ(b->sample, -1) << "the end posture placed";
+  EXPECT_NEAR(b->at(1), 0.0, 1e-9) << "on the route";
+  EXPECT_GT(b->at(0), 0.1) << "past the door line";
+  EXPECT_NEAR(b->distance_m, 0.06, 0.01);
+  EXPECT_NEAR(v->distance_m, 0.18, 0.01);
+  auto term = [&](const Joints & q) {
+    return p.cost_terms(plan(q), door_task(route, 1.0), world, 0.0).at("passage_clearance");
+  };
+  EXPECT_GT(term(blend()), 0.0);
+  EXPECT_DOUBLE_EQ(term(pose("vertical_carry")), 0.0);
+  // a lower target prices less of the blend's pass
+  const auto p10 = problem(clearance_on(200.0, 0.10));
+  EXPECT_LT(p10.cost_terms(plan(blend()), door_task(route, 1.0), world, 0.0).at("passage_clearance"), term(blend()));
+}
+
+TEST(Problem, PassageClearanceUsesThePlansOwnSamplesWithinThePassage)
+{
+  const auto route = straight_route(-4.0, 3.0);
+  const auto world = door_world();
+  const auto p = problem(clearance_on());
+  // 0.2 m/s from x = -1: the plan passes the whole passage (x -0.6 to 0.6) within its 8 s
+  const auto c = p.passage_clearance(moving(p, state(-1.0, 0.0, 0.0, blend()), 0.2), door_task(route, 3.0), world, 0.0);
+  ASSERT_TRUE(c.has_value());
+  ASSERT_GE(c->sample, 1) << "a sample of the plan's own";
+  EXPECT_NEAR(c->at(1), 0.0, 1e-6) << "the plan's own base pose";
+  EXPECT_GT(c->at(0), 0.1) << "past the door line, where the panel's rear passes the post";
+  EXPECT_NEAR(c->distance_m, 0.06, 0.01);
+}
+
+TEST(Problem, PassageClearanceIgnoresTheBaseRows)
+{
+  // low walls 0.085 m beside the wheels at the narrowest point: only the base is near them, the panel a metre above
+  const auto route = straight_route(-4.0, 3.0);
+  const auto walls = world_of({mmn::Box{"low_left", Eigen::Vector3d(0.0, 0.5, 0.15), Eigen::Vector3d(0.4, 0.1, 0.3), 0.0},
+                               mmn::Box{"low_right", Eigen::Vector3d(0.0, -0.5, 0.15), Eigen::Vector3d(0.4, 0.1, 0.3), 0.0}});
+  const auto p = problem(clearance_on());
+  const mmd::Trajectory t = moving(p, state(-3.0, 0.0, 0.0, pose("carry")), 0.0);
+  const auto c = p.passage_clearance(t, door_task(route, 1.0), walls, 0.0);
+  ASSERT_TRUE(c.has_value());
+  EXPECT_GT(c->distance_m, 0.3) << "the walls are 0.085 m from the wheels";
+  EXPECT_DOUBLE_EQ(p.cost_terms(t, door_task(route, 1.0), walls, 0.0).at("passage_clearance"), 0.0);
+}
+
+TEST(Problem, PassageClearanceGradientPredictsTheMeritChange)
+{
+  // the hinge enters the QP as the clearance hinge does (Gauss-Newton on target - d through the row's gradient): for
+  // the placed end posture through the last sample's joints, for the plan's own sample through its whole state
+  const auto route = straight_route(-4.0, 3.0);
+  const auto world = door_world();
+  // (target 0.10 m: the blend is priced from about 0.1 to 0.5 m past the door line, none where the samples fade; the
+  // moving plan reaches past the passage, so no placed stretch varies with the step)
+  const auto p = problem(clearance_on(200.0, 0.10)), p0 = problem(passage_on());
+  for (const auto & [x0, speed, s0] : {std::tuple{-3.0, 0.0, 1.0}, std::tuple{-1.0, 0.25, 3.0}}) {
+    const mmd::RouteTask task = door_task(route, s0);
+    const mmd::Trajectory t = moving(p, state(x0, 0.0, 0.0, blend()), speed);
+    ASSERT_GT(p.cost_terms(t, task, world, 0.0).at("passage_clearance"), 0.0) << x0;
+    const mmd::MediumQp lin = p.linearize(t, task, world, 0.0, 1.0), lin0 = p0.linearize(t, task, world, 0.0, 1.0);
+    std::mt19937 rng(11);
+    std::normal_distribution<double> g(0.0, 1.0);
+    Eigen::VectorXd v(lin.parameters);
+    for (int i = 0; i < v.size(); ++i) v(i) = g(rng);
+    v.normalize();
+    const double eps = 1e-4;
+    auto term = [&](const mmd::Trajectory & x) { return p.cost_terms(x, task, world, 0.0).at("passage_clearance"); };
+    const double fd = (term(p.apply(t, eps * v)) - term(p.apply(t, -eps * v))) / (2 * eps);
+    const double g_term = (lin.qp.g.head(lin.parameters) - lin0.qp.g.head(lin0.parameters)).dot(v);
+    ASSERT_GT(std::abs(fd), 1e-6) << x0 << ": the step moves the term";
+    EXPECT_NEAR(g_term, fd, 1e-3 * std::max(1.0, std::abs(fd))) << x0;
   }
 }

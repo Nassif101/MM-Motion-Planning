@@ -26,6 +26,9 @@ constexpr double kPassageDs = 0.2, kPassageLateralM = 0.1, kPassageLateralStepM 
 // plant): the edge-on postures miss by 0.02-0.07 m, level_extension by 0.115-0.17 m, the face-on and folded ones by
 // 0.2-0.7 m.
 constexpr double kBlockedDepthM = 0.10;
+// Phase 5B Task 12: the passage clearance's plan samples fade in and out over this beyond the passage's ends (a sample
+// stepping into the passage adds its share continuously, as the placed posture's stretches give theirs up)
+constexpr double kClearanceTaperM = 0.2;
 // Phase 5B slice 3b revised: a wedged base (MediumProblem::base_wedged): within B5's base margin + this of an obstacle
 // and further than this off the route's heading at the passage (the door wedges: 0.8-1.0 rad; passing runs enter
 // within about 0.1 rad of the door axis; the gap's passing bases are yawed 0.07-0.17 rad, the Task 7 review)
@@ -344,6 +347,91 @@ double MediumProblem::speed_scale(const RouteTask & task, double s) const
   return task.speed_scale[static_cast<size_t>(std::clamp<long>(i, 0, static_cast<long>(task.speed_scale.size()) - 1))];
 }
 
+std::optional<PassageClearance> MediumProblem::passage_clearance(const Trajectory & t, const RouteTask & task,
+                                                                 const mmm::World & world, double now) const
+{
+  std::vector<mmm::State> X(samples());
+  for (int k = 0; k < samples(); ++k) X[k] = state_at(t, k);
+  bool judged = false;
+  const auto points =
+    passage_clearance_points(X, collision_.rows(X, config_.collision_dt, now, world, nullptr), task, world, now, &judged);
+  if (!judged) return std::nullopt;
+  PassageClearance out;
+  out.distance_m = kInf;
+  for (const auto & p : points)
+    if (p.distance_m < out.distance_m) out = PassageClearance{p.distance_m, p.sample, p.at, p.gradient};
+  return out;
+}
+
+std::vector<MediumProblem::ClearancePoint> MediumProblem::passage_clearance_points(
+  const std::vector<mmm::State> & X, const CollisionRows & plan_rows, const RouteTask & task, const mmm::World & world,
+  double now, bool * judged) const
+{
+  std::vector<ClearancePoint> out;
+  if (judged != nullptr) *judged = false;
+  if (!task.passage || task.route == nullptr || task.s0 > task.passage->s_end) return out;
+  const Passage & p = *task.passage;
+  const int K = static_cast<int>(X.size());
+  // the plan's samples along the route, as the cost projects them: each weighted by its time, the full share within
+  // the passage, fading to none over kClearanceTaperM beyond its ends
+  const double window = std::max(1.0, 3.0 * limits_.v_max * config_.collision_dt);
+  std::vector<double> share(K, 0.0);
+  double s_hint = task.s0, s_last = task.s0;
+  bool any = false;
+  for (int k = 1; k < K; ++k) {
+    s_hint = s_last = task.route->project(X[k].head<2>(), s_hint, window).s;
+    share[k] = std::clamp((s_last - (p.s_start - kClearanceTaperM)) / kClearanceTaperM, 0.0, 1.0) *
+               std::clamp((p.s_end + kClearanceTaperM - s_last) / kClearanceTaperM, 0.0, 1.0);
+    any = any || share[k] > 0.0;
+  }
+  // the rest of the passage, beyond the plan's end: its last posture placed on the route at the passable check's arc
+  // lengths (every kPassageDs from the passage's start, at the route's pose: an offset search per point would cost ~25x
+  // the rows), each standing for its stretch of the passage, weighted by the time the seeds' speed takes over the part
+  // of that stretch the plan does not reach (so a stretch gives its share up continuously as the plan reaches into it)
+  std::vector<mmm::State> placed;
+  std::vector<double> placed_weight;
+  const double reached = std::max(p.s_start, s_last);
+  const int ns = std::max(1, static_cast<int>(std::ceil((p.s_end - p.s_start) / kPassageDs - 1e-9))) + 1;
+  for (int i = 0; i < ns && reached < p.s_end; ++i) {
+    const double s = std::min(p.s_end, p.s_start + i * kPassageDs);
+    const double lo = std::max({p.s_start, s - 0.5 * kPassageDs, reached}), hi = std::min(p.s_end, s + 0.5 * kPassageDs);
+    if (hi <= lo) continue;
+    mmm::State x = mmm::State::Zero();
+    x.head<2>() = task.route->at(s);
+    x(2) = task.route->heading_at(s);
+    x.tail<6>() = X[K - 1].tail<6>();
+    placed.push_back(x);
+    const double speed = config_.speed_fraction * limits_.v_max * speed_scale(task, s);
+    placed_weight.push_back((hi - lo) / std::max(speed, 1e-3));
+  }
+  if (!any && placed.empty()) return out;
+  if (judged != nullptr) *judged = true;
+  // per state, its arm and panel rows' least distance to the obstacles (not the base's)
+  auto least = [](const CollisionRows & rows, int n, std::vector<const mmm::DistanceRow *> & best) {
+    best.assign(n, nullptr);
+    for (const auto & row : rows)
+      if (row.stage >= 0 && row.stage < n && !row.midstage && !row.base && is_obstacle_row(row) &&
+          (!best[row.stage] || row.distance < best[row.stage]->distance))
+        best[row.stage] = &row;
+  };
+  std::vector<const mmm::DistanceRow *> best;
+  least(plan_rows, K, best);
+  for (int k = 1; k < K; ++k)
+    if (share[k] > 0.0 && best[k])
+      out.push_back({k, config_.collision_dt * share[k], best[k]->distance, best[k]->gradient, X[k]});
+  if (!placed.empty()) {
+    const CollisionRows rows = collision_.rows(placed, 0.0, now, world, nullptr);
+    least(rows, static_cast<int>(placed.size()), best);
+    for (size_t i = 0; i < placed.size(); ++i) {
+      if (!best[i]) continue;
+      Eigen::Matrix<double, 1, mmm::kNx> g = best[i]->gradient;
+      g.head<3>().setZero();  // the base pose is the route's, not the plan's: only the joints answer
+      out.push_back({-1, placed_weight[i], best[i]->distance, g, placed[i]});
+    }
+  }
+  return out;
+}
+
 MediumQp MediumProblem::linearize(const Trajectory & nominal, const RouteTask & task, const mmm::World & world,
                                   double now, double trust, const CollisionRows * rows_in) const
 {
@@ -470,6 +558,12 @@ MediumQp MediumProblem::linearize(const Trajectory & nominal, const RouteTask & 
     if (closest[k] && closest[k]->distance < config_.clearance_target_m)
       add_residual(qp.H, qp.g, w.clearance * dt, config_.clearance_target_m - closest[k]->distance,
                    -through_state(closest[k]->gradient, k));
+  // Phase 5B Task 12: the passage clearance, only when it is on (with it off the arithmetic, and the logs, as before)
+  if (w.passage_clearance > 0.0)
+    for (const auto & pt : passage_clearance_points(X, collision_rows, task, world, now))
+      if (pt.distance_m < config_.passage_clearance_m)
+        add_residual(qp.H, qp.g, w.passage_clearance * pt.weight_s, config_.passage_clearance_m - pt.distance_m,
+                     -through_state(pt.gradient, pt.sample >= 0 ? pt.sample : K - 1));
   out.timing.collision_s = since(t_part);
   t_part = Clock::now();
   // static torque (soft, as a fraction of the limit): |tau_j| / L_j <= 1
@@ -595,6 +689,14 @@ MediumProblem::Evaluation MediumProblem::evaluate(const Trajectory & t, const Ro
       const double h = config_.clearance_target_m - closest[k];
       e.terms["clearance"] += 0.5 * w.clearance * dt * h * h;
     }
+  if (task != nullptr && w.passage_clearance > 0.0) {  // Phase 5B Task 12 (only when it is on: the logs as they were)
+    double & term = e.terms["passage_clearance"];
+    for (const auto & pt : passage_clearance_points(X, pass, *task, world, now))
+      if (pt.distance_m < config_.passage_clearance_m) {
+        const double h = config_.passage_clearance_m - pt.distance_m;
+        term += 0.5 * w.passage_clearance * pt.weight_s * h * h;
+      }
+  }
   if (rows_out != nullptr) *rows_out = std::move(pass);
   for (const int k : torque_samples_) {
     const Joints tau = statics_->torque(X[k].tail<6>());

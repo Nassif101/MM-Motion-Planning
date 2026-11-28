@@ -498,9 +498,10 @@ variants; results.md.
     `arm_margin_m`);
   - `MediumConfig::retry_passable_seed` (yaml `passage.retry_passable_seed`, default false).
 - **`MediumProblem::passage_clearance(const Trajectory &, const RouteTask &, const mmm::World &, double now) const`**
-  returns `std::optional<PassageClearance>{double distance_m; int sample; mmm::State at;}`:
-  - nullopt without a passage, or when the plan's end is past the passage's end;
-  - `sample` is -1 when the end posture is placed at the narrowest point.
+  returns `std::optional<PassageClearance>{double distance_m; int sample; mmm::State at; gradient}`, the least over
+  the states that pass the passage (the spec's list, as built):
+  - nullopt without a passage, with the robot past its end, or with nothing of it judged;
+  - `sample` is -1 for the end posture placed beyond the plan's end.
   `cost_terms` gains `passage_clearance` only when the weight is > 0.
 - **`medium_diag.passable_commit(frames, plane_y=DOOR_PLANE_Y)`** returns
   `{"first_m", "good_m", "lost": {"relaxed", "infeasible", "not_retried"}}`, in route metres to the last passage's
@@ -517,9 +518,9 @@ variants; results.md.
   - Run them on `c7d`. Expected: first 2.80 m, good 0.55 m, 146 lost. **Commit.**
 - [ ] **Step 2: Failing tests for the term.**
   - `Problem.PassageClearanceIsOffWithoutTheWeightOrAPassage`.
-  - `Problem.PassageClearancePricesTheEndPostureAtTheNarrowestPoint`, in a two-jamb door world: the blend pays,
+  - `Problem.PassageClearancePricesTheEndPostureOverThePassage`, in a two-jamb door world: the blend pays,
     `vertical_carry` at the target pays nothing.
-  - `Problem.PassageClearanceUsesThePlansSampleOnceItReachesTheNarrowestPoint`.
+  - `Problem.PassageClearanceUsesThePlansOwnSamplesWithinThePassage`.
   - `Problem.PassageClearanceIgnoresTheBaseRows`.
   - `Problem.PassageClearanceGradientPredictsTheMeritChange`.
   - `MediumConfig.PassageClearanceKeysLoadOffByDefault`, which also checks the refusals.

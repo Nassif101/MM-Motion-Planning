@@ -58,6 +58,10 @@ struct MediumWeights
   // Phase 5B Task 10 (the line-up): the contour weight rises from `contour` to this over the last kProgressTaperM
   // before the goal (as goal_position's ramp), so the base arrives on the route's line; 0 (or <= contour): off
   double goal_contour = 0.0;
+  // Phase 5B Task 12: the hinge 0.5 w dt max(0, passage_clearance_m - d)^2 over the states that pass the passage ahead
+  // (MediumProblem::passage_clearance: the plan's samples in it, its last posture beyond its end; d the arm and panel's
+  // least distance, not the base's, dt each state's time); 0: off (the cost terms then carry none)
+  double passage_clearance = 0.0;
   double slack = 1000.0;       // L1 weight of the shared slack (and of a violation in the merit)
   double slack_quadratic = 1e4;
 };
@@ -109,6 +113,11 @@ struct MediumConfig
   // of to the first passable plan's posture. Both false: today.
   std::optional<Joints> edge_pose;
   bool edge_seed = false, lead_edge = false;
+  // Phase 5B Task 12 (yaml passage.clearance_m, above arm_margin_m): the passage clearance term's target (m)
+  double passage_clearance_m = 0.10;
+  // Phase 5B Task 12 (yaml passage.retry_passable_seed): the pose seed whose plan last won passable for the passage
+  // ahead is among the next cycles' seeds until that passage is behind; false: today (logs byte-identical)
+  bool retry_passable_seed = false;
   // Phase 5B Task 10 (the steady braking): the progress reference's taper towards the goal (mmm::goal_taper_speed),
   // a = goal_taper_decel_share x the envelope's deceleration for decel; linear: today
   mmm::GoalTaper goal_taper = mmm::GoalTaper::Linear;
@@ -222,6 +231,16 @@ struct Passage
   double s_start = 0.0, s_end = 0.0, s_narrowest = 0.0;
 };
 
+// Phase 5B Task 12: how close a plan's arm and panel come to the obstacles while it passes a passage (+infinity with
+// none within the collision activation distance), and where.
+struct PassageClearance
+{
+  double distance_m = 0.0;
+  int sample = -1;  // the plan's sample where it is closest; -1: the plan's last posture placed beyond its end
+  mmm::State at = mmm::State::Zero();  // the robot there (base pose and joints)
+  Eigen::Matrix<double, 1, mmm::kNx> gradient = Eigen::Matrix<double, 1, mmm::kNx>::Zero();  // d(distance)/d(state)
+};
+
 struct RouteTask
 {
   const mmm::Route * route = nullptr;
@@ -298,6 +317,14 @@ public:
   // Phase 5B slice 3c: the lead term's weight at arc length s (weights.passage_lead from lead_s before task.passage's
   // start, at the seeds' speed there, to its end; 0 without a passage, a kept posture or the weight).
   double lead_weight(const RouteTask & task, double s) const;
+  // Phase 5B Task 12: with a passage ahead or around the robot (task.passage, the robot not past its end), how close the
+  // arm and panel (not the base) come to the obstacles while `t` passes it: the least over the plan's samples within the
+  // passage and, beyond the plan's end, its last posture placed on the route every kPassageDs (the passable check's
+  // arc lengths, at the route's pose and heading); sample, at and gradient are that state's (placed: sample -1, the
+  // gradient's joint part only). The cost (weights.passage_clearance) sums the hinge over all those states, each by
+  // its time. nullopt when nothing of the passage is judged.
+  std::optional<PassageClearance> passage_clearance(const Trajectory & t, const RouteTask & task,
+                                                    const mmm::World & world, double now) const;
 
   // `rows` (optional): the collision pass of `nominal` against (world, now), as merit() hands it out; computed when null.
   MediumQp linearize(const Trajectory & nominal, const RouteTask & task, const mmm::World & world, double now,
@@ -338,6 +365,22 @@ public:
   Trajectory apply(const Trajectory & t, const Eigen::VectorXd & dp) const;
 
 private:
+  // Phase 5B Task 12: the states judged for the passage clearance (passage_clearance): the plan's samples within the
+  // passage (weight collision_dt, faded out over kClearanceTaperM beyond its ends) and its last posture placed on the
+  // route at the passage's arc lengths beyond the plan's end (weight: the time the seeds' speed takes over the stretch
+  // each stands for that the plan does not reach), each with its arm and panel rows' least distance; `judged` whether
+  // any state was.
+  struct ClearancePoint
+  {
+    int sample;  // -1: placed
+    double weight_s;
+    double distance_m;
+    Eigen::Matrix<double, 1, mmm::kNx> gradient;
+    mmm::State at;
+  };
+  std::vector<ClearancePoint> passage_clearance_points(const std::vector<mmm::State> & X, const CollisionRows & plan_rows,
+                                                       const RouteTask & task, const mmm::World & world, double now,
+                                                       bool * judged = nullptr) const;
   struct Evaluation;
   // The cost terms (with a task) and the violations of `t`, from one collision pass.
   Evaluation evaluate(const Trajectory & t, const RouteTask * task, const mmm::World & world, double now,

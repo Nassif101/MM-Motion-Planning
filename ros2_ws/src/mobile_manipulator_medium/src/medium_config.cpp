@@ -100,7 +100,7 @@ MediumConfig load_medium_config(const std::string & yaml_path)
   if (root.contains("weights")) {
     const auto & w = root.at("weights");
     only(w, {"progress", "contour", "goal_position", "goal_heading", "clearance", "comfort", "comfort_free", "smooth_base",
-             "smooth_arm", "skid", "passage_lead", "goal_contour", "slack", "slack_quadratic"},
+             "smooth_arm", "skid", "passage_lead", "goal_contour", "passage_clearance", "slack", "slack_quadratic"},
          where + ": weights");
     auto & o = c.weights;
     o.progress = number(w, "progress", o.progress, where);
@@ -119,6 +119,9 @@ MediumConfig load_medium_config(const std::string & yaml_path)
       throw std::runtime_error(where + ": weights.goal_contour must be finite and >= 0");
     if (!(std::isfinite(o.passage_lead) && o.passage_lead >= 0.0))
       throw std::runtime_error(where + ": weights.passage_lead must be finite and >= 0");
+    o.passage_clearance = number(w, "passage_clearance", o.passage_clearance, where);  // Phase 5B Task 12
+    if (!(std::isfinite(o.passage_clearance) && o.passage_clearance >= 0.0))
+      throw std::runtime_error(where + ": weights.passage_clearance must be finite and >= 0");
     o.slack = number(w, "slack", o.slack, where);
     o.slack_quadratic = number(w, "slack_quadratic", o.slack_quadratic, where);
   }
@@ -155,7 +158,9 @@ MediumConfig load_medium_config(const std::string & yaml_path)
     throw std::runtime_error(where + ": goal_taper_decel_share must be in (0, 1]");
   if (root.contains("passage")) {  // Phase 5B slice 3: passage commitment
     const auto & m = root.at("passage");
-    only(m, {"commitment", "commit_m", "lead_s", "inside_side_seed", "edge_pose", "edge_seed", "lead_edge"}, where + ": passage");
+    only(m, {"commitment", "commit_m", "lead_s", "inside_side_seed", "edge_pose", "edge_seed", "lead_edge", "clearance_m",
+             "retry_passable_seed"},
+         where + ": passage");
     if (m.contains("edge_pose") && !m.at("edge_pose").is_null()) {  // Phase 5B Task 11 step 3
       const auto & e = m.at("edge_pose");
       if (!e.is_array() || e.size() != 6) throw std::runtime_error(where + ": passage.edge_pose must list six joint values");
@@ -178,6 +183,10 @@ MediumConfig load_medium_config(const std::string & yaml_path)
       throw std::runtime_error(where + ": passage.commit_m must be finite and > 0");
     c.lead_s = number(m, "lead_s", c.lead_s, where);
     if (!(std::isfinite(c.lead_s) && c.lead_s > 0.0)) throw std::runtime_error(where + ": passage.lead_s must be finite and > 0");
+    c.passage_clearance_m = number(m, "clearance_m", c.passage_clearance_m, where);  // Phase 5B Task 12
+    if (!(std::isfinite(c.passage_clearance_m) && c.passage_clearance_m > c.arm_margin_m))
+      throw std::runtime_error(where + ": passage.clearance_m must be finite and above margins.arm");
+    c.retry_passable_seed = boolean(m, "retry_passable_seed", c.retry_passable_seed, where);
   }
   if (root.contains("torque_limits_nm")) {
     const auto & t = root.at("torque_limits_nm");

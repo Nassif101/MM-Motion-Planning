@@ -1755,3 +1755,91 @@ TEST(Planner, TheLeadTargetIsTheInsideEdgePoseWhereItPasses)
     EXPECT_FALSE(pl.kept_passage_pose().has_value());
   }
 }
+
+// --- Phase 5B Task 12: the seed of the last passable winner is retried while its passage is ahead ---
+
+namespace
+{
+mmd::MediumConfig retry_config(bool on)
+{
+  auto c = test_config();
+  c.passage_commitment = true;
+  c.retry_passable_seed = on;
+  c.seeds = {"previous", "fold", "fold_back", "level_extension", "vertical_carry", "vertical_carry_right"};
+  c.seeds_per_cycle = 1;  // after the first full multi-start the rotation offers fold first, then fold_back, ...
+  // with nothing priced beyond the plan's end every seed relaxes to carry 2.5 m out (the retry's own reason to exist):
+  // the passage clearance term keeps a side seed's posture, as the variants pair them
+  c.weights.passage_clearance = 200.0;
+  c.passage_clearance_m = 0.10;
+  return c;
+}
+
+std::string seed_table(const mmd::PlanOutput & out)
+{
+  std::ostringstream o;
+  o << out.status << " winner " << out.seed << ":";
+  for (const auto & seed : out.seeds)
+    o << " [" << seed.name << " f" << seed.feasible << " p" << (seed.passable ? (*seed.passable ? "1" : "0") : "-")
+      << " m" << seed.merit << " prog" << seed.progress_m << " " << seed.homotopy << "]";
+  return o.str();
+}
+
+bool passable_winner(const mmd::PlanOutput & out)
+{
+  for (const auto & seed : out.seeds)
+    if (seed.name == out.seed) return out.status == "ok" && seed.passable.value_or(false);
+  return false;
+}
+}  // namespace
+
+TEST(Planner, TheLastPassableWinnersSeedIsRetriedWhileThePassageIsAhead)
+{
+  // E3's 0.54 m gap ahead (only the edge-on side seeds pass it): the first cycle's full multi-start wins passable with
+  // a side seed; from then on that seed is offered every cycle on top of the rotation (off: only the rotation's), and
+  // a "previous" winner carries its plan's origin on
+  const auto world = gap_world(0.54);
+  auto on = planner(retry_config(true)), off = planner(retry_config(false));
+  for (auto * pl : {&on, &off}) pl->set_route(straight_route(-3.0, 2.0), {2.0, 0.0, 0.0}, 1);
+  Loop a{on, state(-2.5, 0.0, 0.0, pose("carry"))}, b{off, state(-2.5, 0.0, 0.0, pose("carry"))};
+  const auto & first = a.step(world);
+  ASSERT_TRUE(first.passage.has_value());
+  ASSERT_TRUE(first.full_multistart);
+  ASSERT_TRUE(passable_winner(first)) << seed_table(first) << " (the fixture needs a passable first winner)";
+  ASSERT_NE(first.seed, "previous");
+  std::string origin = first.seed, retried = first.seed;
+  EXPECT_EQ(on.plan_origin(), origin);
+  EXPECT_EQ(on.retried_seed(), retried);
+  b.step(world);
+  EXPECT_EQ(off.retried_seed(), "") << "off: nothing retried";
+  int previous_wins = 0;
+  for (int cycle = 0; cycle < 4; ++cycle) {
+    const auto & out = a.step(world);
+    if (!out.passage) break;
+    EXPECT_TRUE(offered(out).count(retried)) << "cycle " << cycle << ": " << retried << " retried";
+    const auto & other = b.step(world);
+    if (cycle == 0) EXPECT_EQ(offered(other), (std::set<std::string>{"previous", "fold"})) << "off: the rotation only";
+    previous_wins += out.seed == "previous";
+    if (out.seed != "previous") origin = out.seed;
+    if (passable_winner(out) && origin != "hold") retried = origin;
+    EXPECT_EQ(on.plan_origin(), origin) << "cycle " << cycle;
+    EXPECT_EQ(on.retried_seed(), retried) << "cycle " << cycle;
+  }
+  EXPECT_GT(previous_wins, 0) << "the fixture should see a previous winner carry the origin";
+}
+
+TEST(Planner, TheRetriedSeedIsDroppedOnceThePassageIsBehind)
+{
+  const auto world = gap_world(0.54);
+  auto pl = planner(retry_config(true));
+  pl.set_route(straight_route(-3.0, 4.0), {4.0, 0.0, 0.0}, 1);
+  Loop loop{pl, state(-2.5, 0.0, 0.0, pose("carry"))};
+  ASSERT_TRUE(passable_winner(loop.step(world)));
+  ASSERT_NE(pl.retried_seed(), "");
+  // past the gap (a route update for the same goal: the planner's state is kept): no passage, nothing retried
+  pl.set_route(straight_route(-3.0, 4.0), {4.0, 0.0, 0.0}, 2);
+  Loop past{pl, state(2.6, 0.0, 0.0, pose("vertical_carry"))};
+  past.now = loop.now;
+  const auto & out = past.step(world);
+  ASSERT_FALSE(out.passage.has_value());
+  EXPECT_EQ(pl.retried_seed(), "");
+}

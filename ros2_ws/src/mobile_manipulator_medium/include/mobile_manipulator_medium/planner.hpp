@@ -180,6 +180,10 @@ public:
   // kPanSideRad the other way) are not offered while it is set. Kept for the passage once found (a route update that
   // starts at the robot drops the turn behind it).
   int passage_inside_side() const { return inside_side_; }
+  // Phase 5B Task 12 (passage.retry_passable_seed): the pose seed the published plan descends from ("previous" carries
+  // its plan's origin on), and the one retried while the passage it last won passable for is ahead ("" for none)
+  const std::string & plan_origin() const { return origin_; }
+  const std::string & retried_seed() const { return retry_seed_; }
   const MediumProblem & problem() const { return problem_; }
   // The solution the last plan published (none before the first plan or after a new route).
   const Trajectory * last_trajectory() const { return last_ ? &*last_ : nullptr; }
@@ -255,6 +259,9 @@ private:
   std::optional<Joints> kept_pose_;                   // kept_passage_pose
   std::optional<Eigen::Vector2d> kept_at_;            // where its passage's narrowest point was (the world, not arc)
   int inside_side_ = 0;                               // passage_inside_side
+  std::string origin_;                                // plan_origin
+  std::string retry_seed_;                            // retried_seed
+  std::optional<Eigen::Vector2d> retry_at_;           // where its passage's narrowest point was (the world)
   std::optional<Eigen::Vector2d> inside_at_;          // where that passage's narrowest point was (the world)
   std::optional<Eigen::Vector2d> edge_judged_at_;     // passage.lead_edge: the passage the edge pose was judged for ...
   int edge_judged_side_ = 0;                          // ... and the inside side then
