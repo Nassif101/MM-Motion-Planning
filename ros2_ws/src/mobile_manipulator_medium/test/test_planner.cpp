@@ -1334,6 +1334,34 @@ TEST(Planner, TheKeptPostureIsTheWinningPassablePlans)
   EXPECT_FALSE(pl.kept_passage_pose().has_value());
 }
 
+TEST(Planner, TheKeptPostureStaysOverTheCyclesOfOnePassage)
+{
+  // Task 8 review C1: the passage's arc lengths move with the robot every cycle (the scan's grid starts behind it); the
+  // posture kept for the passage stays as it was first taken while the robot approaches the same passage
+  const auto world = gap_world(0.54);
+  auto c = test_config();
+  c.passage_commitment = true;
+  c.weights.passage_lead = 5.0;
+  c.seeds_per_cycle = 0;
+  auto pl = planner(c);
+  pl.set_route(straight_route(-2.0, 4.0), {4.0, 0.0, 0.0}, 1);
+  Loop loop{pl, state(-1.5, 0.0, 0.0, pose("carry"))};
+  std::optional<Joints> first;
+  int with_passage = 0;
+  for (int cycle = 0; cycle < 6; ++cycle) {
+    const auto & out = loop.step(world);
+    if (!out.passage) continue;
+    ++with_passage;
+    if (!first && pl.kept_passage_pose()) first = pl.kept_passage_pose();
+    if (first) {
+      ASSERT_TRUE(pl.kept_passage_pose().has_value()) << "cycle " << cycle;
+      EXPECT_TRUE(pl.kept_passage_pose()->isApprox(*first, 1e-12)) << "cycle " << cycle << ": re-taken";
+    }
+  }
+  ASSERT_TRUE(first.has_value());
+  EXPECT_GE(with_passage, 4);
+}
+
 TEST(Planner, MaxIterSetterMatchesAConstructedPlanner)
 {
   auto c = test_config();

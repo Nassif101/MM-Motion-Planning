@@ -130,7 +130,7 @@ bool MediumPlanner::set_route(const mmm::Route & route, const mobile_manipulator
     waiting_ = false;
     blocked_ = false;
     kept_pose_.reset();
-    kept_key_.clear();
+    kept_at_.reset();
     last_side_.clear();
     resume_.clear();
     out_ = PlanOutput{};
@@ -340,6 +340,8 @@ bool waits_under_commitment(bool waits, bool rule_chose_costlier, bool judged, b
 
 // Phase 5B slice 3: the passable cache's posture resolution (rad) and the passage's (m)
 constexpr double kPassableCacheRad = 0.05, kPassableCacheM = 0.05;
+// Phase 5B slice 3c: a passage starting this far beyond the kept passage's narrowest point is another passage (m)
+constexpr double kNewPassageM = 1.0;
 
 std::optional<bool> MediumPlanner::passes(const Trajectory & t, const RouteTask & task, const mmm::World & world,
                                           double now)
@@ -462,17 +464,21 @@ const PlanOutput & MediumPlanner::plan(double now, const mmm::State & measured, 
                                  : route_->project(measured.head<2>(), s0_hint_, 1.0).s;
   s0_hint_ = task.s0;
   problem_.schedule_speed(task, measured, world, now);
-  // Phase 5B slice 3c: the posture kept for this passage (a new passage or none clears it), the lead term's target
-  {
-    const std::vector<long> key = task.passage ? std::vector<long>{static_cast<long>(route_id_),
-                                                                   std::lround(task.passage->s_end / kPassableCacheM)}
-                                               : std::vector<long>{};
-    if (key != kept_key_) {
+  // Phase 5B slice 3c: the posture kept for this passage, the lead term's target. The passage's arc lengths move with
+  // the robot every cycle (the scan's grid starts behind it) and with route updates, so the passage is identified by
+  // where its narrowest point was when the posture was kept (Task 8 review C1): no passage, or one whose start lies
+  // more than kNewPassageM beyond that point (a later passage) or whose end lies before it, clears it.
+  if (!task.passage) {
+    kept_pose_.reset();
+    kept_at_.reset();
+  } else if (kept_at_) {
+    const double s = route_->project_range(*kept_at_, 0.0, route_->length()).s;
+    if (task.passage->s_start > s + kNewPassageM || task.passage->s_end < s - kNewPassageM) {
       kept_pose_.reset();
-      kept_key_ = key;
+      kept_at_.reset();
     }
-    task.passage_pose = kept_pose_;
   }
+  task.passage_pose = kept_pose_;
 
   const bool periodic = cfg.seeds_per_cycle == 0 && now - last_full_ >= cfg.full_multistart_period_s;
   // A route update for the same goal keeps the incumbent (set_route); with the pose seeds in turn it needs no full
@@ -736,7 +742,7 @@ const PlanOutput & MediumPlanner::plan(double now, const mmm::State & measured, 
                                                     out.seeds[best].passable.has_value(), moving(out.samples, task));
   // Phase 5B slice 3c: the first published feasible plan that passes the passage (judged passable, or crossing it)
   // gives the posture kept for it: its posture at the sample nearest the narrowest point past the start, else its last
-  if (task.passage && any_feasible && !kept_pose_) {
+  if (cfg.weights.passage_lead > 0.0 && task.passage && any_feasible && !kept_pose_) {  // (review M1: only when on)
     const auto & p = *task.passage;
     const double end_s = task.s0 + progress(results[best].traj, task);
     const bool crosses = !out.seeds[best].passable && end_s >= p.s_end;
@@ -749,6 +755,7 @@ const PlanOutput & MediumPlanner::plan(double now, const mmm::State & measured, 
         if (s >= p.s_start - 1e-9 && std::abs(s - p.s_narrowest) < nearest) nearest = std::abs(s - p.s_narrowest), at = k;
       }
       kept_pose_ = problem_.state_at(results[best].traj, at).tail<6>();
+      kept_at_ = route_->at(p.s_narrowest);
     }
   }
   blocked_ = blocked(best);

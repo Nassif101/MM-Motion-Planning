@@ -408,6 +408,24 @@ that passes it) from `passage.lead_s` before the passage to its end. Door sets (
 | s3c_l25: weight 5, lead_s 2.5 | 2.54 s (2.12-3.38) | 39 % | 54 | 53 | 47 |
 
 0 contact runs in every set. The lead term moves the door turn to the bar (about 3 s at weight 5) but costs the R4
-door goal 5-7 runs in every variant: the new failures are base wedges at the DoorR4Frame posts again (the base about
-0.9 rad off the door axis, every feasible plan blocked: the open "no passable plan" case). No variant meets both parts
-of the door gate (the half-turn about 3 s and the R4 goal 58/60 or better); checkpoint 3 decides.
+door goal 5-7 runs in every variant. Corrected by the Task 8 review: the new failures mostly end with F2 infeasible,
+the base or a wheel against a DoorR4Frame post and the base under-turned by 0.6-1.0 rad (only one is "every feasible
+plan blocked"); the larger kept pan (|q0| median 0.52 against 0.37) keeps the arm moving while the base makes its last
+turn in the door's 4 cm slot, and B5 then departs from F2's base heading more often (2.8 % of moving cycles at the mouth
+against 0.5 %). The lead term also acts at R5's door mouth during the hallway turn-around (the first goal 56 to 53-54).
+**These three sets did not measure the ruled design** (Task 8 review C1): the kept posture's key followed the passage's
+end, which moves with the robot every cycle, so the posture was re-taken on 740 of 2510 window cycles and the term was
+on in only 45 % of them. Fixed (the passage identified by its narrowest point in the world); the door set is rerun.
+
+### Task 8 with the kept posture fixed (C1; the ruled design)
+
+| Door, 60 runs | Half-turn median (quartiles) | Runs >= 3 s | R4 door goal | First goal | Full script |
+|---|---|---|---|---|---|
+| Task 7d (no lead term) | 2.40 s (1.94-2.72) | 8 % | **59** | 56 | 55 |
+| s3c_k: weight 5, lead_s 3.5, the first passable posture held | 4.12 s (1.50-7.25) | 56 % | **37** | 53 | 33 |
+
+Held for the whole passage, the first passable posture drives the door down sharply: of the 23 R4 failures, 13 are
+`ok_plan_b5_creep` (F2's plans feasible, B5 not progressing, most still before the turn into the door), 7 end with the
+panel against the door frame, 3 time out moving; 0 contact runs. The half-turn spreads widely (some runs turn very
+early, some late). The lead term as designed does not meet the door gate and is not proposed as a default.
+

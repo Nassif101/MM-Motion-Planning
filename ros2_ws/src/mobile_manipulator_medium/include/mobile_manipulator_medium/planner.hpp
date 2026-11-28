@@ -232,7 +232,7 @@ private:
   std::map<std::vector<long>, bool> passable_cache_;  // passes(): per quantized posture, for passable_key_
   std::vector<long> passable_key_;                    // the passage (and route) the cache is for
   std::optional<Joints> kept_pose_;                   // kept_passage_pose
-  std::vector<long> kept_key_;                        // the passage (and route) it is kept for
+  std::optional<Eigen::Vector2d> kept_at_;            // where its passage's narrowest point was (the world, not arc)
   PlanOutput out_;
 };
 }  // namespace mobile_manipulator_medium
