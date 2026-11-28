@@ -447,3 +447,36 @@ def test_beam_swing_reads_only_ok_plans_and_both_sides(tmp_path):
     assert md.beam_swing(frames) == {"side_swing": False, "fold_back_wins": 0}
     frames = load_frames(tmp_path, [hello(), homotopy_plan(0.4, "right")], name="b.mmlog")
     assert md.beam_swing(frames)["side_swing"] is True
+
+
+# --- Phase 5B Task 11: the half-turn as a distance (the door bar since 2026-11-28) ---
+
+def test_door_turn_measures_the_half_turn_distance_along_the_bases_path(tmp_path):
+    # door_run: half the turn at t 18.0, the crossing at t 20.0, 0.2 m/s: 0.4 m of path before the plane.
+    r = md.door_turn(load_frames(tmp_path, door_run()))
+    assert abs(r["exec_half_m"] - 0.4) < 0.03
+
+
+def test_door_turn_half_distance_is_path_length_not_the_distance_to_the_plane(tmp_path):
+    # The base drives 0.3 m/s sideways (x) as well as 0.2 m/s north: the path from the half-turn is 2 s x 0.36 m/s.
+    frames, k = [hello()], 0
+    while k * 0.1 <= 24.0 + 1e-9:
+        t = round(k * 0.1, 6)
+        frames.append(ps.encode(ps.STATE, {"t": t, "status": "ok", "fallback": "", "gate": [0.0, 0.0, 0]},
+                                [[2.0 + 0.3 * t, 13.75 + 0.2 * (t - 20.0) + 1e-6, 1.5708,
+                                  0.0, 0.0, 0.0, ramp(t, 17.0, 19.0, 0.9), 0.0, 0.0], [0.0] * 9, [0.0] * 8]))
+        k += 1
+    r = md.door_turn(load_frames(tmp_path, frames))
+    assert abs(r["exec_half_m"] - 2.0 * (0.2 ** 2 + 0.3 ** 2) ** 0.5) < 0.04
+
+
+def test_door_turn_without_a_turn_has_no_half_distance(tmp_path):
+    frames = [hello()] + [door_state(round(0.1 * k, 6), 13.75 + 0.2 * (0.1 * k - 20.0) + 1e-6, [0.0] * 6)
+                          for k in range(241)]
+    assert md.door_turn(load_frames(tmp_path, frames))["exec_half_m"] is None
+
+
+def test_set_summary_reports_the_median_half_turn_distance(tmp_path):
+    write_run(tmp_path, "r4_from_west-f2-realistic-lattice-s1", door_run(),
+              {"cell": "r4_from_west", "seed": 1, "reached": True, "script_success": True, "plant_contacts": 0})
+    assert abs(md.set_summary(tmp_path)["door_half_turn_m"] - 0.4) < 0.03

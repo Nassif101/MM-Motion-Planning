@@ -311,6 +311,7 @@ DOOR_PLANE_Y = 13.75  # the R4 door frame's centre line (DoorR4Frame, y 13.75), 
 TURN_WINDOW_S = 10.0  # the executed passage joint: the largest change over this window before the crossing
 PLAN_LEADS_S = (5, 4, 3, 2, 1)  # the plans read: the last made at least this long before the crossing ...
 PLAN_LEAD_SLACK_S = 1.0  # ... and at most this much longer (else none for that lead; review M1)
+HALF_TURN_BAR_M = 0.7  # Task 11: the door bar, the half-turn done this far (base path) before the plane (median)
 MIN_TURN_RAD = 0.2  # a smaller net change of the passage joint is no turn: no half time (review I2)
 
 
@@ -328,7 +329,8 @@ def door_turn(frames, plane_y=DOOR_PLANE_Y):
 
     t_cross: the first State with the base at or past plane_y. joint: the joint with the largest executed change over
     the TURN_WINDOW_S before it; change: that change; exec_half_s: t_cross minus the first time the joint passes half
-    its change. plans: for each lead of PLAN_LEADS_S, the last Plans frame made at least that long before t_cross whose
+    its change; exec_half_m: the length of the base's path (x, y) from that time to t_cross (Task 11: the door bar is
+    a distance, a time rewards creeping). plans: for each lead of PLAN_LEADS_S, the last Plans frame made at least that long before t_cross whose
     display samples cross the plane: before_s (the lead), half_s (the plan's crossing time minus its own half-turn time,
     its own largest-change joint from its first sample to its crossing sample), pose_diff (the largest joint difference
     between the plan's crossing pose and the executed pose at t_cross). None when the base never crosses."""
@@ -342,8 +344,11 @@ def door_turn(frames, plane_y=DOOR_PLANE_Y):
     joint = max(range(6), key=lambda j: abs(qd[j] - q0[j]))
     half = (_half_time([s["t"] for s in win], [s["q"][joint] for s in win])
             if abs(qd[joint] - q0[joint]) >= MIN_TURN_RAD else None)
+    after = [s for s in win if half is not None and s["t"] >= half]
+    path = sum(math.hypot(b["x"] - a["x"], b["y"] - a["y"]) for a, b in zip(after, after[1:]))
     out = {"t_cross": t_cross, "joint": joint, "change": qd[joint] - q0[joint],
-           "exec_half_s": None if half is None else t_cross - half, "plans": []}
+           "exec_half_s": None if half is None else t_cross - half,
+           "exec_half_m": None if half is None else path, "plans": []}
     made = [(h["t"], blocks[1]) for kind, h, blocks in frames if kind == ps.PLANS and h.get("status") == "ok"
             and len(blocks) > 1 and blocks[1]]
     for lead in PLAN_LEADS_S:
@@ -412,7 +417,7 @@ def set_summary(root):
     """One ensemble set (a directory of runs): runs, reached, the failure classes, runs with a plant contact and their
     contact count, beam side-swing-free passes and fold_back wins, and the door turn (door_turn) where it crosses; with
     passage fields, passage_split: [reached, runs] by passage_posture (passable, blocked)."""
-    recs, contacts, swing_free, fb_wins, turns = [], [], 0, 0, []
+    recs, contacts, swing_free, fb_wins, turns, turns_m = [], [], 0, 0, [], []
     split = {"passable": [0, 0], "blocked": [0, 0]}  # Phase 5B slice 3a: reached and runs by passage_posture
     for run in sorted(d for d in Path(root).iterdir() if d.is_dir()):
         rec = diagnose_run(run)
@@ -434,6 +439,7 @@ def set_summary(root):
         t = door_turn(frames)
         if t is not None and t["exec_half_s"] is not None:
             turns.append(t["exec_half_s"])
+            turns_m.append(t["exec_half_m"])
         posture = passage_posture(frames)
         if posture is not None:
             row = split["passable" if posture else "blocked"]
@@ -448,6 +454,7 @@ def set_summary(root):
            "classes": dict(Counter(r["class"] for r in recs if r["class"] != "reached")),
            "contact_runs": len(contacts), "contacts": sum(contacts), "swing_free_passes": swing_free,
            "fold_back_wins": fb_wins, "door_half_turn_s": statistics.median(turns) if turns else None,
+           "door_half_turn_m": statistics.median(turns_m) if turns_m else None,
            "door_crossings": len(turns)}
     if split["passable"][1] or split["blocked"][1]:
         out["passage_split"] = split
@@ -483,6 +490,11 @@ def write_turn_report(root, out=sys.stdout):
     no_turn = sum(1 for r in recs if r["exec_half_s"] is None)
     print(f"runs crossing the plane: {len(recs)} ({no_turn} with no passage turn of {MIN_TURN_RAD} rad)", file=out)
     print(f"executed half-turn before the plane: {med(r['exec_half_s'] for r in recs)}", file=out)
+    dist = [r["exec_half_m"] for r in recs if r["exec_half_m"] is not None]
+    if dist:
+        far = sum(1 for d in dist if d >= HALF_TURN_BAR_M)
+        print(f"executed half-turn, base path before the plane: {statistics.median(dist):.2f} m (n={len(dist)}; "
+              f"{far} at {HALF_TURN_BAR_M} m or more)", file=out)
     for lead in PLAN_LEADS_S:
         ps_ = [p for r in recs for p in r["plans"] if p["before_s"] == lead]
         agree = sum(1 for p in ps_ if p["pose_diff"] < 0.2)
