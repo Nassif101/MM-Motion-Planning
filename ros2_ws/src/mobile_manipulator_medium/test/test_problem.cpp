@@ -1380,3 +1380,84 @@ TEST(Problem, PassageClearanceGradientPredictsTheMeritChange)
     EXPECT_NEAR(g_term, fd, 1e-3 * std::max(1.0, std::abs(fd))) << x0;
   }
 }
+
+// Task 12 review I1: the weights (ruling 2) pinned. A beam 0.08 m above the carried panel's top (1.32 m) along the
+// whole route: every judged state keeps the same distance, so the term is 0.5 w h^2 times the summed weights.
+static mmm::World beam_over_route()
+{
+  return world_of({mmn::Box{"beam", Eigen::Vector3d(-1.0, 0.0, 1.45), Eigen::Vector3d(8.0, 2.0, 0.1), 0.0}});
+}
+
+TEST(Problem, PassageClearanceWeighsEachStateByItsTime)
+{
+  // the passage s 3.4-4.6 (x -0.6 to 0.6); the seeds' speed there v (no speed schedule: the full share)
+  const auto route = straight_route(-4.0, 3.0);
+  const auto world = beam_over_route();
+  const auto c = clearance_on(200.0, 0.15);
+  const auto p = problem(c);
+  const double v = c.speed_fraction * p.limits().v_max, horizon = (p.samples() - 1) * c.collision_dt;
+  auto at = [&](double x) {
+    const mmd::Trajectory t = moving(p, state(x, 0.0, 0.0, pose("carry")), 0.0);
+    const mmd::RouteTask task = door_task(route, x + 4.0);
+    const auto pc = p.passage_clearance(t, task, world, 0.0);
+    EXPECT_TRUE(pc.has_value());
+    const double h = 0.15 - pc->distance_m;
+    return std::pair{p.cost_terms(t, task, world, 0.0).at("passage_clearance"), 0.5 * 200.0 * h * h};
+  };
+  {  // standing 2.6 m before the passage: no sample in it, the last posture over all of it (1.2 m at v)
+    const auto [term, unit] = at(-3.0);
+    ASSERT_GT(unit, 0.0);
+    EXPECT_NEAR(term, unit * 1.2 / v, 1e-9 * term);
+  }
+  {  // standing at the door: every sample in it (the horizon), the last posture over the unreached 0.6 m only
+    const auto [term, unit] = at(0.0);
+    EXPECT_NEAR(term, unit * (horizon + 0.6 / v), 1e-9 * term);
+  }
+  {  // standing 0.1 m before it: the samples at half their share (the fade), the last posture over all of it
+    const auto [term, unit] = at(-0.7);
+    EXPECT_NEAR(term, unit * (0.5 * horizon + 1.2 / v), 1e-9 * term);
+  }
+}
+
+TEST(Problem, PassageClearanceIsContinuousAsThePlanReachesIntoThePassage)
+{
+  // the plan's end swept from 2.6 m before the passage to its end (speeds 0.05-0.45 m/s over the 8 s): samples enter
+  // as the placed stretches give their share up, without a step (a sample's whole share at once would be ~0.08)
+  const auto route = straight_route(-4.0, 3.0);
+  const auto world = beam_over_route();
+  const auto p = problem(clearance_on(200.0, 0.15));
+  const mmd::RouteTask task = door_task(route, 1.0);
+  double last = -1.0, largest_step = 0.0;
+  for (double speed = 0.05; speed <= 0.45 + 1e-9; speed += 0.0005) {
+    const double term = p.cost_terms(moving(p, state(-3.0, 0.0, 0.0, pose("carry")), speed), task, world, 0.0)
+                          .at("passage_clearance");
+    if (last >= 0.0) largest_step = std::max(largest_step, std::abs(term - last));
+    last = term;
+  }
+  EXPECT_LT(largest_step, 0.03);
+}
+
+TEST(Problem, PassageClearanceGradientHoldsWithSamplesAndThePlacedPostureTogether)
+{
+  // a plan ending inside the passage (x 0.2 of the door's -0.6 to 0.6): its samples and its placed last posture both
+  // priced; a step in the joints only (the base, and so each state's weight, unchanged) moves the term by g . dp
+  const auto route = straight_route(-4.0, 3.0);
+  const auto world = door_world();
+  const auto p = problem(clearance_on(200.0, 0.10)), p0 = problem(passage_on());
+  const mmd::RouteTask task = door_task(route, 3.0);
+  const mmd::Trajectory t = moving(p, state(-1.0, 0.0, 0.0, blend()), 0.15);
+  ASSERT_GT(p.cost_terms(t, task, world, 0.0).at("passage_clearance"), 0.0);
+  const mmd::MediumQp lin = p.linearize(t, task, world, 0.0, 1.0), lin0 = p0.linearize(t, task, world, 0.0, 1.0);
+  const int nf = p.basis().free_parameters();
+  std::mt19937 rng(13);
+  std::normal_distribution<double> g(0.0, 1.0);
+  Eigen::VectorXd v = Eigen::VectorXd::Zero(lin.parameters);
+  for (int i = 3 * nf; i < v.size(); ++i) v(i) = g(rng);  // the joints' parameters only
+  v.normalize();
+  const double eps = 1e-4;
+  auto term = [&](const mmd::Trajectory & x) { return p.cost_terms(x, task, world, 0.0).at("passage_clearance"); };
+  const double fd = (term(p.apply(t, eps * v)) - term(p.apply(t, -eps * v))) / (2 * eps);
+  const double g_term = (lin.qp.g.head(lin.parameters) - lin0.qp.g.head(lin0.parameters)).dot(v);
+  ASSERT_GT(std::abs(fd), 1e-6);
+  EXPECT_NEAR(g_term, fd, 1e-3 * std::max(1.0, std::abs(fd)));
+}
