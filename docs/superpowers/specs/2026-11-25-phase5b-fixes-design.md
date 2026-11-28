@@ -326,8 +326,9 @@ B5 unchanged (it follows F2's plan by time).
 `linear` = today.
 
 **Measured** each part alone and together, with passage commitment on (the default): the door set first (the hallway
-goal), then gap and beam. **Gate:** the hallway first goal 59/60 or better (today 56/60), the R4 door goal, gap and beam
-not worse, no new contact run; with Part 2 the last metre faster than slice 3's 8.1 s. **Out:** reverse motion, a
+goal), then gap and beam. **Gate:** the hallway first goal 59/60 or better (today 56/60), the full goal scripts at 2.5
+and at 5 Hz (the 5 Hz smoke's miss stopped 0.22 m past and 0.17 m beside the goal: both kinds of arrival), the R4 door
+goal, gap and beam not worse, no new contact run; with Part 2 the last metre faster than slice 3's 8.1 s. **Out:** reverse motion, a
 correction after arrival.
 
 ## Constraints
