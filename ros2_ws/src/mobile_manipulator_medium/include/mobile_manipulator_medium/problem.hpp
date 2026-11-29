@@ -158,6 +158,8 @@ struct MediumConfig
   std::vector<std::string> seeds = {"previous", "vertical_carry", "vertical_carry_right", "fold", "fold_back",
                                     "level_extension"};
   std::string qp_backend = "daqp";  // Task 9 stage A
+  // Phase 5B Task 14 (yaml pan_limit_rad): F2's own range of the shoulder pan, +- this (rad; 0: the URDF's range)
+  double pan_limit_rad = 0.0;
   double qp_tolerance = 1e-6;
 };
 MediumConfig load_medium_config(const std::string & yaml_path);

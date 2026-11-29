@@ -69,7 +69,7 @@ MediumConfig load_medium_config(const std::string & yaml_path)
   only(root, {"rate_hz", "bezier", "arm_joints", "collision_dt", "torque_dt", "margins", "contact_points",
               "contact_band_m", "clearance_target_m", "speed_fraction", "tight_speed_scale", "weights", "scp", "slack_feasible_m", "homotopy_hysteresis", "side_hysteresis", "solve_cap_s",
               "full_multistart_period_s", "seeds_per_cycle", "sample_ds", "sample_dyaw", "sample_dt", "torque_limits_nm", "seeds", "qp_backend",
-              "qp_tolerance", "passage", "goal_taper", "goal_taper_decel_share"},
+              "qp_tolerance", "passage", "goal_taper", "goal_taper_decel_share", "pan_limit_rad"},
        where);
   c.rate_hz = number(root, "rate_hz", c.rate_hz, where);
   if (root.contains("bezier")) {
@@ -204,6 +204,9 @@ MediumConfig load_medium_config(const std::string & yaml_path)
     c.qp_backend = root.at("qp_backend").get<std::string>();
   }
   c.qp_tolerance = number(root, "qp_tolerance", c.qp_tolerance, where);
+  c.pan_limit_rad = number(root, "pan_limit_rad", c.pan_limit_rad, where);  // Phase 5B Task 14
+  if (!(std::isfinite(c.pan_limit_rad) && c.pan_limit_rad >= 0.0))
+    throw std::runtime_error(where + ": pan_limit_rad must be finite and >= 0 (0: off)");
   if (!(c.rate_hz > 0.0) || !(c.collision_dt > 0.0) || !(c.torque_dt > 0.0) || !(c.solve_cap_s > 0.0) ||
       !(c.sample_ds > 0.0) || !(c.sample_dyaw > 0.0) || !(c.qp_tolerance > 0.0))
     throw std::runtime_error(where + ": rates, sample times, the solve cap and the QP tolerance must be positive");

@@ -1508,3 +1508,38 @@ TEST(MediumConfig, InsideSideRuleLoadsOffByDefault)
   std::ofstream(good) << "passage:\n  inside_side_rule: true\n";
   EXPECT_TRUE(mmd::load_medium_config(good.string()).inside_side_rule);
 }
+
+// --- Phase 5B Task 14 (user 2026-11-29): the pan limit ---
+
+TEST(Problem, PanLimitTightensTheShoulderPansRange)
+{
+  // pan_limit_rad (0: off, the URDF's range): F2's own range of the shoulder pan, so a plan cannot carry the panel far
+  // past edge-on (with the weak carry pull off the pan drifted to 2.2-2.9 rad in the tight straight gaps)
+  EXPECT_DOUBLE_EQ(mmd::MediumConfig{}.pan_limit_rad, 0.0);
+  EXPECT_GT(problem().limits().q_max(0), 2.9);
+  mmd::MediumConfig c;
+  c.pan_limit_rad = 1.9;
+  const auto p = problem(c);
+  EXPECT_DOUBLE_EQ(p.limits().q_max(0), 1.9);
+  EXPECT_DOUBLE_EQ(p.limits().q_min(0), -1.9);
+  EXPECT_DOUBLE_EQ(p.limits().q_max(1), problem().limits().q_max(1)) << "the other joints keep their range";
+  // a plan holding the pan at 2.5 rad violates the hull only with the limit
+  Joints q = pose("vertical_carry");
+  q(0) = 2.5;
+  const auto world = world_of({});
+  EXPECT_LT(problem().violations(moving(p, state(0.0, 0.0, 0.0, q), 0.0), world, 0.0).hull, 1e-9);
+  EXPECT_NEAR(p.violations(moving(p, state(0.0, 0.0, 0.0, q), 0.0), world, 0.0).hull, 0.6, 1e-6);
+}
+
+TEST(MediumConfig, PanLimitLoadsOffByDefaultAndRefusesANegativeValue)
+{
+  for (const std::string name : {"medium.yaml", "medium_5hz.yaml", "medium_4joint.yaml"})
+    EXPECT_DOUBLE_EQ(mmd::load_medium_config(share("mobile_manipulator_medium") + "/config/" + name).pan_limit_rad, 0.0) << name;
+  const auto dir = std::filesystem::temp_directory_path();
+  const auto good = dir / ("medium_pan_" + std::to_string(::getpid()) + ".yaml");
+  std::ofstream(good) << "pan_limit_rad: 1.9\n";
+  EXPECT_DOUBLE_EQ(mmd::load_medium_config(good.string()).pan_limit_rad, 1.9);
+  const auto bad = dir / ("medium_pan_bad_" + std::to_string(::getpid()) + ".yaml");
+  std::ofstream(bad) << "pan_limit_rad: -1.0\n";
+  EXPECT_THROW(mmd::load_medium_config(bad.string()), std::runtime_error);
+}

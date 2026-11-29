@@ -115,7 +115,14 @@ MediumProblem::MediumProblem(MediumConfig config, mmm::Limits limits,
                              mmm::CollisionConfig collision, std::shared_ptr<const mmm::StaticTorque> statics,
                              Joints q_comfort)
 : config_(std::move(config)),
-  limits_(std::move(limits)),
+  limits_([&] {
+    // Phase 5B Task 14: F2's own range of the shoulder pan (pan_limit_rad > 0), within the URDF's
+    if (config_.pan_limit_rad > 0.0) {
+      limits.q_min(0) = std::max(limits.q_min(0), -config_.pan_limit_rad);
+      limits.q_max(0) = std::min(limits.q_max(0), config_.pan_limit_rad);
+    }
+    return std::move(limits);
+  }()),
   collision_([&] {
     collision.margin_m = config_.arm_margin_m + config_.plan_extra_arm_m;  // slice 2: the planning margin
     collision.base_margin_m = config_.base_margin_m;

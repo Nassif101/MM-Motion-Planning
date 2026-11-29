@@ -82,4 +82,5 @@ passage:
 torque_limits_nm: [null, 96.0, 54.0, 24.0, 18.0, 12.0]
 seeds: [previous, vertical_carry, vertical_carry_right, fold, fold_back, level_extension]
 qp_backend: daqp         # hpipm | osqp | daqp (Task 9 stage A: daqp p99 1.18 s vs hpipm 1.36 s; gap to its 1e-8 <= 7e-8)
+pan_limit_rad: 0.0       # Phase 5B Task 14: F2's own range of the shoulder pan, +- this (rad; 0: the URDF's range)
 qp_tolerance: 1.0e-6
