@@ -545,3 +545,24 @@ variants; results.md.
   - Results and the ledger; review prompt; subagent review.
   - The user rules on the defaults.
 
+
+#### Task 12 (A): the per-passage target (user 2026-11-28)
+
+**Files:**
+- `problem.hpp/.cpp`: `RouteTask::passage_target_m`; `MediumProblem::passage_room(q, task, world, now)`; the term uses
+  the task's target.
+- `planner.hpp/.cpp`: `PlanOutput::passage_target`, set each cycle with the term on.
+- `session.cpp`: logs `passage_target` when present.
+- Tests in `test_problem.cpp` and `test_planner.cpp`; variant `docs/experiments/phase5b/medium_t12_rel.yaml` (the
+  `t12_w0` settings).
+
+- [ ] **Step 1: Failing tests, then the code.**
+  - `Problem.PassageRoomIsTheArmAndPanelsLeastDistanceOverThePassage`: upright 0.18 m and blend 0.06 m at a 1.05 m
+    door; none without a passage.
+  - `Problem.PassageClearanceUsesTheTasksTarget`.
+  - `Planner.ThePassageTargetIsTheBestPosesRoomCappedAtTheClearanceTarget`: the door keeps the cap; E3's 0.48 m gap
+    gets the best room; no target with the term off.
+  - Mutants: the target uncapped, never set, ignored by the term.
+- [ ] **Step 2: Suites and commit.** Medium, campaign and tools suites; reference logs EQUAL x3. **Commit.**
+- [ ] **Step 3: Runs.** `t12_rel` on door, gap and beam against `c7d`, with Task 12's measures plus the per-passage
+  targets from the logs. Results; review prompt; subagent review. The user rules on the defaults.

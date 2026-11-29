@@ -397,6 +397,19 @@ correction after arrival.
    1 and 2. Earlier results: both pulls off turned the arm at 4.1 s but reached R4 only 47/60; `comfort_free` 0.5 and
    2 switched side at `gate_right_swing`, so that cell joins this variant's check.
 
+4. **A per-passage target** (user 2026-11-28, option A, after `t12_w0`'s gap and beam results).
+   - **Why:** an absolute 0.15 m target sits above what tight passages allow (E3's gaps), and there the term dominated
+     the merit.
+   - **What:** each cycle, with the term on and a passage, the planner takes the best room over the passage of the
+     comfort pose and the pose seeds offered (`MediumProblem::passage_room`: each placed on the route over the whole
+     passage, as the term places a last posture). The target is the smaller of `clearance_m` and that room
+     (`RouteTask::passage_target_m`; logged as the Plans header's `passage_target` only when the term is on). The best
+     posture the passage allows then pays nothing.
+   - **Expected targets:** R4's door keeps 0.15 m (upright 0.18 m); E3's gaps drop to about 0.055 / 0.025 / -0.005 /
+     -0.035 m (upright on the route); the 1.23 m beam keeps 0.15 m (`level_extension` 0.365 m).
+   - **Lidar passages** (perception approach A): the room is computed against whatever boxes are in F2's world, so the
+     same code applies, recomputed every cycle as more of a passage is seen.
+
 **Variants** (door set first, 60 runs each):
 - `t12_retry`: 2 only;
 - `t12_c10`: 1 at 0.10 m, plus 2;

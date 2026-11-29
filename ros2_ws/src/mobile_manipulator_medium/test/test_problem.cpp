@@ -1461,3 +1461,39 @@ TEST(Problem, PassageClearanceGradientHoldsWithSamplesAndThePlacedPostureTogethe
   ASSERT_GT(std::abs(fd), 1e-6);
   EXPECT_NEAR(g_term, fd, 1e-3 * std::max(1.0, std::abs(fd)));
 }
+
+// --- Phase 5B Task 12 (A, user 2026-11-28): the passage clearance's target per passage ---
+
+TEST(Problem, PassageRoomIsTheArmAndPanelsLeastDistanceOverThePassage)
+{
+  // a posture placed on the route over the whole passage (as the term places the last posture): the upright panel
+  // keeps 0.18 m (the header), the blend about 0.06 m (its rear at a post); nothing without a passage
+  const auto route = straight_route(-4.0, 3.0);
+  const auto world = door_world();
+  const auto p = problem(clearance_on());
+  const auto up = p.passage_room(pose("vertical_carry"), door_task(route, 1.0), world, 0.0);
+  const auto b = p.passage_room(blend(), door_task(route, 1.0), world, 0.0);
+  ASSERT_TRUE(up.has_value() && b.has_value());
+  EXPECT_NEAR(*up, 0.18, 0.01);
+  EXPECT_NEAR(*b, 0.06, 0.01);
+  mmd::RouteTask none = task_on(route);
+  EXPECT_FALSE(p.passage_room(blend(), none, world, 0.0).has_value());
+}
+
+TEST(Problem, PassageClearanceUsesTheTasksTarget)
+{
+  // RouteTask::passage_target_m (the planner's target for the passage) replaces passage.clearance_m
+  const auto route = straight_route(-4.0, 3.0);
+  const auto world = door_world();
+  const auto p = problem(clearance_on(200.0, 0.15));
+  const mmd::Trajectory t = moving(p, state(-3.0, 0.0, 0.0, blend()), 0.0);
+  auto term = [&](std::optional<double> target) {
+    mmd::RouteTask task = door_task(route, 1.0);
+    task.passage_target_m = target;
+    return p.cost_terms(t, task, world, 0.0).at("passage_clearance");
+  };
+  ASSERT_GT(term(std::nullopt), 0.0);
+  EXPECT_DOUBLE_EQ(term(0.15), term(std::nullopt));
+  EXPECT_DOUBLE_EQ(term(0.05), 0.0) << "the blend keeps about 0.06 m";
+  EXPECT_LT(term(0.08), term(0.15));
+}

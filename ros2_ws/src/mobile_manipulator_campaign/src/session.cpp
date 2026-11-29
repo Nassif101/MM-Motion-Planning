@@ -622,6 +622,7 @@ mmd::ClosedLoopOptions Session::loop_options()
         json passable = json::array();
         for (const auto & st : out.seeds) passable.push_back(st.passable ? json(*st.passable) : json(nullptr));
         header["passable"] = passable;
+        if (out.passage_target) header["passage_target"] = *out.passage_target;  // Phase 5B Task 12 (A): term on only
       }
     }
     if (config_.generated_routes && goal_manager_ && goal_manager_->current()) {

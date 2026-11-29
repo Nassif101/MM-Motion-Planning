@@ -81,6 +81,7 @@ struct PlanOutput
   bool feasible_b5 = false;
   std::optional<Passage> passage;  // Phase 5B slice 3: the cycle's passage (RouteTask::passage)
   double s0 = 0.0;                 // the cycle's start arc length (RouteTask::s0)
+  std::optional<double> passage_target;  // Phase 5B Task 12 (A): the cycle's passage clearance target (term on only)
   std::vector<PlanSample> samples;
   std::vector<SeedStats> seeds;
   // Spec 4B-2: the plan every kDisplayStepS from 0 to the horizon, [t, x, y, yaw, q0..q5], for display only (B5 reads

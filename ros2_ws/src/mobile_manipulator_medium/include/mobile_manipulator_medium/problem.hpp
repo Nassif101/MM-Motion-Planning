@@ -257,6 +257,9 @@ struct RouteTask
   std::optional<Passage> passage;
   // Phase 5B slice 3c: the passable posture kept for that passage (MediumPlanner), the lead term's target
   std::optional<Joints> passage_pose;
+  // Phase 5B Task 12 (A, user 2026-11-28): the passage clearance's target for that passage (MediumPlanner: the smaller of
+  // passage.clearance_m and the best room of the comfort pose and the pose seeds over it); none: passage.clearance_m
+  std::optional<double> passage_target_m;
 };
 
 class MediumProblem
@@ -325,6 +328,11 @@ public:
   // its time. nullopt when nothing of the passage is judged.
   std::optional<PassageClearance> passage_clearance(const Trajectory & t, const RouteTask & task,
                                                     const mmm::World & world, double now) const;
+  // Phase 5B Task 12 (A): the least distance of the arm and panel rows (not the base's) to the obstacles with the posture
+  // `q` placed on the route over the passage (task.passage, from its start to its end every kPassageDs, at the route's
+  // pose: as the term places a plan's last posture); +infinity with no row within the activation distance; nullopt
+  // without a passage.
+  std::optional<double> passage_room(const Joints & q, const RouteTask & task, const mmm::World & world, double now) const;
 
   // `rows` (optional): the collision pass of `nominal` against (world, now), as merit() hands it out; computed when null.
   MediumQp linearize(const Trajectory & nominal, const RouteTask & task, const mmm::World & world, double now,

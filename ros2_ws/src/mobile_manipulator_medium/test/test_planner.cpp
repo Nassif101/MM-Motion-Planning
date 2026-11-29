@@ -1794,10 +1794,11 @@ bool passable_winner(const mmd::PlanOutput & out)
 
 TEST(Planner, TheLastPassableWinnersSeedIsRetriedWhileThePassageIsAhead)
 {
-  // E3's 0.54 m gap ahead (only the edge-on side seeds pass it): the first cycle's full multi-start wins passable with
-  // a side seed; from then on that seed is offered every cycle on top of the rotation (off: only the rotation's), and
-  // a "previous" winner carries its plan's origin on
-  const auto world = gap_world(0.54);
+  // a 0.9 m gap ahead (the carry panel does not pass it; its best pose keeps more than the 0.10 m target, so the target
+  // stays at the cap since Task 12 (A)): the first cycle's full multi-start wins passable with a pose seed; from then
+  // on that seed is offered every cycle on top of the rotation (off: only the rotation's), and a "previous" winner
+  // carries its plan's origin on
+  const auto world = gap_world(0.9);
   auto on = planner(retry_config(true)), off = planner(retry_config(false));
   for (auto * pl : {&on, &off}) pl->set_route(straight_route(-3.0, 2.0), {2.0, 0.0, 0.0}, 1);
   Loop a{on, state(-2.5, 0.0, 0.0, pose("carry"))}, b{off, state(-2.5, 0.0, 0.0, pose("carry"))};
@@ -1809,7 +1810,7 @@ TEST(Planner, TheLastPassableWinnersSeedIsRetriedWhileThePassageIsAhead)
   std::string origin = first.seed, retried = first.seed;
   EXPECT_EQ(on.plan_origin(), origin);
   EXPECT_EQ(on.retried_seed(), retried);
-  b.step(world);
+  const std::string first_off = seed_table(b.step(world));
   EXPECT_EQ(off.retried_seed(), "") << "off: nothing retried";
   int previous_wins = 0;
   for (int cycle = 0; cycle < 4; ++cycle) {
@@ -1817,7 +1818,9 @@ TEST(Planner, TheLastPassableWinnersSeedIsRetriedWhileThePassageIsAhead)
     if (!out.passage) break;
     EXPECT_TRUE(offered(out).count(retried)) << "cycle " << cycle << ": " << retried << " retried";
     const auto & other = b.step(world);
-    if (cycle == 0) EXPECT_EQ(offered(other), (std::set<std::string>{"previous", "fold"})) << "off: the rotation only";
+    if (cycle == 0)
+      EXPECT_EQ(offered(other), (std::set<std::string>{"previous", "fold"})) << "off: the rotation only; first " << first_off
+                                                                               << "; then " << seed_table(other);
     previous_wins += out.seed == "previous";
     if (out.seed != "previous") origin = out.seed;
     if (passable_winner(out) && origin != "hold") retried = origin;
@@ -1829,7 +1832,7 @@ TEST(Planner, TheLastPassableWinnersSeedIsRetriedWhileThePassageIsAhead)
 
 TEST(Planner, TheRetriedSeedIsDroppedOnceThePassageIsBehind)
 {
-  const auto world = gap_world(0.54);
+  const auto world = gap_world(0.9);
   auto pl = planner(retry_config(true));
   pl.set_route(straight_route(-3.0, 4.0), {4.0, 0.0, 0.0}, 1);
   Loop loop{pl, state(-2.5, 0.0, 0.0, pose("carry"))};
@@ -1842,4 +1845,60 @@ TEST(Planner, TheRetriedSeedIsDroppedOnceThePassageIsBehind)
   const auto & out = past.step(world);
   ASSERT_FALSE(out.passage.has_value());
   EXPECT_EQ(pl.retried_seed(), "");
+}
+
+// --- Phase 5B Task 12 (A, user 2026-11-28): the passage clearance's target per passage ---
+
+namespace
+{
+// a 1.05 m door at x = 0 across a route along +x (door B's and R4's frame proxies)
+mmm::World door_world()
+{
+  return world_of({{"jamb_left", Eigen::Vector3d(0.0, 0.555, 1.05), Eigen::Vector3d(0.22, 0.06, 2.1), 0.0},
+                   {"jamb_right", Eigen::Vector3d(0.0, -0.555, 1.05), Eigen::Vector3d(0.22, 0.06, 2.1), 0.0},
+                   {"header", Eigen::Vector3d(0.0, 0.0, 2.55), Eigen::Vector3d(0.22, 1.17, 0.9), 0.0}});
+}
+
+mmd::MediumConfig target_config(double weight)
+{
+  auto c = test_config();
+  c.passage_commitment = true;
+  c.weights.passage_clearance = weight;
+  c.passage_clearance_m = 0.15;
+  return c;
+}
+}  // namespace
+
+TEST(Planner, ThePassageTargetIsTheBestPosesRoomCappedAtTheClearanceTarget)
+{
+  // each cycle with the term on and a passage ahead: min(passage.clearance_m, the best room over the passage of the
+  // comfort pose and the pose seeds offered); a 1.05 m door leaves the upright panel 0.18 m: the cap holds; E3's 0.48 m
+  // gap leaves no pose 0.15 m: the best one's room; no target with the term off
+  const auto route = straight_route(-3.0, 2.0);
+  for (const bool door : {true, false}) {
+    const auto world = door ? door_world() : gap_world(0.48);
+    auto pl = planner(target_config(200.0));
+    pl.set_route(route, {2.0, 0.0, 0.0}, 1);
+    Loop loop{pl, state(-2.0, 0.0, 0.0, pose("carry"))};
+    const auto & out = loop.step(world);
+    ASSERT_TRUE(out.passage.has_value()) << door;
+    ASSERT_TRUE(out.passage_target.has_value()) << door;
+    mmd::RouteTask task;
+    task.route = &route;
+    task.goal_s = route.length();
+    task.s0 = out.s0;
+    task.passage = out.passage;
+    double best = *pl.problem().passage_room(pose("carry"), task, world, 0.0);
+    for (const std::string name : {"vertical_carry", "vertical_carry_right", "fold", "fold_back", "level_extension"})
+      best = std::max(best, *pl.problem().passage_room(pose(name), task, world, 0.0));
+    EXPECT_DOUBLE_EQ(*out.passage_target, std::min(0.15, best)) << door;
+    if (door) EXPECT_DOUBLE_EQ(*out.passage_target, 0.15) << "the upright panel has 0.18 m";
+    else EXPECT_LT(*out.passage_target, 0.10) << "no pose has 0.15 m in a 0.48 m gap";
+  }
+  auto off = planner(target_config(0.0));
+  off.set_route(route, {2.0, 0.0, 0.0}, 1);
+  Loop loop{off, state(-2.0, 0.0, 0.0, pose("carry"))};
+  const auto & out = loop.step(door_world());
+  ASSERT_TRUE(out.passage.has_value());
+  EXPECT_FALSE(out.passage_target.has_value());
 }

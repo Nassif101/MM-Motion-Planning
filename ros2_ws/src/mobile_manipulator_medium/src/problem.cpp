@@ -363,6 +363,28 @@ std::optional<PassageClearance> MediumProblem::passage_clearance(const Trajector
   return out;
 }
 
+std::optional<double> MediumProblem::passage_room(const Joints & q, const RouteTask & task, const mmm::World & world,
+                                                  double now) const
+{
+  if (!task.passage || task.route == nullptr) return std::nullopt;
+  const Passage & p = *task.passage;
+  const int ns = std::max(1, static_cast<int>(std::ceil((p.s_end - p.s_start) / kPassageDs - 1e-9))) + 1;
+  std::vector<mmm::State> placed;
+  placed.reserve(static_cast<size_t>(ns));
+  for (int i = 0; i < ns; ++i) {
+    const double s = std::min(p.s_end, p.s_start + i * kPassageDs);
+    mmm::State x = mmm::State::Zero();
+    x.head<2>() = task.route->at(s);
+    x(2) = task.route->heading_at(s);
+    x.tail<6>() = q;
+    placed.push_back(x);
+  }
+  double room = kInf;
+  for (const auto & row : collision_.rows(placed, 0.0, now, world, nullptr))
+    if (!row.midstage && !row.base && is_obstacle_row(row)) room = std::min(room, row.distance);
+  return room;
+}
+
 std::vector<MediumProblem::ClearancePoint> MediumProblem::passage_clearance_points(
   const std::vector<mmm::State> & X, const CollisionRows & plan_rows, const RouteTask & task, const mmm::World & world,
   double now, bool * judged) const
@@ -559,11 +581,13 @@ MediumQp MediumProblem::linearize(const Trajectory & nominal, const RouteTask & 
       add_residual(qp.H, qp.g, w.clearance * dt, config_.clearance_target_m - closest[k]->distance,
                    -through_state(closest[k]->gradient, k));
   // Phase 5B Task 12: the passage clearance, only when it is on (with it off the arithmetic, and the logs, as before)
-  if (w.passage_clearance > 0.0)
+  if (w.passage_clearance > 0.0) {
+    const double target = task.passage_target_m.value_or(config_.passage_clearance_m);  // Task 12 (A)
     for (const auto & pt : passage_clearance_points(X, collision_rows, task, world, now))
-      if (pt.distance_m < config_.passage_clearance_m)
-        add_residual(qp.H, qp.g, w.passage_clearance * pt.weight_s, config_.passage_clearance_m - pt.distance_m,
+      if (pt.distance_m < target)
+        add_residual(qp.H, qp.g, w.passage_clearance * pt.weight_s, target - pt.distance_m,
                      -through_state(pt.gradient, pt.sample >= 0 ? pt.sample : K - 1));
+  }
   out.timing.collision_s = since(t_part);
   t_part = Clock::now();
   // static torque (soft, as a fraction of the limit): |tau_j| / L_j <= 1
@@ -691,9 +715,10 @@ MediumProblem::Evaluation MediumProblem::evaluate(const Trajectory & t, const Ro
     }
   if (task != nullptr && w.passage_clearance > 0.0) {  // Phase 5B Task 12 (only when it is on: the logs as they were)
     double & term = e.terms["passage_clearance"];
+    const double target = task->passage_target_m.value_or(config_.passage_clearance_m);  // Task 12 (A)
     for (const auto & pt : passage_clearance_points(X, pass, *task, world, now))
-      if (pt.distance_m < config_.passage_clearance_m) {
-        const double h = config_.passage_clearance_m - pt.distance_m;
+      if (pt.distance_m < target) {
+        const double h = target - pt.distance_m;
         term += 0.5 * w.passage_clearance * pt.weight_s * h * h;
       }
   }

@@ -596,6 +596,18 @@ const PlanOutput & MediumPlanner::plan(double now, const mmm::State & measured, 
     if (inside_side_ >= 0) poses.push_back(kEdgeSeed);
     if (inside_side_ <= 0) poses.push_back(kEdgeSeedRight);
   }
+  // Phase 5B Task 12 (A, user 2026-11-28): the passage clearance's target for this passage, each cycle (the passage grows
+  // as more of it is seen): passage.clearance_m, or less where neither the comfort pose nor a pose seed offered keeps
+  // that much over the passage (E3's gaps): the best one's room, so the best posture the passage allows pays nothing
+  if (cfg.weights.passage_clearance > 0.0 && task.passage) {
+    double best = -std::numeric_limits<double>::infinity();
+    auto consider = [&](const Joints & q) {
+      if (const auto room = problem_.passage_room(q, task, world, now)) best = std::max(best, *room);
+    };
+    consider(problem_.comfort());
+    for (const auto & name : poses) consider(seed_pose(name));
+    if (best > -std::numeric_limits<double>::infinity()) task.passage_target_m = std::min(cfg.passage_clearance_m, best);
+  }
   // A pose seed: on from its last iterate when the cap cut its last turn short (live campaign A: under load the swing
   // seeds never finished from a cold start), else from the pose; while the published plan waits or is blocked
   // (holding_first), holding first (a seed that drives while it swings would put the panel into the frame it waits at).
@@ -646,6 +658,7 @@ const PlanOutput & MediumPlanner::plan(double now, const mmm::State & measured, 
   out.full_multistart = full;
   out.passage = task.passage;
   out.s0 = task.s0;
+  out.passage_target = task.passage_target_m;
   std::vector<ScpResult> results;
   std::vector<int> kept;  // indices into results of the distinct solutions
   std::set<std::string> completed;  // the seeds whose SCP the cap did not cut
