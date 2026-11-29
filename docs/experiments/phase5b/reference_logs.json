@@ -1,6 +1,6 @@
 {
- "description": "Phase 5B reference logs at the shipped defaults since checkpoint 3 (passage commitment on, the lead term off): the fingerprints (medium_diag.log_fingerprint, the Hello excluded) of three plant runs; a change that keeps the defaults must keep them. previous: slice 1 defaults (Task 0 fingerprints in git history).",
- "build": "checkpoint 3 defaults (passage.commitment: true, user 2026-11-28)",
+ "description": "Phase 5B reference logs at the shipped defaults since the close (tilt_w200: passage commitment on, the passage clearance term at 200 with a 0.15 m per-passage target, the inside side rule on; the lead term off): the fingerprints (medium_diag.log_fingerprint, the Hello excluded) of three plant runs; a change that keeps the defaults must keep them. previous: checkpoint 3 defaults, then slice 1 defaults (Task 0 fingerprints in git history).",
+ "build": "Phase 5B close defaults (weights.passage_clearance: 200, passage.clearance_m: 0.15, passage.inside_side_rule: true, user 2026-11-29)",
  "binary": "ros2_ws/install/mobile_manipulator_campaign/lib/mobile_manipulator_campaign/plant_campaign",
  "runs": {
   "e3_gap_turn_2-s3": {
@@ -13,7 +13,7 @@
     "3",
     "--prediction"
    ],
-   "fingerprint": "fe945ae69d3c5f414f0aa35abfd57bee022919c77950d7280972d1bd5929b6b4"
+   "fingerprint": "23701c5fd0228ac0212868668b0515caac0d69147ecf5be7637ce5f0818749db"
   },
   "v2_room_r4_nav-lattice-s1": {
    "args": [
@@ -29,7 +29,7 @@
     "30",
     "--prediction"
    ],
-   "fingerprint": "5539ec4f900c1ec8b041e8b4b4ddd5b882ec92ae0381662e0c31214fe9a3d196"
+   "fingerprint": "d26e685ba07d546c8fea686493df03612e22ed51f14db95f80f56901fcaf153d"
   },
   "e3_gap_turn_4-s14": {
    "args": [
@@ -41,16 +41,25 @@
     "14",
     "--prediction"
    ],
-   "fingerprint": "eb8a8e926cd6697be585fbe22c63b945ff6d31b654e49f720412f729b5b6d9a2"
+   "fingerprint": "bb46dca3e0f965b2cbb7b29c472b683a1e7582b9eef647fef43fd9eb3ef32e41"
   }
  },
  "previous": {
-  "build": "phase5b-fixes slice 1 defaults (checkpoint 1, user 2026-11-26)",
-  "description": "slice 1 defaults (checkpoint 1, f102113): Phase 5B fixes, checkpoint 1: logs of the slice 1 defaults (wholebody_mpc.yaml medium_speed_index: trajectory; medium.yaml skid 5000, sample_dt 0.2), for the check that every later switch at its old value leaves the logs unchanged (medium_diag.log_fingerprint: every frame after the Hello). Run in th",
+  "build": "checkpoint 3 defaults (passage.commitment: true, user 2026-11-28)",
+  "description": "checkpoint 3 defaults (c7d; passage commitment on, the lead term off, the passage clearance term and the inside side rule off). docs/experiments/phase5b/medium_c7d.yaml reproduces these three fingerprints at Phase 5B's close (--medium-config, checked 2026-11-29).",
   "fingerprints": {
-   "e3_gap_turn_2-s3": "2bacdd84e2097efd1445135f43f8525512735304ff4953eabbcae4171e02756b",
-   "v2_room_r4_nav-lattice-s1": "36bb155d862173199847c402dae4c5dd52648fb1ac4f96018a101991aacc51c7",
-   "e3_gap_turn_4-s14": "1d0872878e87ae7bf8f28a9904d908235489619e508e4c94f380cca3dd6e82ae"
+   "e3_gap_turn_2-s3": "fe945ae69d3c5f414f0aa35abfd57bee022919c77950d7280972d1bd5929b6b4",
+   "v2_room_r4_nav-lattice-s1": "5539ec4f900c1ec8b041e8b4b4ddd5b882ec92ae0381662e0c31214fe9a3d196",
+   "e3_gap_turn_4-s14": "eb8a8e926cd6697be585fbe22c63b945ff6d31b654e49f720412f729b5b6d9a2"
+  },
+  "previous": {
+   "build": "phase5b-fixes slice 1 defaults (checkpoint 1, user 2026-11-26)",
+   "description": "slice 1 defaults (checkpoint 1, f102113): Phase 5B fixes, checkpoint 1: logs of the slice 1 defaults (wholebody_mpc.yaml medium_speed_index: trajectory; medium.yaml skid 5000, sample_dt 0.2), for the check that every later switch at its old value leaves the logs unchanged (medium_diag.log_fingerprint: every frame after the Hello). Run in th",
+   "fingerprints": {
+    "e3_gap_turn_2-s3": "2bacdd84e2097efd1445135f43f8525512735304ff4953eabbcae4171e02756b",
+    "v2_room_r4_nav-lattice-s1": "36bb155d862173199847c402dae4c5dd52648fb1ac4f96018a101991aacc51c7",
+    "e3_gap_turn_4-s14": "1d0872878e87ae7bf8f28a9904d908235489619e508e4c94f380cca3dd6e82ae"
+   }
   }
  }
 }

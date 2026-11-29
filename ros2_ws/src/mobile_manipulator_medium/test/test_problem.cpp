@@ -1253,7 +1253,7 @@ static mmd::RouteTask door_task(const mmm::Route & route, double s0)
   return t;
 }
 
-TEST(MediumConfig, PassageClearanceKeysLoadOffByDefault)
+TEST(MediumConfig, PassageClearanceKeysAreOffInCodeAndOnInTheShippedProfiles)
 {
   // weights.passage_clearance (>= 0; 0: off), passage.clearance_m (above the arm margin; 0.10),
   // passage.retry_passable_seed (false)
@@ -1262,7 +1262,9 @@ TEST(MediumConfig, PassageClearanceKeysLoadOffByDefault)
   EXPECT_FALSE(mmd::MediumConfig{}.retry_passable_seed);
   for (const std::string name : {"medium.yaml", "medium_5hz.yaml", "medium_4joint.yaml"}) {
     const auto shipped = mmd::load_medium_config(share("mobile_manipulator_medium") + "/config/" + name);
-    EXPECT_DOUBLE_EQ(shipped.weights.passage_clearance, 0.0) << name;
+    // the shipped profiles turn the term on since Phase 5B's close (user 2026-11-29); the code default stays off
+    EXPECT_DOUBLE_EQ(shipped.weights.passage_clearance, 200.0) << name;
+    EXPECT_DOUBLE_EQ(shipped.passage_clearance_m, 0.15) << name;
     EXPECT_FALSE(shipped.retry_passable_seed) << name;
   }
   const auto dir = std::filesystem::temp_directory_path();
@@ -1498,12 +1500,13 @@ TEST(Problem, PassageClearanceUsesTheTasksTarget)
   EXPECT_LT(term(0.08), term(0.15));
 }
 
-TEST(MediumConfig, InsideSideRuleLoadsOffByDefault)
+TEST(MediumConfig, InsideSideRuleIsOffInCodeAndOnInTheShippedProfiles)
 {
-  // Phase 5B Task 13: passage.inside_side_rule (false: today)
+  // Phase 5B Task 13: passage.inside_side_rule (the code default false)
   EXPECT_FALSE(mmd::MediumConfig{}.inside_side_rule);
   for (const std::string name : {"medium.yaml", "medium_5hz.yaml", "medium_4joint.yaml"})
-    EXPECT_FALSE(mmd::load_medium_config(share("mobile_manipulator_medium") + "/config/" + name).inside_side_rule) << name;
+    // on in the shipped profiles since Phase 5B's close (user 2026-11-29); the code default stays off
+    EXPECT_TRUE(mmd::load_medium_config(share("mobile_manipulator_medium") + "/config/" + name).inside_side_rule) << name;
   const auto good = std::filesystem::temp_directory_path() / ("medium_side_rule_" + std::to_string(::getpid()) + ".yaml");
   std::ofstream(good) << "passage:\n  inside_side_rule: true\n";
   EXPECT_TRUE(mmd::load_medium_config(good.string()).inside_side_rule);

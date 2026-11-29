@@ -40,8 +40,8 @@ weights:
   skid: 5000.0           # Phase 5B slice 1 (user 2026-11-26): no sideways motion (50 let F2 resolve passages by sliding)
   passage_lead: 0.0      # Phase 5B slice 3c: the joints towards the kept passable posture ahead of a passage (0: off)
   goal_contour: 0.0      # Phase 5B Task 10: the contour weight ramps up to this over the last metre before a goal (0: off)
-  passage_clearance: 0.0  # Phase 5B Task 12: the hinge on the arm and panel's clearance below passage.clearance_m while a
-                          # plan passes a passage (its samples in it, its last posture beyond its end; 0: off)
+  passage_clearance: 200.0  # the default since Phase 5B's close (user 2026-11-29): the hinge on the arm and panel's clearance below
+                          # the passage's target while a plan passes it (its samples in it, its last posture beyond its end; 0: off)
   slack: 1000.0
   slack_quadratic: 10000.0
 scp:
@@ -69,12 +69,12 @@ passage:
   commit_m: 1.0
   lead_s: 3.5            # the lead term (weights.passage_lead) from this long before the passage
   inside_side_seed: false  # Phase 5B Task 11: at a passage only the side seed on the inside of the route's turn
-  inside_side_rule: false  # Task 13: at a passage after a turn no plan panned to the outside of the turn while another is feasible
+  inside_side_rule: true   # the default since Phase 5B's close: at a passage after a turn no plan panned to the outside of the turn while another is feasible
   edge_pose: null        # Task 11 step 3: the compact edge-on pose (six joint values, the pan to the left; the planner
                          # mirrors it for the right), e.g. [0.34, 0.92, -1.31, 0.92, 1.63, 0.04]: R4's crossing posture
   edge_seed: false       # ... as a pose seed in front of a passage (the one on the inside of the route's turn)
   lead_edge: false       # ... as the lead term's target where it passes the passage (needs weights.passage_lead > 0)
-  clearance_m: 0.10      # Task 12: the passage clearance term's target (m, above margins.arm)
+  clearance_m: 0.15      # the term's target (m, above margins.arm), capped per passage by the best pose's room there
   retry_passable_seed: false  # Task 12: the seed of the last passable winner is retried until its passage is behind
 # Static torque limits (N m) in the model's joint order, null: none. 60 % of the URDF efforts (160, 90, 40, 30, 20; the
 # Unity arm drives' force limits), 40 % left for dynamic loads; every qualified pose, the hold-only level_extension
