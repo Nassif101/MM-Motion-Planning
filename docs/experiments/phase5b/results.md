@@ -691,3 +691,32 @@ brace. The base's drift out of a turn carries an outside panel into the outside 
   20 runs.
 
 **Gate:** not met as a whole (the turn bar and the straight tight gaps). Defaults unchanged; the user rules.
+
+## Task 13 variants and Task 14: pushing for the turn bar, and the drift patches (2026-11-29)
+
+**Why.** With the rule (`t12_rule`) the turn bar was missed (0.62 m). In its small-pan door runs the inside upright
+seed was not offered in 994 of 1300 approach cycles, and lost 156 of 234 times when it was (smooth cost).
+
+| Set | Change on `t12_rule` | Door half-turn | R4 | First | Gap | Beam | Contact runs |
+|---|---|---:|---:|---:|---:|---|---:|
+| `rule_c20` | clearance target 0.20 m | 0.70 m | 55 | 59 | - | - | 0 |
+| **`rule_w600`** | term weight 600 | **0.72 m** | **60** | 58 | 152/160 | 20/20, 0 pans, 0.162 m | 1 (gap) |
+| `rule_retry` | the seed retry | 0.67 m | 56 | 58 | - | - | 0 |
+| `noseeds` | `rule_w600` without pose seeds | 0.55 m | **4** | 35 | - | - | 0 |
+| `rule_lead03` | `rule_w600` + lead term 0.3 | 0.58 m | 55 | 58 | 150 (turn_4 14/20) | 20/20, 0.105 m | 0 |
+| `rule_pan` | `rule_w600` + pan limit 1.9 rad | 0.74 m | 59 | 57 | 149 (straight_3 15/20) | 20/20, 0.176 m | 1 (door) |
+
+- **`rule_w600` is the best 5B setting** and the first to meet both door bars in one set. No gap cell is clearly worse
+  than `c7d`. Its flaw: the two tightest straight gaps reach 16 and 16 of 20 (`c7d` 20 and 16), with one contact run
+  (0.48 m gap, seed 14). There the pan drifted past edge-on to 2.2-2.9 rad, B5 held at the braces, and the robot
+  thrashed for 30 s before two contacts of 0.8 mm; the panel itself stayed 0.047 m clear.
+- **Without the pose seeds the structure fails** (R4 4/60, hallway first goal 35/60): with an 8 s view the seeds do
+  real work. They cost about two thirds of F2's cycle (median 66 ms against 22 ms).
+- **The lead term cures the drift but loses the door.** It holds the first passable posture, usually the blend (48 of
+  55 runs), which turns late.
+- **The pan limit does not cure it.** The hull rows are soft (the pan still reached 2.31 rad), the tight straight gaps
+  got slightly worse, and one door run grazed (0.2 mm).
+
+**Outcome (user 2026-11-29).** No further patches. `rule_w600` is the 5B result and arm B of the comparison with the
+whole-route posture profile (docs/superpowers/specs/2026-11-29-posture-profile-design.md). Defaults unchanged until
+the user rules. Not yet run for `rule_w600`: the right-swing gate scenario, the 5 Hz profile.
