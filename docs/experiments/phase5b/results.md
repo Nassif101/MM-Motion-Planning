@@ -654,3 +654,40 @@ contact run appeared. Defaults unchanged.
 | A minimum over states had jumping slopes, and appearing stretches made the merit jump | argmin switches; whole 0.2 m stretches at once | a time-weighted sum, faded samples, stretches shrinking with the plan's reach (review I1: pinned by tests) |
 | The executed turn does not move with the term | each plan schedules its own turn late; the weak pull rewards it | the weak pull off (`t12_w0`): bar met at the door |
 | Gap and beam regress with an absolute target | the target exceeds what tight passages allow | open: the user's ruling (a passage-relative target, or stop) |
+
+## Task 12 (A) and Task 13: the per-passage target and the inside side rule (2026-11-29)
+
+**Built** (both off by default; logs EQUAL with them off):
+- **Task 12 (A):** the passage clearance's target is the smaller of `clearance_m` and the best pose's room over the
+  passage. Logged targets: the door and the beam 0.15 m, E3's gaps a median -0.005 m.
+- **Task 13:** `passage.inside_side_rule`: at a passage after a turn, a feasible plan panned to the outside of the turn
+  is not eligible while another feasible plan is.
+
+**Why the rule.** With the early-turn settings (`t12_rel`: the term, the weak pull off) nearly every failure had the
+arm panned to the outside of the route's turn:
+- turn gaps: 25/50 reached with an outside pan against 29/30 without;
+- R4: 11/15 against 45/45.
+Outside-pan failures enter 0.22 m wide of the route and 0.39 rad under-turned, with the panel 0.033 m from the outside
+brace. The base's drift out of a turn carries an outside panel into the outside obstacle.
+
+| Set | Today (`c7d`) | `t12_rel` (term, per-passage target, weak pull off) | `t12_rule` (+ the rule) | `t12_rule_in` (+ the inside seed filter) |
+|---|---|---|---|---|
+| Door: half-turn (bar 0.7 m) | 0.59 m (10/59 at 0.7+) | **0.73 m** (31/56) | 0.62 m (21/58) | 0.64 m (24/55) |
+| Door: R4 (bar 58) | 59 | 56 | **58** | 55 |
+| Door: first goal | 56 | 60 | 60 | 59 |
+| Door: passable for good from | 0.55 m | 1.40 m | 1.40 m | 1.27 m |
+| Door: panel at R4's frame (median, least) | 0.053, 0.041 m | 0.101, 0.046 m | 0.101, 0.032 m | 0.092, 0.046 m |
+| Gap | 155/160 | 125 (three turn cells clearly worse) | **151** (no cell clearly worse; turn cells 80/80) | 150, 1 contact run |
+| Beam | 20/20, 0 pans over 0.5 rad, 0.060 m under it | 20/20, 2 pans, 0.113 m | 20/20, 2 pans, 0.113 m | - |
+| Contact runs | 0 | 0 | 0 | 2 |
+| F2 p99 | 119 ms | 125 ms | 136 ms | 160 ms |
+
+- **The rule removes every outside pan** and with it the turn-gap and R4 losses. The remaining gap loss is in the two
+  tightest straight gaps (16 and 15 of 20), which the weak pull off costs by itself (`c_weakoff` gap 139/160).
+- **The door bar is missed again with the rule (0.62 m).** By the arm's side at the door: inside pans turn at 0.76 m
+  (20 runs), small-pan blends at 0.59 m (38 runs). Before the rule the outside pans were the earliest (0.97 m).
+- **The seed filter on top is worse** (R4 55, two contact runs) and is dropped.
+- The earlier beam "swing-free" count (any side-labelled plan) overstated the swings: the arm pans past 0.5 rad in 2 of
+  20 runs.
+
+**Gate:** not met as a whole (the turn bar and the straight tight gaps). Defaults unchanged; the user rules.
