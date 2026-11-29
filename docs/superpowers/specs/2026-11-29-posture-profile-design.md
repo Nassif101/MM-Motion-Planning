@@ -16,8 +16,8 @@ The measurements behind this design (docs/experiments/phase5b/results.md, Tasks 
 
 - F2 finds a passing plan about 2.8 m before a door and loses it the next cycle. It commits at about 0.55 m.
 - The posture choice is remade every cycle from near-ties. Each fix in 5B was a rule on that choice.
-- Without the pose seeds, and with the clearance term's push lost with them, the current structure fails: R4 4/60,
-  hallway first goal 35/60. (That run removed both; a clean seedless run is pending, 5B review I1.)
+- Without the pose seeds the current structure fails: R4 1/60, hallway first goal 31/60 (`noseeds2`, the clearance
+  term keeping its push).
 - The seeds take about two thirds of F2's cycle time (median 66 ms with them, 22 ms without).
 
 This design adds the missing long view as a layer of its own and removes the per-cycle choice.

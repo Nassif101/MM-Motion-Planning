@@ -621,7 +621,11 @@ const PlanOutput & MediumPlanner::plan(double now, const mmm::State & measured, 
       if (const auto room = problem_.passage_room(q, task, world, now)) best = std::max(best, *room);
     };
     consider(problem_.comfort());
-    for (const auto & name : poses) consider(seed_pose(name));
+    // (review I1: every pose the planner knows, whatever seeds are offered this cycle: with the seeds off the target
+    // collapsed to the carry pose's own room and switched the term off)
+    for (const auto & [name, q] : seed_poses_) consider(q);
+    for (const auto & name : poses)
+      if (!seed_poses_.count(name)) consider(seed_pose(name));  // the edge poses, when configured
     if (best > -std::numeric_limits<double>::infinity()) task.passage_target_m = std::min(cfg.passage_clearance_m, best);
   }
   // A pose seed: on from its last iterate when the cap cut its last turn short (live campaign A: under load the swing

@@ -747,3 +747,9 @@ reproduce; with every new switch off the logs are unchanged.
   is read. The direction of every claim holds.
 - Task 12 (A) has no switch of its own (M6): the Task 12 term-on variants run before it (`t12_w0` and the others) do
   not reproduce at HEAD; their recorded sets stand for the code they ran on.
+
+**The seedless door set, clean (`noseeds2`, after the I1 fix: the target's poses no longer depend on the seeds).** The
+target is 0.15 m again (median), so the clearance term keeps its push: R4 **1/60**, hallway first goal 31/60, 0
+contacts, F2's cycle median 26 ms (66 ms with the seeds). The first run (`noseeds`: R4 4/60, first 35) had the term
+off as well; with it on the result is the same. With an 8 s view F2 does not pass R4's door without the pose seeds:
+the claim now rests on a clean test.

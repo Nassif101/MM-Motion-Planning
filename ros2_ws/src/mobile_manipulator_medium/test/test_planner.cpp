@@ -1889,8 +1889,8 @@ TEST(Planner, ThePassageTargetIsTheBestPosesRoomCappedAtTheClearanceTarget)
     task.s0 = out.s0;
     task.passage = out.passage;
     double best = *pl.problem().passage_room(pose("carry"), task, world, 0.0);
-    for (const std::string name : {"vertical_carry", "vertical_carry_right", "fold", "fold_back", "level_extension"})
-      best = std::max(best, *pl.problem().passage_room(pose(name), task, world, 0.0));
+    for (const auto & item : payload().at("poses_rad").items())  // every pose the planner knows (review I1)
+      best = std::max(best, *pl.problem().passage_room(pose(item.key()), task, world, 0.0));
     EXPECT_DOUBLE_EQ(*out.passage_target, std::min(0.15, best)) << door;
     if (door) EXPECT_DOUBLE_EQ(*out.passage_target, 0.15) << "the upright panel has 0.18 m";
     else EXPECT_LT(*out.passage_target, 0.10) << "no pose has 0.15 m in a 0.48 m gap";
@@ -1957,4 +1957,20 @@ TEST(Planner, AtAPassageAfterATurnNoOutsidePlanIsPublishedWhileAnotherIsFeasible
   const auto [right_on, flagged_on] = run(true);
   EXPECT_EQ(right_on, 0);
   EXPECT_GT(flagged_on, 0);
+}
+
+TEST(Planner, ThePassageTargetDoesNotDependOnTheSeedsOffered)
+{
+  // Task 12 (A) review I1: with the pose seeds off (seeds: [previous]) the target is still the best room of the
+  // planner's poses (0.15 m at a 1.05 m door: the upright panel has 0.18 m), not the carry pose's own room
+  auto c = target_config(200.0);
+  c.seeds = {"previous"};
+  auto pl = planner(c);
+  const auto route = straight_route(-3.0, 2.0);
+  pl.set_route(route, {2.0, 0.0, 0.0}, 1);
+  Loop loop{pl, state(-2.0, 0.0, 0.0, pose("carry"))};
+  const auto & out = loop.step(door_world());
+  ASSERT_TRUE(out.passage.has_value());
+  ASSERT_TRUE(out.passage_target.has_value());
+  EXPECT_DOUBLE_EQ(*out.passage_target, 0.15);
 }
