@@ -720,3 +720,30 @@ seed was not offered in 994 of 1300 approach cycles, and lost 156 of 234 times w
 **Outcome (user 2026-11-29).** No further patches. `rule_w600` is the 5B result and arm B of the comparison with the
 whole-route posture profile (docs/superpowers/specs/2026-11-29-posture-profile-design.md). Defaults unchanged until
 the user rules. Not yet run for `rule_w600`: the right-swing gate scenario, the 5 Hz profile.
+
+### Tasks 12 (A) to 14 review (subagent on Opus, 2026-11-29): corrections
+
+0 Critical, 3 Important, 10 Minor (docs/reviews/phase5b-fixes/task12a-14-review.md, not tracked). The headline numbers
+reproduce; with every new switch off the logs are unchanged.
+
+- **The `noseeds` run is confounded (I1).** The per-passage target is taken over the comfort pose and the seed list.
+  With `seeds: [previous]` it collapsed to the carry pose's own room (a median -0.115 m at the door, against 0.15 m in
+  `rule_w600`), which switches the term's push off. R4 4/60 stands as a measurement of "no seeds and no clearance
+  push"; "the seeds do real work" is not shown by it. Fix: the target's poses from the planner's pose list, whatever
+  seeds are on; the seedless door set is then rerun.
+- **The side rule's order (I2).** It runs before the commitment rule, so an outside passable plan loses to an inside
+  blocked one. That happened for 53 cycles in 34 of 60 `rule_w600` door runs and 23 gap cycles; all recovered. No
+  scenario covers a passage where only the outside posture passes, and such a wait is not marked as waiting. Condition
+  before the rule may be a default: a bounded fallback and a scenario for it.
+- **The outside test covers the whole plan, its fixed start included (I3).** With the arm already panned outside every
+  plan is flagged and the rule no longer acts (63 of 141 flagged cycles in `rule_w600`'s door runs). A passage seen
+  late is that case. Recorded as a limitation of `rule_w600` (arm B); not changed.
+- **The pan limit's reading (M2).** The pan passes the 1.9 rad bound because B5 overshoots it by a few hundredths and
+  F2's next plans then start beyond it; 6 of 11 `rule_pan` gap failures went past the bound, 5 failed within it. A
+  limit at edge-on (1.57 rad) is untested.
+- **"No gap cell clearly worse" for `rule_w600` is borderline (M9):** straight_3 16/20 against 20/20 is p = 0.053.
+- **The pan-side table has no committed tool (M10).** The reviewer's classifier gives 23/49 where 25/50 is reported
+  for `t12_rel`'s turn gaps, and the outside pans' half-turn (0.97 m) moves between 0.81 and 1.11 m with where the side
+  is read. The direction of every claim holds.
+- Task 12 (A) has no switch of its own (M6): the Task 12 term-on variants run before it (`t12_w0` and the others) do
+  not reproduce at HEAD; their recorded sets stand for the code they ran on.

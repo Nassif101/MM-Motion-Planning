@@ -16,7 +16,8 @@ The measurements behind this design (docs/experiments/phase5b/results.md, Tasks 
 
 - F2 finds a passing plan about 2.8 m before a door and loses it the next cycle. It commits at about 0.55 m.
 - The posture choice is remade every cycle from near-ties. Each fix in 5B was a rule on that choice.
-- Without the pose seeds the current structure fails: R4 4/60, hallway first goal 35/60.
+- Without the pose seeds, and with the clearance term's push lost with them, the current structure fails: R4 4/60,
+  hallway first goal 35/60. (That run removed both; a clean seedless run is pending, 5B review I1.)
 - The seeds take about two thirds of F2's cycle time (median 66 ms with them, 22 ms without).
 
 This design adds the missing long view as a layer of its own and removes the per-cycle choice.
@@ -114,7 +115,8 @@ Within approach 2, the user's picks:
 - Pose seeds are off (`seeds: [previous]`). With one plan per cycle, the commitment filter, the side rule and the retry
   have nothing to choose between.
 - The passage clearance term (5B Task 12) stays a switch, off to start: the profile already optimizes clearance over
-  the passage.
+  the passage. If it is turned on, its target must come from a pose list that does not depend on the seeds
+  (5B review I1).
 - With no profile (switch off), F2 behaves exactly as today. Logs stay byte-identical.
 
 ### Recomputation
@@ -148,7 +150,8 @@ check 5):
 
 - **A, today's defaults:** the recorded `c7d` sets (the shipped defaults at 5B's checkpoint 3), not re-run.
 - **B, the best 5B setting:** `rule_w600` (user 2026-11-29), with its recorded sets and its recorded flaw: four runs
-  lost in the 0.48 m straight gap against arm A, one of them with a grazing contact.
+  lost in the 0.48 m straight gap against arm A, one of them with a grazing contact. Its side rule judges the
+  whole plan, so it stops acting once the arm is already panned outside (5B review I3).
 - **C, the profile:** seeds off, on arm A's other settings. The carry pulls keep their weights and pull toward `q(s)`.
   The six-pose list and the generated list each run the door set; the better one runs gap and beam.
 
