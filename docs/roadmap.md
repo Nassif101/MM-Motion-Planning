@@ -1515,6 +1515,7 @@ like-for-like numbers; the entries stay as the record of what changed.
 | 2026-11-14 | B5 after E2 of the execution fixes ([ADR 0018](adr/0018-tracking-model-in-b5-prediction.md)): `breakaway_follows_plan: true` everywhere; MuJoCo plant runs predict with `tracking_model_mujoco.yaml` and correct the turn gain online unless the config names a model | every plant run after it against E1's tags (`absinf`, `abs`) and earlier: reached up in every set, store_room B5 0 -> 20; reproducing an older run needs `--tracking-model none` (the scripts pass it); Unity runs the follow switch, not re-measured (E5) | provisional until E5's re-freeze and the final baseline run |
 | 2026-11-19 | Generated routes on the plant (spec 2): the session plans with the Smac Lattice port (`plant_campaign --routes lattice`, run names `-lattice`, summary `routes`) instead of replaying a bag's recorded Nav2 route. A new condition: the recorded routes came from the same planner with Nav2's costmap timing (map updates, TF, start-pose quantization), and the wrapper's conservative swept validation (geometric padding only, Amendment 3) can still reject a plan Nav2 would execute ([Task 13](experiments/plant-routing/implementation.md): campaign B at `e2ff548`: 91/95 recorded, 90/95 lattice; rerun complete at `a1de482` after spec 2 Amendment 3 (a smaller footprint for the conservative sweep check): 91/95 recorded (unchanged), 91/95 lattice, 14 lattice runs with changed times; the conditions also differ in `v2_open_yard_nav`'s goal heading, 3.4 degrees) | every plant run with generated routes against recorded-route runs; tables group by route condition and never pool them | separate condition |
 | 2026-11-28 | Phase 5B fixes ([ADR 0021](adr/0021-medium-b5-hand-over.md)): slice 1 (checkpoint 1, 2026-11-26) B5 follows F2's plan by time (`medium_speed_index: trajectory`) and F2 plans skid-steer (skid 5000) with time samples (`sample_dt` 0.2); slice 3 (checkpoint 3) `passage.commitment: true` in F2's shipped profiles | every F2 (medium) plant run after 2026-11-26 against Phase 5A and the medium diagnosis (gap stalls 74 -> 31 -> 5 of 160; door and beam reached about equal; arrivals about 1.25x slower; the door turn earlier); B5-only runs are unchanged | provisional |
+| 2026-11-29 | Phase 5B close ([ADR 0021](adr/0021-medium-b5-hand-over.md)): F2's shipped profiles turn on the passage clearance term (`weights.passage_clearance: 200`, `passage.clearance_m: 0.15`, capped per passage) and the inside side rule (`passage.inside_side_rule: true`) | every F2 (medium) plant run after it against checkpoint 3 (`c7d`): the panel passes R4's frame at 0.100 m instead of 0.053 m and the beam at 0.122 m instead of 0.060 m; R4 57 against 59 of 60; gap 155/160 both; `docs/experiments/phase5b/medium_c7d.yaml` reproduces checkpoint 3; B5-only runs are unchanged | provisional |
 
 # 11. Decision/benchmark log template
 
@@ -1793,6 +1794,36 @@ Trade-offs / regressions: a same-goal route update no longer solves every seed a
 Keep old variant as baseline? the representation and backend options remain in `medium.yaml` and `medium_bench`.
 Follow-up: Task 12 (closed loop): motion quality for both arm masks; Phase 6: tilted openings, contact points.
 References: [phase5a.md](experiments/medium-horizon/phase5a.md) "Open-loop bench, solver and seeds".
+
+## 2026-11-29 - Phase 5B fixes, close: the passage clearance and the inside side rule as defaults
+
+Phase: 5B, stage 1 (the F2/B5 hand-over), Tasks 12-14 and the close
+Component: `mobile_manipulator_medium` (the passage clearance term with its per-passage target, the inside side rule;
+the seed retry and the pan limit off), `mobile_manipulator_campaign` (the Plans log's `passage_target` and `outside`),
+`tools/plant` (`medium_diag door_turn`, `panel_clearance.py`)
+Problem / hypothesis: in the user's viewer sessions the robot passed doors by tilting the panel back and skimming the
+frame, and it turned the arm late. The cheapest passing posture skims at about 5 cm; upright keeps 28 cm. Every plan
+schedules its own turn late, and the weak carry pull rewards the delay.
+Variants considered: the clearance term with a fixed 0.15 m target (broke the gaps: 91/160); the per-passage target
+(kept); the inside side rule (kept); `rule_w600` (the weak pull off, weight 600: the only setting on the 0.7 m turn
+bar; gap 152/160 with one contact run); the lead term, the seed retry, the pan limit and no seeds (rejected);
+`tilt_w200` and `tilt_w600` (both carry pulls on).
+Decision: (user, 2026-11-29) `tilt_w200` in the shipped profiles: `weights.passage_clearance: 200`,
+`passage.clearance_m: 0.15`, `passage.inside_side_rule: true`. `rule_w600` stays off. Task 10 (arrival) stays off and
+unmeasured. The rejected switches stay in the code, off. The early turn goes to the whole-route posture profile.
+Reason: the skimming pass is gone at the door and under the beam, and the gap set does not change; every setting
+that moved the turn earlier cost gap runs or the door.
+Benchmark scenario(s): E3's eight gap cells, `corpus_door.json`, `v2_low_beam_123_nav`.
+Metrics before / after: the panel at R4's frame 0.053 -> 0.100 m (passes under 0.06 m: 55 of 59 -> 7 of 57); under the
+beam 0.060 -> 0.122 m; gap 155 -> 155/160; beam 20/20 both; contact runs 0; R4 door goal 59 -> 57/60; hallway first
+goal 56 -> 57/60; door half-turn 0.59 -> 0.64 m (bar 0.7 m missed); F2 p99 at the door 119 -> 149 ms (limit 210 ms).
+Trade-offs / regressions: R4 57/60 is below the bar of 58 (not significant on 60 runs; the failures are the
+crooked-door stop). The side rule ships without its bounded fallback (review I2).
+Keep old variant as baseline? Yes: checkpoint 3 (`c7d`, `docs/experiments/phase5b/medium_c7d.yaml`); `rule_w600` as
+the best 5B setting for the turn.
+Follow-up: the whole-route posture profile ([spec](superpowers/specs/2026-11-29-posture-profile-design.md)); later
+Task 10's measurement, the side rule's fallback, reverse motion, the 0.90 m core doors.
+References: [results.md](experiments/phase5b/results.md), [ADR 0021](adr/0021-medium-b5-hand-over.md).
 
 ## 2026-11-28 - Phase 5B fixes, slice 3: passage commitment (checkpoint 3)
 

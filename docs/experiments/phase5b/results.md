@@ -819,3 +819,25 @@ kept: the fix for the skimming pass without the early-turn part (the weak pull o
   the crooked-door stop (0.77-1.07 rad off the door axis, 0.3-0.45 m before the plane), five of the seven from the
   east. No outside pan is involved (the rule is on); the cause is the base's approach, as before.
 - The turn does not move (the weak pull is on), as expected.
+
+### The closing ruling (user, 2026-11-29)
+
+- **`tilt_w200` is the shipped default** in the three profiles (`medium.yaml`, `medium_5hz.yaml`, `medium_4joint.yaml`):
+  `weights.passage_clearance: 200`, `passage.clearance_m: 0.15` (capped per passage), `passage.inside_side_rule: true`.
+  Both carry pulls keep their weights. The code defaults stay off.
+- **Accepted with it:** R4 57/60 against the bar of 58 (`c7d` 59; not significant on 60 runs); F2's p99 at the door
+  149 ms (119 ms; limit 210 ms); the side rule without its bounded fallback and scenario (Tasks 12A-14 review I2) and
+  with its whole-plan scope (I3).
+- **The door-turn bar stays unmet at the defaults** (half-turn 0.64 m against 0.7 m). The early turn goes to the
+  whole-route posture profile (the next phase). `rule_w600` stays off: it is arm B of that comparison.
+- **Task 10 (the arrival step) stays off and unmeasured**; it is carried to a later phase.
+- **The rejected and superseded switches stay in the code, off** (slice 2, the lead term and the lead to the edge
+  pose, the inside side seed, the seed retry, the pan limit).
+- `medium_c7d.yaml` keeps the checkpoint-3 defaults (medium.yaml as of `3f823dd`), so `c7d` stays reproducible: with
+  it the three reference runs give the checkpoint-3 fingerprints (EQUAL x3, `experiment_runs/phase5b/ref_c7d`).
+- The reference logs are regenerated at the new defaults (`reference_logs.json`; the checkpoint-3 fingerprints under
+  `previous`). Suites at the new defaults: mpc 527, medium 204, campaign 222, tools 580 pass.
+- **5 Hz door smoke at the new defaults** (`close_5hz`, 5 seeds x 3 approaches): no config or timing error, 0 contacts,
+  R4 15/15, hallway first goal 12/15 (three timeouts, all from the east; the checkpoint-3 smoke 14/15, its one
+  timeout also from the east), F2 p99 121 ms (112 ms) against that profile's 105 ms limit on this host. Five seeds a
+  cell do not settle the hallway goal (12 against 14 of 15 is not significant); at 2.5 Hz it is 57/60 (56).

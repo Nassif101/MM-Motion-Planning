@@ -1,7 +1,7 @@
 # ADR 0021: The hand-over between F2 (medium planner) and B5 (whole-body MPC)
 
-Date: 2026-11-27, amended 2026-11-28. Status: accepted (checkpoint 2, user 2026-11-27: "go with A"; amended at
-checkpoint 3, user 2026-11-28: "A"). Design:
+Date: 2026-11-27, amended 2026-11-28 and 2026-11-29. Status: accepted (checkpoint 2, user 2026-11-27: "go with A";
+amended at checkpoint 3, user 2026-11-28: "A"; amended at Phase 5B's close, user 2026-11-29). Design:
 [Phase 5B fixes design](../superpowers/specs/2026-11-25-phase5b-fixes-design.md); plan:
 [Phase 5B fixes](../superpowers/plans/2026-11-25-phase5b-fixes.md); record:
 [results.md](../experiments/phase5b/results.md), [root_cause.md](../experiments/phase5b/root_cause.md). Builds on
@@ -72,16 +72,51 @@ gaps") is superseded: the room existed; F2 committed to a posture that could not
   contact run; F2's cycle p99 within its cap; the 5 Hz profile runs.
 - The 5 gap stalls left are in the 0.42 m cells; 3 of them went in with a passable posture and stopped on B5's side (its
   gate held or it fell back), 2 went in blocked.
-- The door's half-turn is 2.40 s before the plane (Task 0 1.30 s, slice 1 1.78 s), short of the ~3 s bar: an earlier
+- The door's half-turn is 2.40 s before the plane (Task 0 1.30 s, slice 1 1.78 s), short of the bar (about 3 s then; restated on
+  2026-11-28 as 0.7 m before the plane, against 0.59 m here): an earlier
   arm turn overlaps the base's last turn in R4's 4 cm-a-side slot and wedges the base.
 - The hallway first goal is 56/60 (slice 1 60/60): the switch moves the turn-around near R5's door mouth by a few
   centimetres on an arrival that was already marginal (0.15 m tolerance); the arrival line-up is the next step.
 - Open: when every feasible plan is blocked, a blocked plan still drives in; reverse motion; a base-heading term before
   narrow doors.
 
+## Amendment 2026-11-29: the passage clearance and the inside side rule (Phase 5B's close)
+
+**Context.** In the user's viewer sessions the robot passed doors by tilting the panel back, and it turned the arm
+late. Both follow from F2's cost. The cheapest posture that passes skims the frame at about 5 cm, although upright
+keeps 28 cm at the same door. Every plan schedules its own turn late, and the weak carry pull (`weights.comfort`)
+rewards the delay. Nearly all failures of the settings that turned earlier had the arm panned to the outside of the
+route's turn.
+
+**Decision** (user, 2026-11-29; on in the three shipped profiles, the code defaults off):
+- `weights.passage_clearance: 200` with `passage.clearance_m: 0.15`: a hinge on the arm and panel's clearance while a
+  plan passes a passage (its samples in it, and its last posture placed beyond its end). The target is capped per
+  passage by the best room of any pose the planner knows, so a tight gap asks for no more than it can give. The pose
+  list does not depend on the seeds offered.
+- `passage.inside_side_rule: true`: at a passage after a turn, a feasible plan panned beyond 0.8 rad to the outside of
+  the turn is not eligible while another feasible plan is. The rule is applied before the commitment rule.
+- Both carry pulls keep their weights. `rule_w600` (the weak pull off, the term at 600) is the only setting on the
+  door-turn bar (0.72 m); it costs gap runs (152/160, one contact run) and stays off.
+- Off, kept behind their switches: the seed retry, the pan limit, the lead term, the inside side seed, slice 2, and
+  Task 10 (the arrival step: built, not measured).
+
+**Consequences.**
+- The panel passes R4's frame at a median 0.100 m (0.053 m), 7 of 57 passes under 0.06 m (55 of 59); under the beam
+  0.122 m (0.060 m). Gap 155/160 with no cell clearly worse; beam 20/20; no contact run.
+- R4 door goal 57/60 (59; not significant on 60 runs); the failures are the crooked-door stop, a base problem.
+- The door's half-turn is 0.64 m before the plane: the 0.7 m bar is not met at the defaults. The early turn is left to
+  the whole-route posture profile ([spec](../superpowers/specs/2026-11-29-posture-profile-design.md)).
+- F2's p99 at the door is 149 ms (119 ms) against a 210 ms limit.
+- Open: the side rule has no bounded fallback and no scenario of its own (review I2), and it judges the whole plan, so
+  it stops acting once the arm is already panned outside (I3).
+- `docs/experiments/phase5b/medium_c7d.yaml` keeps the checkpoint-3 defaults.
+
 ## Revisit when
 
-- A base-heading term before narrow doors lets the arm turn earlier without wedging the base (the ~3 s door-turn bar).
+- A base-heading term before narrow doors lets the arm turn earlier without wedging the base (the door-turn bar: 0.7 m
+  before the plane).
 - Reverse motion, or a plan for the case where every feasible plan is blocked (a blocked plan still drives in).
 - The arrival step (Task 10) changes how the base reaches a goal: recheck the hallway goals with the switch on.
 - B5's tracking error grows (a heavier payload, a faster profile), so that a planning buffer could pay for itself.
+- The whole-route posture profile replaces the per-cycle posture choice: recheck the clearance term, the side rule and
+  the commitment rule with one plan per cycle.

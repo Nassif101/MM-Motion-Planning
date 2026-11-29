@@ -1,6 +1,6 @@
 # Whole-route posture profile: design
 
-Status: draft for the user's approval (brainstormed 2026-11-29; builder check done). Code starts after Phase 5B is merged.
+Status: approved by the user 2026-11-29 (brainstormed 2026-11-29; builder check done). Code starts after Phase 5B is merged.
 
 ## Intent
 
@@ -27,8 +27,8 @@ This design adds the missing long view as a layer of its own and removes the per
 - A posture profile `q(s)`: the six arm joints as a smooth function of arc length along the whole route, computed when a
   route is accepted.
 - F2 follows the profile with one warm-started solve per cycle. Its pose seeds are off; a switch turns them back on.
-- A three-way comparison on the 5B run sets (door, gap, beam): today's defaults, the best 5B setting, and the profile
-  with seeds off.
+- A three-way comparison on the 5B run sets (door, gap, beam): the checkpoint-3 defaults, the best 5B setting, and
+  the profile with seeds off.
 
 ## Non-goals
 
@@ -148,16 +148,18 @@ Within approach 2, the user's picks:
 On the 5B sets (door 60, gap 160, beam 20; 20 seeds per cell, realistic plant, lattice routes), three arms (builder
 check 5):
 
-- **A, today's defaults:** the recorded `c7d` sets (the shipped defaults at 5B's checkpoint 3), not re-run.
+- **A, the checkpoint-3 defaults:** the recorded `c7d` sets, not re-run (`docs/experiments/phase5b/medium_c7d.yaml`).
+  Phase 5B's close made `tilt_w200` the shipped default (the passage clearance term and the inside side rule on,
+  user 2026-11-29). Its recorded sets are reported beside arm A as the shipped defaults; they are not a fourth arm.
 - **B, the best 5B setting:** `rule_w600` (user 2026-11-29), with its recorded sets and its recorded flaw: four runs
   lost in the 0.48 m straight gap against arm A, one of them with a grazing contact. Its side rule judges the
   whole plan, so it stops acting once the arm is already panned outside (5B review I3).
-- **C, the profile:** seeds off, on arm A's other settings. The carry pulls keep their weights and pull toward `q(s)`.
+- **C, the profile:** seeds off, on arm A's other settings (the clearance term and the side rule off, set explicitly). The carry pulls keep their weights and pull toward `q(s)`.
   The six-pose list and the generated list each run the door set; the better one runs gap and beam.
 
 - **Door:** the executed half-turn at least 0.7 m before the door plane (median); R4 58/60 or better; the hallway
   first goal not worse.
-- **Gap and beam:** no cell clearly worse than today's defaults (one-sided Fisher, p < 0.05); beam 20/20.
+- **Gap and beam:** no cell clearly worse than arm A (one-sided Fisher, p < 0.05); beam 20/20.
 - **Contacts:** no contact run.
 - **Stability:** fewer homotopy label changes per approach than the best 5B setting.
 - **Compute:** F2's cycle p99 below the best 5B setting's; the profile within its budget.

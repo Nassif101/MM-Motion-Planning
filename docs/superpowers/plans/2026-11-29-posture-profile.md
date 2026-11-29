@@ -238,7 +238,7 @@ Inputs the spec implies and no task's happy path exercises; each has a test in t
 ### Task 8: The comparison
 
 **Files:**
-- Create: `docs/experiments/posture-profile/medium_profile_qualified.yaml`, `medium_profile_generated.yaml` (today's `medium.yaml` with the profile on, `seeds: [previous]`), `docs/experiments/posture-profile/results.md`
+- Create: `docs/experiments/posture-profile/medium_profile_qualified.yaml`, `medium_profile_generated.yaml` (`docs/experiments/phase5b/medium_c7d.yaml`, the checkpoint-3 defaults, with the profile on and `seeds: [previous]`; the shipped `medium.yaml` has the passage clearance term and the inside side rule on since 5B's close, so these files set `weights.passage_clearance: 0.0` and `passage.inside_side_rule: false` explicitly), `docs/experiments/posture-profile/results.md`
 - Modify: `docs/roadmap.md` (a decision entry), an ADR for the layer if the result is adopted
 
 - [ ] **Step 1: Door sets** (60 runs each, against the recorded `c7d` and `rule_w600` sets): the qualified list, then the generated list. Measures: the executed half-turn, R4, the hallway first goal, the panel's clearance at R4's frame, label changes, contacts, F2's cycle p99, the profile's build times.
