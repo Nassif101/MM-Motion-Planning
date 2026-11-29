@@ -41,6 +41,9 @@ struct SeedStats
   // Phase 5B slice 3: with a passage ahead (passage_commitment) and the solution ending committed to it, whether its
   // last posture passes the rest of it (MediumPlanner::passes); unset otherwise
   std::optional<bool> passable;
+  // Phase 5B Task 13: with passage.inside_side_rule at a passage after a turn, whether the solution pans to the
+  // outside of that turn (outside_pan); unset otherwise
+  std::optional<bool> outside;
   bool held = false;  // Phase 5B slice 3b: a pose seed built holding the base first
 };
 
@@ -56,6 +59,16 @@ struct CommitmentCandidate
 };
 // The eligible ones: feasible and not blocked (passable false) if any such; else every feasible one.
 std::vector<bool> commitment_eligible(const std::vector<CommitmentCandidate> & candidates);
+// Phase 5B Task 13 (passage.inside_side_rule): a plan whose shoulder pan (its least and largest over the plan) leaves
+// kPanSideRad to the outside of the route's turn at the passage (inside_side +1: left, -1: right; 0: no turn, never).
+bool outside_pan(double pan_min, double pan_max, int inside_side);
+struct SideCandidate
+{
+  bool feasible = false;
+  bool outside = false;
+};
+// The eligible ones: feasible and not outside if any such; else every feasible one.
+std::vector<bool> side_eligible(const std::vector<SideCandidate> & candidates);
 // Phase 5B slice 3b (Task 7b review I2): whether the published plan counts as waiting: `waits` (MediumPlanner::waits),
 // or a plan that does not move (`moves` false) and that the class never judged (`judged` false: a judged passable plan
 // slowed by the speed schedule in a passage is the plan to follow, Task 7c review I1; a judged blocked one gets the

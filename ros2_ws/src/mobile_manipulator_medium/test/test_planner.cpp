@@ -1902,3 +1902,59 @@ TEST(Planner, ThePassageTargetIsTheBestPosesRoomCappedAtTheClearanceTarget)
   ASSERT_TRUE(out.passage.has_value());
   EXPECT_FALSE(out.passage_target.has_value());
 }
+
+// --- Phase 5B Task 13 (user 2026-11-29): no plan panned to the outside of the route's turn at a passage ---
+
+TEST(Planner, OutsidePanIsThePanBeyondTheSideThresholdAwayFromTheTurn)
+{
+  // inside +1 (a left turn): a pan below -kPanSideRad is outside; inside -1: a pan above +kPanSideRad; none without a turn
+  EXPECT_TRUE(mmd::outside_pan(-1.2, 0.1, 1));
+  EXPECT_FALSE(mmd::outside_pan(-0.5, 1.4, 1)) << "panned to the inside only";
+  EXPECT_TRUE(mmd::outside_pan(-0.1, 1.2, -1));
+  EXPECT_FALSE(mmd::outside_pan(-1.4, 0.5, -1));
+  EXPECT_FALSE(mmd::outside_pan(-1.4, 1.4, 0)) << "no turn: no outside";
+  EXPECT_FALSE(mmd::outside_pan(-mmd::kPanSideRad + 0.01, 0.0, 1)) << "within the threshold";
+}
+
+TEST(Planner, SideEligibleDropsOutsidePlansWhileAnotherFeasibleOneIsNot)
+{
+  using C = mmd::SideCandidate;
+  EXPECT_EQ(mmd::side_eligible({C{true, true}, C{true, false}, C{false, false}}), (std::vector<bool>{false, true, false}));
+  EXPECT_EQ(mmd::side_eligible({C{true, true}, C{false, false}}), (std::vector<bool>{true, false}))
+    << "only outside plans are feasible: they stay";
+  EXPECT_EQ(mmd::side_eligible({C{true, false}, C{true, false}}), (std::vector<bool>{true, true}));
+}
+
+TEST(Planner, AtAPassageAfterATurnNoOutsidePlanIsPublishedWhileAnotherIsFeasible)
+{
+  // a left turn into a 0.9 m gap with only the right (outside) side seed beside the incumbent, the passage clearance on
+  // (it keeps the side seed's posture): without the rule the right plan is published (the only passable one); with
+  // passage.inside_side_rule it is not eligible while the incumbent is feasible, and its seed row says why (outside)
+  const auto world = gap_world(0.9);
+  auto run = [&](bool rule) {
+    auto c = test_config();
+    c.passage_commitment = true;
+    c.weights.passage_clearance = 200.0;
+    c.passage_clearance_m = 0.10;
+    c.inside_side_rule = rule;
+    c.seeds_per_cycle = 0;
+    auto pl = planner(c);
+    pl.set_route(corner_route(true), {2.0, 0.0, 0.0}, 1);
+    pl.set_pose_seeds({"vertical_carry_right"});
+    Loop loop{pl, state(-1.5, 0.4, -M_PI / 2, pose("carry"))};
+    int right = 0, flagged = 0;
+    for (int cycle = 0; cycle < 6; ++cycle) {
+      const auto & out = loop.step(world);
+      if (out.status != "ok") continue;
+      right += out.homotopy.rfind("right", 0) == 0;
+      for (const auto & seed : out.seeds) flagged += seed.outside.value_or(false);
+    }
+    return std::pair{right, flagged};
+  };
+  const auto [right_off, flagged_off] = run(false);
+  ASSERT_GT(right_off, 0) << "the fixture needs the outside plan to win without the rule";
+  EXPECT_EQ(flagged_off, 0) << "off: no seed row carries the flag";
+  const auto [right_on, flagged_on] = run(true);
+  EXPECT_EQ(right_on, 0);
+  EXPECT_GT(flagged_on, 0);
+}

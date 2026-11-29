@@ -566,3 +566,21 @@ variants; results.md.
 - [ ] **Step 2: Suites and commit.** Medium, campaign and tools suites; reference logs EQUAL x3. **Commit.**
 - [ ] **Step 3: Runs.** `t12_rel` on door, gap and beam against `c7d`, with Task 12's measures plus the per-passage
   targets from the logs. Results; review prompt; subagent review. The user rules on the defaults.
+
+### Task 13: the inside side rule (user 2026-11-29, option 1 after Task 12's analysis)
+
+**Why.** Nearly every remaining failure of the early-turn settings has the arm panned to the outside of the route's turn
+at the passage: `t12_rel` turn gaps 25/50 against 29/30 otherwise, R4 11/15 against 45/45. Outside-pan runs enter 0.2 m
+wide and 0.4 rad under-turned, and the panel ends 0.033 m from the outside obstacle. The seed filter alone
+(`t12_in`) halves the outside pans but does not remove them.
+
+**Built:** `passage.inside_side_rule` (off by default). At a passage after a turn, a feasible plan whose pan leaves
+`kPanSideRad` to the outside is not eligible while another feasible plan is (`outside_pan`, `side_eligible`). It is
+applied before the commitment rule. `SeedStats::outside` is logged as the Plans header's `outside`, only when judged.
+
+- [ ] **Step 1:** tests first (`Planner.OutsidePanIsThePanBeyondTheSideThresholdAwayFromTheTurn`,
+  `Planner.SideEligibleDropsOutsidePlansWhileAnotherFeasibleOneIsNot`,
+  `Planner.AtAPassageAfterATurnNoOutsidePlanIsPublishedWhileAnotherIsFeasible`,
+  `MediumConfig.InsideSideRuleLoadsOffByDefault`), code, mutants, suites, reference logs EQUAL. **Commit.**
+- [ ] **Step 2:** `t12_rule` and `t12_rule_in` on door and gap; the better one on beam. Results; review; the user
+  rules on the defaults.

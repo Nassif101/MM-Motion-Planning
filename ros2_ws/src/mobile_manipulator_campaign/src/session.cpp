@@ -623,6 +623,11 @@ mmd::ClosedLoopOptions Session::loop_options()
         for (const auto & st : out.seeds) passable.push_back(st.passable ? json(*st.passable) : json(nullptr));
         header["passable"] = passable;
         if (out.passage_target) header["passage_target"] = *out.passage_target;  // Phase 5B Task 12 (A): term on only
+        if (std::any_of(out.seeds.begin(), out.seeds.end(), [](const auto & st) { return st.outside.has_value(); })) {
+          json outside = json::array();  // Phase 5B Task 13: with the side rule at a passage after a turn only
+          for (const auto & st : out.seeds) outside.push_back(st.outside ? json(*st.outside) : json(nullptr));
+          header["outside"] = outside;
+        }
       }
     }
     if (config_.generated_routes && goal_manager_ && goal_manager_->current()) {

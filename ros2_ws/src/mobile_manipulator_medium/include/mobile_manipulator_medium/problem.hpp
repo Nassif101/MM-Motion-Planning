@@ -106,6 +106,9 @@ struct MediumConfig
   // (the pan beyond kPanSideRad: vertical_carry, vertical_carry_right) only the one on the inside of that turn is
   // offered (MediumPlanner, passage_turn); false: today (logs byte-identical)
   bool inside_side_seed = false;
+  // Phase 5B Task 13 (yaml passage.inside_side_rule): at a passage after a turn of the route a feasible plan panned to
+  // the outside of that turn is not eligible while another feasible one is (MediumPlanner, side_eligible); false: today
+  bool inside_side_rule = false;
   // Phase 5B Task 11 step 3 (yaml passage.edge_pose, six joint values; none: off): the compact edge-on pose, its pan
   // to the left (the planner's seed pose "edge_on"; "edge_on_right" is its mirror, mirrored_pose).
   // edge_seed: in front of a passage the one on the inside of the route's turn is a pose seed (both on a straight

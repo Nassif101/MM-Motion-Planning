@@ -1497,3 +1497,14 @@ TEST(Problem, PassageClearanceUsesTheTasksTarget)
   EXPECT_DOUBLE_EQ(term(0.05), 0.0) << "the blend keeps about 0.06 m";
   EXPECT_LT(term(0.08), term(0.15));
 }
+
+TEST(MediumConfig, InsideSideRuleLoadsOffByDefault)
+{
+  // Phase 5B Task 13: passage.inside_side_rule (false: today)
+  EXPECT_FALSE(mmd::MediumConfig{}.inside_side_rule);
+  for (const std::string name : {"medium.yaml", "medium_5hz.yaml", "medium_4joint.yaml"})
+    EXPECT_FALSE(mmd::load_medium_config(share("mobile_manipulator_medium") + "/config/" + name).inside_side_rule) << name;
+  const auto good = std::filesystem::temp_directory_path() / ("medium_side_rule_" + std::to_string(::getpid()) + ".yaml");
+  std::ofstream(good) << "passage:\n  inside_side_rule: true\n";
+  EXPECT_TRUE(mmd::load_medium_config(good.string()).inside_side_rule);
+}

@@ -339,6 +339,22 @@ bool same_homotopy(const std::string & a, const std::string & b)
   return bare(a) == bare(b);
 }
 
+bool outside_pan(double pan_min, double pan_max, int inside_side)
+{
+  if (inside_side > 0) return pan_min < -kPanSideRad;
+  if (inside_side < 0) return pan_max > kPanSideRad;
+  return false;
+}
+
+std::vector<bool> side_eligible(const std::vector<SideCandidate> & candidates)
+{
+  auto inside = [](const SideCandidate & c) { return c.feasible && !c.outside; };
+  const bool any = std::any_of(candidates.begin(), candidates.end(), inside);
+  std::vector<bool> out;
+  for (const auto & c : candidates) out.push_back(any ? inside(c) : c.feasible);
+  return out;
+}
+
 std::vector<bool> commitment_eligible(const std::vector<CommitmentCandidate> & candidates)
 {
   auto unblocked = [](const CommitmentCandidate & c) { return c.feasible && c.passable != std::optional<bool>(false); };
@@ -522,7 +538,7 @@ const PlanOutput & MediumPlanner::plan(double now, const mmm::State & measured, 
   // (identified by its narrowest point in the world, as the kept posture's): a route update starting at the robot no
   // longer has the turn behind it.
   const bool lead_edge = cfg.lead_edge && cfg.weights.passage_lead > 0.0;
-  if (cfg.inside_side_seed || cfg.edge_seed || lead_edge) {
+  if (cfg.inside_side_seed || cfg.edge_seed || lead_edge || cfg.inside_side_rule) {
     if (!task.passage) {
       inside_side_ = 0;
       inside_at_.reset();
@@ -703,6 +719,16 @@ const PlanOutput & MediumPlanner::plan(double now, const mmm::State & measured, 
       st.passable = passes(r.traj, task, world, now);
       if (st.passable) st.homotopy += *st.passable ? "+pass" : "+blocked";
     }
+    // Phase 5B Task 13: at a passage after a turn, whether the solution pans to the outside of that turn
+    if (cfg.inside_side_rule && task.passage && inside_side_ != 0) {
+      double pan_min = 0.0, pan_max = 0.0;
+      for (int k = 0; k < problem_.samples(); ++k) {
+        const double pan = problem_.state_at(r.traj, k)(3);
+        pan_min = std::min(pan_min, pan);
+        pan_max = std::max(pan_max, pan);
+      }
+      st.outside = outside_pan(pan_min, pan_max, inside_side_);
+    }
     st.merit = r.merit;
     st.slack = r.violations.soft();
     st.progress_m = progress(r.traj, task);
@@ -798,10 +824,19 @@ const PlanOutput & MediumPlanner::plan(double now, const mmm::State & measured, 
   auto blocked = [&](int i) { return commitment_rule_ && out.seeds[i].passable && !*out.seeds[i].passable; };
   std::vector<bool> allowed(results.size());
   {
+    // Phase 5B Task 13 (the side rule, first): a feasible plan panned to the outside of the route's turn is not
+    // eligible while another feasible one is (outside pans ran wide and under-turned into the outside obstacle:
+    // turn gaps 25/50 against 29/30, R4 11/15 against 45/45)
+    std::vector<bool> feasible(results.size(), false);
+    {
+      std::vector<SideCandidate> sides(results.size());
+      for (const int i : kept) sides[i] = {results[i].feasible, out.seeds[i].outside.value_or(false)};
+      feasible = side_eligible(sides);
+    }
     std::vector<CommitmentCandidate> candidates(results.size());
-    for (const int i : kept) candidates[i] = {results[i].feasible, out.seeds[i].passable};
+    for (const int i : kept) candidates[i] = {feasible[i], out.seeds[i].passable};
     const auto eligible_now = commitment_eligible(candidates);
-    for (size_t i = 0; i < results.size(); ++i) allowed[i] = commitment_rule_ ? eligible_now[i] : results[i].feasible;
+    for (size_t i = 0; i < results.size(); ++i) allowed[i] = commitment_rule_ ? eligible_now[i] : feasible[i];
   }
   auto eligible_feasible = [&](int i) { return results[i].feasible && allowed[i]; };
   int best = -1;

@@ -69,6 +69,7 @@ passage:
   commit_m: 1.0
   lead_s: 3.5            # the lead term (weights.passage_lead) from this long before the passage
   inside_side_seed: false  # Phase 5B Task 11: at a passage only the side seed on the inside of the route's turn
+  inside_side_rule: false  # Task 13: at a passage after a turn no plan panned to the outside of the turn while another is feasible
   edge_pose: null        # Task 11 step 3: the compact edge-on pose (six joint values, the pan to the left; the planner
                          # mirrors it for the right), e.g. [0.34, 0.92, -1.31, 0.92, 1.63, 0.04]: R4's crossing posture
   edge_seed: false       # ... as a pose seed in front of a passage (the one on the inside of the route's turn)

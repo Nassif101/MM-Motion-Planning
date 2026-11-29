@@ -158,7 +158,7 @@ MediumConfig load_medium_config(const std::string & yaml_path)
     throw std::runtime_error(where + ": goal_taper_decel_share must be in (0, 1]");
   if (root.contains("passage")) {  // Phase 5B slice 3: passage commitment
     const auto & m = root.at("passage");
-    only(m, {"commitment", "commit_m", "lead_s", "inside_side_seed", "edge_pose", "edge_seed", "lead_edge", "clearance_m",
+    only(m, {"commitment", "commit_m", "lead_s", "inside_side_seed", "inside_side_rule", "edge_pose", "edge_seed", "lead_edge", "clearance_m",
              "retry_passable_seed"},
          where + ": passage");
     if (m.contains("edge_pose") && !m.at("edge_pose").is_null()) {  // Phase 5B Task 11 step 3
@@ -177,6 +177,7 @@ MediumConfig load_medium_config(const std::string & yaml_path)
     if ((c.edge_seed || c.lead_edge) && !c.edge_pose)
       throw std::runtime_error(where + ": passage.edge_seed and passage.lead_edge need passage.edge_pose");
     c.inside_side_seed = boolean(m, "inside_side_seed", c.inside_side_seed, where);
+    c.inside_side_rule = boolean(m, "inside_side_rule", c.inside_side_rule, where);  // Phase 5B Task 13
     c.passage_commitment = boolean(m, "commitment", c.passage_commitment, where);
     c.commit_m = number(m, "commit_m", c.commit_m, where);
     if (!(std::isfinite(c.commit_m) && c.commit_m > 0.0))
