@@ -719,7 +719,7 @@ seed was not offered in 994 of 1300 approach cycles, and lost 156 of 234 times w
 
 **Outcome (user 2026-11-29).** No further patches. `rule_w600` is the 5B result and arm B of the comparison with the
 whole-route posture profile (docs/superpowers/specs/2026-11-29-posture-profile-design.md). Defaults unchanged until
-the user rules. Not yet run for `rule_w600`: the right-swing gate scenario, the 5 Hz profile.
+the user rules. The right-swing gate scenario and the 5 Hz smoke for `rule_w600` are in the closing section below.
 
 ### Tasks 12 (A) to 14 review (subagent on Opus, 2026-11-29): corrections
 
@@ -753,3 +753,47 @@ target is 0.15 m again (median), so the clearance term keeps its push: R4 **1/60
 contacts, F2's cycle median 26 ms (66 ms with the seeds). The first run (`noseeds`: R4 4/60, first 35) had the term
 off as well; with it on the result is the same. With an 8 s view F2 does not pass R4's door without the pose seeds:
 the claim now rests on a clean test.
+
+## Phase 5B outcome (2026-11-29, at the whole-branch review)
+
+**What ships as defaults** (the user's rulings at checkpoints 1 and 3): slice 1 (drivable F2 plans) and slice 3's
+passage commitment.
+
+| The user's bar | Start of 5B | Shipped defaults (`c7d`) | Met? |
+|---|---|---|---|
+| Gap stalls clearly fewer than 74/160 | 74 stalls | 5 stalls (155/160 reached) | yes |
+| No new contacts | - | 0 contact runs | yes |
+| Beam 20/20 | - | 20/20, no arm swing | yes |
+| R4 door 60/60 | - | 59/60 | no, by one |
+| The arm's half-turn at least 0.7 m before the door (the bar since 2026-11-28) | - | 0.59 m | **no** |
+
+What the shipped defaults cost: the hallway first goal is 56/60, and arrivals are about 1.23x slower since slice 1
+(B5 follows F2's speed by time).
+
+**The door-turn bar is met only by an off-by-default setting, `rule_w600`** (the weak carry pull off, the passage
+clearance term at 600 with a 0.15 m per-passage target, the inside side rule):
+- door half-turn 0.72 m (32 of 60 runs at 0.7 m or more; the median's 95 % bootstrap interval 0.66-0.79 m, `c7d`
+  0.52-0.64 m: on the bar, not clear of it), R4 60/60, hallway first goal 58/60;
+- gap 152/160 with one contact run (0.48 m straight gap; that cell 16/20 against 20/20, p = 0.053);
+- beam 20/20, no arm swing, 0.162 m under the beam;
+- the right-swing gate scenario 20/20, 0 contacts, a side switch after the first in 6 runs (defaults: 5);
+- a 5 Hz door smoke (5 seeds x 3 approaches): no config or timing error, 0 contacts, full scripts 12/15, R4 13/15
+  (the shipped 5 Hz smoke: 14/15 and 15/15), F2 p99 124 ms against that profile's 105 ms limit on this host.
+
+**The gate as a whole is not met.** `rule_w600` is recorded as the branch's best setting and as arm B of the
+comparison with the whole-route posture profile. Its conditions before it could be a default: the side rule's
+bounded fallback and a scenario for it (Tasks 12A-14 review I2), and its scope (I3).
+
+**`rule_w600` at HEAD is what its sets measured** (whole-branch review I1). The sets ran before the I1 fix (`cfd8769`),
+which adds the `home` pose to the target's list. The five door runs whose target was binding
+(r4_from_west s5, s10, s12, s15, s17), one more door run and the gap contact run were rerun at HEAD: all seven logs are
+byte-identical (`experiment_runs/phase5b/check_armB`).
+
+**Built, off, and not measured: Task 10 (the arrival step).** Its code is committed (the goal contour ramp; the
+goal taper in F2 and in B5), its tests pass and the logs are unchanged with it off, but its ensembles were never run
+and it has had no per-task review; the whole-branch review read its arithmetic as sound. Nothing checks that F2's and
+B5's `goal_taper` are set to the same value. Whether to measure it or leave it for a later phase is the user's call.
+
+**Built, off, rejected or superseded** (kept behind their switches): slice 2 (planning margin, `feasible_b5`), the
+lead term and the lead to the edge pose (Task 11 review I1 still open), the inside side seed, the seed retry, the pan
+limit. Removing any of them before the merge is the user's call.
