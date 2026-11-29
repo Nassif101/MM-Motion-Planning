@@ -797,3 +797,25 @@ B5's `goal_taper` are set to the same value. Whether to measure it or leave it f
 **Built, off, rejected or superseded** (kept behind their switches): slice 2 (planning margin, `feasible_b5`), the
 lead term and the lead to the edge pose (Task 11 review I1 still open), the inside side seed, the seed retry, the pan
 limit. Removing any of them before the merge is the user's call.
+
+### The tilt fix alone (2026-11-29, the user's question at the closing decision)
+
+Today's defaults with the passage clearance term (0.15 m per-passage target) and the inside side rule, both carry pulls
+kept: the fix for the skimming pass without the early-turn part (the weak pull off). Not run before in this form.
+
+| Set | Today (`c7d`) | `tilt_w200` | `tilt_w600` |
+|---|---|---|---|
+| Door: panel at R4's frame (median; passes under 0.06 m) | 0.053 m; 55 of 59 | **0.100 m; 7 of 57** | 0.110 m; 3 of 56 |
+| Door: R4 (bar 58) | 59 | 57 | 56 |
+| Door: hallway first goal | 56 | 57 | 58 |
+| Door: half-turn | 0.59 m | 0.64 m | 0.66 m |
+| Gap | 155/160 | **155/160**, no cell clearly worse (20, 20, 19, 16, 20, 20, 20, 20) | not run |
+| Beam | 20/20, 0 pans, 0.060 m under it | 20/20, 1 pan past 0.5 rad, **0.122 m** | not run |
+| Contact runs | 0 | 0 | 0 (door) |
+| F2 p99 (door / gap) | 119 / 110 ms | 149 / 118 ms | 136 ms (door) |
+
+- The skimming pass is gone at the door and under the beam; the gap set is unchanged.
+- R4 is 57 against 59 (not significant on 60 runs). All three `tilt_w200` failures, and the four of `tilt_w600`, are
+  the crooked-door stop (0.77-1.07 rad off the door axis, 0.3-0.45 m before the plane), five of the seven from the
+  east. No outside pan is involved (the rule is on); the cause is the base's approach, as before.
+- The turn does not move (the weak pull is on), as expected.
