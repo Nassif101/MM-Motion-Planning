@@ -1,0 +1,24 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>mobile_manipulator_perception</name>
+  <version>0.1.0</version>
+  <description>Lidar perception of the mobile manipulator in a known world: self-filter, map subtraction, a persistent voxel layer and its exports (boxes, tracks, a route layer). No ROS graph, no simulator.</description>
+  <maintainer email="maintainer@example.com">Motion Planning MA</maintainer>
+  <license>Apache-2.0</license>
+
+  <buildtool_depend>ament_cmake</buildtool_depend>
+
+  <depend>eigen</depend>
+  <depend>mobile_manipulator_geometry</depend>
+  <depend>mobile_manipulator_navigation</depend>
+  <depend>mobile_manipulator_routing</depend>
+
+  <test_depend>ament_cmake_gtest</test_depend>
+  <test_depend>ament_index_cpp</test_depend>
+  <test_depend>mobile_manipulator_description</test_depend>
+  <test_depend>mobile_manipulator_control</test_depend>
+
+  <export>
+    <build_type>ament_cmake</build_type>
+  </export>
+</package>

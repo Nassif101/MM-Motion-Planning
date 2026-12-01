@@ -1,0 +1,39 @@
+#pragma once
+// Map subtraction (plan Task 2): a return within a tolerance of the known world (the known boxes and the ground) is
+// explained by the map and removed; what remains is what the map does not contain. The known world stays the truth
+// the planners plan against (design, user 2026-11-27): a known box that really stands up to the tolerance away from
+// its mapped place is not seen as displaced (the map-error condition measures that).
+#include <cstdint>
+#include <vector>
+
+#include "mobile_manipulator_navigation/known_world.hpp"
+#include "mobile_manipulator_perception/types.hpp"
+
+namespace mobile_manipulator_perception
+{
+class MapSubtraction
+{
+public:
+  MapSubtraction(std::vector<mobile_manipulator_navigation::Box> known, double tolerance_m, double ground_z = 0.0);
+  // The distance to the nearest known box (0 inside one) or to the ground plane, whichever is smaller.
+  double distance(const Eigen::Vector3d & p) const;
+  // Removes the points with distance <= tolerance; returns the count removed.
+  std::size_t apply(ScanPoints & points) const;
+
+private:
+  struct Known
+  {
+    Eigen::Vector3d center, half;
+    double cos_yaw, sin_yaw;
+  };
+  bool explained(const Eigen::Vector3d & p) const;
+  double box_distance(const Known & box, const Eigen::Vector3d & p) const;
+  std::vector<Known> boxes_;
+  double tolerance_, ground_z_;
+  // a uniform grid over x, y: per cell the boxes whose footprint, grown by the tolerance, touches it
+  double cell_m_ = 0.5;
+  double x0_ = 0.0, y0_ = 0.0;
+  int nx_ = 0, ny_ = 0;
+  std::vector<std::vector<std::uint32_t>> cells_;
+};
+}  // namespace mobile_manipulator_perception

@@ -1,0 +1,108 @@
+// Map subtraction (perception plan Task 2).
+#include <gtest/gtest.h>
+
+#include "mobile_manipulator_perception/map_subtraction.hpp"
+
+namespace mp = mobile_manipulator_perception;
+namespace mmn = mobile_manipulator_navigation;
+using Eigen::Vector3d;
+
+namespace
+{
+// A wall 2.0 x 0.2 x 2.0 m centred at (4, 1, 1), and the same wall turned by 0.5 rad at (-3, -2, 1).
+const mmn::Box kWall{"wall", Vector3d(4.0, 1.0, 1.0), Vector3d(2.0, 0.2, 2.0), 0.0};
+const mmn::Box kTurned{"turned", Vector3d(-3.0, -2.0, 1.0), Vector3d(2.0, 0.2, 2.0), 0.5};
+
+mp::ScanPoints points_of(const std::vector<Vector3d> & map_points)
+{
+  mp::ScanPoints points;
+  for (const auto & p : map_points) {
+    points.points.push_back(p);
+    points.origins.push_back(Vector3d(0.0, 0.0, 0.9));
+    points.t.push_back(0.0);
+    points.batch.push_back(0);
+  }
+  return points;
+}
+}  // namespace
+
+TEST(MapSubtraction, DistanceToABoxAndTheGround)
+{
+  const mp::MapSubtraction known({kWall}, 0.06);
+  EXPECT_NEAR(known.distance(Vector3d(4.0, 1.4, 1.0)), 0.3, 1e-12);   // 0.3 m off the wall's face
+  EXPECT_NEAR(known.distance(Vector3d(4.0, 1.0, 1.0)), 0.0, 1e-12);   // inside the wall
+  EXPECT_NEAR(known.distance(Vector3d(5.3, 1.5, 1.0)), 0.5, 1e-12);   // off the corner: (0.3, 0.4)
+  EXPECT_NEAR(known.distance(Vector3d(20.0, 20.0, 0.25)), 0.25, 1e-12);  // the ground is nearest
+  EXPECT_NEAR(known.distance(Vector3d(4.0, 1.0, 2.5)), 0.5, 1e-12);   // above the wall's top
+}
+
+TEST(MapSubtraction, DropsPointsOnKnownBoxesWithinTolerance)
+{
+  const mp::MapSubtraction known({kWall}, 0.06);
+  mp::ScanPoints points = points_of({Vector3d(4.5, 1.10, 1.0),    // on the face
+                                     Vector3d(4.5, 1.15, 1.2),    // 0.05 m off: lidar noise
+                                     Vector3d(4.5, 1.05, 0.8),    // 0.05 m inside the surface
+                                     Vector3d(3.2, 0.9 - 0.059, 1.9)});
+  EXPECT_EQ(known.apply(points), 4u);
+  EXPECT_EQ(points.size(), 0u);
+}
+
+TEST(MapSubtraction, KeepsAPointJustBeyondTolerance)
+{
+  const mp::MapSubtraction known({kWall}, 0.06);
+  mp::ScanPoints points = points_of({Vector3d(4.5, 1.1 + 0.061, 1.0), Vector3d(4.5, 1.1 + 0.059, 1.0)});
+  EXPECT_EQ(known.apply(points), 1u);
+  ASSERT_EQ(points.size(), 1u);
+  EXPECT_NEAR(points.points[0].y(), 1.161, 1e-12);
+  EXPECT_EQ(points.origins.size(), 1u);  // the alignment is kept
+}
+
+TEST(MapSubtraction, RespectsYaw)
+{
+  const mp::MapSubtraction known({kTurned}, 0.06);
+  const double c = std::cos(0.5), s = std::sin(0.5);
+  const auto in_map = [&](double along, double across, double z) {
+    return Vector3d(-3.0 + c * along - s * across, -2.0 + s * along + c * across, z);
+  };
+  // on the turned wall's face near its end: an axis-aligned reading of the same box would be 0.4 m away
+  mp::ScanPoints on_face = points_of({in_map(0.9, 0.1, 1.0)});
+  EXPECT_EQ(known.apply(on_face), 1u);
+  // where the axis-aligned box would be, but 0.3 m off the turned one
+  mp::ScanPoints off_face = points_of({in_map(0.9, 0.4, 1.0)});
+  EXPECT_EQ(known.apply(off_face), 0u);
+  EXPECT_NEAR(known.distance(in_map(0.9, 0.4, 1.0)), 0.3, 1e-9);
+}
+
+TEST(MapSubtraction, DropsGround)
+{
+  const mp::MapSubtraction known({kWall}, 0.06);
+  mp::ScanPoints points = points_of({Vector3d(10.0, 10.0, 0.03), Vector3d(10.0, 10.0, -0.02), Vector3d(10.0, 10.0, 0.07)});
+  EXPECT_EQ(known.apply(points), 2u);
+  ASSERT_EQ(points.size(), 1u);
+  EXPECT_NEAR(points.points[0].z(), 0.07, 1e-12);
+}
+
+TEST(MapSubtraction, ManyBoxesAndPointsOutsideThemAll)
+{
+  // boxes on a 40 x 40 m lattice, as a site has: a point is explained by its own box only, and a point far outside
+  // every box (and the index's extent) is kept
+  std::vector<mmn::Box> boxes;
+  for (int i = 0; i < 20; ++i)
+    for (int j = 0; j < 20; ++j)
+      boxes.push_back({"b", Vector3d(2.0 * i, 2.0 * j, 0.5), Vector3d(0.4, 0.4, 1.0), 0.1 * i});
+  const mp::MapSubtraction known(boxes, 0.06);
+  mp::ScanPoints points = points_of({Vector3d(6.0, 8.0, 0.5),      // inside box (3, 4)
+                                     Vector3d(7.0, 9.0, 0.5),      // between boxes
+                                     Vector3d(-50.0, 100.0, 0.5),  // outside the index
+                                     Vector3d(38.0, 38.0, 1.03)}); // just above the last box's top
+  EXPECT_EQ(known.apply(points), 2u);
+  ASSERT_EQ(points.size(), 2u);
+  EXPECT_NEAR(points.points[0].x(), 7.0, 1e-12);
+  EXPECT_NEAR(points.points[1].x(), -50.0, 1e-12);
+}
+
+TEST(MapSubtraction, NoKnownBoxesLeavesOnlyTheGround)
+{
+  const mp::MapSubtraction known({}, 0.06);
+  EXPECT_NEAR(known.distance(Vector3d(1.0, 2.0, 0.8)), 0.8, 1e-12);
+}
