@@ -26,9 +26,11 @@ find_package(mobile_manipulator_perception REQUIRED)
 
 # The glue: adapters, the MuJoCo plant behind the closed loop's interface, the node's arm command path, scenarios. No ROS
 # graph; it links B5's arm_stream (its stream points are B5's own code, beside the JTC sampler's message types).
-add_library(campaign STATIC src/adapters.cpp src/scenario_setup.cpp src/mujoco_plant.cpp src/arm_command_path.cpp src/replay.cpp)
+add_library(campaign STATIC src/adapters.cpp src/scenario_setup.cpp src/mujoco_plant.cpp src/arm_command_path.cpp src/replay.cpp
+            src/perception_feed.cpp)
 target_include_directories(campaign PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include> $<INSTALL_INTERFACE:include>)
-target_link_libraries(campaign PUBLIC mobile_manipulator_plant::plant mobile_manipulator_mpc::mpc mobile_manipulator_mpc::arm_stream)
+target_link_libraries(campaign PUBLIC mobile_manipulator_plant::plant mobile_manipulator_mpc::mpc mobile_manipulator_mpc::arm_stream
+                      mobile_manipulator_perception::perception mobile_manipulator_routing::routing)
 set_target_properties(campaign PROPERTIES POSITION_INDEPENDENT_CODE ON)
 # Cells from recorded runs (rosbag2): the only part that reads ROS bags.
 # Spec 2 Tasks 6-7: the goal manager (portable: test/portable builds it without ROS) and the routing adapter (V2 map,
@@ -92,6 +94,10 @@ if(BUILD_TESTING)
   target_link_libraries(test_generated_session campaign_cases campaign ament_index_cpp::ament_index_cpp)
   ament_add_gtest(test_perception_condition test/test_perception_condition.cpp TIMEOUT 900)
   target_link_libraries(test_perception_condition campaign_cases campaign ament_index_cpp::ament_index_cpp)
+  ament_add_gtest(test_perception_session test/test_perception_session.cpp TIMEOUT 900)
+  target_link_libraries(test_perception_session campaign_cases campaign ament_index_cpp::ament_index_cpp)
+  ament_add_gtest(test_perception_feed test/test_perception_feed.cpp)
+  target_link_libraries(test_perception_feed campaign)
   ament_add_gtest(test_perception_frames test/test_perception_frames.cpp TIMEOUT 900)
   target_link_libraries(test_perception_frames campaign_cases campaign mobile_manipulator_perception::perception
     ament_index_cpp::ament_index_cpp)

@@ -8,6 +8,7 @@
 #include <memory>
 
 #include "mobile_manipulator_campaign/arm_command_path.hpp"
+#include "mobile_manipulator_campaign/perception_feed.hpp"
 #include "mobile_manipulator_mpc/closed_loop_plant.hpp"
 #include "mobile_manipulator_plant/plant.hpp"
 
@@ -35,6 +36,9 @@ public:
   // Perception plan Task 1: false withholds the movers' ground truth from the planners' world (the perceived
   // condition: they arrive as tracks from the lidar); true, the default: update_world feeds them as before.
   void set_feed_movers(bool feed) { feed_movers_ = feed; }
+  // Perception plan Task 4: with a feed, update_world writes what the perception has given the planners (its boxes,
+  // its tracks) and nothing else. The feed outlives the plant's use of it (the session owns both).
+  void set_perception_feed(PerceptionFeed * feed) { perception_feed_ = feed; }
   std::optional<double> true_min_clearance() const override { return truth_.min_clearance_m; }
   std::optional<Eigen::Matrix<double, 6, 1>> previous_arm_velocity() const override
   {
@@ -57,6 +61,7 @@ private:
   const mobile_manipulator_mpc::World * world_ = nullptr;
   int reanchors_ = 0;
   bool feed_movers_ = true;
+  PerceptionFeed * perception_feed_ = nullptr;
   mobile_manipulator_mpc::State measured_ = mobile_manipulator_mpc::State::Zero();
   mobile_manipulator_mpc::State x_ = mobile_manipulator_mpc::State::Zero();
   mobile_manipulator_mpc::Control executed_ = mobile_manipulator_mpc::Control::Zero();

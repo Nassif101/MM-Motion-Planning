@@ -19,9 +19,11 @@
 #include "mobile_manipulator_campaign/goal_manager.hpp"
 #include "mobile_manipulator_campaign/goal_records.hpp"
 #include "mobile_manipulator_campaign/observation_adapter.hpp"
+#include "mobile_manipulator_campaign/perception_feed.hpp"
 #include "mobile_manipulator_campaign/mujoco_plant.hpp"
 #include "mobile_manipulator_medium/closed_loop.hpp"
 #include "mobile_manipulator_mpc/replay.hpp"
+#include "mobile_manipulator_perception/perception.hpp"
 #include "mobile_manipulator_plant/frames.hpp"
 #include "mobile_manipulator_plant/run_log.hpp"
 #include "mobile_manipulator_routing/search.hpp"
@@ -167,6 +169,9 @@ public:
   // the route planner's grid (null without generated routes).
   const mobile_manipulator_mpc::World * world() const;
   std::shared_ptr<const mobile_manipulator_routing::GridSnapshot> routing_grid() const;
+  // Perception plan Task 4: the perceived condition's pipeline and its feed to the planners' world (null when given).
+  const mobile_manipulator_perception::Perception * perception() const { return perception_.get(); }
+  const PerceptionFeed * perception_feed() const { return feed_.get(); }
 
 private:
   // The parsed fork settings (ForkConfig::set) and the fork's record
@@ -215,6 +220,17 @@ private:
   // Perception plan Task 1: the planners' world of the run's condition (given: every scenario box; perceived: the
   // known ones), from which each goal's executor starts
   mobile_manipulator_mpc::World planner_world_;
+  // Perception plan Task 4 (perceived condition only): each drained scan goes through `perception_`; its update is
+  // pushed to `feed_`, which the plant adapter applies to the planners' world every cycle
+  std::unique_ptr<mobile_manipulator_perception::Perception> perception_;
+  std::unique_ptr<PerceptionFeed> feed_;
+  std::optional<nlohmann::json> perception_note_;  // the last scan's counts, into the next State frame
+  std::vector<double> perception_ms_;             // update() wall time per scan: the summary only, never a frame
+  long perception_boxes_max_ = 0, perception_unexplained_ = 0, route_layers_ = 0, routes_invalidated_ = 0;
+  // the route map follows the perception's route layer; the tracked route is re-planned when the new map blocks it
+  void apply_route_layer(std::vector<mobile_manipulator_routing::Cell> cells);
+  std::optional<mobile_manipulator_routing::SearchConfiguration> routing_configuration_;  // the run's, to rebuild the planner
+  std::vector<mobile_manipulator_routing::Pose2> tracked_route_;  // the adopted route's poses
   std::string profile_path_, site_mjcf_, scenario_, bag_;
   uint64_t seed_ = 0;
   double timeout_s_ = 120.0;  // resolved at reset

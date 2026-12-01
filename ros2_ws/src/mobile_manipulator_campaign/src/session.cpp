@@ -22,6 +22,7 @@
 
 #include "mobile_manipulator_campaign/scenario_setup.hpp"
 #include "mobile_manipulator_campaign/routing_inputs.hpp"
+#include "mobile_manipulator_geometry/footprint_projection.hpp"
 #include "mobile_manipulator_medium/bench_setup.hpp"
 #include "mobile_manipulator_mpc/tracking_model.hpp"
 #include "mobile_manipulator_mpc/replay.hpp"
@@ -394,6 +395,7 @@ void Session::reset(const std::string & scenario, const std::string & bag, std::
   std::shared_ptr<routing::RoutePlanner> routing_planner;
   std::unique_ptr<mmd::ClosedLoopStepper> idle_stepper;
   double routing_setup_s = 0.0;
+  std::optional<routing::SearchConfiguration> routing_configuration;
   if (config_.generated_routes) {
     const double setup0 = now_s();
     routing_inputs = std::make_unique<RoutingInputs>(load_routing_inputs(
@@ -411,6 +413,7 @@ void Session::reset(const std::string & scenario, const std::string & bag, std::
     routing_planner = std::make_shared<routing::RoutePlanner>(routing_inputs->grid, costmap_footprint,
       routing_inputs->footprint, search_configuration);
     routing_setup_s = now_s() - setup0;
+    routing_configuration = search_configuration;
     mmd::ClosedLoopOptions options = loop_options();
     options.timeout_s = timeout;
     options.start_time_s = 0.0;
@@ -419,6 +422,23 @@ void Session::reset(const std::string & scenario, const std::string & bag, std::
     idle_stepper = std::make_unique<mmd::ClosedLoopStepper>(*b5, *medium, c.b5_config, posture, idle,
       mobile_manipulator_navigation::Pose2{start_new(0), start_new(1), start_new(2)}, *plant,
       planner_world, bench.primitives(), options);
+  }
+
+  // Perception plan Task 4: the perceived condition's pipeline: the robot's own primitives and kinematics for the
+  // self-filter, the planners' known boxes for the map subtraction, the route planner's grid for the route layer
+  std::unique_ptr<mobile_manipulator_perception::Perception> perception;
+  std::unique_ptr<PerceptionFeed> feed;
+  if (perceived) {
+    namespace mper = mobile_manipulator_perception;
+    const mper::PerceptionConfig pc;
+    std::array<std::string, 6> joints;
+    for (int i = 0; i < 6; ++i) joints[i] = mmm::kArmJoints[i];
+    auto kinematics = std::make_shared<const mobile_manipulator_geometry::FootprintProjector>(
+      bench.urdf(), mobile_manipulator_geometry::payload_from_json(bench.payload()));
+    perception = std::make_unique<mper::Perception>(
+      pc, mper::SelfFilter(bench.primitives(), std::move(kinematics), joints, pc.self_tolerance_m),
+      mper::MapSubtraction(planner_boxes, pc.map_tolerance_m), routing_inputs ? routing_inputs->grid : nullptr);
+    feed = std::make_unique<PerceptionFeed>(pc.latency_s);
   }
 
   // commit: nothing below throws before the run starts (the stepper goes first: it refers to b5_, medium_, plant_)
@@ -435,6 +455,11 @@ void Session::reset(const std::string & scenario, const std::string & bag, std::
   scan_cast_s_.clear();
   search_tick_s_.clear();
   routing_setup_s_ = routing_setup_s;
+  routing_configuration_ = std::move(routing_configuration);
+  tracked_route_.clear();
+  perception_note_.reset();
+  perception_ms_.clear();
+  perception_boxes_max_ = perception_unexplained_ = route_layers_ = routes_invalidated_ = 0;
   fork_applied_t_.reset();
   fork_plans_ = 0;
   fork_deadline_cuts_ = 0;
@@ -450,6 +475,8 @@ void Session::reset(const std::string & scenario, const std::string & bag, std::
   seed_ = seed;
   case_ = std::move(c);
   planner_world_ = std::move(planner_world);
+  perception_ = std::move(perception);
+  feed_ = std::move(feed);
   goals_ = std::move(goals_new);
   start_ = start_new;
   perturbation_ = perturbation;
@@ -457,6 +484,7 @@ void Session::reset(const std::string & scenario, const std::string & bag, std::
   medium_config_sha256_ = config_.medium_config.empty() ? std::string() : sha256_file(config_.medium_config);
   tracking_model_sha256_ = tracking_sha;
   plant_ = std::move(plant);
+  plant_->set_perception_feed(feed_.get());  // null when given
   b5_ = std::move(b5);
   medium_ = std::move(medium);
   posture_ = posture;
@@ -787,6 +815,10 @@ bool Session::execute_cycle(bool holding)
       state_header["rows_x"] = xs;
       state_header["rows_u"] = us;
     }
+    if (perception_note_) {  // perception plan Task 4: the scan processed since the last State frame (counts only)
+      state_header["perception"] = std::move(*perception_note_);
+      perception_note_.reset();
+    }
     emit(mmp::FrameType::State, state_header, {floats(pose), floats(plant_->state()), floats(plant_->executed())});
     // spec 4B-2: B5's solved plan (held or executed: `status` says which), (stages + 1) x 9 floats, every fifth B5
     // cycle; only for a cycle B5 solved (Task 1 review I1: an idle hold does not solve, and its plan is B5's initial
@@ -814,7 +846,25 @@ bool Session::execute_cycle(bool holding)
     // (no labels, every scan); the Scan frames' decimation below is for logs and viewers only.
     while (auto scan = plant_->plant().scan()) {
       if (config_.profile_timing) scan_cast_s_.push_back(scan->cast_s);
-      observations_.push(adapt_scan(*scan, time()));
+      AdaptedScan adapted = adapt_scan(*scan, time());
+      if (perception_) {
+        // perception plan Task 4: the session's own consumer. Its wall time is execution work (the real-time factor)
+        // and goes to the summary; the frames carry counts only, so a run repeats byte for byte.
+        auto update = perception_->update(adapted.observation);
+        wall_s_ += update.compute_s;
+        execution_wall_s_ += update.compute_s;
+        perception_ms_.push_back(1e3 * update.compute_s);
+        perception_boxes_max_ = std::max<long>(perception_boxes_max_, static_cast<long>(update.boxes.size()));
+        perception_unexplained_ += static_cast<long>(update.unexplained);
+        perception_note_ = json{{"scan_end", update.t_scan_end}, {"boxes", update.boxes.size()},
+                                {"tracks", update.tracks.size()}, {"unexplained", update.unexplained},
+                                {"self", update.self_removed}, {"known", update.known_removed}};
+        feed_->push(std::move(update));
+        observations_.push(std::move(adapted));
+        observations_.take();  // counted, and consumed here
+      } else {
+        observations_.push(std::move(adapted));
+      }
       if (scans_++ % config_.scan_decimation != 0) continue;
       std::vector<float> points, classes;
       for (size_t i = 0; i < scan->points.size(); ++i) {
@@ -1136,6 +1186,7 @@ void Session::advance_search()
   const auto route = points.size() == 1 ? mmm::Route::stationary(points.front(), target.yaw) : mmm::Route(points);
   const auto acknowledgement = goal_manager_->accept_route(*token);
   if (acknowledgement.action != GoalAction::Applied) return;
+  tracked_route_ = adoption_poses_;  // perception plan Task 4: checked again when the route map changes
   const auto & accepted = *goal_manager_->current();
   bool new_goal = executing_goal_id_ != token->goal;
   drive_leg_.reset();
@@ -1197,8 +1248,72 @@ bool Session::advance()
   const bool tracking = goal_manager_->current() && goal_manager_->current()->state == GoalState::Tracking;
   // false only on the tick the executor ends the goal (execute_cycle records it; the plant did not step)
   const bool stepped = execute_cycle(!tracking);
+  if (feed_) {
+    if (auto cells = feed_->take_route()) apply_route_layer(std::move(*cells));
+  }
   synchronize_goals();
   return stepped;
+}
+
+// Perception plan Task 4: the route planner's map takes the perception's observed layer. A route being tracked that
+// the new map blocks is re-planned (the robot holds meanwhile, as for any re-plan); one that stays clear is kept.
+void Session::apply_route_layer(std::vector<routing::Cell> cells)
+{
+  const routing::GridSnapshot & old = *routing_inputs_->grid;
+  if (cells == old.observed()) return;
+  const double wall0 = now_s();
+  const long occupied = std::count(cells.begin(), cells.end(), routing::Cell::Occupied);
+  const routing::InflationParameters inflation{routing_inputs_->costmap.inflation_radius,
+                                               routing_inputs_->costmap.cost_scaling_factor};
+  auto grid = std::make_shared<const routing::GridSnapshot>(old.width(), old.height(), old.resolution(), old.origin(),
+                                                            old.known(), std::move(cells), inflation, old.revision() + 1);
+  routing_inputs_->grid = grid;
+  routing_checker_ = std::make_unique<routing::FootprintChecker>(grid, routing_inputs_->footprint);
+  routing::smac::Footprint costmap_footprint;
+  for (const auto & p : routing_inputs_->costmap_footprint) costmap_footprint.push_back({p.x, p.y});
+  routing_planner_ = std::make_shared<routing::RoutePlanner>(grid, costmap_footprint, routing_inputs_->footprint,
+                                                             *routing_configuration_);
+  search_.reset();  // a search in flight starts again on the new map (its token goes stale below)
+  adoption_check_.reset();
+  adoption_poses_.clear();
+  ++route_layers_;
+
+  // is the route being tracked still clear, from where the robot is?
+  bool blocked = false;
+  const auto & goal = goal_manager_->current();
+  if (goal && goal->state == GoalState::Tracking && tracked_route_.size() > 1) {
+    const routing::Pose2 here = routing_pose();
+    std::size_t nearest = 0;
+    double best = std::numeric_limits<double>::infinity();
+    for (std::size_t i = 0; i < tracked_route_.size(); ++i) {
+      const double d = std::hypot(tracked_route_[i].x - here.x, tracked_route_[i].y - here.y);
+      if (d < best) {
+        best = d;
+        nearest = i;
+      }
+    }
+    std::vector<routing::Pose2> remaining(tracked_route_.begin() + static_cast<std::ptrdiff_t>(nearest), tracked_route_.end());
+    if (remaining.size() > 1) {
+      auto check = routing_checker_->motion(std::move(remaining), config_.routing_search.max_point_step_m);
+      routing::CheckStatus status = routing::CheckStatus::Pending;
+      while (status == routing::CheckStatus::Pending) {
+        std::size_t budget = std::numeric_limits<std::size_t>::max();
+        status = check.advance(budget);
+      }
+      blocked = status != routing::CheckStatus::Clear;
+    }
+  }
+  goal_manager_->update_environment({grid->revision(), 1, 1}, blocked);
+  event("route_layer", {{"map_revision", grid->revision()}, {"occupied_cells", occupied}, {"route_blocked", blocked}});
+  if (blocked) {
+    ++routes_invalidated_;
+    tracked_route_.clear();
+    event("route_invalidated", {{"map_revision", grid->revision()}});
+  }
+  publish_goal_events();
+  const double dt = now_s() - wall0;
+  wall_s_ += dt;
+  search_wall_s_ += dt;
 }
 
 json Session::mover_xy() const
@@ -1395,6 +1510,15 @@ json Session::summary() const
   s["profile"] = profile_path_;
   s["lidar"] = config_.lidar;
   s["perception"] = config_.perception == PerceptionCondition::Perceived ? "perceived" : "given";
+  if (perception_) {  // perception plan Task 4: counts, and the pipeline's wall time per scan (the timing gate)
+    std::vector<double> ms = perception_ms_;
+    std::sort(ms.begin(), ms.end());
+    const auto quantile = [&](double q) { return ms.empty() ? 0.0 : ms[std::min(ms.size() - 1, static_cast<size_t>(q * ms.size()))]; };
+    s["perception_stats"] = {{"scans", ms.size()}, {"ms_p50", quantile(0.50)}, {"ms_p99", quantile(0.99)},
+                             {"ms_max", ms.empty() ? 0.0 : ms.back()}, {"boxes_max", perception_boxes_max_},
+                             {"unexplained_points", perception_unexplained_}, {"applied", feed_->applied()},
+                             {"route_layers", route_layers_}, {"routes_invalidated", routes_invalidated_}};
+  }
   if (!config_.map_error.empty()) s["map_error"] = map_error_json(config_.map_error);
   s["host"] = hostname();
   s["site_checksum"] = plant_ ? text_of(plant_->plant().model(), "site_checksum") : "";

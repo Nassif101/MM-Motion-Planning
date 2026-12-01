@@ -411,7 +411,7 @@ GoalAcknowledgement GoalManager::cancel(std::string reason)
   return state.answer(GoalAction::Applied);
 }
 
-GoalAcknowledgement GoalManager::update_environment(GoalEnvironment environment)
+GoalAcknowledgement GoalManager::update_environment(GoalEnvironment environment, bool replan)
 {
   auto & state = *impl_;
   if (state.environment == environment) return state.answer(GoalAction::NoChange);
@@ -419,7 +419,8 @@ GoalAcknowledgement GoalManager::update_environment(GoalEnvironment environment)
     return state.answer(GoalAction::Backpressure,"drain the goal journal before retrying");
   state.environment = environment;
   state.append(GoalEventKind::EnvironmentChanged,std::nullopt,"routing input revisions changed");
-  if (state.active()) {
+  // without a replan a tracked route stays as it is; a goal still planning searches again on the new inputs
+  if (state.active() && (replan || state.current->state == GoalState::Planning)) {
     state.current->state = GoalState::Planning;
     state.current->search_token = state.token();
     state.append(GoalEventKind::ReplanRequested,state.current,"routing input revisions changed");

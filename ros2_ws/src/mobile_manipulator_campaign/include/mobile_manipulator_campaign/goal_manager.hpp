@@ -133,7 +133,10 @@ public:
   // Spec 4A: ends the active goal and every scheduled submission (Canceled events) in the same epoch; Rejected
   // "no_goal" when neither exists.
   GoalAcknowledgement cancel(std::string reason);
-  GoalAcknowledgement update_environment(GoalEnvironment environment);
+  // The routing inputs changed (map, footprint or configuration revision). `replan` (the default): an active goal
+  // returns to planning on the new inputs. Without it (perception plan Task 4: a route the caller found still clear on
+  // the new map) a tracked route stays; a search in flight restarts all the same.
+  GoalAcknowledgement update_environment(GoalEnvironment environment, bool replan = true);
   GoalAcknowledgement accept_route(const mobile_manipulator_routing::Revisions & token);
   GoalAcknowledgement fail_search(const mobile_manipulator_routing::Revisions & token, std::string reason);
   GoalAcknowledgement note_reached(std::uint64_t goal_id);

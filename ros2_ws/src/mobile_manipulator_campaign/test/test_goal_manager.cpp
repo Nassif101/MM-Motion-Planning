@@ -130,6 +130,40 @@ TEST(GoalManager, EveryEnvironmentRevisionParticipatesInSearchIdentity)
   EXPECT_EQ(manager.accept_route(*changed.search_token).action,campaign::GoalAction::Applied);
 }
 
+// Perception plan Task 4: the route map changes whenever the lidar confirms or clears something. A route that is
+// still clear keeps being tracked (no hold, no new search); a search in flight restarts on the new inputs.
+TEST(GoalManager, AnEnvironmentUpdateWithoutReplanKeepsATrackedRoute)
+{
+  campaign::GoalManager manager({},{},{1,2,3});
+  const auto a = manager.submit(request(1,1,2));
+  ASSERT_TRUE(a.search_token);
+  ASSERT_EQ(manager.accept_route(*a.search_token).action,campaign::GoalAction::Applied);
+  ASSERT_EQ(manager.current()->state,campaign::GoalState::Tracking);
+  const auto route = manager.current()->route_id;
+  manager.take_events();
+  const auto kept = manager.update_environment({4,2,3},false);
+  EXPECT_EQ(kept.action,campaign::GoalAction::Applied);
+  EXPECT_EQ(manager.environment().map,4u);
+  EXPECT_EQ(manager.current()->state,campaign::GoalState::Tracking);
+  EXPECT_EQ(manager.current()->route_id,route);
+  EXPECT_FALSE(manager.pending_search());
+  EXPECT_EQ(kinds(manager.take_events()),(std::vector<campaign::GoalEventKind>{campaign::GoalEventKind::EnvironmentChanged}));
+  // a later replan of the same goal searches on the new map
+  const auto replan = manager.request_replan();
+  ASSERT_TRUE(replan.search_token);
+  EXPECT_EQ(replan.search_token->map,4u);
+  // while that search is pending, another map change restarts it: the old token is stale
+  const auto restarted = manager.update_environment({5,2,3},false);
+  ASSERT_TRUE(restarted.search_token);
+  EXPECT_EQ(restarted.search_token->map,5u);
+  EXPECT_FALSE(manager.matches(*replan.search_token));
+  EXPECT_EQ(manager.accept_route(*replan.search_token).action,campaign::GoalAction::Stale);
+  EXPECT_EQ(manager.accept_route(*restarted.search_token).action,campaign::GoalAction::Applied);
+  // the default still replans a tracked route
+  manager.update_environment({6,2,3});
+  EXPECT_EQ(manager.current()->state,campaign::GoalState::Planning);
+}
+
 TEST(GoalManager, EqualTimeScheduledGoalsUseInputOrderAtActualBoundary)
 {
   campaign::GoalManager manager;
