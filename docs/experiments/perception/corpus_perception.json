@@ -1,0 +1,656 @@
+{
+ "description": "Perception phase corpus (design docs/superpowers/specs/2026-11-28-perception-design.md, plan docs/superpowers/plans/2026-12-01-perception.md Task 0). Sets (the cell's `set`, selected by docs/experiments/perception/ensembles.sh): statics (unknown static obstacles, lattice routes: the route layer is exercised), beams (E3's beam cells with the beam unknown, their own scenario routes), gaps (E3's gap cells, braces known: the phantom check), workers (one mover each, lattice routes), maperror (the gap cells with brace_left moved dy into the gap in the plant only: 1, 3, 5, 8, 12 cm). The door set is docs/experiments/medium-diagnosis/corpus_door.json. Which obstacles are unknown is the scenario's `known: false` flag (scenarios_site_v2.yaml), used by the perceived condition only.",
+ "cells": [
+  {
+   "cell": "v2_low_beam_123_nav",
+   "scenario": "v2_low_beam_123_nav",
+   "set": "statics"
+  },
+  {
+   "cell": "v2_low_beam_130_nav",
+   "scenario": "v2_low_beam_130_nav",
+   "set": "statics"
+  },
+  {
+   "cell": "v2_door_then_beam_nav",
+   "scenario": "v2_door_then_beam_nav",
+   "set": "statics"
+  },
+  {
+   "cell": "v2_gate_right_swing_nav",
+   "scenario": "v2_gate_right_swing_nav",
+   "set": "statics"
+  },
+  {
+   "cell": "e3_beam_straight_1",
+   "scenario": "e3_beam_straight_1",
+   "set": "beams",
+   "synthetic": true
+  },
+  {
+   "cell": "e3_beam_straight_2",
+   "scenario": "e3_beam_straight_2",
+   "set": "beams",
+   "synthetic": true
+  },
+  {
+   "cell": "e3_beam_straight_3",
+   "scenario": "e3_beam_straight_3",
+   "set": "beams",
+   "synthetic": true
+  },
+  {
+   "cell": "e3_beam_straight_4",
+   "scenario": "e3_beam_straight_4",
+   "set": "beams",
+   "synthetic": true
+  },
+  {
+   "cell": "e3_beam_turn_1",
+   "scenario": "e3_beam_turn_1",
+   "set": "beams",
+   "synthetic": true
+  },
+  {
+   "cell": "e3_beam_turn_2",
+   "scenario": "e3_beam_turn_2",
+   "set": "beams",
+   "synthetic": true
+  },
+  {
+   "cell": "e3_beam_turn_3",
+   "scenario": "e3_beam_turn_3",
+   "set": "beams",
+   "synthetic": true
+  },
+  {
+   "cell": "e3_beam_turn_4",
+   "scenario": "e3_beam_turn_4",
+   "set": "beams",
+   "synthetic": true
+  },
+  {
+   "cell": "e3_gap_straight_1",
+   "scenario": "e3_gap_straight_1",
+   "set": "gaps",
+   "synthetic": true
+  },
+  {
+   "cell": "e3_gap_straight_2",
+   "scenario": "e3_gap_straight_2",
+   "set": "gaps",
+   "synthetic": true
+  },
+  {
+   "cell": "e3_gap_straight_3",
+   "scenario": "e3_gap_straight_3",
+   "set": "gaps",
+   "synthetic": true
+  },
+  {
+   "cell": "e3_gap_straight_4",
+   "scenario": "e3_gap_straight_4",
+   "set": "gaps",
+   "synthetic": true
+  },
+  {
+   "cell": "e3_gap_turn_1",
+   "scenario": "e3_gap_turn_1",
+   "set": "gaps",
+   "synthetic": true
+  },
+  {
+   "cell": "e3_gap_turn_2",
+   "scenario": "e3_gap_turn_2",
+   "set": "gaps",
+   "synthetic": true
+  },
+  {
+   "cell": "e3_gap_turn_3",
+   "scenario": "e3_gap_turn_3",
+   "set": "gaps",
+   "synthetic": true
+  },
+  {
+   "cell": "e3_gap_turn_4",
+   "scenario": "e3_gap_turn_4",
+   "set": "gaps",
+   "synthetic": true
+  },
+  {
+   "cell": "v2_worker_crossing_nav",
+   "scenario": "v2_worker_crossing_nav",
+   "set": "workers"
+  },
+  {
+   "cell": "v2_worker_late_crossing_nav",
+   "scenario": "v2_worker_late_crossing_nav",
+   "set": "workers"
+  },
+  {
+   "cell": "v2_worker_stops_in_lane_nav",
+   "scenario": "v2_worker_stops_in_lane_nav",
+   "set": "workers"
+  },
+  {
+   "cell": "e3_gap_straight_1_me01",
+   "scenario": "e3_gap_straight_1",
+   "set": "maperror",
+   "synthetic": true,
+   "map_error": [
+    {
+     "box": "brace_left",
+     "dx": 0.0,
+     "dy": -0.01
+    }
+   ]
+  },
+  {
+   "cell": "e3_gap_straight_1_me03",
+   "scenario": "e3_gap_straight_1",
+   "set": "maperror",
+   "synthetic": true,
+   "map_error": [
+    {
+     "box": "brace_left",
+     "dx": 0.0,
+     "dy": -0.03
+    }
+   ]
+  },
+  {
+   "cell": "e3_gap_straight_1_me05",
+   "scenario": "e3_gap_straight_1",
+   "set": "maperror",
+   "synthetic": true,
+   "map_error": [
+    {
+     "box": "brace_left",
+     "dx": 0.0,
+     "dy": -0.05
+    }
+   ]
+  },
+  {
+   "cell": "e3_gap_straight_1_me08",
+   "scenario": "e3_gap_straight_1",
+   "set": "maperror",
+   "synthetic": true,
+   "map_error": [
+    {
+     "box": "brace_left",
+     "dx": 0.0,
+     "dy": -0.08
+    }
+   ]
+  },
+  {
+   "cell": "e3_gap_straight_1_me12",
+   "scenario": "e3_gap_straight_1",
+   "set": "maperror",
+   "synthetic": true,
+   "map_error": [
+    {
+     "box": "brace_left",
+     "dx": 0.0,
+     "dy": -0.12
+    }
+   ]
+  },
+  {
+   "cell": "e3_gap_straight_2_me01",
+   "scenario": "e3_gap_straight_2",
+   "set": "maperror",
+   "synthetic": true,
+   "map_error": [
+    {
+     "box": "brace_left",
+     "dx": 0.0,
+     "dy": -0.01
+    }
+   ]
+  },
+  {
+   "cell": "e3_gap_straight_2_me03",
+   "scenario": "e3_gap_straight_2",
+   "set": "maperror",
+   "synthetic": true,
+   "map_error": [
+    {
+     "box": "brace_left",
+     "dx": 0.0,
+     "dy": -0.03
+    }
+   ]
+  },
+  {
+   "cell": "e3_gap_straight_2_me05",
+   "scenario": "e3_gap_straight_2",
+   "set": "maperror",
+   "synthetic": true,
+   "map_error": [
+    {
+     "box": "brace_left",
+     "dx": 0.0,
+     "dy": -0.05
+    }
+   ]
+  },
+  {
+   "cell": "e3_gap_straight_2_me08",
+   "scenario": "e3_gap_straight_2",
+   "set": "maperror",
+   "synthetic": true,
+   "map_error": [
+    {
+     "box": "brace_left",
+     "dx": 0.0,
+     "dy": -0.08
+    }
+   ]
+  },
+  {
+   "cell": "e3_gap_straight_2_me12",
+   "scenario": "e3_gap_straight_2",
+   "set": "maperror",
+   "synthetic": true,
+   "map_error": [
+    {
+     "box": "brace_left",
+     "dx": 0.0,
+     "dy": -0.12
+    }
+   ]
+  },
+  {
+   "cell": "e3_gap_straight_3_me01",
+   "scenario": "e3_gap_straight_3",
+   "set": "maperror",
+   "synthetic": true,
+   "map_error": [
+    {
+     "box": "brace_left",
+     "dx": 0.0,
+     "dy": -0.01
+    }
+   ]
+  },
+  {
+   "cell": "e3_gap_straight_3_me03",
+   "scenario": "e3_gap_straight_3",
+   "set": "maperror",
+   "synthetic": true,
+   "map_error": [
+    {
+     "box": "brace_left",
+     "dx": 0.0,
+     "dy": -0.03
+    }
+   ]
+  },
+  {
+   "cell": "e3_gap_straight_3_me05",
+   "scenario": "e3_gap_straight_3",
+   "set": "maperror",
+   "synthetic": true,
+   "map_error": [
+    {
+     "box": "brace_left",
+     "dx": 0.0,
+     "dy": -0.05
+    }
+   ]
+  },
+  {
+   "cell": "e3_gap_straight_3_me08",
+   "scenario": "e3_gap_straight_3",
+   "set": "maperror",
+   "synthetic": true,
+   "map_error": [
+    {
+     "box": "brace_left",
+     "dx": 0.0,
+     "dy": -0.08
+    }
+   ]
+  },
+  {
+   "cell": "e3_gap_straight_3_me12",
+   "scenario": "e3_gap_straight_3",
+   "set": "maperror",
+   "synthetic": true,
+   "map_error": [
+    {
+     "box": "brace_left",
+     "dx": 0.0,
+     "dy": -0.12
+    }
+   ]
+  },
+  {
+   "cell": "e3_gap_straight_4_me01",
+   "scenario": "e3_gap_straight_4",
+   "set": "maperror",
+   "synthetic": true,
+   "map_error": [
+    {
+     "box": "brace_left",
+     "dx": 0.0,
+     "dy": -0.01
+    }
+   ]
+  },
+  {
+   "cell": "e3_gap_straight_4_me03",
+   "scenario": "e3_gap_straight_4",
+   "set": "maperror",
+   "synthetic": true,
+   "map_error": [
+    {
+     "box": "brace_left",
+     "dx": 0.0,
+     "dy": -0.03
+    }
+   ]
+  },
+  {
+   "cell": "e3_gap_straight_4_me05",
+   "scenario": "e3_gap_straight_4",
+   "set": "maperror",
+   "synthetic": true,
+   "map_error": [
+    {
+     "box": "brace_left",
+     "dx": 0.0,
+     "dy": -0.05
+    }
+   ]
+  },
+  {
+   "cell": "e3_gap_straight_4_me08",
+   "scenario": "e3_gap_straight_4",
+   "set": "maperror",
+   "synthetic": true,
+   "map_error": [
+    {
+     "box": "brace_left",
+     "dx": 0.0,
+     "dy": -0.08
+    }
+   ]
+  },
+  {
+   "cell": "e3_gap_straight_4_me12",
+   "scenario": "e3_gap_straight_4",
+   "set": "maperror",
+   "synthetic": true,
+   "map_error": [
+    {
+     "box": "brace_left",
+     "dx": 0.0,
+     "dy": -0.12
+    }
+   ]
+  },
+  {
+   "cell": "e3_gap_turn_1_me01",
+   "scenario": "e3_gap_turn_1",
+   "set": "maperror",
+   "synthetic": true,
+   "map_error": [
+    {
+     "box": "brace_left",
+     "dx": 0.0,
+     "dy": -0.01
+    }
+   ]
+  },
+  {
+   "cell": "e3_gap_turn_1_me03",
+   "scenario": "e3_gap_turn_1",
+   "set": "maperror",
+   "synthetic": true,
+   "map_error": [
+    {
+     "box": "brace_left",
+     "dx": 0.0,
+     "dy": -0.03
+    }
+   ]
+  },
+  {
+   "cell": "e3_gap_turn_1_me05",
+   "scenario": "e3_gap_turn_1",
+   "set": "maperror",
+   "synthetic": true,
+   "map_error": [
+    {
+     "box": "brace_left",
+     "dx": 0.0,
+     "dy": -0.05
+    }
+   ]
+  },
+  {
+   "cell": "e3_gap_turn_1_me08",
+   "scenario": "e3_gap_turn_1",
+   "set": "maperror",
+   "synthetic": true,
+   "map_error": [
+    {
+     "box": "brace_left",
+     "dx": 0.0,
+     "dy": -0.08
+    }
+   ]
+  },
+  {
+   "cell": "e3_gap_turn_1_me12",
+   "scenario": "e3_gap_turn_1",
+   "set": "maperror",
+   "synthetic": true,
+   "map_error": [
+    {
+     "box": "brace_left",
+     "dx": 0.0,
+     "dy": -0.12
+    }
+   ]
+  },
+  {
+   "cell": "e3_gap_turn_2_me01",
+   "scenario": "e3_gap_turn_2",
+   "set": "maperror",
+   "synthetic": true,
+   "map_error": [
+    {
+     "box": "brace_left",
+     "dx": 0.0,
+     "dy": -0.01
+    }
+   ]
+  },
+  {
+   "cell": "e3_gap_turn_2_me03",
+   "scenario": "e3_gap_turn_2",
+   "set": "maperror",
+   "synthetic": true,
+   "map_error": [
+    {
+     "box": "brace_left",
+     "dx": 0.0,
+     "dy": -0.03
+    }
+   ]
+  },
+  {
+   "cell": "e3_gap_turn_2_me05",
+   "scenario": "e3_gap_turn_2",
+   "set": "maperror",
+   "synthetic": true,
+   "map_error": [
+    {
+     "box": "brace_left",
+     "dx": 0.0,
+     "dy": -0.05
+    }
+   ]
+  },
+  {
+   "cell": "e3_gap_turn_2_me08",
+   "scenario": "e3_gap_turn_2",
+   "set": "maperror",
+   "synthetic": true,
+   "map_error": [
+    {
+     "box": "brace_left",
+     "dx": 0.0,
+     "dy": -0.08
+    }
+   ]
+  },
+  {
+   "cell": "e3_gap_turn_2_me12",
+   "scenario": "e3_gap_turn_2",
+   "set": "maperror",
+   "synthetic": true,
+   "map_error": [
+    {
+     "box": "brace_left",
+     "dx": 0.0,
+     "dy": -0.12
+    }
+   ]
+  },
+  {
+   "cell": "e3_gap_turn_3_me01",
+   "scenario": "e3_gap_turn_3",
+   "set": "maperror",
+   "synthetic": true,
+   "map_error": [
+    {
+     "box": "brace_left",
+     "dx": 0.0,
+     "dy": -0.01
+    }
+   ]
+  },
+  {
+   "cell": "e3_gap_turn_3_me03",
+   "scenario": "e3_gap_turn_3",
+   "set": "maperror",
+   "synthetic": true,
+   "map_error": [
+    {
+     "box": "brace_left",
+     "dx": 0.0,
+     "dy": -0.03
+    }
+   ]
+  },
+  {
+   "cell": "e3_gap_turn_3_me05",
+   "scenario": "e3_gap_turn_3",
+   "set": "maperror",
+   "synthetic": true,
+   "map_error": [
+    {
+     "box": "brace_left",
+     "dx": 0.0,
+     "dy": -0.05
+    }
+   ]
+  },
+  {
+   "cell": "e3_gap_turn_3_me08",
+   "scenario": "e3_gap_turn_3",
+   "set": "maperror",
+   "synthetic": true,
+   "map_error": [
+    {
+     "box": "brace_left",
+     "dx": 0.0,
+     "dy": -0.08
+    }
+   ]
+  },
+  {
+   "cell": "e3_gap_turn_3_me12",
+   "scenario": "e3_gap_turn_3",
+   "set": "maperror",
+   "synthetic": true,
+   "map_error": [
+    {
+     "box": "brace_left",
+     "dx": 0.0,
+     "dy": -0.12
+    }
+   ]
+  },
+  {
+   "cell": "e3_gap_turn_4_me01",
+   "scenario": "e3_gap_turn_4",
+   "set": "maperror",
+   "synthetic": true,
+   "map_error": [
+    {
+     "box": "brace_left",
+     "dx": 0.0,
+     "dy": -0.01
+    }
+   ]
+  },
+  {
+   "cell": "e3_gap_turn_4_me03",
+   "scenario": "e3_gap_turn_4",
+   "set": "maperror",
+   "synthetic": true,
+   "map_error": [
+    {
+     "box": "brace_left",
+     "dx": 0.0,
+     "dy": -0.03
+    }
+   ]
+  },
+  {
+   "cell": "e3_gap_turn_4_me05",
+   "scenario": "e3_gap_turn_4",
+   "set": "maperror",
+   "synthetic": true,
+   "map_error": [
+    {
+     "box": "brace_left",
+     "dx": 0.0,
+     "dy": -0.05
+    }
+   ]
+  },
+  {
+   "cell": "e3_gap_turn_4_me08",
+   "scenario": "e3_gap_turn_4",
+   "set": "maperror",
+   "synthetic": true,
+   "map_error": [
+    {
+     "box": "brace_left",
+     "dx": 0.0,
+     "dy": -0.08
+    }
+   ]
+  },
+  {
+   "cell": "e3_gap_turn_4_me12",
+   "scenario": "e3_gap_turn_4",
+   "set": "maperror",
+   "synthetic": true,
+   "map_error": [
+    {
+     "box": "brace_left",
+     "dx": 0.0,
+     "dy": -0.12
+    }
+   ]
+  }
+ ]
+}
