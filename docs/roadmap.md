@@ -1004,6 +1004,28 @@ The goal is to identify causal improvements, not merely report an opaque “opti
 
 ---
 
+### Future work (recorded, not scheduled)
+
+- **Medium planners that need no initial guess (user, 2026-12-01).** F2 is a local optimizer: its pose seeds stand in
+  for the discrete choices it cannot make (swing side, fold, base placement), and the seedless runs wedge at the door
+  post. Candidates that make those choices themselves:
+  - search over a whole-body lattice (base poses x candidate postures x time; A*/ARA*, the SBPL family): deterministic,
+    picks the homotopy; the state space limits it to coarse postures and a short window;
+  - sampling planners (RRT*, BIT*, PRM): no start guess, but slow in 9-D with the panel's 3D checks; a front end, not a
+    2.5 Hz layer;
+  - Graphs of Convex Sets (Marcucci, Tedrake et al., 2023): offline convex regions of the free configuration space,
+    one convex optimization choosing the route through them and the trajectory together; the 9-D regions with a 1.2 m
+    panel are the hard part, movers stay with B5; the most principled and the riskiest;
+  - sampling MPC (MPPI, CEM): explores without gradients, still local around the last plan; about 0.8 s per cycle per
+    core on the CPU at 1,000 rollouts (RQ4's compute question);
+  - a search front end with an optimizer back end (the Fast-Planner / EGO-Planner family; the 2026 payload planner with
+    MINCO): a guess computed every cycle instead of fixed seeds; the lowest-risk step from F2.
+  Any of them needs a recovery for a start already inside B5's margin, where the seedless runs failed. The two worth
+  taking up first: a search front end that hands F2 its guess (practical), Graphs of Convex Sets (novelty).
+- **From the posture profile (2026-12-01):** the route planner with B5's base margin near doors (the lattice route
+  itself is inside it at the R4 door in 10 of 15 runs); footprint prediction (Phase 3's future work); a clearance hinge
+  target taken from a planned clearance instead of a fixed 0.25 m.
+
 # 3. Computational optimization strategy
 
 ## 3.1 acados and solver escalation
@@ -1820,7 +1842,7 @@ equal; F1 out on compute.
 Trade-offs / regressions: none (configuration files only).
 Keep old variant as baseline? F2 is the medium layer.
 Follow-up: the thesis's RQ4 (the representation does not limit F2 on these sets); planners that need no initial guess
-are a separate question (user asked 2026-12-01). Branch `f1-f3`: `docs/experiments/f1-f3/results.md`.
+recorded as future work (Phase 6, "Future work"; user 2026-12-01). Branch `f1-f3`: `docs/experiments/f1-f3/results.md`.
 References: [F1/F3 design](superpowers/specs/2026-12-01-f1-f3-design.md) (on branch `f1-f3`).
 
 ## 2026-12-01 - The whole-route posture profile is stopped; Phase 5B stays as shipped
