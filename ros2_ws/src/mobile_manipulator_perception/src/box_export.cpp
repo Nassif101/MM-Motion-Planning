@@ -1,6 +1,8 @@
 #include "mobile_manipulator_perception/box_export.hpp"
 
 #include <algorithm>
+#include <map>
+#include <utility>
 #include <stdexcept>
 #include <string>
 #include <tuple>
@@ -72,33 +74,85 @@ std::vector<Aabb> merge_boxes(std::vector<Index> voxels, double voxel_m, int max
   if (voxels.empty()) return {};
   const auto less = [](const Index & a, const Index & b) { return xyz(a) < xyz(b); };
   const auto same = [](const Index & a, const Index & b) { return xyz(a) == xyz(b); };
-  std::vector<Aabb> out;
-  // the voxels' own grid, then 2, 4, 8 ... times coarser ones (each a superset) until the boxes fit the cap
-  for (int factor = 1; factor <= 4096; factor *= 2) {
+  // the cells of a `factor` times coarser grid that hold a voxel (a superset of the voxels), merged
+  const auto coarse = [&](const std::vector<Index> & of, int factor) {
     std::vector<Index> cells;
-    cells.reserve(voxels.size());
-    for (const Index & v : voxels) cells.emplace_back(floor_div(v.x(), factor), floor_div(v.y(), factor), floor_div(v.z(), factor));
+    cells.reserve(of.size());
+    for (const Index & v : of) cells.emplace_back(floor_div(v.x(), factor), floor_div(v.y(), factor), floor_div(v.z(), factor));
     std::sort(cells.begin(), cells.end(), less);
     cells.erase(std::unique(cells.begin(), cells.end(), same), cells.end());
-    const std::vector<Cells> merged = merge_exact(cells);
-    if (static_cast<int>(merged.size()) > max_boxes) continue;
+    return merge_exact(cells);
+  };
+  std::vector<Aabb> out;
+  const auto add = [&](const std::vector<Cells> & merged, int factor) {
     const double pitch = voxel_m * factor;
-    for (const Cells & c : merged)
-      out.push_back({c.lo.cast<double>() * pitch, (c.hi + Index::Ones()).cast<double>() * pitch});
-    break;
+    for (const Cells & c : merged) out.push_back({c.lo.cast<double>() * pitch, (c.hi + Index::Ones()).cast<double>() * pitch});
+  };
+  const auto sorted = [&]() {
+    std::sort(out.begin(), out.end(), [](const Aabb & a, const Aabb & b) {
+      return std::make_tuple(a.lo.x(), a.lo.y(), a.lo.z(), a.hi.x(), a.hi.y(), a.hi.z()) <
+             std::make_tuple(b.lo.x(), b.lo.y(), b.lo.z(), b.hi.x(), b.hi.y(), b.hi.z());
+    });
+    return out;
+  };
+
+  // 1. exact, when that fits the cap
+  const std::vector<Cells> exact = coarse(voxels, 1);
+  if (static_cast<int>(exact.size()) <= max_boxes) {
+    add(exact, 1);
+    return sorted();
   }
-  if (out.empty()) {  // the limit: the voxels' bounding box
-    Index lo = voxels.front(), hi = voxels.front();
-    for (const Index & v : voxels) {
-      lo = lo.cwiseMin(v);
-      hi = hi.cwiseMax(v);
+
+  // 2. over the cap: coarsen where the boxes are, tile by tile (kTile voxels in x and y, aligned with every coarse
+  // grid up to that factor), the tile with the most boxes first; a clean face elsewhere keeps its exact extent
+  constexpr int kTile = 32;
+  struct Tile
+  {
+    std::vector<Index> voxels;
+    int factor = 1;
+    std::vector<Cells> boxes;
+  };
+  std::map<std::pair<int, int>, Tile> tiles;
+  for (const Index & v : voxels) tiles[{floor_div(v.x(), kTile), floor_div(v.y(), kTile)}].voxels.push_back(v);
+  std::size_t total = 0;
+  for (auto & [where, tile] : tiles) {
+    tile.boxes = coarse(tile.voxels, 1);
+    total += tile.boxes.size();
+  }
+  while (static_cast<int>(total) > max_boxes) {
+    Tile * most = nullptr;
+    for (auto & [where, tile] : tiles)
+      if (tile.factor < kTile && tile.boxes.size() > 1 && (!most || tile.boxes.size() > most->boxes.size())) most = &tile;
+    if (!most) break;  // every tile is one box or as coarse as a tile
+    total -= most->boxes.size();
+    most->factor *= 2;
+    most->boxes = coarse(most->voxels, most->factor);
+    total += most->boxes.size();
+  }
+  if (static_cast<int>(total) <= max_boxes) {
+    // the tiles left exact are merged together again (a face across a tile edge is one box), the others as they are
+    std::vector<Index> untouched;
+    for (const auto & [where, tile] : tiles) {
+      if (tile.factor == 1) untouched.insert(untouched.end(), tile.voxels.begin(), tile.voxels.end());
+      else add(tile.boxes, tile.factor);
     }
-    out.push_back({lo.cast<double>() * voxel_m, (hi + Index::Ones()).cast<double>() * voxel_m});
+    if (!untouched.empty()) add(coarse(untouched, 1), 1);
+    return sorted();
   }
-  std::sort(out.begin(), out.end(), [](const Aabb & a, const Aabb & b) {
-    return std::make_tuple(a.lo.x(), a.lo.y(), a.lo.z(), a.hi.x(), a.hi.y(), a.hi.z()) <
-           std::make_tuple(b.lo.x(), b.lo.y(), b.lo.z(), b.hi.x(), b.hi.y(), b.hi.z());
-  });
+
+  // 3. still over it (more tiles than boxes allowed): the whole set on coarser grids, at the limit its bounding box
+  for (int factor = 2 * kTile; factor <= 4096; factor *= 2) {
+    const std::vector<Cells> merged = coarse(voxels, factor);
+    if (static_cast<int>(merged.size()) > max_boxes) continue;
+    add(merged, factor);
+    return sorted();
+  }
+  Index lo = voxels.front(), hi = voxels.front();
+  for (const Index & v : voxels) {
+    lo = lo.cwiseMin(v);
+    hi = hi.cwiseMax(v);
+  }
+  out.push_back({lo.cast<double>() * voxel_m, (hi + Index::Ones()).cast<double>() * voxel_m});
   return out;
 }
 

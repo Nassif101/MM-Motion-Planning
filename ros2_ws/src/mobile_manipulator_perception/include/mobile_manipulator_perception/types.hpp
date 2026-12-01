@@ -21,21 +21,33 @@ struct PerceptionConfig
   double voxel_m = 0.05;
   double z_min_m = 0.05, z_max_m = 2.2;  // the height band integrated: above the ground's noise, to the panel's top + 0.3 m
   double range_m = 6.0;                  // from the sensor: F2's view (8 s at 0.8 of v_max) plus braking and room
-  double self_tolerance_m = 0.03;        // the robot's and the panel's primitives grown by this
+  // The robot's and the panel's primitives grown by this: 5 sigma of the range noise. On the plant's scans (the
+  // low-beam run, 581 000 robot and panel returns) 2.8 % survive at 0.03 m, 0.02 % at 0.06 m, none from 0.08 m on, and
+  // the filter takes nothing from the rest of the world up to 0.12 m (results.md, Task 2).
+  double self_tolerance_m = 0.10;
   double map_tolerance_m = 0.06;         // 3 sigma of the lidar's 0.02 m range noise
-  double confirm_s = 2.0, gap_s = 1.0, decay_s = 10.0;  // spec 2 plan Task 11's persistence
+  double confirm_s = 2.0, gap_s = 1.0, decay_s = 10.0;  // spec 2 plan Task 11's persistence (decay_s: in view, see below)
   // A voxel is confirmed when this many scans hit it within its streak (and the streak spans confirm_s): the range
   // noise is an unbounded Gaussian, so a rare return more than map_tolerance_m off a known wall recurs in a voxel.
   int confirm_hits = 5;
   double latency_s = 0.1;                // the simulated delay from a scan's end to its exports
   double route_period_s = 0.5;           // the route layer at 2 Hz
   int max_boxes = 64;
-  // An occupied voxel is cleared after this many scans in which a ray passed through it and none ended in it: one
-  // grazing scan (2 cm range noise at a voxel's edge) does not clear a surface.
+  // A scan hits a voxel when its unexplained returns there are at least this share of the rays that reached the
+  // voxel (returns in it, rays through it, rays ending within clear_margin_m behind it). Close to a known wall a voxel
+  // in front of it sees dozens of the wall's rays a scan and, rarely, one stray return: that is not a hit. A thin pole
+  // with a third of the rays ending on it is.
+  double hit_share = 0.1;
+  // An occupied voxel is cleared when rays passed through it in this many scans since a scan last hit it AND that
+  // hit is at least clear_s old: at range a surface voxel gets less than one return a scan while rays pass through
+  // its empty part every scan (a beam's lowest voxel holds a few centimetres of beam).
   int clear_scans = 3;
+  double clear_s = 1.0;
   // A ray clears up to this far short of its end: the surface it ended on scatters over 5 sigma of the range noise,
-  // and at range a surface voxel gets less than one return a scan, so a ray ending just behind it is not evidence
-  // that it is free.
+  // so a ray ending just behind a voxel is not evidence that the voxel is free. Such a ray still shows the voxel was
+  // in view: decay_s counts the scan time a voxel was in view (rays through it or ending within this margin behind
+  // it) without a hit. A voxel no ray reaches (the robot looks away, the blind zone, the panel's shadow, returns the
+  // self-filter took) is neither cleared nor forgotten.
   double clear_margin_m = 0.10;
 };
 

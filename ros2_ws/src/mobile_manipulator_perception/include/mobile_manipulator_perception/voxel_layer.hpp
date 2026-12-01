@@ -1,8 +1,12 @@
 #pragma once
-// The persistent observed layer (plan Task 3; spec 2 plan Task 11's persistence in 3D): voxels of the map frame that
-// the lidar's unexplained returns keep hitting become occupied; an occupied voxel returns to free when rays pass
-// through it without ending in it, and is forgotten when it has not been hit for decay_s. Rays clear only what they
-// pass through: a voxel that is shadowed, out of range or met by no return is never cleared and never reported free.
+// The persistent observed layer (plan Task 3; spec 2 plan Task 11's persistence in 3D, revised after the Task 2-3
+// review): voxels of the map frame that the lidar's unexplained returns keep hitting become occupied. Per scan and
+// voxel the layer counts the returns in it, the rays through it and the rays ending just behind it:
+// - a scan HITS the voxel when its returns there are at least hit_share of those rays;
+// - confirm_hits hit scans without a gap above gap_s, spanning confirm_s, make it occupied;
+// - it is cleared (free) when rays went through it in clear_scans scans since its last hit and that hit is clear_s old;
+// - it is forgotten after decay_s of scan time in view without a hit;
+// - a voxel no ray reaches is left as it is: never cleared, never forgotten, never reported free.
 #include <cstdint>
 #include <unordered_map>
 #include <unordered_set>
@@ -12,8 +16,9 @@
 
 namespace mobile_manipulator_perception
 {
-// Unobserved: no evidence (the default, and an occupied voxel forgotten after decay_s); Free: an occupied or candidate
-// voxel that rays passed through; Candidate: hit, not yet confirmed; Occupied: confirmed.
+// Unobserved: no evidence (the default, and an occupied voxel forgotten after decay_s in view); Free: an occupied or
+// candidate voxel that rays went through (its record is dropped decay_s later); Candidate: hit, not yet confirmed;
+// Occupied: confirmed.
 enum class VoxelState : std::uint8_t { Unobserved, Free, Candidate, Occupied };
 
 class VoxelLayer
@@ -21,9 +26,9 @@ class VoxelLayer
 public:
   explicit VoxelLayer(const PerceptionConfig & config);
   // One scan at time t. `occupied`: the unexplained returns (their end voxels are hit); `clearing`: every return whose
-  // ray is known to have crossed free space up to its end (the scan's points after the self-filter). Only points
-  // within [z_min_m, z_max_m] and range_m of their origin are hit; rays clear up to range_m and stop clear_margin_m
-  // short of their end. std::invalid_argument when t is earlier than the last scan's.
+  // ray is known to have crossed free space up to its end (the scan's points after the self-filter; the unexplained
+  // returns are among them). Only points within [z_min_m, z_max_m] and range_m of their origin count as returns; rays
+  // count up to range_m. std::invalid_argument when t is earlier than the last scan's.
   void integrate(const ScanPoints & clearing, const ScanPoints & occupied, double t);
   VoxelState state(const Eigen::Vector3i & voxel) const;
   Eigen::Vector3i voxel_of(const Eigen::Vector3d & point) const;
@@ -32,6 +37,7 @@ public:
   // Increments whenever the set of confirmed voxels changes.
   std::uint64_t revision() const { return revision_; }
   double voxel_m() const { return config_.voxel_m; }
+  std::size_t stored() const { return cells_.size(); }  // the voxels the layer keeps a record of
   void clear();
 
 private:
@@ -39,16 +45,30 @@ private:
   {
     VoxelState state = VoxelState::Unobserved;
     double first_hit = 0.0, last_hit = 0.0;  // the confirming streak's start; the last scan that hit it
-    double last_miss = -1.0;                 // the last scan in which a ray passed through it
-    int misses = 0;                          // such scans since the last hit
-    int hits = 0;                            // scans that hit it within the confirming streak
+    int hits = 0;                            // hit scans within the streak
+    int misses = 0;                          // scans with a ray through it since the last hit scan
+    double last_miss = 0.0;                  // the last such scan (once a scan)
+    double unhit_s = 0.0;                    // scan time in view without a hit since the last hit scan
+    double freed = 0.0;                      // when it was cleared
+    bool ever_hit = false, ever_missed = false;
+    // this scan's evidence
+    double scan = 0.0;
+    bool scanned = false;
+    int returns = 0, through = 0, behind = 0;
+    void in_scan(double t)
+    {
+      if (scanned && scan == t) return;
+      scanned = true;
+      scan = t;
+      returns = through = behind = 0;
+    }
   };
   static std::uint64_t key(const Eigen::Vector3i & v);
   static Eigen::Vector3i unkey(std::uint64_t k);
-  void pass(const Eigen::Vector3i & voxel, double t, bool & changed);
+  void seen(const Eigen::Vector3i & voxel, double t, bool through);
   PerceptionConfig config_;
   std::unordered_map<std::uint64_t, Cell> cells_;  // candidate, occupied and cleared voxels only
-  std::unordered_set<std::uint64_t> blocks_;       // coarse blocks holding a candidate or occupied voxel
+  std::unordered_set<std::uint64_t> blocks_;       // coarse blocks holding a stored voxel
   double last_t_ = 0.0;
   bool any_ = false;
   std::uint64_t revision_ = 0;

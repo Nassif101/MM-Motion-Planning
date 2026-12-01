@@ -100,18 +100,35 @@ TEST(VoxelLayer, AGapLongerThanGapSRestartsTheConfirmation)
   EXPECT_TRUE(is_occupied(layer, kA));
 }
 
-TEST(VoxelLayer, DecaysAfterDecayS)
+TEST(VoxelLayer, DecaysAfterDecaySInViewWithoutAHit)
 {
+  // a confirmed voxel that the lidar keeps looking at (rays end just behind it, inside the clearing margin, so they
+  // do not clear it) and never hits again is forgotten after decay_s of such scans
   mp::VoxelLayer layer{mp::PerceptionConfig{}};
   hit(layer, {kA}, 0.0, 2.0);
   ASSERT_TRUE(is_occupied(layer, kA));
   const auto revision = layer.revision();
-  hit(layer, {}, 2.1, 11.9);  // nothing seen: the voxel is neither hit nor passed through
+  const Vector3d just_behind = kA + (kA - kSensor).normalized() * 0.06;
+  for (int k = 1; k <= 99; ++k) layer.integrate(scan({just_behind}, 0.0), scan({}, 0.0), 2.0 + 0.1 * k);  // to 11.9 s
   EXPECT_TRUE(is_occupied(layer, kA));
-  hit(layer, {}, 12.0, 12.1);
+  for (int k = 100; k <= 102; ++k) layer.integrate(scan({just_behind}, 0.0), scan({}, 0.0), 2.0 + 0.1 * k);
   EXPECT_FALSE(is_occupied(layer, kA));
   EXPECT_NE(layer.state(layer.voxel_of(kA)), mp::VoxelState::Free);  // forgotten, not observed free
   EXPECT_GT(layer.revision(), revision);
+}
+
+TEST(VoxelLayer, UnobservedVoxelsAreNotForgotten)
+{
+  // what the lidar cannot see it does not forget: a confirmed voxel no ray reaches (the robot looks away; it lies in
+  // the blind zone, behind the panel, or its returns are the self-filter's) stays, however long
+  mp::VoxelLayer layer{mp::PerceptionConfig{}};
+  hit(layer, {kA, kB}, 0.0, 2.0);
+  const Vector3d elsewhere(-3.0, -3.0, 1.0);
+  for (int k = 1; k <= 600; ++k) layer.integrate(scan({elsewhere}, 0.0), scan({}, 0.0), 2.0 + 0.1 * k);  // a minute
+  EXPECT_TRUE(is_occupied(layer, kA));
+  EXPECT_TRUE(is_occupied(layer, kB));
+  hit(layer, {}, 62.1, 70.0);  // scans without any return
+  EXPECT_TRUE(is_occupied(layer, kA));
 }
 
 TEST(VoxelLayer, ClearsOnlyAlongRays)
@@ -123,24 +140,98 @@ TEST(VoxelLayer, ClearsOnlyAlongRays)
   // the obstacle at A is gone: the rays that ended there now end 2 m behind it; nothing looks towards B
   const Vector3d behind_a = kSensor + (kA - kSensor) * (5.0 / 3.0);
   const auto through = scan({behind_a}, 0.0);
-  for (int k = 1; k <= 3; ++k) layer.integrate(through, scan({}, 0.0), 2.0 + 0.1 * k);
+  for (int k = 1; k <= 9; ++k) layer.integrate(through, scan({}, 0.0), 2.0 + 0.1 * k);
+  EXPECT_TRUE(is_occupied(layer, kA));  // 0.9 s since its last hit: not yet (clear_s 1.0)
+  for (int k = 10; k <= 11; ++k) layer.integrate(through, scan({}, 0.0), 2.0 + 0.1 * k);
   EXPECT_EQ(layer.state(layer.voxel_of(kA)), mp::VoxelState::Free);
   EXPECT_TRUE(is_occupied(layer, kB));  // no ray crossed it
   ASSERT_EQ(layer.occupied().size(), 1u);
 }
 
-TEST(VoxelLayer, OneGrazingScanDoesNotClear)
+TEST(VoxelLayer, ASparselyHitSurfaceVoxelSurvivesThePassesBesideIt)
 {
-  mp::VoxelLayer layer{mp::PerceptionConfig{}};  // clear_scans 3
+  // at range a surface voxel gets less than one return a scan, while rays pass through its empty part every scan (a
+  // beam's lowest voxel holds 3 cm of beam): a hit within clear_s keeps it, however many scans pass through
+  mp::VoxelLayer layer{mp::PerceptionConfig{}};
   hit(layer, {kA}, 0.0, 2.0);
   const Vector3d behind_a = kSensor + (kA - kSensor) * (5.0 / 3.0);
-  layer.integrate(scan({behind_a}, 2.1), scan({}, 2.1), 2.1);
-  layer.integrate(scan({behind_a}, 2.2), scan({}, 2.2), 2.2);
+  for (int k = 1; k <= 100; ++k) {
+    const double t = 2.0 + 0.1 * k;
+    const bool hit_now = k % 6 == 0;  // one return every 0.6 s
+    layer.integrate(scan(hit_now ? std::vector<Vector3d>{kA, behind_a} : std::vector<Vector3d>{behind_a}, t),
+                    scan(hit_now ? std::vector<Vector3d>{kA} : std::vector<Vector3d>{}, t), t);
+    ASSERT_TRUE(is_occupied(layer, kA)) << t;
+  }
+}
+
+TEST(VoxelLayer, PassesCountOnceAScan)
+{
+  // many rays through a voxel in ONE scan are one scan's evidence: clearing needs clear_scans scans
+  mp::VoxelLayer layer{mp::PerceptionConfig{}};
+  hit(layer, {kA}, 0.0, 2.0);
+  const Vector3d behind_a = kSensor + (kA - kSensor) * (5.0 / 3.0);
+  layer.integrate(scan({behind_a, behind_a, behind_a, behind_a, behind_a}, 3.5), scan({}, 3.5), 3.5);  // 1.5 s after the last hit
   EXPECT_TRUE(is_occupied(layer, kA));
-  hit(layer, {kA}, 2.3, 2.3);  // hit again: the count starts over
-  layer.integrate(scan({behind_a}, 2.4), scan({}, 2.4), 2.4);
-  layer.integrate(scan({behind_a}, 2.5), scan({}, 2.5), 2.5);
+  layer.integrate(scan({behind_a}, 3.6), scan({}, 3.6), 3.6);
   EXPECT_TRUE(is_occupied(layer, kA));
+  layer.integrate(scan({behind_a}, 3.7), scan({}, 3.7), 3.7);  // the third scan
+  EXPECT_FALSE(is_occupied(layer, kA));
+}
+
+TEST(VoxelLayer, ClearsAtNegativeCoordinates)
+{
+  // half the site lies at negative x or y: the block index must floor, not truncate
+  mp::VoxelLayer layer{mp::PerceptionConfig{}};
+  const Vector3d origin(-0.3, -0.2, 1.0), a(-3.37, -2.02, 1.02), b(-0.42, -3.03, 0.52);
+  hit(layer, {a, b}, 0.0, 2.0, origin);
+  ASSERT_TRUE(is_occupied(layer, a));
+  ASSERT_TRUE(is_occupied(layer, b));
+  const std::vector<Vector3d> through = {origin + (a - origin) * 1.6, origin + (b - origin) * 1.6};
+  for (int k = 1; k <= 12; ++k) layer.integrate(scan(through, 0.0, origin), scan({}, 0.0, origin), 2.0 + 0.1 * k);
+  EXPECT_EQ(layer.state(layer.voxel_of(a)), mp::VoxelState::Free);
+  EXPECT_EQ(layer.state(layer.voxel_of(b)), mp::VoxelState::Free);
+}
+
+TEST(VoxelLayer, AStrayReturnAmongManyRaysIsNotAHit)
+{
+  // close to a known wall a voxel in front of it sees dozens of rays a scan end on the wall just behind it, and now
+  // and then one stray return (range noise beyond the map tolerance) inside it: a scan hits a voxel only when its
+  // returns there are at least hit_share of the rays that reached it
+  mp::VoxelLayer layer{mp::PerceptionConfig{}};  // hit_share 0.1
+  const Vector3d on_wall = kA + (kA - kSensor).normalized() * 0.07;
+  for (int k = 0; k <= 100; ++k) {
+    const double t = 0.1 * k;
+    std::vector<Vector3d> rays(30, on_wall);  // the wall's own returns: explained, they only clear
+    rays.push_back(kA);
+    layer.integrate(scan(rays, t), scan({kA}, t), t);  // and one stray return in the voxel, every scan for 10 s
+    ASSERT_FALSE(is_occupied(layer, kA)) << t;
+  }
+  // the same returns with nothing behind them are an obstacle
+  mp::VoxelLayer alone{mp::PerceptionConfig{}};
+  hit(alone, {kA}, 0.0, 2.0);
+  EXPECT_TRUE(is_occupied(alone, kA));
+  // and so is a thin pole: a third of the rays that reach its voxel end on it
+  mp::VoxelLayer pole{mp::PerceptionConfig{}};
+  const Vector3d beside = kSensor + (kA - kSensor) * (5.0 / 3.0);
+  for (int k = 0; k <= 20; ++k) {
+    const double t = 0.1 * k;
+    pole.integrate(scan({kA, beside, beside}, t), scan({kA}, t), t);
+  }
+  EXPECT_TRUE(is_occupied(pole, kA));
+}
+
+TEST(VoxelLayer, AFreedVoxelIsDroppedAfterAWhile)
+{
+  // the layer keeps what it must remember: a freed voxel's record goes after decay_s (a mission must not grow it)
+  mp::VoxelLayer layer{mp::PerceptionConfig{}};
+  hit(layer, {kA}, 0.0, 2.0);
+  const Vector3d behind_a = kSensor + (kA - kSensor) * (5.0 / 3.0);
+  for (int k = 1; k <= 12; ++k) layer.integrate(scan({behind_a}, 0.0), scan({}, 0.0), 2.0 + 0.1 * k);
+  ASSERT_EQ(layer.state(layer.voxel_of(kA)), mp::VoxelState::Free);
+  EXPECT_EQ(layer.stored(), 1u);
+  hit(layer, {}, 3.3, 14.0);
+  EXPECT_EQ(layer.state(layer.voxel_of(kA)), mp::VoxelState::Unobserved);
+  EXPECT_EQ(layer.stored(), 0u);
 }
 
 TEST(VoxelLayer, AVoxelHitInTheSameScanIsNotCleared)
@@ -164,9 +255,9 @@ TEST(VoxelLayer, ShadowedCellsStayUnobserved)
   hit(layer, {behind}, 0.0, 2.0, Vector3d(4.0, 3.0, 1.0));
   ASSERT_TRUE(is_occupied(layer, behind));
   // from the front A hides it: the rays end at A
-  hit(layer, {kA}, 2.1, 6.0);
+  hit(layer, {kA}, 2.1, 30.0);
   EXPECT_TRUE(is_occupied(layer, kA));
-  EXPECT_TRUE(is_occupied(layer, behind));  // not seen, not cleared
+  EXPECT_TRUE(is_occupied(layer, behind));  // not seen: neither cleared nor forgotten, long past decay_s
   // and empty space behind A was never observed
   const Vector3d shadow = kSensor + (kA - kSensor) * (4.5 / 3.0);
   EXPECT_EQ(layer.state(layer.voxel_of(shadow)), mp::VoxelState::Unobserved);

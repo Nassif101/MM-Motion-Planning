@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
+#include <limits>
 #include <stdexcept>
 #include <tuple>
 
@@ -59,7 +61,8 @@ void traverse(const Eigen::Vector3d & a, const Eigen::Vector3d & b, double cell,
 VoxelLayer::VoxelLayer(const PerceptionConfig & config) : config_(config)
 {
   if (!(config_.voxel_m > 0.0) || !(config_.range_m > 0.0) || !(config_.z_max_m > config_.z_min_m) ||
-      !(config_.confirm_s >= 0.0) || !(config_.gap_s >= 0.0) || !(config_.decay_s > 0.0) || config_.clear_scans < 1 || config_.confirm_hits < 1 || !(config_.clear_margin_m >= 0.0))
+      !(config_.confirm_s >= 0.0) || !(config_.gap_s >= 0.0) || !(config_.decay_s > 0.0) || config_.clear_scans < 1 || config_.confirm_hits < 1 || !(config_.clear_s >= 0.0) ||
+      !(config_.hit_share > 0.0 && config_.hit_share <= 1.0) || !(config_.clear_margin_m >= 0.0))
     throw std::invalid_argument("VoxelLayer: invalid configuration");
 }
 
@@ -108,75 +111,52 @@ void VoxelLayer::clear()
   ++revision_;
 }
 
-// A ray passed through `voxel` in the scan at t.
-void VoxelLayer::pass(const Eigen::Vector3i & voxel, double t, bool & changed)
+// A ray reached `voxel` in the scan at t: through it (before the clearing margin), or within the margin of its end.
+void VoxelLayer::seen(const Eigen::Vector3i & voxel, double t, bool through)
 {
   const auto it = cells_.find(key(voxel));
   if (it == cells_.end()) return;
   Cell & cell = it->second;
-  if (cell.state != VoxelState::Candidate && cell.state != VoxelState::Occupied) return;
-  if (cell.last_hit == t || cell.last_miss == t) return;  // hit in this scan, or already counted for it
-  cell.last_miss = t;
-  if (cell.state == VoxelState::Candidate) {
-    cell.state = VoxelState::Free;  // an unconfirmed return that rays now pass through
-    return;
-  }
-  if (++cell.misses >= config_.clear_scans) {
-    cell.state = VoxelState::Free;
-    changed = true;
-  }
+  cell.in_scan(t);
+  ++(through ? cell.through : cell.behind);
 }
 
 void VoxelLayer::integrate(const ScanPoints & clearing, const ScanPoints & occupied, double t)
 {
   if (any_ && t < last_t_) throw std::invalid_argument("VoxelLayer: a scan earlier than the last one");
+  const double scan_s = any_ ? t - last_t_ : 0.0;  // the scan time this scan stands for
   any_ = true;
   last_t_ = t;
-  bool changed = false;
   const double range2 = config_.range_m * config_.range_m;
 
-  // 1. the hits
+  // 1. the unexplained returns, per voxel
   for (std::size_t i = 0; i < occupied.size(); ++i) {
     const Eigen::Vector3d & p = occupied.points[i];
     if (p.z() < config_.z_min_m || p.z() > config_.z_max_m) continue;
     if ((p - occupied.origins[i]).squaredNorm() > range2) continue;
     const Eigen::Vector3i voxel = voxel_of(p);
     Cell & cell = cells_[key(voxel)];
-    if (cell.state == VoxelState::Unobserved || cell.state == VoxelState::Free) {
-      cell = Cell{};
-      cell.state = VoxelState::Candidate;
-      cell.first_hit = t;
-      cell.hits = 1;
-      blocks_.insert(key(block_of(voxel)));
-    } else if (cell.state == VoxelState::Candidate && t - cell.last_hit > config_.gap_s) {
-      cell.first_hit = t;  // the streak broke
-      cell.hits = 1;
-    } else if (cell.last_hit != t) {
-      ++cell.hits;  // once a scan, however many of its returns end here
-    }
-    cell.last_hit = t;
-    cell.misses = 0;
-    if (cell.state == VoxelState::Candidate && cell.hits >= config_.confirm_hits && t - cell.first_hit >= config_.confirm_s) {
-      cell.state = VoxelState::Occupied;
-      changed = true;
-    }
+    cell.in_scan(t);
+    ++cell.returns;
+    blocks_.insert(key(block_of(voxel)));
   }
 
-  // 2. the rays: blocks first, voxels only inside blocks that hold a candidate or occupied voxel
+  // 2. the rays, per stored voxel: through it (up to the margin before the ray's end), or in the margin up to the end.
+  // Blocks first; voxels only inside blocks that hold a stored voxel.
   if (!blocks_.empty()) {
     const double block_m = kBlock * config_.voxel_m;
     for (std::size_t i = 0; i < clearing.size(); ++i) {
       const Eigen::Vector3d & origin = clearing.origins[i];
       Eigen::Vector3d ray = clearing.points[i] - origin;
       const double length = ray.norm();
-      // short of the end by the margin (the surface's own voxels and the range noise around it), at most to the range
-      const double reach = std::min(length - config_.clear_margin_m, config_.range_m);
+      const double reach = std::min(length, config_.range_m);
       if (!(reach > 0.0)) continue;
       ray /= length;
+      const double through_to = std::min(length - config_.clear_margin_m, config_.range_m);
       const Eigen::Vector3d end = origin + ray * reach;
       traverse(origin, end, block_m, [&](const Eigen::Vector3i & block) {
         if (!blocks_.count(key(block))) return true;
-        // the part of the ray inside this block (slab test), walked voxel by voxel
+        // the part of the ray inside this block (slab test), walked voxel by voxel in its two parts
         double t0 = 0.0, t1 = reach;
         for (int a = 0; a < 3; ++a) {
           const double lo = block(a) * block_m, hi = lo + block_m;
@@ -191,34 +171,72 @@ void VoxelLayer::integrate(const ScanPoints & clearing, const ScanPoints & occup
         }
         if (t1 <= t0) return true;
         const Eigen::Vector3i this_block = block;
-        traverse(origin + ray * t0, origin + ray * t1, config_.voxel_m, [&](const Eigen::Vector3i & voxel) {
-          if (block_of(voxel) == this_block) pass(voxel, t, changed);
-          return true;
-        });
+        const auto walk = [&](double from, double to, bool through) {
+          if (!(to > from)) return;
+          traverse(origin + ray * from, origin + ray * to, config_.voxel_m, [&](const Eigen::Vector3i & voxel) {
+            if (block_of(voxel) == this_block) seen(voxel, t, through);
+            return true;
+          });
+        };
+        walk(t0, std::min(t1, through_to), true);
+        walk(std::max(t0, through_to), t1, false);
         return true;
       });
     }
   }
 
-  // 3. decay, and the blocks that no longer hold anything to clear
+  // 3. each stored voxel's state from this scan's evidence
+  bool changed = false;
   for (auto it = cells_.begin(); it != cells_.end();) {
     Cell & cell = it->second;
-    if (cell.state == VoxelState::Occupied && t - cell.last_hit > config_.decay_s) {
-      it = cells_.erase(it);  // forgotten: unobserved again
-      changed = true;
-      continue;
+    const bool in_view = cell.scanned && cell.scan == t;
+    // a return's own ray ends in its voxel: it is not a ray "ending behind" it
+    const int behind = in_view ? std::max(cell.behind - cell.returns, 0) : 0;
+    const bool hit = in_view && cell.returns > 0 &&
+                     cell.returns >= config_.hit_share * (cell.returns + cell.through + behind);
+    if (hit) {
+      if (cell.state == VoxelState::Unobserved || cell.state == VoxelState::Free ||
+          (cell.state == VoxelState::Candidate && t - cell.last_hit > config_.gap_s)) {
+        cell.state = VoxelState::Candidate;  // a new streak
+        cell.first_hit = t;
+        cell.hits = 1;
+      } else if (!cell.ever_hit || cell.last_hit != t) {
+        ++cell.hits;  // once a scan
+      }
+      cell.ever_hit = true;
+      cell.last_hit = t;
+      cell.misses = 0;
+      cell.unhit_s = 0.0;
+      if (cell.state == VoxelState::Candidate && cell.hits >= config_.confirm_hits && t - cell.first_hit >= config_.confirm_s) {
+        cell.state = VoxelState::Occupied;
+        changed = true;
+      }
+    } else if (in_view && (cell.state == VoxelState::Candidate || cell.state == VoxelState::Occupied)) {
+      if (cell.through > 0 && (!cell.ever_missed || cell.last_miss != t)) {
+        ++cell.misses;  // once a scan
+        cell.ever_missed = true;
+        cell.last_miss = t;
+        cell.unhit_s += scan_s;
+      } else if (cell.through == 0) {
+        cell.unhit_s += scan_s;  // in view (a ray ended just behind it), not hit
+      }
+      if (cell.misses >= config_.clear_scans && t - cell.last_hit >= config_.clear_s) {
+        changed |= cell.state == VoxelState::Occupied;
+        cell.state = VoxelState::Free;
+        cell.freed = t;
+      } else if (cell.state == VoxelState::Occupied && cell.unhit_s > config_.decay_s) {
+        it = cells_.erase(it);  // forgotten: unobserved again
+        changed = true;
+        continue;
+      }
     }
-    if (cell.state == VoxelState::Candidate && t - cell.last_hit > config_.gap_s) {
-      it = cells_.erase(it);
-      continue;
-    }
-    ++it;
+    const bool drop = cell.state == VoxelState::Unobserved ||  // returns that were no hit
+                      (cell.state == VoxelState::Candidate && t - cell.last_hit > config_.gap_s) ||
+                      (cell.state == VoxelState::Free && t - cell.freed > config_.decay_s);
+    it = drop ? cells_.erase(it) : std::next(it);
   }
   if (changed) ++revision_;
-  // rebuild the block index when cells left it (cheap: the layer holds the unexplained world only)
-  std::unordered_set<std::uint64_t> blocks;
-  for (const auto & [k, cell] : cells_)
-    if (cell.state == VoxelState::Candidate || cell.state == VoxelState::Occupied) blocks.insert(key(block_of(unkey(k))));
-  blocks_.swap(blocks);
+  blocks_.clear();
+  for (const auto & [k, cell] : cells_) blocks_.insert(key(block_of(unkey(k))));
 }
 }  // namespace mobile_manipulator_perception

@@ -10,8 +10,10 @@
 namespace mobile_manipulator_perception
 {
 // Boxes covering every voxel of `voxels` (indices of a grid of pitch voxel_m; a voxel spans [i, i + 1) * voxel_m).
-// At most max_boxes boxes: exact (the boxes' volume is the voxels') when that many suffice, otherwise the voxels of a
-// 2, 4, 8 ... times coarser grid. Deterministic: sorted by (lo.x, lo.y, lo.z).
+// At most max_boxes boxes: exact (the boxes' volume is the voxels') when that many suffice; otherwise the places with
+// the most boxes are covered on a 2, 4, 8 ... times coarser grid, tile by tile (1.6 m tiles at 5 cm), so clutter in one
+// place does not coarsen a face elsewhere; at the limit the whole set on coarser grids and its bounding box. Always a
+// superset of the voxels. Deterministic: sorted by (lo.x, lo.y, lo.z).
 std::vector<Aabb> merge_boxes(std::vector<Eigen::Vector3i> voxels, double voxel_m, int max_boxes);
 
 class BoxExport

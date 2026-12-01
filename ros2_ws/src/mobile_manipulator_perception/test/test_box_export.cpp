@@ -120,6 +120,28 @@ TEST(BoxExport, CapNeverDropsOccupiedSpace)
   EXPECT_TRUE(covered(mp::merge_boxes(voxels, kVoxel, 1), voxels));
 }
 
+TEST(BoxExport, ClutterInOnePlaceDoesNotInflateBoxesElsewhere)
+{
+  // Task 2-3 review I-6: over the cap only the cluttered places are coarsened; a clean face far from the clutter (a
+  // box beside a door) keeps its exact extent
+  std::mt19937 rng(11);
+  std::uniform_int_distribution<int> coordinate(0, 25), height(1, 30);
+  std::set<std::tuple<int, int, int>> unique;
+  while (unique.size() < 150) unique.insert({coordinate(rng), coordinate(rng), height(rng)});
+  std::vector<Vector3i> voxels;
+  for (const auto & [x, y, z] : unique) voxels.emplace_back(x, y, z);
+  const auto face = block(Vector3i(203, -97, 3), Vector3i(1, 9, 17));  // 10 m away, off every coarse lattice
+  voxels.insert(voxels.end(), face.begin(), face.end());
+  ASSERT_GT(mp::merge_boxes(voxels, kVoxel, 100000).size(), 16u);
+  const auto capped = mp::merge_boxes(voxels, kVoxel, 16);
+  EXPECT_LE(capped.size(), 16u);
+  EXPECT_TRUE(covered(capped, voxels));
+  const auto exact = std::find_if(capped.begin(), capped.end(), [](const mp::Aabb & b) {
+    return (b.lo - Vector3d(203, -97, 3) * kVoxel).norm() < 1e-12 && (b.hi - Vector3d(204, -88, 20) * kVoxel).norm() < 1e-12;
+  });
+  EXPECT_NE(exact, capped.end());
+}
+
 TEST(BoxExport, NoVoxelsNoBoxes)
 {
   EXPECT_TRUE(mp::merge_boxes({}, kVoxel, 64).empty());
@@ -131,7 +153,8 @@ TEST(BoxExport, NamesAreStableWhileTheVoxelsStay)
   mp::PerceptionConfig config;
   mp::VoxelLayer layer{config};
   mp::BoxExport exporter{config};
-  const auto pallet = block(Vector3i(40, 0, 2), Vector3i(6, 6, 6));
+  // faces one voxel thick, as a lidar sees an obstacle (returns from inside a solid would be rays through its front)
+  const auto pallet = block(Vector3i(40, 0, 2), Vector3i(1, 6, 6));
   confirm(layer, pallet, 0.0);
   const auto first = exporter.update(layer);
   ASSERT_EQ(first.size(), 1u);
@@ -140,7 +163,7 @@ TEST(BoxExport, NamesAreStableWhileTheVoxelsStay)
 
   // a second obstacle nearer the origin (it sorts first): the pallet keeps its name, the new box gets another
   auto both = pallet;
-  const auto crate = block(Vector3i(-50, 10, 2), Vector3i(4, 4, 4));
+  const auto crate = block(Vector3i(-50, 10, 2), Vector3i(1, 4, 4));
   both.insert(both.end(), crate.begin(), crate.end());
   confirm(layer, both, 2.1);
   const auto second = exporter.update(layer);
@@ -152,7 +175,7 @@ TEST(BoxExport, NamesAreStableWhileTheVoxelsStay)
 
   // the pallet grows by a layer of voxels: still the same obstacle, the same name
   auto grown = both;
-  const auto more = block(Vector3i(46, 0, 2), Vector3i(1, 6, 6));
+  const auto more = block(Vector3i(40, 6, 2), Vector3i(1, 1, 6));
   grown.insert(grown.end(), more.begin(), more.end());
   confirm(layer, grown, 4.2);
   const auto third = exporter.update(layer);
