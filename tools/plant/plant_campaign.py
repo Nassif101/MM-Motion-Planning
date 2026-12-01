@@ -33,7 +33,8 @@ def load_corpus(path):
 def runs_of(cells, seeds, mode, kinds=("f2", "b5"), lidar=False, timeout_s=None, profile=None, tag=None,
             b5_config=None, start_nudge=None, seed_list=None, cells_only=None, diagnostics=False,
             tracking_model=None, tracking_adaptation=None, profile_timing=False, row_trace=False, medium_config=None,
-            routes="recorded", prediction=False, seed_detail=False, iteration_budget=None):
+            routes="recorded", prediction=False, seed_detail=False, iteration_budget=None, perception="given",
+            stop_check=False, scan_decimation=None):
     """One run per cell, seed (1..seeds) and kind: its directory name and the binary's arguments (but --out). A
     `profile` variant (the grip ensemble) or a `b5_config` variant (E1) is passed to every run, its `tag` in the run
     names; `start_nudge` (rad, E1's twins) is added to every run's start yaw and marks the runs `twin` (name suffix
@@ -47,7 +48,18 @@ def runs_of(cells, seeds, mode, kinds=("f2", "b5"), lidar=False, timeout_s=None,
     (a repository-relative goal script) passed with --goals, and "-lattice" in the run names. Medium diagnosis Task 1:
     `prediction` (--prediction, B5's plan) and `seed_detail` (--seed-detail, the richer seed rows) are diagnostics like
     `row_trace`. Phase 5B: `iteration_budget` (F2's SCP iterations per cycle, the session's default 30) is a variant
-    passed to every run (--iteration-budget) and needs a `tag`."""
+    passed to every run (--iteration-budget) and needs a `tag`. Perception plan Task 1: `perception` "perceived"
+    (--perception perceived: unknown obstacles and movers reach the planners through the lidar only; needs `lidar`, takes
+    no recorded bag), `stop_check` (--stop-check) and `scan_decimation` (--scan-decimation N: every N-th scan into the
+    log) go to every run; a cell's `map_error` (a list of {box, dx, dy}) moves the plant's copy of a known scenario box
+    (--map-error BOX:DX,DY each). These conditions are told apart by the output directory, not by a tag."""
+    if perception not in ("given", "perceived"):
+        raise ValueError(f"perception {perception!r}: given|perceived")
+    if perception == "perceived" and not lidar:
+        raise ValueError("the perceived condition needs the lidar (--lidar)")
+    if scan_decimation is not None and (isinstance(scan_decimation, bool) or not isinstance(scan_decimation, int)
+                                        or scan_decimation < 1):
+        raise ValueError(f"scan_decimation {scan_decimation!r}: a positive integer")
     if cells_only:
         unknown = sorted(set(cells_only) - {c["cell"] for c in cells})
         if unknown:
@@ -93,6 +105,8 @@ def runs_of(cells, seeds, mode, kinds=("f2", "b5"), lidar=False, timeout_s=None,
                     if cell.get("goals"):
                         args += ["--goals", str(repository_relative(cell["goals"]))]
                 elif cell.get("bag"):
+                    if perception == "perceived":
+                        raise ValueError(f"cell {cell['cell']}: the perceived condition takes no recorded route (a bag)")
                     args += ["--bag", cell["bag"]]
                 if kind == "b5":
                     args.append("--b5-only")
@@ -124,6 +138,14 @@ def runs_of(cells, seeds, mode, kinds=("f2", "b5"), lidar=False, timeout_s=None,
                     args += ["--tracking-adaptation", tracking_adaptation]
                 if profile_timing:
                     args.append("--profile-timing")  # E2 Task 9 (T7): wall times in the summary
+                if perception == "perceived":
+                    args += ["--perception", "perceived"]
+                if scan_decimation is not None:
+                    args += ["--scan-decimation", str(scan_decimation)]
+                if stop_check:
+                    args.append("--stop-check")
+                for offset in cell.get("map_error", []):
+                    args += ["--map-error", f"{offset['box']}:{float(offset['dx'])},{float(offset['dy'])}"]
                 name = (f"{cell['cell']}-{kind}-{mode}" + ("-lattice" if routes == "lattice" else "") + (f"-{tag}" if tag else "")
                         + f"-s{seed}" + ("-n" if start_nudge else ""))
                 runs.append({"name": name, "cell": cell["cell"], "kind": kind, "seed": seed, "variant": tag or "",
@@ -346,7 +368,8 @@ def run(args):
                    tracking_model=args.tracking_model, tracking_adaptation=args.tracking_adaptation,
                    profile_timing=args.profile_timing, row_trace=args.row_trace,
                    medium_config=args.medium_config, routes=args.routes, prediction=args.prediction,
-                   seed_detail=args.seed_detail, iteration_budget=args.iteration_budget)
+                   seed_detail=args.seed_detail, iteration_budget=args.iteration_budget, perception=args.perception,
+                   stop_check=args.stop_check, scan_decimation=args.scan_decimation)
     left = pending(runs, ROOT / out, args.container)
     print(f"{len(runs)} runs, {len(runs) - len(left)} already done", flush=True)
     try:
@@ -391,6 +414,10 @@ def main():
     r.add_argument("--profile-timing", action="store_true", help="wall times (plant, scans, B5) in the summaries (E2)")
     r.add_argument("--routes", choices=["recorded", "lattice"], default="recorded",
                    help="lattice: plan the routes with the Smac Lattice port, no bags (spec 2 Task 8)")
+    r.add_argument("--perception", choices=["given", "perceived"], default="given",
+                   help="perceived: unknown obstacles and movers through the lidar only (needs --lidar; perception phase)")
+    r.add_argument("--stop-check", action="store_true", help="the whole-body stop check on every command (perception phase)")
+    r.add_argument("--scan-decimation", type=int, help="every N-th scan into the run log (perception phase)")
     r.add_argument("--out", required=True)
     t = sub.add_parser("table")
     t.add_argument("--out", required=True)

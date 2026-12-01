@@ -32,6 +32,9 @@ public:
   void step(const mobile_manipulator_mpc::Control & command, const mobile_manipulator_mpc::CycleOutput & cycle, double t,
             double dt) override;
   void update_world(mobile_manipulator_mpc::World & world, double t) override;
+  // Perception plan Task 1: false withholds the movers' ground truth from the planners' world (the perceived
+  // condition: they arrive as tracks from the lidar); true, the default: update_world feeds them as before.
+  void set_feed_movers(bool feed) { feed_movers_ = feed; }
   std::optional<double> true_min_clearance() const override { return truth_.min_clearance_m; }
   std::optional<Eigen::Matrix<double, 6, 1>> previous_arm_velocity() const override
   {
@@ -53,6 +56,7 @@ private:
   mobile_manipulator_plant::ArmReference last_arm_;
   const mobile_manipulator_mpc::World * world_ = nullptr;
   int reanchors_ = 0;
+  bool feed_movers_ = true;
   mobile_manipulator_mpc::State measured_ = mobile_manipulator_mpc::State::Zero();
   mobile_manipulator_mpc::State x_ = mobile_manipulator_mpc::State::Zero();
   mobile_manipulator_mpc::Control executed_ = mobile_manipulator_mpc::Control::Zero();

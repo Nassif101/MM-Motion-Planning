@@ -129,6 +129,11 @@ Session::Session(SessionConfig config) : config_(std::move(config))
   profile_path_ = config_.profile.empty() ? share + "/robots/mobile_manipulator/profile.yaml" : config_.profile;
   site_mjcf_ = share + "/models/site_v2.xml";
   if (config_.scan_decimation < 1) throw std::invalid_argument("Session: scan_decimation must be at least 1");
+  if (config_.perception == PerceptionCondition::Perceived && !config_.lidar)
+    throw std::invalid_argument("Session: the perceived condition needs the lidar");
+  for (const MapErrorOffset & offset : config_.map_error)
+    if (offset.box.empty() || !std::isfinite(offset.dx) || !std::isfinite(offset.dy))
+      throw std::invalid_argument("Session: a map error names a box and finite offsets");
   if (config_.generated_routes && !config_.medium)
     throw std::invalid_argument("Session: generated routes require the full medium/B5 hierarchy");
   if (config_.generated_routes && (!config_.routing_budget.expansions || !config_.routing_budget.cell_tests))
@@ -231,6 +236,13 @@ void Session::after_medium_plan(double t, const mmd::PlanOutput & out)
 
 Session::~Session() = default;
 
+const mmm::World * Session::world() const { return stepper_ ? &stepper_->world() : nullptr; }
+
+std::shared_ptr<const routing::GridSnapshot> Session::routing_grid() const
+{
+  return routing_inputs_ ? routing_inputs_->grid : nullptr;
+}
+
 std::vector<std::string> Session::list_scenarios()
 {
   const YAML::Node root = YAML::LoadFile(mmd::package_share("mobile_manipulator_navigation") + "/config/scenarios_site_v2.yaml");
@@ -244,6 +256,9 @@ void Session::reset(const std::string & scenario, const std::string & bag, std::
   prediction_cycles_ = 0;  // spec 4B-2 Task 1 review M3: the one-in-five phase starts with each run
   if (config_.generated_routes && !bag.empty())
     throw std::invalid_argument("Session: generated routes do not accept recorded bags");
+  // Perception plan Task 1: a recorded route was planned by Nav2 with every obstacle visible
+  if (config_.perception == PerceptionCondition::Perceived && !bag.empty())
+    throw std::invalid_argument("Session: the perceived condition does not take recorded routes (a bag)");
   // everything that can throw (an unknown scenario, a bag that cannot be read, a scenario outside the V2 site, the
   // profile) is built into locals first: a failed reset leaves the previous run whole (final review)
   ClosedLoopCase c = make_case(scenario, bag, config_.medium_config, config_.b5_config);
@@ -308,11 +323,38 @@ void Session::reset(const std::string & scenario, const std::string & bag, std::
   const auto profile = mmp::load_profile(profile_path_, [](const std::string & p) { return mmd::package_share(p); });
   auto plant = std::make_unique<MujocoPlant>(profile, site_mjcf_, config_.mode);
   plant->configure_arm_path(bench.limits(), c.b5_config, bench.primitives());
-  const mmp::ScenarioSetup setup = scenario_setup(bench.scene(), scenario);
+  // Perception plan Task 1: the scenario's obstacles follow the site's boxes in the scene (mmm::load_scene). The
+  // planners' world and the route map take them all (given) or the known ones (perceived); the plant always gets
+  // every box, a map error moving its copy of a known scenario box only.
+  const mmm::Scene & scene = bench.scene();
+  const std::size_t obstacle_count =
+    scene.scenario ? scene.scenario->value("obstacles", mobile_manipulator_navigation::Json::array()).size() : 0;
+  const std::size_t site_count = scene.boxes.size() - obstacle_count;
+  const bool perceived = config_.perception == PerceptionCondition::Perceived;
+  std::vector<mobile_manipulator_navigation::Box> planner_boxes, route_additions;
+  for (std::size_t i = 0; i < scene.boxes.size(); ++i) {
+    if (perceived && !scene.box_known[i]) continue;
+    planner_boxes.push_back(scene.boxes[i]);
+    if (i >= site_count) route_additions.push_back(scene.boxes[i]);
+  }
+  mmm::World planner_world;
+  planner_world.set_static(planner_boxes);
+  mmp::ScenarioSetup setup = scenario_setup(scene, scenario);
+  for (const MapErrorOffset & offset : config_.map_error) {
+    std::size_t index = scene.boxes.size();
+    for (std::size_t i = site_count; i < scene.boxes.size(); ++i)
+      if (scene.boxes[i].name == offset.box) index = i;
+    if (index == scene.boxes.size() || !scene.box_known[index])
+      throw std::invalid_argument("Session: map error: " + offset.box + " is not a known obstacle of scenario " + scenario +
+                                  " (the site's own boxes are part of the plant's site model)");
+    setup.boxes.at(index).center.x() += offset.dx;
+    setup.boxes.at(index).center.y() += offset.dy;
+  }
   double timeout = config_.timeout_s > 0.0 ? config_.timeout_s : 120.0;
   if (config_.timeout_s <= 0.0 && bench.scene().scenario && bench.scene().scenario->contains("timeout_s"))
     timeout = bench.scene().scenario->at("timeout_s").get<double>();
   plant->reset(setup, start_new, seed);
+  plant->set_feed_movers(!perceived);
   if (config_.lidar) plant->plant().enable_lidar();
   auto b5 = mmm::build_controller(c.b5_config, bench.limits(), bench.urdf(), bench.payload(), 50.0, config_.diagnostics,
                                  config_.row_trace ? kRowTracePeriodS : 0.0);
@@ -344,7 +386,7 @@ void Session::reset(const std::string & scenario, const std::string & bag, std::
     const double setup0 = now_s();
     routing_inputs = std::make_unique<RoutingInputs>(load_routing_inputs(
       mmd::package_share("mobile_manipulator_navigation"), bench.urdf(), bench.payload(),
-      config_.routing_map, config_.routing_primitives));
+      config_.routing_map, config_.routing_primitives, route_additions));
     routing_checker = std::make_unique<routing::FootprintChecker>(routing_inputs->grid, routing_inputs->footprint);
     // The Smac Lattice port with the Lattice block of nav2_global_planning.yaml and the global costmap's settings.
     // Building it validates the configuration before a live session is replaced; invalid starts and goals are typed
@@ -364,7 +406,7 @@ void Session::reset(const std::string & scenario, const std::string & bag, std::
     const auto idle = mmm::Route::stationary(start_new.head<2>(), start_new(2));
     idle_stepper = std::make_unique<mmd::ClosedLoopStepper>(*b5, *medium, c.b5_config, posture, idle,
       mobile_manipulator_navigation::Pose2{start_new(0), start_new(1), start_new(2)}, *plant,
-      bench.world(), bench.primitives(), options);
+      planner_world, bench.primitives(), options);
   }
 
   // commit: nothing below throws before the run starts (the stepper goes first: it refers to b5_, medium_, plant_)
@@ -395,6 +437,7 @@ void Session::reset(const std::string & scenario, const std::string & bag, std::
   bag_ = bag;
   seed_ = seed;
   case_ = std::move(c);
+  planner_world_ = std::move(planner_world);
   goals_ = std::move(goals_new);
   start_ = start_new;
   perturbation_ = perturbation;
@@ -588,7 +631,7 @@ void Session::start_next_goal()
   if (config_.iteration_budget > 0) co.fixed_latency_s = bench.config().solve_cap_s;
   goal_wall_start_ = execution_wall_s_;
   stepper_ = std::make_unique<mmd::ClosedLoopStepper>(*b5_, *medium_, case_.b5_config, posture_, g.route, g.goal, *plant_,
-                                                      bench.world(), bench.primitives(), co);
+                                                      planner_world_, bench.primitives(), co);
 }
 
 mmd::ClosedLoopOptions Session::loop_options()
@@ -1336,6 +1379,11 @@ json Session::summary() const
   s["plant_profile"] = config_.mode == mmp::PlantMode::Realistic ? "mujoco-realistic" : "mujoco-ideal";
   s["profile"] = profile_path_;
   s["lidar"] = config_.lidar;
+  s["perception"] = config_.perception == PerceptionCondition::Perceived ? "perceived" : "given";
+  if (!config_.map_error.empty()) {
+    s["map_error"] = json::array();
+    for (const MapErrorOffset & offset : config_.map_error) s["map_error"].push_back({{"box", offset.box}, {"dx", offset.dx}, {"dy", offset.dy}});
+  }
   s["host"] = hostname();
   s["site_checksum"] = plant_ ? text_of(plant_->plant().model(), "site_checksum") : "";
   s["start_perturbation"] = {perturbation_(0), perturbation_(1), perturbation_(2)};

@@ -182,7 +182,7 @@ scenarios:
     obstacles:
       - {name: gate_post_left, x: -1.0, y: -8.275, size_x: 0.2, size_y: 0.2, height: 2.0}
       - {name: gate_post_right, x: -1.0, y: -9.525, size_x: 0.2, size_y: 0.2, height: 2.0}
-      - {name: approach_shelf, x: -2.35, y: -8.08, size_x: 2.1, size_y: 1.0, height: 1.45, z: 0.75}
+      - {name: approach_shelf, x: -2.35, y: -8.08, size_x: 2.1, size_y: 1.0, height: 1.45, z: 0.75, known: false}
     task: navigate_to_pose
     timeout_s: 120
   # Worker crossings mirror the V1 patterns (worker_crossing_nav, worker_late_crossing_nav,
@@ -254,8 +254,8 @@ scenarios:
       - {name: gate_wall_north, x: -1.0, y: -6.78125, size_x: 0.2, size_y: 2.7875, height: 2.0}
       - {name: gate_wall_north_2, x: -1.0, y: -3.99375, size_x: 0.2, size_y: 2.7875, height: 2.0}
       - {name: gate_wall_south, x: -1.0, y: -10.2125, size_x: 0.2, size_y: 1.175, height: 2.0}
-      - {name: low_beam, x: 0.3, y: -8.3, size_x: 0.2, size_y: 5.0, height: 0.2, z: 1.23}
-      - {name: low_beam_2, x: 0.3, y: -4.2, size_x: 0.2, size_y: 3.2, height: 0.2, z: 1.23}
+      - {name: low_beam, x: 0.3, y: -8.3, size_x: 0.2, size_y: 5.0, height: 0.2, z: 1.23, known: false}
+      - {name: low_beam_2, x: 0.3, y: -4.2, size_x: 0.2, size_y: 3.2, height: 0.2, z: 1.23, known: false}
     task: navigate_to_pose
     timeout_s: 150
   v2_low_beam_130_nav:
@@ -267,7 +267,22 @@ scenarios:
     task: navigate_to_pose
     timeout_s: 120
     obstacles:
-      - {name: low_beam, x: 0.0, y: -5.5, size_x: 0.2, size_y: 3.0, height: 0.2, z: 1.30}
+      - {name: low_beam, x: 0.0, y: -5.5, size_x: 0.2, size_y: 3.0, height: 0.2, z: 1.30, known: false}
+  # Perception (docs/superpowers/specs/2026-11-28-perception-design.md): `known: false` on an obstacle keeps it out of
+  # the known world in the perceived condition (plant_campaign --perception perceived): B5, F2 and the route planner
+  # learn of it through the lidar only. The given condition and every ROS/Unity consumer ignore the flag. Unknown: the
+  # overhead beams, the right-swing gate's raised shelf, this pallet. A pallet on the ground on a straight yard route:
+  # the only unknown obstacle inside the route planner's 0.02-0.60 m band (its route must be re-planned around it).
+  v2_unknown_pallet_nav:
+    description: Across the open delivery yard from carry with a pallet (1.2 x 0.8 x 1.0 m) standing on the straight route. Expected - given, the route passes beside it; perceived, the first route runs through it and is re-planned once the lidar has confirmed it.
+    arm_pose: carry
+    footprint_profile: carry
+    start: [-5.0, -5.5, 0.0]
+    goal: [4.0, -5.5, 0.0]
+    task: navigate_to_pose
+    timeout_s: 120
+    obstacles:
+      - {name: pallet, x: 0.0, y: -5.5, size_x: 1.2, size_y: 0.8, height: 1.0, known: false}
   v2_low_beam_123_nav:
     description: Across the open delivery yard under a 1.23 m beam (3 m wide) starting in carry. Expected - every planner plans; B5 lowers the panel about 0.1 m below carry's top under it.
     arm_pose: carry
@@ -277,7 +292,7 @@ scenarios:
     task: navigate_to_pose
     timeout_s: 120
     obstacles:
-      - {name: low_beam, x: 0.0, y: -5.5, size_x: 0.2, size_y: 3.0, height: 0.2, z: 1.23}
+      - {name: low_beam, x: 0.0, y: -5.5, size_x: 0.2, size_y: 3.0, height: 0.2, z: 1.23, known: false}
   # E3 tightness cells (spec docs/superpowers/specs/2026-11-15-e3-learned-margin-design.md Section 3.2; plant cells:
   # plant_campaign with docs/experiments/execution-fixes/corpus_e3_tight.json, not Nav2 or Unity runs). Two obstacles
   # that bind on the arm and panel rows, not the base's: an overhead beam (0.2 x 3.0 x 0.2 m, as the low-beam cells')
@@ -295,7 +310,7 @@ scenarios:
     task: navigate_to_pose
     timeout_s: 120
     obstacles:
-      - {name: low_beam, x: 0.0, y: -5.5, size_x: 0.2, size_y: 3.0, height: 0.2, z: 1.25}
+      - {name: low_beam, x: 0.0, y: -5.5, size_x: 0.2, size_y: 3.0, height: 0.2, z: 1.25, known: false}
   e3_beam_straight_2:
     description: E3 tightness cell - a 1.23 m beam on a straight 5 m approach across the open delivery yard, starting in carry.
     arm_pose: carry
@@ -305,7 +320,7 @@ scenarios:
     task: navigate_to_pose
     timeout_s: 120
     obstacles:
-      - {name: low_beam, x: 0.0, y: -5.5, size_x: 0.2, size_y: 3.0, height: 0.2, z: 1.23}
+      - {name: low_beam, x: 0.0, y: -5.5, size_x: 0.2, size_y: 3.0, height: 0.2, z: 1.23, known: false}
   e3_beam_straight_3:
     description: E3 tightness cell - a 1.21 m beam on a straight 5 m approach across the open delivery yard, starting in carry.
     arm_pose: carry
@@ -315,7 +330,7 @@ scenarios:
     task: navigate_to_pose
     timeout_s: 120
     obstacles:
-      - {name: low_beam, x: 0.0, y: -5.5, size_x: 0.2, size_y: 3.0, height: 0.2, z: 1.21}
+      - {name: low_beam, x: 0.0, y: -5.5, size_x: 0.2, size_y: 3.0, height: 0.2, z: 1.21, known: false}
   e3_beam_straight_4:
     description: E3 tightness cell - a 1.19 m beam on a straight 5 m approach across the open delivery yard, starting in carry.
     arm_pose: carry
@@ -325,7 +340,7 @@ scenarios:
     task: navigate_to_pose
     timeout_s: 120
     obstacles:
-      - {name: low_beam, x: 0.0, y: -5.5, size_x: 0.2, size_y: 3.0, height: 0.2, z: 1.19}
+      - {name: low_beam, x: 0.0, y: -5.5, size_x: 0.2, size_y: 3.0, height: 0.2, z: 1.19, known: false}
   e3_beam_turn_1:
     description: E3 tightness cell - a 1.25 m beam 0.5 m after a 90-degree left turn in the open delivery yard, starting in carry.
     arm_pose: carry
@@ -336,7 +351,7 @@ scenarios:
     task: navigate_to_pose
     timeout_s: 120
     obstacles:
-      - {name: low_beam, x: -1.5, y: -6.5, size_x: 3.0, size_y: 0.2, height: 0.2, z: 1.25}
+      - {name: low_beam, x: -1.5, y: -6.5, size_x: 3.0, size_y: 0.2, height: 0.2, z: 1.25, known: false}
   e3_beam_turn_2:
     description: E3 tightness cell - a 1.23 m beam 0.5 m after a 90-degree left turn in the open delivery yard, starting in carry.
     arm_pose: carry
@@ -347,7 +362,7 @@ scenarios:
     task: navigate_to_pose
     timeout_s: 120
     obstacles:
-      - {name: low_beam, x: -1.5, y: -6.5, size_x: 3.0, size_y: 0.2, height: 0.2, z: 1.23}
+      - {name: low_beam, x: -1.5, y: -6.5, size_x: 3.0, size_y: 0.2, height: 0.2, z: 1.23, known: false}
   e3_beam_turn_3:
     description: E3 tightness cell - a 1.21 m beam 0.5 m after a 90-degree left turn in the open delivery yard, starting in carry.
     arm_pose: carry
@@ -358,7 +373,7 @@ scenarios:
     task: navigate_to_pose
     timeout_s: 120
     obstacles:
-      - {name: low_beam, x: -1.5, y: -6.5, size_x: 3.0, size_y: 0.2, height: 0.2, z: 1.21}
+      - {name: low_beam, x: -1.5, y: -6.5, size_x: 3.0, size_y: 0.2, height: 0.2, z: 1.21, known: false}
   e3_beam_turn_4:
     description: E3 tightness cell - a 1.19 m beam 0.5 m after a 90-degree left turn in the open delivery yard, starting in carry.
     arm_pose: carry
@@ -369,7 +384,7 @@ scenarios:
     task: navigate_to_pose
     timeout_s: 120
     obstacles:
-      - {name: low_beam, x: -1.5, y: -6.5, size_x: 3.0, size_y: 0.2, height: 0.2, z: 1.19}
+      - {name: low_beam, x: -1.5, y: -6.5, size_x: 3.0, size_y: 0.2, height: 0.2, z: 1.19, known: false}
   e3_gap_straight_1:
     description: E3 tightness cell - a 0.60 m gap between two braces raised above the base, on a straight 5 m approach across the open delivery yard, starting in carry.
     arm_pose: carry

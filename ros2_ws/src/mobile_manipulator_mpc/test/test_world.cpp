@@ -185,3 +185,99 @@ TEST(DraggableBox, ATiltedBoxBecomesItsAxisAlignedBounds)
                                       Vector3d(0.4, 0.3, 0.2));
   EXPECT_NEAR(diagonal.size.y(), (0.3 + 0.2) / std::sqrt(2.0), 1e-9);
 }
+
+// Perception plan Task 1: the perceived boxes (a second static set after the known boxes) and the tracks (movers that
+// carry their own velocity).
+namespace
+{
+ObstacleBox aabb(const std::string & name, const Vector3d & lo, const Vector3d & hi)
+{
+  Eigen::Isometry3d pose = Eigen::Isometry3d::Identity();
+  pose.translation() = (lo + hi) / 2.0;
+  return {name, pose, hi - lo};
+}
+}  // namespace
+
+TEST(World, PerceivedBoxesFollowTheKnownOnes)
+{
+  World world = world_with_one_static();
+  world.set_perceived({aabb("perceived/1", Vector3d(3.0, 0.0, 0.0), Vector3d(3.5, 0.2, 1.0)),
+                       aabb("perceived/2", Vector3d(5.0, 1.0, 1.2), Vector3d(5.1, 1.1, 1.3))});
+  const auto & statics = world.statics();
+  ASSERT_EQ(statics.size(), 3u);
+  EXPECT_EQ(statics[0].name, "post");
+  EXPECT_EQ(statics[1].name, "perceived/1");
+  EXPECT_EQ(statics[2].name, "perceived/2");
+  ASSERT_EQ(world.static_bounds().size(), 3u);  // index for index
+  EXPECT_LT((world.static_bounds()[1].lo - Vector3d(3.0, 0.0, 0.0)).norm(), 1e-12);
+  EXPECT_LT((world.static_bounds()[1].hi - Vector3d(3.5, 0.2, 1.0)).norm(), 1e-12);
+  EXPECT_LT((world.static_bounds()[2].hi - Vector3d(5.1, 1.1, 1.3)).norm(), 1e-12);
+  EXPECT_EQ(world.at(0.5, 0.0).size(), 3u);
+
+  world.set_perceived({aabb("perceived/3", Vector3d(0.0, 0.0, 0.0), Vector3d(0.1, 0.1, 0.1))});  // replaces the set
+  ASSERT_EQ(world.statics().size(), 2u);
+  EXPECT_EQ(world.statics()[1].name, "perceived/3");
+  EXPECT_EQ(world.static_bounds().size(), 2u);
+}
+
+TEST(World, SetStaticKeepsThePerceived)
+{
+  World world;
+  world.set_perceived({aabb("perceived/1", Vector3d(3.0, 0.0, 0.0), Vector3d(3.5, 0.2, 1.0))});
+  world.set_static({mmn::Box{"a", Vector3d(1.0, 2.0, 1.2), Vector3d(0.4, 0.4, 2.4), 0.0},
+                    mmn::Box{"b", Vector3d(2.0, 2.0, 1.2), Vector3d(0.4, 0.4, 2.4), 0.0}});
+  ASSERT_EQ(world.statics().size(), 3u);
+  EXPECT_EQ(world.statics()[0].name, "a");
+  EXPECT_EQ(world.statics()[1].name, "b");
+  EXPECT_EQ(world.statics()[2].name, "perceived/1");
+  EXPECT_EQ(world.static_bounds().size(), 3u);
+  EXPECT_LT((world.static_bounds()[2].lo - Vector3d(3.0, 0.0, 0.0)).norm(), 1e-12);
+}
+
+TEST(World, EmptyPerceivedLeavesAtUnchanged)
+{
+  World plain = world_with_one_static(), with_empty = world_with_one_static();
+  plain.update_mover("worker", Vector2d(0.0, 0.0), Vector3d(0.5, 0.5, 1.8), 0.0);
+  with_empty.update_mover("worker", Vector2d(0.0, 0.0), Vector3d(0.5, 0.5, 1.8), 0.0);
+  with_empty.set_perceived({});
+  for (double t : {0.0, 0.3, 0.9}) {
+    const auto a = plain.at(t, 0.1), b = with_empty.at(t, 0.1);
+    ASSERT_EQ(a.size(), b.size());
+    for (size_t i = 0; i < a.size(); ++i) {
+      EXPECT_EQ(a[i].name, b[i].name);
+      EXPECT_EQ((a[i].pose.matrix() - b[i].pose.matrix()).norm(), 0.0);
+      EXPECT_EQ((a[i].size - b[i].size).norm(), 0.0);
+    }
+  }
+  EXPECT_EQ(plain.statics().size(), with_empty.statics().size());
+}
+
+TEST(World, TrackUsesItsOwnVelocity)
+{
+  World world;
+  const Vector3d size(0.5, 0.5, 1.8), velocity(0.8, 0.0, 0.0);
+  // two samples 0.1 s apart at the SAME position: a differenced velocity would be zero
+  world.update_track("track/1", Vector3d(1.0, 2.0, 0.9), 0.0, size, velocity, 10.0);
+  world.update_track("track/1", Vector3d(1.0, 2.0, 0.9), 0.0, size, velocity, 10.1);
+  const auto movers = world.movers_at(1.0, 10.1);
+  ASSERT_EQ(movers.size(), 1u);
+  EXPECT_EQ(movers[0].name, "track/1");
+  EXPECT_NEAR(movers[0].pose.translation().x(), 1.8, 1e-12);  // 0.8 m/s over 1 s
+  EXPECT_NEAR(movers[0].pose.translation().y(), 2.0, 1e-12);
+  // the first sample already carries it
+  World first;
+  first.update_track("track/2", Vector3d(0.0, 0.0, 0.9), 0.0, size, velocity, 5.0);
+  EXPECT_NEAR(first.movers_at(0.5, 5.0)[0].pose.translation().x(), 0.4, 1e-12);
+}
+
+TEST(World, RemovedMoverIsGone)
+{
+  World world;
+  world.update_track("track/1", Vector3d(1.0, 2.0, 0.9), 0.0, Vector3d(0.5, 0.5, 1.8), Vector3d::Zero(), 1.0);
+  world.update_mover("worker", Vector2d(0.0, 0.0), Vector3d(0.5, 0.5, 1.8), 1.0);
+  world.remove_mover("track/1");
+  const auto movers = world.movers_at(0.0, 1.0);
+  ASSERT_EQ(movers.size(), 1u);
+  EXPECT_EQ(movers[0].name, "worker");
+  world.remove_mover("no such mover");  // not an error
+}

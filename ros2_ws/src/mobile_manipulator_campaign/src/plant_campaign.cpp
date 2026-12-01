@@ -2,6 +2,7 @@
 // goal in order with a bag, else the scenario's start and goal), DIR/summary.json and DIR/run.mmlog.
 //   plant_campaign --scenario NAME [--bag DIR] --mode ideal|realistic [--b5-only] [--medium-config FILE] [--seed N]
 //                  [--lidar] [--profile FILE] [--timeout-s T] [--profile-timing] [--stall-s 45] [--cell NAME] --out DIR
+//                  [--perception given|perceived] [--map-error BOX:DX,DY ...] [--scan-decimation N] [--stop-check]
 //                  [--routes recorded|lattice] [--goals FILE] [--sim-time-limit S] [--prediction] [--seed-detail]
 //                  [--fork-at T --fork-set KEY=VALUE ... [--fork-cycles N]] [--iteration-budget N (default 30)]
 // Spec 4B-2: --prediction adds B5's Prediction frames to the run log (off by default; the run is unchanged).
@@ -89,6 +90,22 @@ int main(int argc, char ** argv)
       }
       else if (a == "--seed") seed = std::stoull(next());
       else if (a == "--lidar") config.lidar = true;
+      else if (a == "--scan-decimation") {  // perception plan Task 1: every n-th scan into the log (the lidar's consumers get them all)
+        config.scan_decimation = std::stoi(next());
+      }
+      else if (a == "--perception") {  // perception plan Task 1: given (default) | perceived
+        const std::string v = next();
+        if (v != "given" && v != "perceived") throw std::invalid_argument("--perception given|perceived");
+        config.perception = v == "perceived" ? mmc::PerceptionCondition::Perceived : mmc::PerceptionCondition::Given;
+      }
+      else if (a == "--map-error") {  // BOX:DX,DY: the plant's copy of a known scenario box moved (m)
+        const std::string v = next();
+        const auto colon = v.rfind(':'), comma = v.rfind(',');
+        if (colon == std::string::npos || comma == std::string::npos || comma < colon || colon == 0)
+          throw std::invalid_argument("--map-error BOX:DX,DY");
+        config.map_error.push_back({v.substr(0, colon), std::stod(v.substr(colon + 1, comma - colon - 1)), std::stod(v.substr(comma + 1))});
+      }
+      else if (a == "--stop-check") config.stop_check = true;  // perception plan Task 7
       else if (a == "--profile") config.profile = next();
       else if (a == "--timeout-s") config.timeout_s = std::stod(next());
       else if (a == "--profile-timing") config.profile_timing = true;

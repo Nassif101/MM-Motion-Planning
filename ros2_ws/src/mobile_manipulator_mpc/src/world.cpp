@@ -26,16 +26,32 @@ YawedBox yawed_box(const Eigen::Vector3d & center, const Eigen::Quaterniond & or
 
 void World::set_static(const std::vector<mobile_manipulator_navigation::Box> & boxes)
 {
+  const std::vector<ObstacleBox> perceived(static_.begin() + static_cast<std::ptrdiff_t>(known_), static_.end());
   static_.clear();
-  static_.reserve(boxes.size());
+  static_.reserve(boxes.size() + perceived.size());
   static_bounds_.clear();
-  static_bounds_.reserve(boxes.size());
+  static_bounds_.reserve(boxes.size() + perceived.size());
   for (const auto & box : boxes) {
     Eigen::Isometry3d pose = Eigen::Isometry3d::Identity();
     pose.translation() = box.center;
     pose.linear() = Eigen::AngleAxisd(box.yaw, Eigen::Vector3d::UnitZ()).toRotationMatrix();
     static_.push_back({box.name, pose, box.size});
     static_bounds_.push_back(bounds_of(static_.back()));
+  }
+  known_ = static_.size();
+  for (const auto & box : perceived) {
+    static_.push_back(box);
+    static_bounds_.push_back(bounds_of(box));
+  }
+}
+
+void World::set_perceived(std::vector<ObstacleBox> boxes)
+{
+  static_.resize(known_);
+  static_bounds_.resize(known_);
+  for (auto & box : boxes) {
+    static_bounds_.push_back(bounds_of(box));
+    static_.push_back(std::move(box));
   }
 }
 
@@ -63,6 +79,20 @@ void World::update_box(const std::string & name, const Eigen::Vector3d & center,
     mover.size = size;
     mover.stamp = std::max(stamp, mover.stamp);
   }
+  forget_stale(stamp);
+}
+
+void World::update_track(const std::string & name, const Eigen::Vector3d & center, double yaw,
+                         const Eigen::Vector3d & size, const Eigen::Vector3d & velocity, double stamp)
+{
+  movers_[name] = Mover{center, velocity, yaw, size, stamp};
+  forget_stale(stamp);
+}
+
+void World::remove_mover(const std::string & name) { movers_.erase(name); }
+
+void World::forget_stale(double stamp)
+{
   // Forget movers that went stale relative to this sample.
   for (auto other = movers_.begin(); other != movers_.end();) {
     if (stamp - other->second.stamp > kMoverStaleS) other = movers_.erase(other);

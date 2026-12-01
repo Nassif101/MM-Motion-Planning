@@ -58,6 +58,19 @@ struct ForkConfig
   bool active() const { return std::isfinite(at); }
 };
 
+// Perception plan Task 1 (docs/superpowers/specs/2026-11-28-perception-design.md): what the planners know beyond the
+// known world. Given: every scenario obstacle and mover as ground truth (the behaviour before perception). Perceived:
+// scenario obstacles flagged `known: false` and every mover are withheld from B5, F2 and the route planner; they reach
+// them through the lidar only (the plant always has them all).
+enum class PerceptionCondition { Given, Perceived };
+// The map-error condition: the plant's copy of a known scenario box is moved by (dx, dy); the planners keep the
+// scenario's position.
+struct MapErrorOffset
+{
+  std::string box;
+  double dx = 0.0, dy = 0.0;
+};
+
 struct SessionConfig
 {
   std::string profile;  // the robot profile; empty: the plant's profile.yaml
@@ -77,6 +90,9 @@ struct SessionConfig
   // diagnostics on too (the trace's analysis reads diag_cmd and diag_track)
   bool row_trace = false;
   bool lidar = false;
+  PerceptionCondition perception = PerceptionCondition::Given;  // plant_campaign --perception given|perceived
+  std::vector<MapErrorOffset> map_error;  // plant_campaign --map-error BOX:DX,DY (scenario boxes only)
+  bool stop_check = false;  // perception plan Task 7: the whole-body stop check on every command (--stop-check)
   ForkConfig fork;  // medium diagnosis Task 4: plant_campaign --fork-at, --fork-set, --fork-cycles
   bool seed_detail = false;  // medium diagnosis Task 1: the richer Plans seed rows (plant_campaign --seed-detail)
   bool prediction = false;  // spec 4B-2: Prediction frames, B5's solved plan every fifth cycle (plant_campaign --prediction)
@@ -147,6 +163,10 @@ public:
   nlohmann::json summary() const;
   const mobile_manipulator_mpc::State & start_state() const { return start_; }
   MujocoPlant & plant() { return *plant_; }
+  // Perception plan Task 1: the world B5 and F2 plan against now (null before the first goal's executor exists) and
+  // the route planner's grid (null without generated routes).
+  const mobile_manipulator_mpc::World * world() const;
+  std::shared_ptr<const mobile_manipulator_routing::GridSnapshot> routing_grid() const;
 
 private:
   // The parsed fork settings (ForkConfig::set) and the fork's record
@@ -192,6 +212,9 @@ private:
                         double wall_s, bool timed_out) const;
 
   SessionConfig config_;
+  // Perception plan Task 1: the planners' world of the run's condition (given: every scenario box; perceived: the
+  // known ones), from which each goal's executor starts
+  mobile_manipulator_mpc::World planner_world_;
   std::string profile_path_, site_mjcf_, scenario_, bag_;
   uint64_t seed_ = 0;
   double timeout_s_ = 120.0;  // resolved at reset

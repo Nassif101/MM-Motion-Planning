@@ -179,14 +179,19 @@ std::vector<std::string> obstacle_problems(const StaticMap & map, const Json & s
   for (const auto & obstacle : scenario.at("obstacles")) {
     std::set<std::string> keys;
     for (const auto & item : obstacle.items()) {
-      if (item.key() != "clearance_m" && item.key() != "z") keys.insert(item.key());
+      if (item.key() != "clearance_m" && item.key() != "z" && item.key() != "known") keys.insert(item.key());
     }
     if (keys != kObstacleKeys) {
       problems.push_back("obstacle needs exactly ['height', 'name', 'size_x', 'size_y', 'x', 'y'] "
-                         "(optionally 'clearance_m' and 'z'): " + obstacle.dump());
+                         "(optionally 'clearance_m', 'z' and 'known'): " + obstacle.dump());
       continue;
     }
     const std::string label = obstacle.at("name").get<std::string>();
+    // Perception: whether the obstacle is part of the known world (absent: known); read by the plant's perceived
+    // condition only (mobile_manipulator_mpc::Scene::box_known).
+    if (obstacle.contains("known") && !obstacle.at("known").is_boolean()) {
+      problems.push_back(label + ": known must be true or false");
+    }
     const double size_x = obstacle.at("size_x").get<double>(), size_y = obstacle.at("size_y").get<double>();
     const double height = obstacle.at("height").get<double>();
     if (!(0 < size_x && size_x <= 5 && 0 < size_y && size_y <= 5 && 0 < height && height <= 3)) {

@@ -22,6 +22,10 @@ struct Scene
 {
   std::string site, boxes_file;
   std::vector<mobile_manipulator_navigation::Box> boxes;
+  // Perception (plan 2026-12-01 Task 1), index for index with `boxes`: false for a scenario obstacle with
+  // `known: false` (the perceived condition withholds it from the planners; it reaches them through the lidar), true
+  // for the site's boxes and every other scenario obstacle. The given condition ignores it.
+  std::vector<bool> box_known;
   std::vector<MoverSpec> movers;  // sorted by name
   std::optional<mobile_manipulator_navigation::Json> scenario;  // empty: no scenario (the map's boxes only)
 };

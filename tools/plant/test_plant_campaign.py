@@ -523,3 +523,43 @@ def test_a_scripted_run_succeeds_by_its_script():
     text = pc.table([{**base, "script_success": False}])
     assert "no (script)" in text
     assert "| 0/1 (0 %) |" in pc.ensemble_table([{**base, "script_success": False}])
+
+
+# Perception plan Task 1 (docs/superpowers/plans/2026-12-01-perception.md): the run conditions as options of every run.
+PERCEPTION_CELLS = [{"cell": "beam", "scenario": "e3_beam_straight_1", "synthetic": True},
+                    {"cell": "gap_me03", "scenario": "e3_gap_straight_1", "synthetic": True,
+                     "map_error": [{"box": "brace_left", "dx": 0.0, "dy": -0.03}]}]
+
+
+def test_given_is_the_default_and_adds_no_argument():
+    runs = pc.runs_of(PERCEPTION_CELLS[:1], seeds=1, mode="realistic", kinds=("f2",))
+    assert runs[0]["args"] == ["--scenario", "e3_beam_straight_1", "--mode", "realistic", "--seed", "1", "--cell", "beam"]
+
+
+def test_perception_options_reach_every_run():
+    runs = pc.runs_of(PERCEPTION_CELLS, seeds=2, mode="realistic", kinds=("f2",), lidar=True, perception="perceived",
+                      stop_check=True, scan_decimation=100)
+    assert len(runs) == 4
+    for run in runs:
+        joined = " ".join(run["args"])
+        assert "--perception perceived" in joined and "--lidar" in joined
+        assert "--scan-decimation 100" in joined and "--stop-check" in joined
+
+
+def test_a_cells_map_error_becomes_an_argument():
+    runs = pc.runs_of(PERCEPTION_CELLS, seeds=1, mode="realistic", kinds=("f2",))
+    plain, shifted = runs[0]["args"], runs[1]["args"]
+    assert "--map-error" not in plain
+    assert shifted[shifted.index("--map-error") + 1] == "brace_left:0.0,-0.03"
+
+
+def test_perceived_needs_the_lidar_and_no_recorded_route():
+    with pytest.raises(ValueError, match="lidar"):
+        pc.runs_of(PERCEPTION_CELLS, seeds=1, mode="realistic", kinds=("f2",), perception="perceived")
+    recorded = [{"cell": "a", "scenario": "v2_room_r4_nav", "bag": "experiment_runs/x/bag"}]
+    with pytest.raises(ValueError, match="recorded"):
+        pc.runs_of(recorded, seeds=1, mode="realistic", kinds=("f2",), lidar=True, perception="perceived")
+    with pytest.raises(ValueError, match="perception"):
+        pc.runs_of(PERCEPTION_CELLS, seeds=1, mode="realistic", kinds=("f2",), perception="guessed")
+    with pytest.raises(ValueError, match="scan_decimation"):
+        pc.runs_of(PERCEPTION_CELLS, seeds=1, mode="realistic", kinds=("f2",), lidar=True, scan_decimation=0)

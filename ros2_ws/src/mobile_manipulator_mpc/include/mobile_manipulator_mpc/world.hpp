@@ -47,8 +47,12 @@ YawedBox yawed_box(const Eigen::Vector3d & center, const Eigen::Quaterniond & or
 class World
 {
 public:
-  // Replaces the known boxes (and their bounds: known boxes never move).
+  // Replaces the known boxes (and their bounds: known boxes never move). The perceived boxes stay.
   void set_static(const std::vector<mobile_manipulator_navigation::Box> & boxes);
+  // Perception (plan 2026-12-01 Task 1): replaces the perceived boxes, the static obstacles the lidar adds to the
+  // known world. statics() and static_bounds() hold the known boxes, then these (bounds computed here); they have no
+  // velocity and never go stale. Without a call the world is the known boxes alone, as before.
+  void set_perceived(std::vector<ObstacleBox> boxes);
 
   // A mover sample: centre position on the ground (the box stands on z = 0, axis-aligned),
   // full size, sample time. The velocity comes from the last two samples; it is zero for the
@@ -63,12 +67,18 @@ public:
   void update_box(const std::string & name, const Eigen::Vector3d & center, double yaw, const Eigen::Vector3d & size,
                   double stamp);
 
+  // Perception (plan 2026-12-01 Task 1): a tracked object, a mover whose velocity is the tracker's own (never
+  // differenced from the samples); staleness as for a mover. remove_mover forgets a mover or track at once (a track
+  // its tracker ended); an unknown name is not an error.
+  void update_track(const std::string & name, const Eigen::Vector3d & center, double yaw, const Eigen::Vector3d & size,
+                    const Eigen::Vector3d & velocity, double stamp);
+  void remove_mover(const std::string & name);
   // The known boxes, then the movers (by name) predicted to now + t_ahead; movers whose last
   // sample is more than kMoverStaleS before `now` are left out.
   std::vector<ObstacleBox> at(double t_ahead, double now) const;
 
-  // The two parts of at() without copying the known boxes: the known boxes and, index for index,
-  // their bounds; the movers alone, predicted and filtered as in at().
+  // The two parts of at() without copying the static boxes: the known boxes followed by the perceived ones and,
+  // index for index, their bounds; the movers alone, predicted and filtered as in at().
   const std::vector<ObstacleBox> & statics() const { return static_; }
   const std::vector<Bounds> & static_bounds() const { return static_bounds_; }
   std::vector<ObstacleBox> movers_at(double t_ahead, double now) const;
@@ -82,8 +92,10 @@ private:
     Eigen::Vector3d size;
     double stamp;
   };
-  std::vector<ObstacleBox> static_;
+  void forget_stale(double stamp);
+  std::vector<ObstacleBox> static_;  // the known boxes [0, known_), then the perceived ones
   std::vector<Bounds> static_bounds_;
+  std::size_t known_ = 0;
   std::map<std::string, Mover> movers_;
 };
 }  // namespace mobile_manipulator_mpc
