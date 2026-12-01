@@ -125,6 +125,12 @@ public:
   // every obstacle box, which is the true 3D distance a recording is scored with. Self distances
   // and the floor plane are not obstacles. Empty without obstacles.
   std::optional<NearestPair> nearest(const State & x, const std::vector<ObstacleBox> & obstacles) const;
+  // Perception plan Task 6 (the stop check): the same distance for EACH obstacle, index for index with `obstacles`
+  // (its closest robot primitive's link), the robot placed once. And the floor as B5's rows measure it: the lowest
+  // point of the primitives kept above the floor (the panel and the wrist links) above floor_top_m; +infinity
+  // without such a primitive.
+  std::vector<NearestPair> nearest_each(const State & x, const std::vector<ObstacleBox> & obstacles) const;
+  double floor_distance(const State & x) const;
 
   // The distance of `row`'s pair at state `x` with the obstacles where they are now
   // (world.at(0, now)): the row's robot primitive (every primitive of row.link when it has none)

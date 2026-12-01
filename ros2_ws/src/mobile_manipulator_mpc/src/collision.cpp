@@ -673,6 +673,45 @@ std::optional<NearestPair> CollisionModel::nearest(const State & x, const std::v
   return best;
 }
 
+std::vector<NearestPair> CollisionModel::nearest_each(const State & x, const std::vector<ObstacleBox> & obstacles) const
+{
+  const Impl & m = *impl_;
+  std::vector<NearestPair> out;
+  if (obstacles.empty()) return out;
+  std::vector<Placed> placed(m.bodies.size());
+  for (size_t b = 0; b < m.bodies.size(); ++b) m.place(m.bodies[b], x, placed[b]);
+  out.reserve(obstacles.size());
+  for (const ObstacleBox & obstacle : obstacles) {
+    const Solid solid{obstacle.pose, mmg::Shape::Box, obstacle.size / 2.0};
+    const Aabb solid_box = aabb(solid);
+    const fcl::Boxd shape(obstacle.size);
+    std::optional<NearestPair> best;
+    for (size_t b = 0; b < m.bodies.size(); ++b) {
+      if (best) {
+        const double apart = gap(placed[b].box, solid_box);  // unsigned: settles separated pairs only
+        if ((apart > 0.0 && apart >= best->distance) || lower_bound(placed[b].solid, solid) >= best->distance) continue;
+      }
+      const double distance = exact(*m.bodies[b].geometry, placed[b].solid, shape, solid).distance;
+      if (!best || distance < best->distance) best = NearestPair{distance, m.bodies[b].link_name, obstacle.name};
+    }
+    out.push_back(best ? *best : NearestPair{kInf, "", obstacle.name});
+  }
+  return out;
+}
+
+double CollisionModel::floor_distance(const State & x) const
+{
+  const Impl & m = *impl_;
+  double best = kInf;
+  Placed placed;
+  for (const Body & body : m.bodies) {
+    if (!body.floor) continue;
+    m.place(body, x, placed);
+    best = std::min(best, support_point(placed.solid, -Vector3d::UnitZ()).z() - m.config.floor_top_m);
+  }
+  return best;
+}
+
 PairGradient CollisionModel::pair_gradient(const State & x, const DistanceRow & row, const World & world, double now,
                                            double h) const
 {

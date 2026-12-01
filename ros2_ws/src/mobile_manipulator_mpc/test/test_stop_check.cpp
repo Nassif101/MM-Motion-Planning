@@ -1,7 +1,10 @@
 // The whole-body stop check (perception plan Task 6).
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <limits>
 
 #include "mobile_manipulator_mpc/stop_check.hpp"
@@ -65,7 +68,9 @@ TEST(StopCheck, FreeSweepPasses)
   EXPECT_TRUE(result.ok);
   EXPECT_FALSE(result.incident);
   EXPECT_TRUE(result.reason.empty());
-  EXPECT_TRUE(std::isinf(result.min_distance_m));
+  // nothing in the world: the closest things are the floor under the panel or the robot's own links, well clear
+  EXPECT_TRUE(result.obstacle == "floor" || result.obstacle == "self") << result.obstacle;
+  EXPECT_GT(result.min_distance_m, 0.05);
   EXPECT_NEAR(result.stop_time_s, 0.05 + 0.5 / 0.5, 0.021);  // the delay, then 0.5 m/s at 0.5 m/s^2
 }
 
@@ -220,13 +225,188 @@ TEST(StopCheck, PerceivedBoxesCount)
 
 TEST(StopCheck, ConfigFromTheProfile)
 {
-  MpcConfig c = config();
-  c.tracking.base_delay_s = 0.0;
-  c.tracking.arm_delay_s = 0.03;
-  const StopCheckConfig bounds = stop_check_config(c, limits());
-  EXPECT_NEAR(bounds.delay_s, c.dt + 0.03, 1e-12);
+  // Task 6a review I1: the delay is the CONTROL period (0.02 s; MpcConfig::dt is B5's 0.1 s stage) plus the command
+  // delay of the active plant profile
+  const StopCheckConfig bounds = stop_check_config(config(), limits(), 0.02, 0.03);
+  EXPECT_NEAR(bounds.delay_s, 0.05, 1e-12);
   EXPECT_DOUBLE_EQ(bounds.base_decel, limits().decel);
   EXPECT_DOUBLE_EQ(bounds.yaw_decel, limits().yaw_decel);
   EXPECT_EQ((bounds.arm_decel - limits().qdd_max).norm(), 0.0);
+  EXPECT_EQ(bounds.tracking.map_parameters(), config().tracking.map_parameters());  // review I3: B5's own base model
+  EXPECT_THROW(stop_check_config(config(), limits(), 0.0, 0.03), std::invalid_argument);
   EXPECT_THROW(StopCheck(model(), StopCheckConfig{0.05, 0.0}), std::invalid_argument);  // no deceleration
+}
+
+// --- Task 6a review ---
+
+TEST(StopCheck, EachObstacleIsJudgedOnItsOwnDistance)
+{
+  // review C1: something already inside the margin (a worker's track brushing the base) must not let a command
+  // drive another part into another obstacle "because the closest distance did not get worse"
+  const StopCheck check(model(), bounds());
+  const Vector3d size(0.5, 0.5, 1.8);
+  // behind the robot, 5 mm from its rear: inside the 0.01 m margin, and the robot drives away from it
+  World rear_only;
+  const World probe = world_of({mmn::Box{"probe", Vector3d(-10.5, 0.0, 1.25), Vector3d(1.0, 6.0, 2.5), 0.0}});
+  const double rear = 10.0 - model().nearest(kStart, probe.at(0.0, 0.0))->distance;
+  const Vector3d behind(-rear - 0.005 - 0.25, 0.0, 0.9);
+  rear_only.update_track("track/behind", behind, 0.0, size, Vector3d::Zero(), 0.0);
+  EXPECT_TRUE(check.check(kStart, drive(0.5), Control::Zero(), rear_only, 0.0).ok);  // a retreat from it
+  // the same, with a wall inside the stopping distance ahead
+  World both = wall_ahead(travel(0.5) - 0.05);
+  both.update_track("track/behind", behind, 0.0, size, Vector3d::Zero(), 0.0);
+  const auto result = check.check(kStart, drive(0.5), Control::Zero(), both, 0.0);
+  EXPECT_FALSE(result.ok);
+  EXPECT_EQ(result.obstacle, "wall");
+  EXPECT_EQ(result.reason, "would_collide");
+}
+
+TEST(StopCheck, SlidingAlongAnObstacleInsideTheMarginIsRefused)
+{
+  // review I6: inside the margin only standing still or a motion that ends farther away passes
+  const StopCheck check(model(), bounds());
+  // a wall along the robot's left side, 5 mm from it: driving forward keeps the distance and is refused
+  const World probe = world_of({mmn::Box{"probe", Vector3d(0.0, 10.5, 1.25), Vector3d(12.0, 1.0, 2.5), 0.0}});
+  const double left = 10.0 - model().nearest(kStart, probe.at(0.0, 0.0))->distance;
+  const World beside = world_of({mmn::Box{"side", Vector3d(0.0, left + 0.005 + 0.5, 1.25), Vector3d(12.0, 1.0, 2.5), 0.0}});
+  EXPECT_FALSE(check.check(kStart, drive(0.3), Control::Zero(), beside, 0.0).ok);
+  EXPECT_TRUE(check.check(kStart, Control::Zero(), Control::Zero(), beside, 0.0).ok);  // standing still
+  // 5 cm away (outside the margin) the same drive passes
+  const World clear = world_of({mmn::Box{"side", Vector3d(0.0, left + 0.05 + 0.5, 1.25), Vector3d(12.0, 1.0, 2.5), 0.0}});
+  EXPECT_TRUE(check.check(kStart, drive(0.3), Control::Zero(), clear, 0.0).ok);
+}
+
+TEST(StopCheck, FailsClosedOnValuesThatAreNotNumbers)
+{
+  // review I8
+  const StopCheck check(model(), bounds());
+  Control bad = drive(0.2);
+  bad(4) = std::numeric_limits<double>::quiet_NaN();
+  for (const auto & result : {check.check(kStart, bad, Control::Zero(), World{}, 0.0),
+                              check.check(kStart, drive(0.2), bad, World{}, 0.0)}) {
+    EXPECT_FALSE(result.ok);
+    EXPECT_EQ(result.reason, "invalid");
+  }
+  State lost = kStart;
+  lost(1) = std::numeric_limits<double>::infinity();
+  EXPECT_FALSE(check.check(lost, drive(0.2), Control::Zero(), World{}, 0.0).ok);
+}
+
+TEST(StopCheck, OppositeSignsSweepTheMotionTheRobotHas)
+{
+  // review M1: commanded to back up while still rolling forward at 0.5 m/s into a wall inside the stopping distance:
+  // the forward motion is what must stop
+  const StopCheck check(model(), bounds());
+  const auto result = check.check(kStart, drive(-0.5), drive(0.5), wall_ahead(travel(0.5) - 0.05), 0.0);
+  EXPECT_FALSE(result.ok);
+  EXPECT_EQ(result.obstacle, "wall");
+}
+
+TEST(StopCheck, TheYawBrakesAtItsOwnLimit)
+{
+  // a turn in place at 1 rad/s stops in the delay plus 1 / yaw_decel
+  const StopCheck check(model(), bounds());  // yaw_decel 1.0, base_decel 0.5
+  Control turn = Control::Zero();
+  turn(1) = 1.0;
+  EXPECT_NEAR(check.check(kStart, turn, Control::Zero(), World{}, 0.0).stop_time_s, 0.05 + 1.0, 0.021);
+  // and its sweep carries the panel's corner round: a post the standing robot clears by 0.05 m is reached
+  const World probe = world_of({mmn::Box{"probe", Vector3d(0.0, 10.5, 1.25), Vector3d(12.0, 1.0, 2.5), 0.0}});
+  const double left = 10.0 - model().nearest(kStart, probe.at(0.0, 0.0))->distance;
+  const World post = world_of({mmn::Box{"post", Vector3d(front() - 0.1, left + 0.05 + 0.1, 1.25), Vector3d(0.2, 0.2, 2.5), 0.0}});
+  EXPECT_TRUE(check.check(kStart, Control::Zero(), Control::Zero(), post, 0.0).ok);
+  const auto turning = check.check(kStart, turn, Control::Zero(), post, 0.0);
+  Control other = turn;
+  other(1) = -1.0;
+  const auto away = check.check(kStart, other, Control::Zero(), post, 0.0);
+  EXPECT_NE(turning.ok, away.ok);  // one way swings the corner into the post, the other away from it
+  EXPECT_EQ((turning.ok ? away : turning).obstacle, "post");
+}
+
+TEST(StopCheck, ThePrefilterReachesAsFarAsTheSweepTravels)
+{
+  // an obstacle beyond the reach from where the robot stands, inside it from where it would stop
+  StopCheckConfig c = bounds();
+  c.reach_m = front() + 0.05;
+  const StopCheck check(model(), c);
+  const auto result = check.check(kStart, drive(0.5), Control::Zero(), wall_ahead(travel(0.5) - 0.05), 0.0);
+  EXPECT_FALSE(result.ok);
+  EXPECT_EQ(result.obstacle, "wall");
+}
+
+TEST(StopCheck, TheSweepIsSampledFinelyWhateverTheStep)
+{
+  // review I4: no more than max_sample_travel_m between samples; a coarse step_s must not step over a thin obstacle.
+  // A rod 2 cm thick across the path at the panel's height, 0.10 m ahead: the sweep goes 0.275 m, through it and past.
+  StopCheckConfig coarse = bounds();
+  coarse.step_s = 0.5;
+  const World rod = world_of({mmn::Box{"rod", Vector3d(front() + 0.10 + 0.01, 0.0, 1.25), Vector3d(0.02, 6.0, 2.5), 0.0}});
+  for (const StopCheckConfig & c : {bounds(), coarse, StopCheckConfig{}}) {
+    const auto result = StopCheck(model(), c).check(kStart, drive(0.5), Control::Zero(), rod, 0.0);
+    EXPECT_FALSE(result.ok) << c.step_s;
+    EXPECT_LT(result.min_distance_m, 0.0) << c.step_s;  // a sample inside it, not one before and one after
+  }
+}
+
+TEST(StopCheck, TheFloorAndTheRobotItselfAreObstaclesToo)
+{
+  // review I5: the arm's braking sweep can put the panel into the floor or into the robot's own base
+  const StopCheck check(model(), bounds());
+  // lower the panel towards the ground until the collision model's floor distance is 0.02 m
+  State low = kStart;
+  double step = 0.4;
+  for (int i = 0; i < 60; ++i) {  // bisect the shoulder lift for a 0.02 m floor distance
+    State trial = low;
+    trial(4) += step;
+    if (model().floor_distance(trial) > 0.02) low = trial;
+    else step /= 2.0;
+  }
+  ASSERT_LT(model().floor_distance(low), 0.03);
+  ASSERT_GT(model().floor_distance(low), 0.0);
+  Control down = Control::Zero();
+  down(3) = 0.5;  // the direction the bisection lowered it in
+  const auto result = check.check(low, down, Control::Zero(), World{}, 0.0);
+  EXPECT_FALSE(result.ok);
+  EXPECT_EQ(result.obstacle, "floor");
+  Control up = Control::Zero();
+  up(3) = -0.5;
+  EXPECT_TRUE(check.check(low, up, Control::Zero(), World{}, 0.0).ok);
+}
+
+TEST(StopCheck, NearestEachGivesEveryObstaclesOwnDistance)
+{
+  const auto obstacles = wall_ahead(0.30).at(0.0, 0.0);
+  std::vector<ObstacleBox> two = obstacles;
+  Eigen::Isometry3d pose = Eigen::Isometry3d::Identity();
+  pose.translation() = Vector3d(front() + 1.0 + 0.5, 0.0, 1.25);
+  two.push_back({"far", pose, Vector3d(1.0, 6.0, 2.5)});
+  const auto each = model().nearest_each(kStart, two);
+  ASSERT_EQ(each.size(), 2u);
+  EXPECT_EQ(each[0].obstacle, "wall");
+  EXPECT_NEAR(each[0].distance, 0.30, 1e-6);
+  EXPECT_EQ(each[1].obstacle, "far");
+  EXPECT_NEAR(each[1].distance, 1.0, 1e-6);
+  EXPECT_NEAR(model().nearest(kStart, two)->distance, 0.30, 1e-6);  // the smallest of them is nearest()'s
+  EXPECT_TRUE(model().nearest_each(kStart, {}).empty());
+}
+
+// A diagnostic, not a gate (run with --gtest_also_run_disabled_tests; review I7): the check's wall time per call in the
+// V2 site at R4's door (604 known boxes), driving and turning with the arm moving, against the 20 ms control period.
+TEST(StopCheck, DISABLED_TimePerCall)
+{
+  World world;
+  world.set_static(mmn::known_boxes(share("mobile_manipulator_navigation") + "/maps/construction_site_v2.boxes.yaml", nullptr));
+  const StopCheck check(model(), stop_check_config(config(), limits(), 0.02, 0.03));
+  const State at_door = state(7.8, 13.0, M_PI / 2.0, joints("vertical_carry"));
+  Control u = Control::Zero();
+  u << 0.4, 0.5, 0.2, 0.2, -0.2, 0.0, 0.1, 0.0;
+  std::vector<double> ms;
+  StopCheckResult last;
+  for (int k = 0; k < 200; ++k) {
+    const auto t0 = std::chrono::steady_clock::now();
+    last = check.check(at_door, u, u, world, 0.0);
+    ms.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+  }
+  std::sort(ms.begin(), ms.end());
+  std::printf("stop check at R4's door: ok %d reason '%s' obstacle '%s' min %.3f m, sweep %.2f s; ms p50 %.3f p99 %.3f max %.3f\n",
+              last.ok, last.reason.c_str(), last.obstacle.c_str(), last.min_distance_m, last.stop_time_s, ms[100], ms[198], ms[199]);
 }
