@@ -689,6 +689,8 @@ thesis statistics, not as products. Campaign A showed the 3D clearance shortfall
      commit (sticky choices, tie-breaking, timers) so noise cannot toggle them; judged on outcome distributions.
 4. **5B:** F1 dense and F3 MINCO (F4 optional), with the compute question (MINCO's cheaper iterations could bring 5 Hz
    back on the Mac).
+   - **Posture profile (2026-11-29 to 2026-12-01): stopped.** A whole-route arm posture profile and a base line beside
+     the lattice route reached the R4 goal in 48 of 60 door runs against 5B's 57-60 (decision log 2026-12-01).
    - **Late panel turns at doors (user observation, 2026-11-20, plant viewer).** F2 plans 8 s ahead but turns the
      panel just before the door frame: the comfort term pulls to `carry` at every sample, the clearance hinge acts only
      within 0.25 m, and nothing rewards turning early. No contact occurs, but it reads as a near-collision. A 5B
@@ -1794,6 +1796,40 @@ Trade-offs / regressions: a same-goal route update no longer solves every seed a
 Keep old variant as baseline? the representation and backend options remain in `medium.yaml` and `medium_bench`.
 Follow-up: Task 12 (closed loop): motion quality for both arm masks; Phase 6: tilted openings, contact points.
 References: [phase5a.md](experiments/medium-horizon/phase5a.md) "Open-loop bench, solver and seeds".
+
+## 2026-12-01 - The whole-route posture profile is stopped; Phase 5B stays as shipped
+
+Phase: after 5B (the posture profile, 2026-11-29 to 2026-12-01, branch `posture-profile`, local, not merged)
+Component: `mobile_manipulator_medium` (the posture profile, the base line, F2 following them), `mobile_manipulator_campaign`
+(the PROFILE frame, fork weight keys), `tools/plant` (`medium_diag routes`, `medium_bench baseline`)
+Problem / hypothesis: 5B's turn at R4's door came late (half-turn 0.64 m before the plane, bar 0.7 m) because no layer
+plans the arm beyond F2's 8 s. A whole-route arm posture profile, then (Amendment 1, user 2026-12-01, a two-day box
+with stop gates) a base line planned beside the lattice route with B5's margins, would turn early and pass upright.
+Variants considered: the profile alone (seedless 0-1/15 on door seeds 1-5; with the pose seeds 11/15); F2's clearance
+per body (13/15); a lead distance (9/15); the base line (14/15); F2's pull to the line (13/15); F2's clearance hinge
+targeting the profile's planned clearance (13/15; the 60-run set below).
+Decision: (user, 2026-12-01) stop the posture profile and keep 5B's shipped profile (`tilt_w200`). The branch keeps
+the code (switches off, profile-off logs byte-identical) and the record.
+Reason: on the 60-run door set the profile with the base line reached the R4 goal in 48 of 60 runs against 59 (`c7d`),
+57 (`tilt_w200`) and 60 (`rule_w600`); Fisher two-sided p 0.002, 0.025 and 0.0003. The mechanisms it targeted were
+fixed (a legal base line, F2 on it, the half-turn 0.81 m, no contacts) but the successes did not follow; the failures
+spread across mechanisms, mostly B5 holding at the door mouth.
+Benchmark scenario(s): `corpus_door.json` (R4's door from the hallway; seeds 1-5 smokes, seeds 1-20 the set).
+Metrics before / after: R4 goal 57/60 (`tilt_w200`) -> 48/60; half-turn 0.64 -> 0.81 m; contact runs 0 -> 0; the base's
+largest sideways error from its line over the last 2 m before the door 0.25 -> 0.12 m.
+Trade-offs / regressions: none on main (nothing merged).
+Keep old variant as baseline? Yes: Phase 5B as shipped.
+Follow-up: findings for the thesis and later work (branch `posture-profile`, `docs/experiments/posture-profile/results.md`,
+commit 6b93edf): (1) followed smoothly, the recorded lattice routes keep the base inside B5's 0.12 m base margin at the
+1.05 m door in 10 of 15 runs (the router pads by 0.01 m); a line planned with the margin keeps at least 0.133 m;
+(2) F2's clearance hinge (target 0.25 m, out of reach in the door) pushes whichever body is closest and moves the base
+about 0.2 m off a legal line in the turn; (3) F2 needs its pose seeds (every seedless variant 0/15); (4) gates of 15
+runs cannot judge a behaviour near 90 % (the control's 15/15 on seeds 1-5 was likely luck): judge on 60-run sets. Ideas
+kept: the router with B5's margin near doors; a hinge target from a planned clearance for 5B alone. The 0.1 s latency
+test of `medium_horizon_node` failed three times at the branch's close on a hot host: rerun on a cool host before any
+of the branch is merged.
+References: [posture profile spec](superpowers/specs/2026-11-29-posture-profile-design.md) (on main as approved; the
+branch carries Amendment 1 and the results).
 
 ## 2026-11-29 - Phase 5B fixes, close: the passage clearance and the inside side rule as defaults
 
