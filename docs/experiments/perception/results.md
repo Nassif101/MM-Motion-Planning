@@ -121,3 +121,78 @@ ground-truth classes are read by the test only, to judge the filters). About 10 
 | A confirmed obstacle would be forgotten where the robot cannot see it (under a beam the panel almost touches; the blind zone; a shadow) | decay ran on time alone | decay counts scan time in view without a hit; a voxel no ray reaches is neither cleared nor forgotten |
 | Over the box cap the whole layer was coarsened | one global grid factor | the places with the most boxes are coarsened tile by tile; faces elsewhere stay exact |
 | The layer's records grew for the whole mission | freed voxels were kept | a freed voxel's record is dropped after decay_s |
+
+## Checkpoint 1: unknown static obstacles through the lidar (2026-12-02)
+
+`ensembles.sh perceived p1` against `ensembles.sh given base_given` (the statics set's given runs redone on this code
+for the cells Task 1 changed: the gate, door then beam, the pallet; the campaign tool's resume check kept the 40
+low-beam runs and redid 60). Realistic plant, seeds 1-20, 5B's shipped defaults. Perceived: `--perception perceived
+--lidar`; the unknown obstacles (`known: false`) reach B5, F2 and the route planner through the lidar only. Stop check
+off (slice 2). Tables: `python3 tools/plant/perception_stats.py table --given ... --perceived ... --gate`.
+
+**Gate (anti-goals 1, 2, 3, 5): passed.** 480 perceived runs, **0 contact runs**, **0 phantom boxes**; no cell
+significantly worse than given; reference logs EQUAL x3; the perception package links neither the plant nor MuJoCo
+(labels cannot reach it). Perception time: p99 at most 16.6 ms a scan in the worst run (budget 30 ms), 0 runs over it.
+
+### Unknown statics (lattice routes)
+
+| Cell | Given | Perceived | p | Contact runs | Not reached | Median time given / perceived (s) | Smallest plant clearance, perceived (m) | Routes blocked | Phantoms | Detection delay (s) | Perception p99 (ms) |
+|---|---:|---:|---:|---:|---|---:|---:|---:|---:|---:|---:|
+| v2_door_then_beam_nav | 20/20 | 18/20 | 0.244 | 0 | 2 stalled | 52.8 / 55.5 | 0.036 | 0 | 0 | 2.32 | 7.76 |
+| v2_gate_right_swing_nav | 20/20 | 20/20 | 1.000 | 0 | | 36.9 / 37.0 | 0.082 | 0 | 0 | 2.12 | 16.64 |
+| v2_low_beam_123_nav | 20/20 | 20/20 | 1.000 | 0 | | 41.0 / 41.3 | 0.085 | 0 | 0 | 2.12 | 3.67 |
+| v2_low_beam_130_nav | 20/20 | 20/20 | 1.000 | 0 | | 40.7 / 41.4 | 0.111 | 0 | 0 | 2.12 | 4.28 |
+| v2_unknown_pallet_nav | 20/20 | 20/20 | 1.000 | 0 | | 44.4 / 43.7 | 0.297 | 20 | 0 | 2.12 | 6.14 |
+| **all** | 100/100 | 98/100 | | 0 | | | | | | | |
+
+- The pallet: in every perceived run the first route ran through it, was found blocked once the lidar had confirmed
+  it, and was re-planned (20 of 20 routes invalidated once); all 20 reach the goal.
+- Given, door then beam is now 20/20 (18/20 in Task 0): since Task 1 the route planner sees the gate's posts and walls.
+- The detection delay (first lidar return to the first box in the planners' world) is the confirmation time plus the
+  latency: 2.1-2.3 s.
+
+### E3's beam cells, the beam unknown (their own scenario routes)
+
+| Cell | Given | Perceived | Contact runs | Median time given / perceived (s) | Smallest plant clearance, perceived (m) | Detection delay (s) | Perception p99 (ms) |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| e3_beam_straight_1 (1.25 m) | 20/20 | 20/20 | 0 | 40.7 / 41.1 | 0.104 | 2.12 | 4.07 |
+| e3_beam_straight_2 (1.23 m) | 20/20 | 20/20 | 0 | 40.9 / 41.2 | 0.085 | 2.12 | 3.94 |
+| e3_beam_straight_3 (1.21 m) | 20/20 | 20/20 | 0 | 41.4 / 41.7 | 0.115 | 2.12 | 4.27 |
+| e3_beam_straight_4 (1.19 m) | 20/20 | 20/20 | 0 | 41.2 / 41.4 | 0.077 | 2.12 | 4.26 |
+| e3_beam_turn_1 | 20/20 | 20/20 | 0 | 35.5 / 36.1 | 0.161 | 2.12 | 4.28 |
+| e3_beam_turn_2 | 20/20 | 20/20 | 0 | 35.5 / 35.7 | 0.093 | 2.12 | 4.95 |
+| e3_beam_turn_3 | 20/20 | 20/20 | 0 | 35.6 / 35.8 | 0.127 | 2.12 | 4.99 |
+| e3_beam_turn_4 | 20/20 | 20/20 | 0 | 36.4 / 36.0 | 0.094 | 2.12 | 4.95 |
+| **all** | 160/160 | 160/160 | 0 | | | | |
+
+The perceived beam is passed with more room than the given one (smallest plant clearance 0.08-0.16 m against 0.04-0.12
+m given): the boxes are conservative to the voxel and, at range, to the coarsened export.
+
+### Nothing unknown: the phantom check (gaps: braces known; door: R4 from the hallway)
+
+| Set | Given | Perceived | Contact runs | Boxes exported | Phantoms | Perception p99, worst run (ms) |
+|---|---:|---:|---:|---:|---:|---:|
+| gaps (8 cells, 160 runs) | 155/160 | 155/160 | 0 | 0 | 0 | 4.90 |
+| door (3 cells, 60 runs) | 54/60 | 54/60 | 0 | 0 | 0 | 9.34 |
+
+Cell for cell the perceived runs equal the given ones: the same counts, the same median times, the same smallest
+clearances (the gap cells' 0.020-0.061 m, the door's 0.038-0.047 m). In 220 runs the perception exported no box at all:
+with nothing unknown in the scene it changes nothing.
+
+### Open at the checkpoint
+
+| Item | What | Proposal |
+|---|---|---|
+| Door then beam 18/20 | 2 stalled runs in the perceived condition (given 20/20; not significant, p = 0.24) | look at the two runs before slice 2; likely the beams' conservative boxes behind the gate |
+| Box cap | every run with an unknown obstacle reaches the 64-box cap at some time (at range the voxels are sparse and ragged), where the export coarsens; three turn cells exported 65-70 boxes | the cap check counts per tile, the final merge can differ by a few: fix (keep the per-tile boxes when the joint merge has more); consider the cap's value with B5's 8-pair budget |
+| New cell | `v2_unknown_pallet_nav` was added (no existing cell had an unknown obstacle in the route planner's band) | keep in the statics set |
+| Voxel rule | reworked after the review (hit share, clearing on sustained evidence, decay in view only), self tolerance 0.10 m from data | recorded above; no ruling needed unless the user objects |
+
+### Problems, causes, resolutions (Tasks 4-5)
+
+| Problem | Cause | Resolution |
+|---|---|---|
+| Every route-map change would stop the robot to re-plan | the goal manager's environment update always returned an active goal to planning | `update_environment(environment, replan)`: the session re-plans only a route the new map blocks |
+| A new goal's executor lost the perceived obstacles | each executor starts from the known world | the feed writes the current boxes to the world every cycle |
+| One obstacle needed 24 to 416 boxes and hit the cap | range noise leaves the confirmed voxels ragged | gaps of at most two voxels between confirmed voxels are filled before the merge (6 to 118 boxes) |
+| Wall time in a frame would break byte-identical reruns | the plan put the pipeline's milliseconds into the State header | counts in the frames, time in the summary only |
