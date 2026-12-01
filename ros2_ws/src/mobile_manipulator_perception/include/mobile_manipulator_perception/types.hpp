@@ -24,6 +24,9 @@ struct PerceptionConfig
   double self_tolerance_m = 0.03;        // the robot's and the panel's primitives grown by this
   double map_tolerance_m = 0.06;         // 3 sigma of the lidar's 0.02 m range noise
   double confirm_s = 2.0, gap_s = 1.0, decay_s = 10.0;  // spec 2 plan Task 11's persistence
+  // A voxel is confirmed when this many scans hit it within its streak (and the streak spans confirm_s): the range
+  // noise is an unbounded Gaussian, so a rare return more than map_tolerance_m off a known wall recurs in a voxel.
+  int confirm_hits = 5;
   double latency_s = 0.1;                // the simulated delay from a scan's end to its exports
   double route_period_s = 0.5;           // the route layer at 2 Hz
   int max_boxes = 64;

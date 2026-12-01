@@ -64,6 +64,23 @@ TEST(VoxelLayer, ConfirmsAfterConfirmS)
   EXPECT_GT(layer.revision(), revision);
 }
 
+TEST(VoxelLayer, ConfirmationNeedsEnoughHits)
+{
+  // range noise is unbounded: a rare far-out return on a known wall can recur in one voxel within gap_s; a voxel is
+  // confirmed only when confirm_hits scans hit it within the streak (5 by default)
+  mp::VoxelLayer sparse{mp::PerceptionConfig{}}, dense{mp::PerceptionConfig{}};
+  for (double t : {0.0, 1.0, 2.0, 3.0}) sparse.integrate(scan({kA}, t), scan({kA}, t), t);  // 4 hits over 3 s
+  EXPECT_FALSE(is_occupied(sparse, kA));
+  sparse.integrate(scan({kA}, 4.0), scan({kA}, 4.0), 4.0);  // the fifth
+  EXPECT_TRUE(is_occupied(sparse, kA));
+  for (double t : {0.0, 0.5, 1.0, 1.5, 2.0}) dense.integrate(scan({kA}, t), scan({kA}, t), t);  // 5 hits over 2 s
+  EXPECT_TRUE(is_occupied(dense, kA));
+  // two returns of one scan in the voxel count once
+  mp::VoxelLayer twice{mp::PerceptionConfig{}};
+  for (double t : {0.0, 1.0, 2.0}) twice.integrate(scan({kA, kA}, t), scan({kA, kA}, t), t);
+  EXPECT_FALSE(is_occupied(twice, kA));
+}
+
 TEST(VoxelLayer, GapToleratesAMissedScan)
 {
   mp::VoxelLayer layer{mp::PerceptionConfig{}};

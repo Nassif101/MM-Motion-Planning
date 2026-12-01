@@ -41,6 +41,7 @@ private:
     double first_hit = 0.0, last_hit = 0.0;  // the confirming streak's start; the last scan that hit it
     double last_miss = -1.0;                 // the last scan in which a ray passed through it
     int misses = 0;                          // such scans since the last hit
+    int hits = 0;                            // scans that hit it within the confirming streak
   };
   static std::uint64_t key(const Eigen::Vector3i & v);
   static Eigen::Vector3i unkey(std::uint64_t k);

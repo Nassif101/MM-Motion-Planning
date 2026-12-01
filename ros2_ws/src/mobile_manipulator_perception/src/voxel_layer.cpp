@@ -59,7 +59,7 @@ void traverse(const Eigen::Vector3d & a, const Eigen::Vector3d & b, double cell,
 VoxelLayer::VoxelLayer(const PerceptionConfig & config) : config_(config)
 {
   if (!(config_.voxel_m > 0.0) || !(config_.range_m > 0.0) || !(config_.z_max_m > config_.z_min_m) ||
-      !(config_.confirm_s >= 0.0) || !(config_.gap_s >= 0.0) || !(config_.decay_s > 0.0) || config_.clear_scans < 1 || !(config_.clear_margin_m >= 0.0))
+      !(config_.confirm_s >= 0.0) || !(config_.gap_s >= 0.0) || !(config_.decay_s > 0.0) || config_.clear_scans < 1 || config_.confirm_hits < 1 || !(config_.clear_margin_m >= 0.0))
     throw std::invalid_argument("VoxelLayer: invalid configuration");
 }
 
@@ -146,13 +146,17 @@ void VoxelLayer::integrate(const ScanPoints & clearing, const ScanPoints & occup
       cell = Cell{};
       cell.state = VoxelState::Candidate;
       cell.first_hit = t;
+      cell.hits = 1;
       blocks_.insert(key(block_of(voxel)));
     } else if (cell.state == VoxelState::Candidate && t - cell.last_hit > config_.gap_s) {
       cell.first_hit = t;  // the streak broke
+      cell.hits = 1;
+    } else if (cell.last_hit != t) {
+      ++cell.hits;  // once a scan, however many of its returns end here
     }
     cell.last_hit = t;
     cell.misses = 0;
-    if (cell.state == VoxelState::Candidate && t - cell.first_hit >= config_.confirm_s) {
+    if (cell.state == VoxelState::Candidate && cell.hits >= config_.confirm_hits && t - cell.first_hit >= config_.confirm_s) {
       cell.state = VoxelState::Occupied;
       changed = true;
     }
