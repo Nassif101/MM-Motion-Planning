@@ -142,6 +142,61 @@ TEST(BoxExport, ClutterInOnePlaceDoesNotInflateBoxesElsewhere)
   EXPECT_NE(exact, capped.end());
 }
 
+TEST(BoxExport, SmallGapsAreFilledNotTheOutside)
+{
+  // range noise leaves a perceived surface ragged: pits and missing voxels inside it. Gaps of at most max_gap voxels
+  // between two occupied voxels along an axis are filled (inside the obstacle's own extent: still a superset, and
+  // nothing passes through a 10 cm hole); wider gaps and everything outside stay as they are.
+  auto face = block(Vector3i(40, 0, 2), Vector3i(1, 12, 10));  // a face 12 x 10 voxels
+  const auto full = face;
+  const auto missing = [](const Vector3i & v) {
+    return (v.y() == 3 && v.z() == 5) || (v.y() == 7 && (v.z() == 6 || v.z() == 7)) || (v.y() == 10 && v.z() == 2);
+  };
+  face.erase(std::remove_if(face.begin(), face.end(), missing), face.end());
+  ASSERT_EQ(face.size(), full.size() - 4);
+  ASSERT_GT(mp::merge_boxes(face, kVoxel, 64).size(), 4u);  // the pits fragment it
+  const auto filled = mp::fill_gaps(face, 2);
+  EXPECT_EQ(filled.size(), full.size());
+  EXPECT_EQ(mp::merge_boxes(filled, kVoxel, 64).size(), 1u);
+  // a superset that does not grow: the same bounding box, every original voxel kept
+  for (const auto & v : face) EXPECT_NE(std::find(filled.begin(), filled.end(), v), filled.end());
+  for (const auto & v : filled) {
+    EXPECT_EQ(v.x(), 40);
+    EXPECT_GE(v.y(), 0);
+    EXPECT_LE(v.y(), 11);
+    EXPECT_GE(v.z(), 2);
+    EXPECT_LE(v.z(), 11);
+  }
+  // two posts three voxels apart stay two posts (a gap wider than max_gap); two voxels apart they close
+  auto posts = block(Vector3i(0, 0, 0), Vector3i(1, 1, 8));
+  const auto other = block(Vector3i(0, 4, 0), Vector3i(1, 1, 8));
+  posts.insert(posts.end(), other.begin(), other.end());
+  EXPECT_EQ(mp::fill_gaps(posts, 2).size(), posts.size());
+  EXPECT_EQ(mp::fill_gaps(posts, 3).size(), posts.size() + 3 * 8);
+  EXPECT_EQ(mp::fill_gaps(posts, 0).size(), posts.size());
+  EXPECT_TRUE(mp::fill_gaps({}, 2).empty());
+}
+
+TEST(BoxExport, TheExportFillsSmallGaps)
+{
+  // BoxExport::update fills gaps of fill_gap_voxels (2) before it merges: a face with a pit is one box
+  mp::PerceptionConfig config;
+  mp::VoxelLayer layer{config};
+  mp::BoxExport exporter{config};
+  auto face = block(Vector3i(40, 0, 2), Vector3i(1, 8, 8));
+  face.erase(std::remove_if(face.begin(), face.end(), [](const Vector3i & v) { return v.y() == 4 && v.z() == 5; }), face.end());
+  confirm(layer, face, 0.0);
+  ASSERT_EQ(layer.occupied().size(), 63u);
+  const auto boxes = exporter.update(layer);
+  ASSERT_EQ(boxes.size(), 1u);
+  EXPECT_LT((boxes[0].box.lo - Vector3d(40, 0, 2) * kVoxel).norm(), 1e-12);
+  EXPECT_LT((boxes[0].box.hi - Vector3d(41, 8, 10) * kVoxel).norm(), 1e-12);
+  // off, the export is the voxels exactly
+  mp::PerceptionConfig exact = config;
+  exact.fill_gap_voxels = 0;
+  EXPECT_GT(mp::BoxExport{exact}.update(layer).size(), 1u);
+}
+
 TEST(BoxExport, NoVoxelsNoBoxes)
 {
   EXPECT_TRUE(mp::merge_boxes({}, kVoxel, 64).empty());

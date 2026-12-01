@@ -20,6 +20,7 @@
 #include "mobile_manipulator_campaign/goal_records.hpp"
 #include "mobile_manipulator_campaign/observation_adapter.hpp"
 #include "mobile_manipulator_campaign/perception_feed.hpp"
+#include "mobile_manipulator_campaign/perception_metrics.hpp"
 #include "mobile_manipulator_campaign/mujoco_plant.hpp"
 #include "mobile_manipulator_medium/closed_loop.hpp"
 #include "mobile_manipulator_mpc/replay.hpp"
@@ -225,6 +226,9 @@ private:
   std::unique_ptr<mobile_manipulator_perception::Perception> perception_;
   std::unique_ptr<PerceptionFeed> feed_;
   std::optional<nlohmann::json> perception_note_;  // the last scan's counts, into the next State frame
+  // Task 5: the validation side (ground truth and labels; it judges the perception and feeds nothing back)
+  std::unique_ptr<PerceptionAudit> audit_;
+  std::uint64_t audit_applied_ = 0;
   std::vector<double> perception_ms_;             // update() wall time per scan: the summary only, never a frame
   long perception_boxes_max_ = 0, perception_unexplained_ = 0, route_layers_ = 0, routes_invalidated_ = 0;
   // the route map follows the perception's route layer; the tracked route is re-planned when the new map blocks it

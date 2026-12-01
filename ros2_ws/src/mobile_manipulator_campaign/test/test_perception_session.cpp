@@ -224,3 +224,24 @@ TEST(Session, PerceptionPersistsAcrossGoalsAndClearsOnReset)
   EXPECT_TRUE(s.perception()->layer().occupied().empty());
   EXPECT_EQ(s.perception_feed()->applied(), 0u);
 }
+
+TEST(Session, TheAuditFindsThePalletAndNoPhantom)
+{
+  // perception plan Task 5: the run's summary judges the perception against the plant's truth
+  mmc::Session s(perceived());
+  s.reset("v2_unknown_pallet_nav", "", std::nullopt, 1);
+  for (int k = 0; k < 250 && s.step_cycle(); ++k) {}
+  const auto audit = s.summary().at("perception_audit");
+  EXPECT_EQ(audit.at("phantom_boxes"), 0) << audit.dump();
+  ASSERT_FALSE(audit.at("first_return_s").at("pallet").is_null()) << audit.dump();
+  EXPECT_LT(audit.at("first_return_s").at("pallet").get<double>(), 0.35);  // in range from the start
+  ASSERT_FALSE(audit.at("detection_delay_s").at("pallet").is_null()) << audit.dump();
+  EXPECT_GE(audit.at("detection_delay_s").at("pallet").get<double>(), 2.0);  // confirm_s and the latency at least
+  EXPECT_LT(audit.at("detection_delay_s").at("pallet").get<double>(), 3.5);
+  // the given condition has no audit
+  mmc::SessionConfig given;
+  given.queue_frames = true;
+  mmc::Session g(given);
+  g.reset("v2_unknown_pallet_nav", "", std::nullopt, 1);
+  EXPECT_FALSE(g.summary().contains("perception_audit"));
+}

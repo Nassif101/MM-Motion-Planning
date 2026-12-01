@@ -440,6 +440,24 @@ void Session::reset(const std::string & scenario, const std::string & bag, std::
       mper::MapSubtraction(planner_boxes, pc.map_tolerance_m), routing_inputs ? routing_inputs->grid : nullptr);
     feed = std::make_unique<PerceptionFeed>(pc.latency_s);
   }
+  // Perception plan Task 5: what the planners were not told, as the plant has it (the unknown obstacles; a known box
+  // the map error moved), for the audit of the perception's output
+  std::unique_ptr<PerceptionAudit> audit;
+  if (perceived) {
+    std::vector<TrueObstacle> hidden;
+    for (std::size_t i = site_count; i < scene.boxes.size(); ++i) {
+      const bool moved = std::any_of(config_.map_error.begin(), config_.map_error.end(),
+                                     [&](const MapErrorOffset & offset) { return offset.box == scene.boxes[i].name; });
+      if (scene.box_known.at(i) && !moved) continue;
+      const auto & box = setup.boxes.at(i);  // the plant's copy
+      const double c = std::abs(std::cos(box.yaw)), sn = std::abs(std::sin(box.yaw));
+      const Eigen::Vector3d half(0.5 * (c * box.size.x() + sn * box.size.y()), 0.5 * (sn * box.size.x() + c * box.size.y()),
+                                 0.5 * box.size.z());
+      const int geom = mj_name2id(plant->plant().model(), mjOBJ_GEOM, ("scenario/" + box.name).c_str());
+      hidden.push_back({box.name, box.center - half, box.center + half, geom});
+    }
+    audit = std::make_unique<PerceptionAudit>(std::move(hidden));
+  }
 
   // commit: nothing below throws before the run starts (the stepper goes first: it refers to b5_, medium_, plant_)
   stepper_.reset();
@@ -477,6 +495,8 @@ void Session::reset(const std::string & scenario, const std::string & bag, std::
   planner_world_ = std::move(planner_world);
   perception_ = std::move(perception);
   feed_ = std::move(feed);
+  audit_ = std::move(audit);
+  audit_applied_ = 0;
   goals_ = std::move(goals_new);
   start_ = start_new;
   perturbation_ = perturbation;
@@ -750,6 +770,10 @@ bool Session::execute_cycle(bool holding)
   const double executed = now_s() - wall0;
   wall_s_ += executed;
   execution_wall_s_ += executed;  // a goal's wall_s counts execution work only (Task 14 review M1)
+  if (audit_ && feed_->applied() != audit_applied_) {  // Task 5: what the planners got this cycle, judged
+    audit_->on_applied(time(), feed_->boxes());
+    audit_applied_ = feed_->applied();
+  }
   if (config_.profile_timing && stepper_->b5_cycles_stepped() > b5_before) {  // E2 Task 9 (T7)
     const auto [solve, cycle] = b5_timing_sample(stepper_->last_b5_timing());
     b5_solve_s_.push_back(solve);
@@ -860,6 +884,7 @@ bool Session::execute_cycle(bool holding)
                                 {"tracks", update.tracks.size()}, {"unexplained", update.unexplained},
                                 {"self", update.self_removed}, {"known", update.known_removed}};
         feed_->push(std::move(update));
+        audit_->on_scan(scan->t_end, adapted.labels);
         observations_.push(std::move(adapted));
         observations_.take();  // counted, and consumed here
       } else {
@@ -1518,6 +1543,7 @@ json Session::summary() const
                              {"ms_max", ms.empty() ? 0.0 : ms.back()}, {"boxes_max", perception_boxes_max_},
                              {"unexplained_points", perception_unexplained_}, {"applied", feed_->applied()},
                              {"route_layers", route_layers_}, {"routes_invalidated", routes_invalidated_}};
+    s["perception_audit"] = audit_->summary();
   }
   if (!config_.map_error.empty()) s["map_error"] = map_error_json(config_.map_error);
   s["host"] = hostname();

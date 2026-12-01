@@ -156,6 +156,38 @@ std::vector<Aabb> merge_boxes(std::vector<Index> voxels, double voxel_m, int max
   return out;
 }
 
+std::vector<Index> fill_gaps(std::vector<Index> voxels, int max_gap)
+{
+  const auto less = [](const Index & a, const Index & b) { return xyz(a) < xyz(b); };
+  const auto same = [](const Index & a, const Index & b) { return xyz(a) == xyz(b); };
+  std::sort(voxels.begin(), voxels.end(), less);
+  voxels.erase(std::unique(voxels.begin(), voxels.end(), same), voxels.end());
+  if (max_gap < 1) return voxels;
+  // along each axis in turn (z, y, x): voxels on one line of that axis, in order; a short gap between two is filled
+  for (const int axis : {2, 1, 0}) {
+    const int u = (axis + 1) % 3, w = (axis + 2) % 3;
+    std::sort(voxels.begin(), voxels.end(), [&](const Index & a, const Index & b) {
+      return std::make_tuple(a(u), a(w), a(axis)) < std::make_tuple(b(u), b(w), b(axis));
+    });
+    std::vector<Index> added;
+    for (std::size_t i = 1; i < voxels.size(); ++i) {
+      const Index & a = voxels[i - 1], & b = voxels[i];
+      if (a(u) != b(u) || a(w) != b(w)) continue;
+      const int gap = b(axis) - a(axis) - 1;
+      if (gap < 1 || gap > max_gap) continue;
+      for (int k = 1; k <= gap; ++k) {
+        Index v = a;
+        v(axis) += k;
+        added.push_back(v);
+      }
+    }
+    voxels.insert(voxels.end(), added.begin(), added.end());
+  }
+  std::sort(voxels.begin(), voxels.end(), less);
+  voxels.erase(std::unique(voxels.begin(), voxels.end(), same), voxels.end());
+  return voxels;
+}
+
 BoxExport::BoxExport(const PerceptionConfig & config) : config_(config) {}
 
 void BoxExport::reset()
@@ -166,7 +198,7 @@ void BoxExport::reset()
 
 std::vector<PerceivedBox> BoxExport::update(const VoxelLayer & layer)
 {
-  const std::vector<Aabb> boxes = merge_boxes(layer.occupied(), layer.voxel_m(), config_.max_boxes);
+  const std::vector<Aabb> boxes = merge_boxes(fill_gaps(layer.occupied(), config_.fill_gap_voxels), layer.voxel_m(), config_.max_boxes);
   // a box takes the name of the previous box it overlaps most, the largest overlaps first; each name once
   struct Match
   {

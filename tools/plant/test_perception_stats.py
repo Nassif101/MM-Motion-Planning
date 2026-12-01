@@ -1,0 +1,83 @@
+"""Tests of perception_stats.py (perception plan Task 5: docs/superpowers/plans/2026-12-01-perception.md)."""
+import json
+
+import perception_stats as pst
+
+
+def write(root, name, cell, reached, contacts=0, stalled=False, timed_out=False, time_s=40.0, stats=None, audit=None,
+          script_success=None):
+    d = root / name
+    d.mkdir(parents=True)
+    summary = {"cell": cell, "reached": reached, "plant_contacts": contacts, "stalled": stalled, "timed_out": timed_out,
+               "time_s": time_s, "plant_min_clearance_m": 0.05}
+    if script_success is not None:
+        summary["script_success"] = script_success
+    if stats:
+        summary["perception_stats"] = stats
+    if audit:
+        summary["perception_audit"] = audit
+    (d / "summary.json").write_text(json.dumps(summary))
+
+
+def test_table_compares_the_conditions_per_cell(tmp_path):
+    given, perceived = tmp_path / "given", tmp_path / "perceived"
+    for seed in range(1, 11):
+        write(given, f"a-s{seed}", "a", True)
+        write(perceived, f"a-s{seed}", "a", seed <= 4, timed_out=seed > 4,
+              stats={"scans": 400, "ms_p99": 2.0 + seed, "boxes_max": 3, "routes_invalidated": 1},
+              audit={"phantom_boxes": 0, "detection_delay_s": {"pallet": 2.2}})
+    rows = pst.rows(given, perceived)
+    assert len(rows) == 1
+    row = rows[0]
+    assert (row["cell"], row["given"], row["perceived"]) == ("a", (10, 10), (4, 10))
+    assert row["p"] < 0.01  # 10/10 against 4/10: perceived lower
+    assert row["contact_runs"] == 0
+    assert row["not_reached"] == {"timeout": 6}
+    assert row["ms_p99"] == 12.0  # the worst run's
+    assert row["boxes_max"] == 3
+    assert row["routes_invalidated"] == 10
+    assert row["phantom_boxes"] == 0
+    assert row["detection_delay_s"] == 2.2
+    text = pst.markdown(rows)
+    assert "| a | 10/10 | 4/10 |" in text and "timeout 6" in text
+
+
+def test_table_marks_a_contact_run(tmp_path):
+    given, perceived = tmp_path / "given", tmp_path / "perceived"
+    write(given, "a-s1", "a", True)
+    write(perceived, "a-s1", "a", True, contacts=3)
+    write(perceived, "a-s2", "a", True)
+    row = pst.rows(given, perceived)[0]
+    assert row["contact_runs"] == 1
+    assert pst.gate(pst.rows(given, perceived)) == ["a: 1 contact run(s) in the perceived condition"]
+
+
+def test_gate_flags_a_significant_loss_and_phantoms(tmp_path):
+    given, perceived = tmp_path / "given", tmp_path / "perceived"
+    for seed in range(1, 21):
+        write(given, f"door-s{seed}", "door", True)
+        write(perceived, f"door-s{seed}", "door", seed <= 12, stalled=seed > 12, audit={"phantom_boxes": 1 if seed == 3 else 0})
+        write(given, f"gap-s{seed}", "gap", seed <= 18)
+        write(perceived, f"gap-s{seed}", "gap", seed <= 17)
+    problems = pst.gate(pst.rows(given, perceived))
+    assert any(p.startswith("door: reached 12/20 against 20/20") for p in problems)
+    assert any("phantom" in p for p in problems)
+    assert not any(p.startswith("gap") for p in problems)  # 17/20 against 18/20 is no significant loss
+
+
+def test_p99_over_scans_and_the_script_counts(tmp_path):
+    given, perceived = tmp_path / "given", tmp_path / "perceived"
+    write(given, "d-s1", "d", True, script_success=True)
+    write(perceived, "d-s1", "d", True, script_success=False, stats={"scans": 10, "ms_p99": 31.5, "boxes_max": 0})
+    row = pst.rows(given, perceived)[0]
+    assert row["perceived"] == (0, 1) and row["not_reached"] == {"script": 1}
+    assert pst.timing(perceived) == {"runs": 1, "ms_p99_worst": 31.5, "over_budget_runs": 1}
+
+
+def test_a_cell_missing_on_one_side_is_reported(tmp_path):
+    given, perceived = tmp_path / "given", tmp_path / "perceived"
+    write(given, "a-s1", "a", True)
+    write(perceived, "b-s1", "b", True)
+    cells = {r["cell"]: r for r in pst.rows(given, perceived)}
+    assert cells["a"]["perceived"] == (0, 0) and cells["b"]["given"] == (0, 0)
+    assert cells["a"]["p"] is None

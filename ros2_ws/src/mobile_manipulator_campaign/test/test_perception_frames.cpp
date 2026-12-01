@@ -253,6 +253,34 @@ TEST(PerceptionFrames, DISABLED_PipelineTime)
   }
 }
 
+// A diagnostic, not a gate: how many boxes the confirmed voxels of an unknown obstacle need exactly, against the cap.
+TEST(PerceptionFrames, DISABLED_BoxCount)
+{
+  for (const char * scenario : {"v2_low_beam_123_nav", "v2_unknown_pallet_nav", "v2_gate_right_swing_nav"}) {
+    const auto scans = scans_of(scenario, 900);
+    mper::Perception pipeline(kConfig, self_filter(kConfig.self_tolerance_m),
+                              mper::MapSubtraction(boxes_of(scenario, true), kConfig.map_tolerance_m), nullptr);
+    size_t k = 0;
+    for (const Labelled & scan : scans) {
+      const auto update = pipeline.update(scan.observation);
+      if (++k % 30 != 0) continue;
+      const auto voxels = pipeline.layer().occupied();
+      Eigen::Vector3i lo = voxels.empty() ? Eigen::Vector3i::Zero() : voxels.front(), hi = lo;
+      for (const auto & v : voxels) {
+        lo = lo.cwiseMin(v);
+        hi = hi.cwiseMax(v);
+      }
+      std::printf("%s t %.1f: voxels %zu, extent %d x %d x %d, exact boxes %zu, with gaps of 1 / 2 / 3 filled %zu / %zu / %zu "
+                  "(voxels %zu / %zu / %zu), exported %zu\n", scenario, update.t_scan_end,
+                  voxels.size(), hi.x() - lo.x() + 1, hi.y() - lo.y() + 1, hi.z() - lo.z() + 1,
+                  mper::merge_boxes(voxels, 0.05, 1000000).size(), mper::merge_boxes(mper::fill_gaps(voxels, 1), 0.05, 1000000).size(),
+                  mper::merge_boxes(mper::fill_gaps(voxels, 2), 0.05, 1000000).size(),
+                  mper::merge_boxes(mper::fill_gaps(voxels, 3), 0.05, 1000000).size(), mper::fill_gaps(voxels, 1).size(),
+                  mper::fill_gaps(voxels, 2).size(), mper::fill_gaps(voxels, 3).size(), update.boxes.size());
+    }
+  }
+}
+
 TEST(PerceptionFrames, NothingKnownBecomesAnObstacle)
 {
   // R4's door from the spine: walls, door frames and the ground at every range, the base turning

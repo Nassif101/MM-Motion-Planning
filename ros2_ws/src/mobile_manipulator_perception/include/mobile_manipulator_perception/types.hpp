@@ -33,6 +33,10 @@ struct PerceptionConfig
   double latency_s = 0.1;                // the simulated delay from a scan's end to its exports
   double route_period_s = 0.5;           // the route layer at 2 Hz
   int max_boxes = 64;
+  // Before the confirmed voxels are merged into boxes, gaps of at most this many voxels between two of them along an
+  // axis are filled: range noise leaves a surface ragged (one obstacle needed 24 to 416 exact boxes on the plant's
+  // scans, 6 to 118 with gaps of two filled), and the filling stays inside the obstacle's own extent.
+  int fill_gap_voxels = 2;
   // A scan hits a voxel when its unexplained returns there are at least this share of the rays that reached the
   // voxel (returns in it, rays through it, rays ending within clear_margin_m behind it). Close to a known wall a voxel
   // in front of it sees dozens of the wall's rays a scan and, rarely, one stray return: that is not a hit. A thin pole

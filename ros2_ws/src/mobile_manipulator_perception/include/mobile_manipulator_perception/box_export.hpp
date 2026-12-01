@@ -16,6 +16,10 @@ namespace mobile_manipulator_perception
 // superset of the voxels. Deterministic: sorted by (lo.x, lo.y, lo.z).
 std::vector<Aabb> merge_boxes(std::vector<Eigen::Vector3i> voxels, double voxel_m, int max_boxes);
 
+// The voxels plus every gap of at most `max_gap` voxels between two of them along x, y or z (one pass per axis, z
+// first): sorted, unique. A superset inside the voxels' own extent along each line.
+std::vector<Eigen::Vector3i> fill_gaps(std::vector<Eigen::Vector3i> voxels, int max_gap);
+
 class BoxExport
 {
 public:
