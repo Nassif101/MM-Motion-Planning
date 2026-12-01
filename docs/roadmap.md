@@ -689,6 +689,8 @@ thesis statistics, not as products. Campaign A showed the 3D clearance shortfall
      commit (sticky choices, tie-breaking, timers) so noise cannot toggle them; judged on outcome distributions.
 4. **5B:** F1 dense and F3 MINCO (F4 optional), with the compute question (MINCO's cheaper iterations could bring 5 Hz
    back on the Mac).
+   - **F1 and F3 (2026-12-01): F2 stays.** Fixed-duration MINCO (quintic C4) 54/60 door, 152/160 gap against F2's 57 and
+     155; F1 dense out on compute; no time allocation (decision log 2026-12-01).
    - **Posture profile (2026-11-29 to 2026-12-01): stopped.** A whole-route arm posture profile and a base line beside
      the lattice route reached the R4 goal in 48 of 60 door runs against 5B's 57-60 (decision log 2026-12-01).
    - **Late panel turns at doors (user observation, 2026-11-20, plant viewer).** F2 plans 8 s ahead but turns the
@@ -1796,6 +1798,30 @@ Trade-offs / regressions: a same-goal route update no longer solves every seed a
 Keep old variant as baseline? the representation and backend options remain in `medium.yaml` and `medium_bench`.
 Follow-up: Task 12 (closed loop): motion quality for both arm masks; Phase 6: tilted openings, contact points.
 References: [phase5a.md](experiments/medium-horizon/phase5a.md) "Open-loop bench, solver and seeds".
+
+## 2026-12-01 - F1 (dense) and F3 (MINCO) do not replace F2
+
+Phase: 5B, step 4 (the representations; user 2026-11-25: their own spec after the hand-over fixes)
+Component: `mobile_manipulator_medium` (the trajectory basis, configuration only)
+Problem / hypothesis: the trajectory representation might limit F2; F1 (dense) and F3 (MINCO) were contenders to
+replace it (user, 2026-12-01).
+Variants considered: F1 as F2's basis at 50 cubic segments (one per sample); F3 at fixed segment durations as F2's basis
+at quintic C4 on its six segments (exactly the set of minimum-jerk MINCO trajectories with those durations; a waypoint
+parameterization gives F2's solver nearly the same steps); MINCO's time allocation (Stage B) only on the failure
+evidence (user, 2026-12-01).
+Decision: (user, 2026-12-01) F2 stays the medium layer; no time allocation built.
+Reason: F3 reached the R4 goal in 54/60 door runs and 152/160 gap runs against F2's 57 and 155 (one-sided p 0.245 and
+0.286), beam 20/20 both, no contacts: not worse, better nowhere. F1 plans 25-50 times slower than F2 (median 2-2.8 s
+against the 0.14 s cap). Only 4 of 22 failures (F2 and F3, door and gap) are the arm short of time, below the gate's
+third.
+Benchmark scenario(s): the 5B sets (door 60, gap 160, beam 20).
+Metrics before / after: R4 57 -> 54/60, gap 155 -> 152/160, half-turn 0.64 -> 0.69 m (F2 -> F3); plan time p99 about
+equal; F1 out on compute.
+Trade-offs / regressions: none (configuration files only).
+Keep old variant as baseline? F2 is the medium layer.
+Follow-up: the thesis's RQ4 (the representation does not limit F2 on these sets); planners that need no initial guess
+are a separate question (user asked 2026-12-01). Branch `f1-f3`: `docs/experiments/f1-f3/results.md`.
+References: [F1/F3 design](superpowers/specs/2026-12-01-f1-f3-design.md) (on branch `f1-f3`).
 
 ## 2026-12-01 - The whole-route posture profile is stopped; Phase 5B stays as shipped
 
