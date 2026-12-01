@@ -96,3 +96,28 @@ Review by a separate reviewer (0 Critical, 2 Important, 9 Minor); every finding 
 
 In the perceived condition a run's `min_clearance_m` is measured against the planners' world, which lacks what they
 were not told: only `plant_min_clearance_m` compares across conditions (review M6).
+
+## Tasks 2-3: the filters and the voxel layer on the plant's scans (2026-12-02)
+
+Fixtures: `mobile_manipulator_campaign/test/test_perception_frames.cpp` (realistic plant, sweep scans; the points'
+ground-truth classes are read by the test only, to judge the filters). About 10 000 returns a scan (20 000 rays).
+
+| Check | Run | Result |
+|---|---|---|
+| Frames and stamps | the E3 gap's braces while the robot accelerates towards them | every brace return within 0.10 m of its box in the map frame, more than 99 % within 0.06 m |
+| Self-filter | the low beam (the arm lowers the panel while the base drives): 469 182 robot and 112 137 panel returns | survivors per tolerance: 0.03 m 2.8 %, 0.06 m 0.02 %, 0.08 m and above none; the filter takes nothing from the site, the beam or the ground up to 0.12 m (15 beam returns at 0.15 m). **Tolerance set to 0.10 m (5 sigma)** |
+| Known world | R4 from the spine (1500 cycles): 934 928 site returns | 448 lie beyond the 0.06 m map tolerance (0.05 %); none becomes a confirmed voxel, no box is exported |
+| Standing still | 12 s in the hallway beside R4's door; 12 s in the open yard | no robot or panel return survives; no voxel confirmed, no box |
+| Unknown obstacle | the pallet of `v2_unknown_pallet_nav` | more than 90 % of its returns survive; the exported boxes lie on the pallet within a voxel and the noise |
+| Time | `Perception::update` on these scans | p50 1.7 ms, p99 about 2 ms a scan (budget 30 ms; the gate is taken on the campaigns) |
+
+### Problems, causes, resolutions (Tasks 2-3 and their review)
+
+| Problem | Cause | Resolution |
+|---|---|---|
+| 2.8 % of the robot's own returns survived the self-filter | the tolerance (0.03 m) was 1.5 sigma of the range noise | 0.10 m, set from the table above |
+| A voxel could be confirmed from stray returns of a known wall | the range noise is an unbounded Gaussian: 0.135 % of a wall's returns lie more than 3 sigma in front of it, and close to a wall a voxel sees dozens of rays a scan | a scan hits a voxel only when its returns there are at least a tenth of the rays that reached it; five hit scans within the streak |
+| Rays beside a surface could clear the surface's own voxels | at range a voxel gets less than one return a scan, while rays pass through its empty part every scan | clearing needs three pass scans since the last hit AND a last hit one second old; rays clear only up to 0.10 m before their end |
+| A confirmed obstacle would be forgotten where the robot cannot see it (under a beam the panel almost touches; the blind zone; a shadow) | decay ran on time alone | decay counts scan time in view without a hit; a voxel no ray reaches is neither cleared nor forgotten |
+| Over the box cap the whole layer was coarsened | one global grid factor | the places with the most boxes are coarsened tile by tile; faces elsewhere stay exact |
+| The layer's records grew for the whole mission | freed voxels were kept | a freed voxel's record is dropped after decay_s |

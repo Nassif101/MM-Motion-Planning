@@ -22,6 +22,7 @@ find_package(OpenSSL REQUIRED)  # SHA-256 of the profile and models in the run l
 find_package(yaml-cpp REQUIRED)
 # Spec 2: the portable lattice planner (a plain CMake package; no ROS graph)
 find_package(mobile_manipulator_routing REQUIRED)
+find_package(mobile_manipulator_perception REQUIRED)
 
 # The glue: adapters, the MuJoCo plant behind the closed loop's interface, the node's arm command path, scenarios. No ROS
 # graph; it links B5's arm_stream (its stream points are B5's own code, beside the JTC sampler's message types).
@@ -91,6 +92,9 @@ if(BUILD_TESTING)
   target_link_libraries(test_generated_session campaign_cases campaign ament_index_cpp::ament_index_cpp)
   ament_add_gtest(test_perception_condition test/test_perception_condition.cpp TIMEOUT 900)
   target_link_libraries(test_perception_condition campaign_cases campaign ament_index_cpp::ament_index_cpp)
+  ament_add_gtest(test_perception_frames test/test_perception_frames.cpp TIMEOUT 900)
+  target_link_libraries(test_perception_frames campaign_cases campaign mobile_manipulator_perception::perception
+    ament_index_cpp::ament_index_cpp)
   ament_add_gtest(test_observations test/test_observations.cpp TIMEOUT 900)
   target_link_libraries(test_observations campaign_cases campaign ament_index_cpp::ament_index_cpp)
   ament_add_gtest(test_goal_script test/test_goal_script.cpp TIMEOUT 900)
