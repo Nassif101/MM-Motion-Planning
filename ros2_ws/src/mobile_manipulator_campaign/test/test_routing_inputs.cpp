@@ -90,6 +90,14 @@ TEST(RoutingInputs, AddsOnlyExplicitKnownGeometryInTheBaseHeightBand)
   EXPECT_TRUE(added.grid->blocked(30,30));
   EXPECT_FALSE(added.grid->blocked(40,40));
   EXPECT_GT(added.grid->revision(),empty.grid->revision());
+  // Perception Task 0-1 review M1: a box outside the band adds nothing: the grid, its revision and the fingerprint's
+  // known_additions are those of the map alone (a lattice run under an overhead beam is unchanged byte for byte)
+  const auto overhead=mc::load_routing_inputs(navigation.string(),robot(),payload(),(map.root/"map.yaml").string(),primitives.string(),{high});
+  EXPECT_EQ(overhead.grid->revision(),empty.grid->revision());
+  EXPECT_TRUE(overhead.metadata.at("known_additions").empty());
+  EXPECT_EQ(overhead.metadata,empty.metadata);
+  ASSERT_EQ(added.metadata.at("known_additions").size(),1u);
+  EXPECT_EQ(added.metadata.at("known_additions")[0].at("name"),"known");
   low.center.x()=std::numeric_limits<double>::infinity();
   EXPECT_THROW(mc::load_routing_inputs(navigation.string(),robot(),payload(),(map.root/"map.yaml").string(),primitives.string(),{low}),std::invalid_argument);
 }

@@ -281,3 +281,16 @@ TEST(World, RemovedMoverIsGone)
   EXPECT_EQ(movers[0].name, "worker");
   world.remove_mover("no such mover");  // not an error
 }
+
+TEST(World, ATrackSampleForgetsStaleMovers)
+{
+  // as a mover sample does: an entry whose last sample is more than kMoverStaleS behind is dropped
+  World world;
+  world.update_mover("worker", Vector2d(0.0, 0.0), Vector3d(0.5, 0.5, 1.8), 1.0);
+  world.update_track("track/1", Vector3d(1.0, 2.0, 0.9), 0.0, Vector3d(0.5, 0.5, 1.8), Vector3d::Zero(), 1.0);
+  world.update_track("track/1", Vector3d(1.0, 2.0, 0.9), 0.0, Vector3d(0.5, 0.5, 1.8), Vector3d::Zero(), 2.5);
+  // asked at the stale mover's own time it would still be listed if it had not been forgotten
+  const auto movers = world.movers_at(0.0, 1.5);
+  ASSERT_EQ(movers.size(), 1u);
+  EXPECT_EQ(movers[0].name, "track/1");
+}

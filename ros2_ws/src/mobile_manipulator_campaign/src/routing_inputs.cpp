@@ -69,13 +69,19 @@ bool intersects(const mr::Polygon & polygon, double x0, double y0, double x1, do
   return true;
 }
 
+// Whether the box reaches into the route map's height band (0.02-0.60 m): only such boxes are rasterized.
+bool in_route_band(const mobile_manipulator_navigation::Box & box)
+{
+  return !(box.center.z()+box.size.z()*0.5 < 0.02 || box.center.z()-box.size.z()*0.5 > 0.60);
+}
+
 void rasterize(const mr::GridSnapshot & grid, std::vector<mr::Cell> & known,
                const mobile_manipulator_navigation::Box & box)
 {
   if (!box.center.allFinite() || !box.size.allFinite() || (box.size.array()<=0).any() ||
       box.center.cwiseAbs().maxCoeff()>1e6 || box.size.maxCoeff()>1e6 || !std::isfinite(box.yaw))
     throw std::invalid_argument("invalid explicitly known routing box");
-  if (box.center.z()+box.size.z()*0.5 < 0.02 || box.center.z()-box.size.z()*0.5 > 0.60) return;
+  if (!in_route_band(box)) return;
   const double c=std::cos(box.yaw), s=std::sin(box.yaw);
   mr::Polygon polygon;
   for (const auto & sign:std::array<mr::Point2,4>{{{-1,-1},{1,-1},{1,1},{-1,1}}}) {
@@ -136,9 +142,16 @@ RoutingInputs load_routing_inputs(const std::string & navigation_root, const std
   out.costmap.cost_scaling_factor=inflation.scaling;
   auto grid=mr::load_map(map,inflation);
   if (std::abs(grid.resolution()-0.05)>1e-9) throw std::invalid_argument("the active routing primitive profile needs a 5 cm map");
-  if (!known_additions.empty()) {
+  // Perception Task 0-1 review M1: a box outside the band adds nothing (no new grid revision, no fingerprint entry),
+  // so a run whose scenario obstacles are all overhead plans on the map alone, as before the obstacles were passed.
+  std::vector<mobile_manipulator_navigation::Box> in_band;
+  for (const auto & box:known_additions) {
+    if (!box.center.allFinite() || !box.size.allFinite()) throw std::invalid_argument("invalid explicitly known routing box");
+    if (in_route_band(box)) in_band.push_back(box);
+  }
+  if (!in_band.empty()) {
     auto known=grid.known();
-    for (const auto & box:known_additions) rasterize(grid,known,box);
+    for (const auto & box:in_band) rasterize(grid,known,box);
     out.grid=std::make_shared<const mr::GridSnapshot>(grid.width(),grid.height(),grid.resolution(),grid.origin(),
       std::move(known),grid.observed(),inflation,grid.revision()+1);
   } else out.grid=std::make_shared<const mr::GridSnapshot>(std::move(grid));
@@ -190,7 +203,7 @@ RoutingInputs load_routing_inputs(const std::string & navigation_root, const std
   }
   nlohmann::json footprint=nlohmann::json::array(), additions=nlohmann::json::array();
   for (const auto & p:out.footprint) footprint.push_back({p.x,p.y});
-  for (const auto & box:known_additions) additions.push_back({{"name",box.name},
+  for (const auto & box:in_band) additions.push_back({{"name",box.name},
     {"center",{box.center.x(),box.center.y(),box.center.z()}},{"size",{box.size.x(),box.size.y(),box.size.z()}},{"yaw",box.yaw}});
   out.metadata={{"map_yaml_sha256",file_digest(map)},{"map_image_sha256",image_hash},
     {"map_metadata_sha256",fs::is_regular_file(metadata) ? nlohmann::json(file_digest(metadata)) : nlohmann::json(nullptr)},

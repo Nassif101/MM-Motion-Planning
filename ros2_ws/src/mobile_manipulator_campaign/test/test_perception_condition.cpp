@@ -12,6 +12,7 @@
 #include <mujoco/mujoco.h>
 
 #include "mobile_manipulator_campaign/session.hpp"
+#include "mobile_manipulator_plant/frames.hpp"
 
 namespace mmc = mobile_manipulator_campaign;
 namespace mmr = mobile_manipulator_routing;
@@ -52,6 +53,8 @@ mmr::Cell route_cell(const mmc::Session & s, double x, double y)
   return cell ? grid->occupancy(cell->x, cell->y) : mmr::Cell::Unknown;
 }
 
+const char * const kSiteBox = "Environment/NavigationObstacles/Building/BeamEast/proxy_0";
+
 std::string refusal(mmc::SessionConfig c, const std::string & scenario, const std::string & bag = "")
 {
   try {
@@ -83,6 +86,8 @@ TEST(Session, PerceivedKeepsKnownScenarioBoxes)
   ASSERT_TRUE(s.step_cycle());
   EXPECT_TRUE(world_has(s, "brace_left"));
   EXPECT_TRUE(world_has(s, "brace_right"));
+  EXPECT_TRUE(world_has(s, kSiteBox));  // and the site's own boxes
+  EXPECT_GT(s.world()->statics().size(), 500u);
 }
 
 TEST(Session, PerceivedWithholdsTheMovers)
@@ -144,7 +149,75 @@ TEST(Session, UnknownMapErrorBoxIsRefused)
   mmc::SessionConfig c = config(PerceptionCondition::Given);
   c.map_error = {{"no_such_box", 0.01, 0.0}};
   EXPECT_NE(refusal(c, "e3_gap_straight_1").find("no_such_box"), std::string::npos);
-  // a site box is part of the plant's own site model: it cannot be moved by a scenario's map error
+  // another scenario's obstacle is unknown here
   c.map_error = {{"gate_post_left", 0.01, 0.0}};
   EXPECT_NE(refusal(c, "e3_gap_straight_1").find("gate_post_left"), std::string::npos);
+  // a site box is part of the plant's own site model: a scenario's map error cannot move it
+  c.map_error = {{kSiteBox, 0.01, 0.0}};
+  EXPECT_NE(refusal(c, "e3_gap_straight_1").find(kSiteBox), std::string::npos);
+  // an obstacle outside the known world has no place in the map to be wrong about
+  c.map_error = {{"low_beam", 0.01, 0.0}};
+  EXPECT_NE(refusal(c, "v2_low_beam_123_nav").find("low_beam"), std::string::npos);
+}
+
+TEST(Session, MapErrorMovesAlongBothAxes)
+{
+  mmc::SessionConfig c = config(PerceptionCondition::Given);
+  c.map_error = {{"brace_left", 0.05, 0.0}, {"brace_right", -0.02, 0.04}};
+  mmc::Session s(c);
+  s.reset("e3_gap_turn_1", "", std::nullopt, 1);
+  const mjModel * m = s.plant().plant().model();
+  const int left = mj_name2id(m, mjOBJ_GEOM, "scenario/brace_left"), right = mj_name2id(m, mjOBJ_GEOM, "scenario/brace_right");
+  ASSERT_GE(left, 0);
+  ASSERT_GE(right, 0);
+  EXPECT_NEAR(m->geom_pos[3 * left], -2.3 + 0.05, 1e-9);
+  EXPECT_NEAR(m->geom_pos[3 * left + 1], -6.5, 1e-9);
+  EXPECT_NEAR(m->geom_pos[3 * right], -0.7 - 0.02, 1e-9);
+  EXPECT_NEAR(m->geom_pos[3 * right + 1], -6.5 + 0.04, 1e-9);
+}
+
+TEST(Session, AMapErrorLeavesTheRouteMapAtTheMapsPosition)
+{
+  // generated routes plan on the map: the right-swing gate's left post is where the scenario says, wherever the plant
+  // has it (0.5 m further along +y here)
+  mmc::SessionConfig c = config(PerceptionCondition::Given, true);
+  c.map_error = {{"gate_post_left", 0.0, 0.5}};
+  mmc::Session s(c);
+  s.reset("v2_gate_right_swing_nav", "", std::nullopt, 1);
+  EXPECT_EQ(route_cell(s, -1.0, -8.275), mmr::Cell::Occupied);
+  EXPECT_EQ(route_cell(s, -1.0, -8.275 + 0.5), mmr::Cell::Free);
+  EXPECT_NEAR(plant_geom_y(s, "scenario/gate_post_left"), -8.275 + 0.5, 1e-9);
+}
+
+TEST(Session, HelloRecordsTheCondition)
+{
+  mmc::SessionConfig c = config(PerceptionCondition::Perceived);
+  c.map_error = {{"brace_left", 0.0, -0.03}};
+  mmc::Session s(c);
+  s.reset("e3_gap_straight_1", "", std::nullopt, 1);
+  const auto frames = s.take_frames();
+  ASSERT_FALSE(frames.empty());
+  mobile_manipulator_plant::FrameType type{};
+  nlohmann::json hello;
+  std::vector<std::vector<float>> blocks;
+  size_t used = 0;
+  ASSERT_TRUE(mobile_manipulator_plant::decode(frames.front(), type, hello, blocks, used));
+  ASSERT_EQ(type, mobile_manipulator_plant::FrameType::Hello);
+  const auto & recorded = hello.at("config");
+  EXPECT_EQ(recorded.at("perception"), "perceived");
+  EXPECT_EQ(recorded.at("stop_check"), false);
+  ASSERT_EQ(recorded.at("map_error").size(), 1u);
+  EXPECT_EQ(recorded.at("map_error")[0].at("box"), "brace_left");
+  EXPECT_DOUBLE_EQ(recorded.at("map_error")[0].at("dy").get<double>(), -0.03);
+  // the summary carries the same
+  EXPECT_EQ(s.summary().at("perception"), "perceived");
+}
+
+TEST(Session, TheStopCheckIsRefusedUntilItExists)
+{
+  // Task 0-1 review M3: a flag the session would ignore must not produce runs that later count as stop-check runs
+  // (perception plan Task 7 replaces this test with the check's own)
+  mmc::SessionConfig c = config(PerceptionCondition::Given);
+  c.stop_check = true;
+  EXPECT_THROW(mmc::Session{c}, std::invalid_argument);
 }

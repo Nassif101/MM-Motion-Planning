@@ -204,6 +204,29 @@ def installed_sha256(path, container=CONTAINER):
     return out.stdout.split()[0] if out.returncode == 0 and out.stdout else ""
 
 
+SCENARIOS = "ros2_ws/src/mobile_manipulator_navigation/config/scenarios_site_v2.yaml"
+ROUTE_BAND_M = (0.02, 0.60)  # the route map's height band (routing_inputs.cpp rasterize)
+_scenarios = {}
+
+
+def route_additions(scenario, perception="given"):
+    """The names of the scenario obstacles a lattice run's route map takes (perception plan Task 1; the session's rule,
+    restated for the resume check): the obstacles reaching into the route band, all of them when given, the known ones
+    when perceived; sorted."""
+    if "all" not in _scenarios:
+        import yaml  # only lattice resumes need it
+        _scenarios["all"] = yaml.safe_load((ROOT / SCENARIOS).read_text())["scenarios"]
+    names = []
+    for obstacle in _scenarios["all"][scenario].get("obstacles") or []:
+        bottom = obstacle.get("z", 0.0)
+        if bottom + obstacle["height"] < ROUTE_BAND_M[0] or bottom > ROUTE_BAND_M[1]:
+            continue
+        if perception == "perceived" and obstacle.get("known", True) is False:
+            continue
+        names.append(obstacle["name"])
+    return sorted(names)
+
+
 def pending(runs, out_dir, container=CONTAINER):
     """The runs not yet done under out_dir (a campaign restarted where it stopped): no summary.json, or one written for
     other arguments (another bag, profile, timeout, lidar...: the summary records the arguments it ran with), or for
@@ -214,7 +237,10 @@ def pending(runs, out_dir, container=CONTAINER):
     loaded file unchanged; with none, no model. Installed files are hashed in `container` (I1), once each. Spec 2 Task
     9: a lattice run is also stale when its goal script has other bytes than its summary records, or when the installed
     plant_campaign's routing fingerprint (`--print-routing-fingerprint`: the files it resolves, the URDF, the effective
-    footprint and settings) differs from its summary's `routing` (review I5, I6)."""
+    footprint and settings) differs from its summary's `routing` (review I5, I6). Perception Task 0-1 review I1: the
+    summary's routing `known_additions` (the scenario's obstacles in the route map) is not part of that fingerprint: it
+    depends on the scenario and the condition and is compared with route_additions() instead (a run from before those
+    obstacles entered the route map is stale where the scenario has any)."""
     hashes = {}
     fingerprint = {}  # the installed binary's routing fingerprint, asked once (lattice runs only)
 
@@ -242,7 +268,14 @@ def pending(runs, out_dir, container=CONTAINER):
                     return False
             if "routing" not in fingerprint:
                 fingerprint["routing"] = routing_fingerprint(container)
-            if not fingerprint["routing"] or summary.get("routing") != fingerprint["routing"]:
+            installed = {k: v for k, v in fingerprint["routing"].items() if k != "known_additions"}
+            recorded = dict(summary.get("routing") or {})
+            additions = recorded.pop("known_additions", [])
+            if not installed or recorded != installed:
+                return False
+            scenario = r["args"][r["args"].index("--scenario") + 1]
+            perception = r["args"][r["args"].index("--perception") + 1] if "--perception" in r["args"] else "given"
+            if sorted(a["name"] for a in additions) != route_additions(scenario, perception):
                 return False
         if "--medium-config" in r["args"]:  # an explicit medium variant: the bytes the run used (E3 final review I2)
             medium = ROOT / r["args"][r["args"].index("--medium-config") + 1]

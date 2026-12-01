@@ -120,6 +120,16 @@ std::string hostname()
 }
 }  // namespace
 
+namespace
+{
+json map_error_json(const std::vector<MapErrorOffset> & offsets)
+{
+  json out = json::array();
+  for (const MapErrorOffset & offset : offsets) out.push_back({{"box", offset.box}, {"dx", offset.dx}, {"dy", offset.dy}});
+  return out;
+}
+}  // namespace
+
 Session::Session(SessionConfig config) : config_(std::move(config))
 {
   // E3 Task 1 (review I1): the row trace's analysis needs the command sent each cycle and the tracking estimate
@@ -131,6 +141,8 @@ Session::Session(SessionConfig config) : config_(std::move(config))
   if (config_.scan_decimation < 1) throw std::invalid_argument("Session: scan_decimation must be at least 1");
   if (config_.perception == PerceptionCondition::Perceived && !config_.lidar)
     throw std::invalid_argument("Session: the perceived condition needs the lidar");
+  // Task 0-1 review M3: no silent no-op; perception plan Task 7 wires the check and removes this
+  if (config_.stop_check) throw std::invalid_argument("Session: the stop check is not available yet (perception plan Task 7)");
   for (const MapErrorOffset & offset : config_.map_error)
     if (offset.box.empty() || !std::isfinite(offset.dx) || !std::isfinite(offset.dy))
       throw std::invalid_argument("Session: a map error names a box and finite offsets");
@@ -333,7 +345,7 @@ void Session::reset(const std::string & scenario, const std::string & bag, std::
   const bool perceived = config_.perception == PerceptionCondition::Perceived;
   std::vector<mobile_manipulator_navigation::Box> planner_boxes, route_additions;
   for (std::size_t i = 0; i < scene.boxes.size(); ++i) {
-    if (perceived && !scene.box_known[i]) continue;
+    if (perceived && !scene.box_known.at(i)) continue;
     planner_boxes.push_back(scene.boxes[i]);
     if (i >= site_count) route_additions.push_back(scene.boxes[i]);
   }
@@ -344,7 +356,7 @@ void Session::reset(const std::string & scenario, const std::string & bag, std::
     std::size_t index = scene.boxes.size();
     for (std::size_t i = site_count; i < scene.boxes.size(); ++i)
       if (scene.boxes[i].name == offset.box) index = i;
-    if (index == scene.boxes.size() || !scene.box_known[index])
+    if (index == scene.boxes.size() || !scene.box_known.at(index))
       throw std::invalid_argument("Session: map error: " + offset.box + " is not a known obstacle of scenario " + scenario +
                                   " (the site's own boxes are part of the plant's site model)");
     setup.boxes.at(index).center.x() += offset.dx;
@@ -501,6 +513,9 @@ void Session::reset(const std::string & scenario, const std::string & bag, std::
                       {"config", {{"medium", config_.medium},
                                   {"medium_config", config_.medium_config},
                                   {"lidar", config_.lidar},
+                                  {"perception", config_.perception == PerceptionCondition::Perceived ? "perceived" : "given"},
+                                  {"map_error", map_error_json(config_.map_error)},
+                                  {"stop_check", config_.stop_check},
                                   {"scan_decimation", config_.scan_decimation},
                                   {"timeout_s", timeout_s_},
                                   {"iteration_budget", config_.iteration_budget},
@@ -1380,10 +1395,7 @@ json Session::summary() const
   s["profile"] = profile_path_;
   s["lidar"] = config_.lidar;
   s["perception"] = config_.perception == PerceptionCondition::Perceived ? "perceived" : "given";
-  if (!config_.map_error.empty()) {
-    s["map_error"] = json::array();
-    for (const MapErrorOffset & offset : config_.map_error) s["map_error"].push_back({{"box", offset.box}, {"dx", offset.dx}, {"dy", offset.dy}});
-  }
+  if (!config_.map_error.empty()) s["map_error"] = map_error_json(config_.map_error);
   s["host"] = hostname();
   s["site_checksum"] = plant_ ? text_of(plant_->plant().model(), "site_checksum") : "";
   s["start_perturbation"] = {perturbation_(0), perturbation_(1), perturbation_(2)};

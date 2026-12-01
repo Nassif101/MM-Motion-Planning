@@ -100,10 +100,16 @@ int main(int argc, char ** argv)
       }
       else if (a == "--map-error") {  // BOX:DX,DY: the plant's copy of a known scenario box moved (m)
         const std::string v = next();
-        const auto colon = v.rfind(':'), comma = v.rfind(',');
+        const auto colon = v.rfind(':'), comma = v.find(',', v.rfind(':') == std::string::npos ? 0 : v.rfind(':'));
         if (colon == std::string::npos || comma == std::string::npos || comma < colon || colon == 0)
           throw std::invalid_argument("--map-error BOX:DX,DY");
-        config.map_error.push_back({v.substr(0, colon), std::stod(v.substr(colon + 1, comma - colon - 1)), std::stod(v.substr(comma + 1))});
+        const auto number = [](const std::string & text) {  // the whole text, or nothing (review M4)
+          std::size_t used = 0;
+          const double value = text.empty() ? 0.0 : std::stod(text, &used);
+          if (text.empty() || used != text.size()) throw std::invalid_argument("--map-error BOX:DX,DY: " + text + " is not a number");
+          return value;
+        };
+        config.map_error.push_back({v.substr(0, colon), number(v.substr(colon + 1, comma - colon - 1)), number(v.substr(comma + 1))});
       }
       else if (a == "--stop-check") config.stop_check = true;  // perception plan Task 7
       else if (a == "--profile") config.profile = next();

@@ -563,3 +563,48 @@ def test_perceived_needs_the_lidar_and_no_recorded_route():
         pc.runs_of(PERCEPTION_CELLS, seeds=1, mode="realistic", kinds=("f2",), perception="guessed")
     with pytest.raises(ValueError, match="scan_decimation"):
         pc.runs_of(PERCEPTION_CELLS, seeds=1, mode="realistic", kinds=("f2",), lidar=True, scan_decimation=0)
+
+
+# Task 0-1 review I1: with Task 1 a lattice run's route map takes the scenario's obstacles inside the route band, so its
+# summary's routing `known_additions` depends on the scenario and the condition; the installed binary's fingerprint
+# (asked without a scenario) has none.
+def lattice_run(tmp_path, scenario, perception="given", additions=()):
+    cells = [{"cell": scenario, "scenario": scenario}]
+    run = pc.runs_of(cells, seeds=1, mode="realistic", kinds=("f2",), routes="lattice", lidar=perception == "perceived",
+                     perception=perception)[0]
+    out = tmp_path / run["name"]
+    out.mkdir(parents=True)
+    routing = {"map_yaml_sha256": "m", "known_additions": [{"name": name} for name in additions]}
+    (out / "summary.json").write_text(json.dumps({"args": run["args"], **EFFECTIVE, "routing": routing}))
+    return run
+
+
+def test_resume_knows_a_lattice_runs_route_additions(tmp_path, installed, monkeypatch):
+    monkeypatch.setattr(pc, "routing_fingerprint", lambda container=None: {"map_yaml_sha256": "m", "known_additions": []})
+    # the right-swing gate: two posts on the ground (in the band), the shelf raised above it and flagged unknown
+    done = lattice_run(tmp_path / "a", "v2_gate_right_swing_nav", additions=("gate_post_left", "gate_post_right"))
+    assert pc.pending([done], tmp_path / "a") == []
+    # a summary from before Task 1 (no additions) is stale: the route map changed for this scenario
+    stale = lattice_run(tmp_path / "b", "v2_gate_right_swing_nav")
+    assert pc.pending([stale], tmp_path / "b") == [stale]
+    # a scenario with nothing in the band (an overhead beam) keeps its runs
+    beam = lattice_run(tmp_path / "c", "v2_low_beam_123_nav")
+    assert pc.pending([beam], tmp_path / "c") == []
+    # the pallet stands on the ground: in the route map when given, not when perceived (unknown)
+    given = lattice_run(tmp_path / "d", "v2_unknown_pallet_nav", additions=("pallet",))
+    assert pc.pending([given], tmp_path / "d") == []
+    perceived = lattice_run(tmp_path / "e", "v2_unknown_pallet_nav", perception="perceived")
+    assert pc.pending([perceived], tmp_path / "e") == []
+    wrong = lattice_run(tmp_path / "f", "v2_unknown_pallet_nav", perception="perceived", additions=("pallet",))
+    assert pc.pending([wrong], tmp_path / "f") == [wrong]
+    # another routing input still makes a run stale
+    monkeypatch.setattr(pc, "routing_fingerprint", lambda container=None: {"map_yaml_sha256": "other", "known_additions": []})
+    assert pc.pending([beam], tmp_path / "c") == [beam]
+
+
+def test_route_additions_are_the_obstacles_in_the_band():
+    assert pc.route_additions("v2_gate_right_swing_nav", "given") == ["gate_post_left", "gate_post_right"]
+    assert pc.route_additions("v2_low_beam_123_nav", "given") == []
+    assert pc.route_additions("v2_unknown_pallet_nav", "given") == ["pallet"]
+    assert pc.route_additions("v2_unknown_pallet_nav", "perceived") == []
+    assert pc.route_additions("v2_room_r4_nav", "given") == []

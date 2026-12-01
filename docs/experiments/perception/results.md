@@ -56,7 +56,9 @@ Totals: statics 78/80, beams 160/160, gaps 155/160, door 54/60, workers 52/60.
 ### The lidar does not change a run
 
 `e3_gap_turn_2`, seed 3, with and without `--lidar`: every frame but the Scan frames is byte-identical (the non-scan
-fingerprint equals the reference log's, 2293 frames); the log grows from 0.7 MB to 44 MB with 366 Scan frames. So the
+fingerprint equals the reference log's, 2293 frames); the log grows from 0.7 MB to 44 MB with 366 Scan frames. The
+same holds for a cell with a mover on lattice routes (`v2_worker_crossing_nav`, seed 2: 2298 equal frames, 366 Scan
+frames; Task 0-1 review). So the
 given runs take no lidar, and the perceived runs log every 100th scan (`--scan-decimation 100`; the perception
 consumes every scan). With full Scan frames the phase's ensembles would not fit the host's disk.
 
@@ -77,5 +79,20 @@ compares their fingerprints: EQUAL on this build (before any change of this phas
 
 | Date | Change | Affects |
 |---|---|---|
-| 2026-12-01 (Task 1) | With generated (lattice) routes the route planner's map now includes the scenario's obstacles inside its 0.02-0.60 m band (given: all of them; perceived: the known ones). Before, generated routes saw the static site map only. | Lattice runs of scenarios with obstacles in that band (`v2_gate_right_swing_nav`, `v2_door_then_beam_nav`: the gate's posts and walls). No reference log and no cell without such obstacles changes (R4's door set has none; overhead beams are outside the band). |
+| 2026-12-01 (Task 1) | With generated (lattice) routes the route planner's map now includes the scenario's obstacles inside its 0.02-0.60 m band (given: all of them; perceived: the known ones). Before, generated routes saw the static site map only. | Lattice runs of scenarios with obstacles in that band (`v2_gate_right_swing_nav`, `v2_door_then_beam_nav`: the gate's posts and walls; `v2_unknown_pallet_nav` given). A scenario whose obstacles are all outside the band (the overhead beams) keeps the map's grid, its revision and its routing fingerprint: no reference log and no such run changes, byte for byte (Task 0-1 review M1). The campaign tool's resume check compares a lattice run's route additions with the scenario's and the condition's (review I1): a run from before this change is stale where the scenario has obstacles in the band. |
 | 2026-12-01 (Task 1) | Scenario obstacles may carry `known: false` (the beams, the right-swing gate's shelf, the new pallet). The given condition, the ROS nodes and Unity ignore it. | The perceived condition only. |
+
+## Task 0-1 review (2026-12-02)
+
+Review by a separate reviewer (0 Critical, 2 Important, 9 Minor); every finding checked against the code first.
+
+| Problem | Cause | Resolution |
+|---|---|---|
+| Half of the map-error cells would have measured nothing | the corpus moved `brace_left` by dy in the four `e3_gap_turn_*` cells too, where the braces lie along x and the route runs north between them: a slide along the route | the turn cells move it +x; `tools/plant/test_perception_corpus.py` checks that every map-error cell narrows its gap by its size |
+| A resumed lattice campaign would skip runs made before Task 1 and rerun new ones forever | the resume check compared each run's whole routing record with a fingerprint taken without a scenario, and since Task 1 the record's route additions depend on the scenario and the condition | the additions are compared with the scenario's own (`route_additions`), the rest with the fingerprint |
+| A lattice run under an overhead beam got a new grid revision although nothing was added | every passed obstacle counted as an addition, in or out of the band | obstacles outside the band are neither added nor listed |
+| A run's header did not record its condition; `--stop-check` was accepted and ignored | not written; the flag was parsed ahead of Task 7 | the Hello's config carries `perception`, `map_error`, `stop_check`; the session refuses the stop check until Task 7 |
+| `--map-error a:0.01,-0.03,5` was read as dy = 5 | prefix parsing | the two numbers must be the whole text |
+
+In the perceived condition a run's `min_clearance_m` is measured against the planners' world, which lacks what they
+were not told: only `plant_min_clearance_m` compares across conditions (review M6).
