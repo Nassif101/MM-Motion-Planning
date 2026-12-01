@@ -1,7 +1,29 @@
 # Perception: lidar-perceived obstacles and workers in the known world (design)
 
-Date: 2026-11-28. Branch `perception` (off main 8a12cd2). Status: brainstormed 2026-11-27/28, awaiting the user's
-approval. Implementation starts after 5B (`phase5b-fixes`) is merged; this branch is rebased onto that main first.
+Date: 2026-11-28, re-checked 2026-12-01 after 5B. Branch `perception` (rebased onto main 6bc7f2f: 5B merged as
+1fcb578, the posture profile and F1/F3 closed, F2 stays). Status: brainstormed 2026-11-27/28, awaiting the user's
+approval.
+
+### Re-check after 5B (2026-12-01)
+
+The code this design builds on did not change between 8a12cd2 and 6bc7f2f: `World`, `CollisionModel`, the routing
+package, the plant's lidar, `LidarObservation` / `ObservationQueue`, and `Session::reset`'s `load_routing_inputs` call
+(still without known additions). 5B changed F2, B5's configuration and the session's forks. What it changes here:
+
+- **The comparison baselines are 5B's shipped defaults (`tilt_w200`):** R4 door goal 57/60, E3 gap 155/160, beam
+  20/20, 0 contacts. The phantom gate (anti-goal 3) compares the perceived condition with given runs of the same code
+  and defaults, rerun in this phase, not with these numbers.
+- **F2 now reasons about passages from `World`'s boxes** (passage detection, commitment, the passage clearance term
+  with its per-passage target, the inside side rule). Perceived boxes enter the same `World`, so these work unchanged,
+  but only once a passage is perceived: the mapped range must cover F2's view (`horizon_s` 8 s at 0.8 of v_max, a few
+  metres) with room to spare, and detection delay at passages is reported per cell.
+- **No shared feasibility contract between router, F2 and B5** (found 2026-11-28 at the 0.90 m core doors; not fixed
+  by the user's ruling). Perceived boxes can narrow a passage below what B5 executes (0.77 m robot + 2 × 0.12 m base
+  margin) while the router still admits it. In the perceived condition such cases are expected as holds or stalls,
+  counted as perception's cost and named in the results; fixing the contract is not this phase's work.
+- **Voxel conservatism stacks on B5's base margin** (0.12 m, which already contains 0.08 m for Unity's lidar
+  intrusion). Recorded as a known contributor to the perceived condition's loss in tight cells; the margin itself is
+  not retuned here.
 
 ## Intent
 
