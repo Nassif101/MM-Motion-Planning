@@ -197,6 +197,33 @@ TEST(BoxExport, TheExportFillsSmallGaps)
   EXPECT_GT(mp::BoxExport{exact}.update(layer).size(), 1u);
 }
 
+TEST(BoxExport, TheCapHoldsForAnyVoxelSet)
+{
+  // checkpoint 1: three cells exported 65-70 boxes against the cap of 64 (the cap was checked on the per-tile boxes,
+  // and the exact tiles were then merged together again, which is not always fewer boxes). Whatever the voxels: at
+  // most max_boxes boxes, every voxel covered.
+  for (unsigned seed = 1; seed <= 300; ++seed) {
+    std::mt19937 rng(seed);
+    std::uniform_int_distribution<int> where(-70, 70), height(1, 40), length(1, 30), cap(4, 64), pieces(3, 40), kind(0, 2);
+    std::set<std::tuple<int, int, int>> unique;
+    const int n = pieces(rng);
+    for (int i = 0; i < n; ++i) {  // ragged faces and bars across several tiles, like perceived surfaces
+      const int x = where(rng), y = where(rng), z = height(rng), l = length(rng), k = kind(rng);
+      std::uniform_int_distribution<int> skip(0, 5);
+      for (int a = 0; a < l; ++a)
+        for (int b = 0; b < 1 + l / 6; ++b)
+          if (skip(rng) != 0) unique.insert(k == 0 ? std::make_tuple(x + a, y + b, z) : k == 1 ? std::make_tuple(x + b, y + a, z)
+                                                                                                : std::make_tuple(x, y + a, z + b));
+    }
+    std::vector<Vector3i> voxels;
+    for (const auto & [x, y, z] : unique) voxels.emplace_back(x, y, z);
+    const int max_boxes = cap(rng);
+    const auto boxes = mp::merge_boxes(voxels, kVoxel, max_boxes);
+    ASSERT_LE(static_cast<int>(boxes.size()), max_boxes) << "seed " << seed;
+    ASSERT_TRUE(covered(boxes, voxels)) << "seed " << seed;
+  }
+}
+
 TEST(BoxExport, NoVoxelsNoBoxes)
 {
   EXPECT_TRUE(mp::merge_boxes({}, kVoxel, 64).empty());

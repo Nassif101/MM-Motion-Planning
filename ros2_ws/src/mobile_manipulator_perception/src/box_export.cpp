@@ -130,13 +130,21 @@ std::vector<Aabb> merge_boxes(std::vector<Index> voxels, double voxel_m, int max
     total += most->boxes.size();
   }
   if (static_cast<int>(total) <= max_boxes) {
-    // the tiles left exact are merged together again (a face across a tile edge is one box), the others as they are
+    // the tiles left exact are merged together again (a face across a tile edge is one box), the others as they are.
+    // The greedy merge of the joined tiles is usually fewer boxes than the tiles' own, not always: where it is more,
+    // the tiles' own boxes stay (their count is what the cap was met with).
     std::vector<Index> untouched;
+    std::size_t untouched_boxes = 0;
     for (const auto & [where, tile] : tiles) {
-      if (tile.factor == 1) untouched.insert(untouched.end(), tile.voxels.begin(), tile.voxels.end());
-      else add(tile.boxes, tile.factor);
+      if (tile.factor != 1) continue;
+      untouched.insert(untouched.end(), tile.voxels.begin(), tile.voxels.end());
+      untouched_boxes += tile.boxes.size();
     }
-    if (!untouched.empty()) add(coarse(untouched, 1), 1);
+    const std::vector<Cells> joined = untouched.empty() ? std::vector<Cells>{} : coarse(untouched, 1);
+    const bool join = joined.size() <= untouched_boxes;
+    if (join) add(joined, 1);
+    for (const auto & [where, tile] : tiles)
+      if (tile.factor != 1 || !join) add(tile.boxes, tile.factor);
     return sorted();
   }
 
