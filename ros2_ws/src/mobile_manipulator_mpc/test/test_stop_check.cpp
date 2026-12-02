@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <limits>
 
+#include "mobile_manipulator_mpc/controller.hpp"
 #include "mobile_manipulator_mpc/stop_check.hpp"
 #include "test_support.hpp"
 
@@ -141,7 +142,7 @@ TEST(StopCheck, PanelSweepIntoABeamFails)
 
 TEST(StopCheck, TheArmsBrakingTravelCounts)
 {
-  // the panel's rise while the shoulder lift brakes from 0.5 rad/s at 2 rad/s^2 (0.25 s, 0.0625 rad) comes on top of
+  // the panel's rise while the shoulder lift stops from 0.5 rad/s (B5's hold: over 0.5 s, 0.125 rad) comes on top of
   // its rise during the delay (0.05 s, 0.025 rad)
   const World high = world_of({mmn::Box{"probe", Vector3d(0.0, 0.0, 6.0), Vector3d(8.0, 8.0, 2.0), 0.0}});
   const double top_z = 5.0 - model().nearest(kStart, high.at(0.0, 0.0))->distance;
@@ -152,14 +153,42 @@ TEST(StopCheck, TheArmsBrakingTravelCounts)
   turn(3) = 0.5;
   StopCheckConfig instant = bounds();
   instant.arm_decel.setConstant(1e6);  // an arm that stops at once: the delay's rise alone
+  instant.arm_hold_min_s = 0.0;
   const double rise_delay = 0.5 - StopCheck(model(), instant).check(kStart, turn, Control::Zero(), beam_at(0.5), 0.0).min_distance_m;
   const double rise_full = 0.5 - StopCheck(model(), bounds()).check(kStart, turn, Control::Zero(), beam_at(0.5), 0.0).min_distance_m;
   EXPECT_GT(rise_delay, 0.005);
-  EXPECT_GT(rise_full, 2.0 * rise_delay);  // 0.0875 rad against 0.025 rad
+  EXPECT_GT(rise_full, 2.0 * rise_delay);  // 0.15 rad against 0.025 rad
   // a beam between the two: free for the arm that stops at once, not for the real one
   const World between = beam_at((rise_delay + rise_full) / 2.0 + 0.01);
   EXPECT_TRUE(StopCheck(model(), instant).check(kStart, turn, Control::Zero(), between, 0.0).ok);
   EXPECT_FALSE(StopCheck(model(), bounds()).check(kStart, turn, Control::Zero(), between, 0.0).ok);
+}
+
+TEST(StopCheck, TheArmStopsAsTheHoldDoes)
+{
+  // Task 6 qualification: B5's hold (safe_arm_hold) stops all joints together along a parabola over
+  // T = max(kArmHoldMinS = 0.5 s, the largest |v_j| / qdd_max_j): a joint at 0.1 rad/s travels 0.025 rad, not the
+  // 0.0025 rad of braking at its own limit. The check's arm sweep is that stop (measured on the plant: 0.027-0.033 rad
+  // from 0.10-0.12 rad/s, the delay included).
+  const StopCheck check(model(), bounds());  // arm_decel 2 rad/s^2, arm_hold_min_s 0.5
+  EXPECT_DOUBLE_EQ(StopCheckConfig{}.arm_hold_min_s, kArmHoldMinS);
+  Control slow = Control::Zero();
+  slow(3) = 0.1;
+  EXPECT_NEAR(check.check(kStart, slow, Control::Zero(), World{}, 0.0).stop_time_s, 0.05 + 0.5, 0.021);
+  Control fast = Control::Zero();
+  fast(3) = 0.1;
+  fast(5) = -1.5;  // 1.5 / 2 = 0.75 s: longer than the minimum, for every joint
+  EXPECT_NEAR(check.check(kStart, fast, Control::Zero(), World{}, 0.0).stop_time_s, 0.05 + 0.75, 0.021);
+  // the travel: the panel's rise under a far beam from the slow turn alone is that of 0.005 + 0.025 rad
+  const World high = world_of({mmn::Box{"probe", Vector3d(0.0, 0.0, 6.0), Vector3d(8.0, 8.0, 2.0), 0.0}});
+  const double top_z = 5.0 - model().nearest(kStart, high.at(0.0, 0.0))->distance;
+  const World beam = world_of({mmn::Box{"beam", Vector3d(0.0, 0.0, top_z + 0.5 + 0.1), Vector3d(8.0, 8.0, 0.2), 0.0}});
+  const double rise = 0.5 - check.check(kStart, slow, Control::Zero(), beam, 0.0).min_distance_m;
+  State turned = kStart;
+  turned(4) += 0.030;  // the shoulder lift 0.030 rad on
+  const double expected = 0.5 - model().nearest(turned, beam.at(0.0, 0.0))->distance;
+  EXPECT_NEAR(rise, expected, 0.002);
+  EXPECT_GT(rise, 0.005);
 }
 
 TEST(StopCheck, PresentIntrusionIsAnIncident)

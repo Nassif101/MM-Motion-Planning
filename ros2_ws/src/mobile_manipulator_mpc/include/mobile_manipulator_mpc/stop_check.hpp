@@ -23,6 +23,10 @@ struct StopCheckConfig
   double base_decel = 0.5;     // m/s^2
   double yaw_decel = 1.0;      // rad/s^2
   Eigen::Matrix<double, 6, 1> arm_decel = Eigen::Matrix<double, 6, 1>::Constant(1.0);  // rad/s^2 per joint
+  // The arm stops as B5's hold stops it (safe_arm_hold): all joints together over T = max(arm_hold_min_s, the
+  // largest |v_j| / arm_decel_j), each at constant deceleration (a joint travels v T / 2). The slowest stop the hold
+  // chooses; its faster variants travel less.
+  double arm_hold_min_s = 0.5;  // kArmHoldMinS
   double margin_m = 0.01;      // the sweep must keep this clearance to every obstacle
   double step_s = 0.04;        // the sweep's longest time step
   double reach_m = 2.5;        // boxes farther than this plus the sweep's travel from the base are left out

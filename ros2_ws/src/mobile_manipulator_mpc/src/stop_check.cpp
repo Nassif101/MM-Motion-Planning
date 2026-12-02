@@ -29,8 +29,8 @@ StopCheck::StopCheck(const CollisionModel & collision, StopCheckConfig config) :
   if (!(config_.delay_s >= 0.0) || !(config_.base_decel > 0.0) || !(config_.yaw_decel > 0.0) ||
       !(config_.arm_decel.array() > 0.0).all() || !(config_.margin_m >= 0.0) || !(config_.step_s > 0.0) ||
       !(config_.reach_m > 0.0) || !(config_.max_sample_travel_m > 0.0) || !(config_.lever_m > 0.0) ||
-      !(config_.retreat_m >= 0.0))
-    throw std::invalid_argument("StopCheck: delay, margin, retreat >= 0; decelerations, step, reach, travel, lever > 0");
+      !(config_.retreat_m >= 0.0) || !(config_.arm_hold_min_s >= 0.0))
+    throw std::invalid_argument("StopCheck: delay, margin, retreat, hold >= 0; decelerations, step, reach, travel, lever > 0");
 }
 
 StopCheck::Verdict StopCheck::sweep(const State & x, const Control & start, const World & world, double now) const
@@ -90,7 +90,13 @@ StopCheck::Verdict StopCheck::sweep(const State & x, const Control & start, cons
     t += dt;
     look(at, t, false);
   }
-  // then every axis brakes at its limit to rest
+  // then every axis brakes to rest: the base's axes at their limits, the arm's joints together as B5's hold stops them
+  // (each at the constant deceleration that stops it within the same T)
+  if (!u.tail<6>().isZero()) {
+    double hold = config_.arm_hold_min_s;
+    for (int j = 0; j < 6; ++j) hold = std::max(hold, std::abs(u(2 + j)) / config_.arm_decel(j));
+    for (int j = 0; j < 6; ++j) decel(2 + j) = std::max(std::abs(u(2 + j)) / hold, 1e-9);
+  }
   while ((u.array() != 0.0).any()) {
     const double dt = step_for(u);
     Control mean;

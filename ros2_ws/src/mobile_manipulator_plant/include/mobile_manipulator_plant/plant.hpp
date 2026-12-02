@@ -41,6 +41,9 @@ public:
   const PlantState & state() const { return state_; }
   const PlantState & true_state() const { return truth_; }  // now, without the state delays (logs, viewers)
   GroundTruth ground_truth() const;
+  // Perception plan Task 6: the physics substeps since reset in which a robot geom was in contact (the contacts
+  // ground_truth() reports, taken at every substep: a touch between two control samples counts).
+  long substep_contacts() const { return substep_contacts_; }
   std::vector<std::pair<std::string, Eigen::Vector2d>> mover_positions() const;
   struct MoverStatus
   {
@@ -107,6 +110,7 @@ private:
   };
   std::vector<Mover> movers_;
   long steps_ = 0;
+  long substep_contacts_ = 0;
   PlantState truth_;  // the state now; state_ is it after the state delay
   std::unique_ptr<BaseDrive> drive_;
   std::unique_ptr<ArmServo> servo_;

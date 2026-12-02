@@ -175,6 +175,43 @@ TEST_F(PlantIdeal, ContactsLoggedNotPushed)
   EXPECT_LT(truth.min_clearance_m, 0.0);
 }
 
+// Perception plan Task 6: the stop check's qualification needs every physics substep's contacts: a touch that begins
+// and ends between two 50 Hz samples leaves no trace in ground_truth() at the samples.
+TEST_F(PlantIdeal, SubstepContactsSeeATransientTouch)
+{
+  plant.reset({}, kYard, p.poses.at("carry"), 1);
+  EXPECT_EQ(plant.substep_contacts(), 0);
+  // the panel's corner farthest from the base's axis, turning at 1 rad/s: it sweeps 0.02 rad a control step
+  const Eigen::Isometry3d panel = plant.state().panel;
+  Eigen::Vector3d corner = panel.translation();
+  double radius = 0.0;
+  for (double sx : {-0.6, 0.6})
+    for (double sy : {-0.6, 0.6}) {
+      const Eigen::Vector3d c = panel * Eigen::Vector3d(sx, sy, 0.0);
+      const double r = std::hypot(c.x() - kYard.x, c.y() - kYard.y);
+      if (r > radius) {
+        radius = r;
+        corner = c;
+      }
+    }
+  const double angle = std::atan2(corner.y() - kYard.y, corner.x() - kYard.x);
+  // a 2 mm peg 2 mm inside the corner's arc, where the corner passes in the middle of the fourth step: only the
+  // corner's tip reaches it, for a fraction of a step
+  const double at = angle + 0.02 * 3.5, r = radius - 0.002;
+  const mmp::SceneBox peg = box("peg", {kYard.x + r * std::cos(at), kYard.y + r * std::sin(at), corner.z()}, {0.002, 0.002, 0.03}, at);
+  mmp::ScenarioSetup scenario;
+  scenario.boxes = {peg};
+  plant.reset(scenario, kYard, p.poses.at("carry"), 1);
+  for (int k = 0; k < 8; ++k) {
+    plant.step(twist(0.0, 1.0), 0.02);
+    EXPECT_TRUE(plant.ground_truth().contacts.empty()) << "a contact at the end of step " << k;
+  }
+  EXPECT_GT(plant.substep_contacts(), 0);   // seen between the samples
+  EXPECT_LT(plant.substep_contacts(), 10);  // and gone within a step's ten substeps
+  plant.reset(scenario, kYard, p.poses.at("carry"), 1);
+  EXPECT_EQ(plant.substep_contacts(), 0);
+}
+
 TEST_F(PlantIdeal, ClearanceToNearestBox)
 {
   mmp::ScenarioSetup s;

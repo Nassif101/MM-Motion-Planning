@@ -121,6 +121,7 @@ void Plant::reset(const ScenarioSetup & scenario, const Pose2 & start, const Vec
   for (int i = 0; i < 6; ++i) d_->qpos[qadr_arm_[i]] = std::clamp(q0(i), q_lo_(i), q_hi_(i));
   executed_.setZero();
   steps_ = 0;
+  substep_contacts_ = 0;
   moved_.clear();
   seed_ = seed;
   d_->time = 0.0;
@@ -291,6 +292,18 @@ void Plant::finish_substep()
 {
   update_movers(d_->time);
   mj_fwdPosition(m_, d_);  // current kinematics and contacts (ideal: logged only; realistic: mj_step pushed already)
+  // perception plan Task 6: a robot contact in this substep (ground_truth()'s filter: a wheel on the ground is none)
+  for (int c = 0; c < d_->ncon; ++c) {
+    const char * a = mj_id2name(m_, mjOBJ_GEOM, d_->contact[c].geom[0]);
+    const char * b = mj_id2name(m_, mjOBJ_GEOM, d_->contact[c].geom[1]);
+    const bool ar = starts_with(a, "robot/"), br = starts_with(b, "robot/");
+    if (!ar && !br) continue;
+    const char * robot = ar ? a : b;
+    const char * other = ar ? b : a;
+    if (other && std::string(other) == "ground" && std::string(robot).find("_wheel_") != std::string::npos) continue;
+    ++substep_contacts_;
+    break;
+  }
   if (lidar_) {  // Spec 2 Task 10: each cast batch records the configuration it was cast from
     AcquisitionState robot;
     robot.known = true;
