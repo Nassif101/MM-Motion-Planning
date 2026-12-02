@@ -217,3 +217,25 @@ B5 and F2 keep some state per obstacle name (the depth guard's references, the p
 an improvement to look at with the stop check (slice 2): naming by region instead of by box.
 
 The box cap's overflow (65-70 boxes in three turn cells) is fixed (commit ae5dbf2).
+
+## Task 6: the stop check qualified on the plant (2026-12-02)
+
+`mobile_manipulator_campaign/test/test_stop_check_qualification.cpp`: a generated-route session on the realistic
+plant drives, its goal is cancelled (the same controlled hold a refused command gets), and the plant's travel until it
+is at rest is compared with the stop check's own sweep from the state at the cancel. The check's bounds are those
+`stop_check_config` derives: the control period (0.02 s) plus the profile's command delay (0.03 s), the envelope's
+decelerations (0.5 m/s², 1.0 rad/s²), B5's arm hold.
+
+| Axis | Braking from | Seeds | Result |
+|---|---|---:|---|
+| Base | 0.15, 0.25 m/s and the cruise (at most 0.26 m/s on these routes) | 10 each | the check's sweep longer by at least 0.015 m; no substep contact |
+| Yaw (a turn in place) | 0.2 and 0.4 rad/s (up to 0.43) | 10 each | longer by at least 0.015 rad |
+| Arm (the right-swing gate's swing) | 0.10-0.12 rad/s, against the arm reference | 10 | within 2 mm of the plant |
+
+| Problem | Cause | Resolution |
+|---|---|---|
+| The arm's reference travelled about 0.012 rad more than the check assumed (0.027-0.033 rad from 0.1 rad/s against 0.015-0.020) | the check braked each joint at its own limit; B5's hold (`safe_arm_hold`) stops all joints together over at least 0.5 s | the check's arm sweep is the hold's stop: T = max(0.5 s, the largest \|v\|/qdd_max), each joint travelling v T / 2 |
+| A contact between two 50 Hz samples would go unnoticed in a qualification | the plant's ground truth is taken at the samples | `Plant::substep_contacts` counts the physics substeps with a robot contact |
+| The plant does not reach the envelope's 0.4 m/s cruise on these routes | F2's speed profile | qualified up to 0.26 m/s; higher speeds rest on the same constant-deceleration model |
+
+Measured cost of the check: p99 2.1 ms a call at R4's door with the site's 604 boxes (control period 20 ms).
