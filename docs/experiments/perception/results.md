@@ -196,3 +196,24 @@ with nothing unknown in the scene it changes nothing.
 | A new goal's executor lost the perceived obstacles | each executor starts from the known world | the feed writes the current boxes to the world every cycle |
 | One obstacle needed 24 to 416 boxes and hit the cap | range noise leaves the confirmed voxels ragged | gaps of at most two voxels between confirmed voxels are filled before the merge (6 to 118 boxes) |
 | Wall time in a frame would break byte-identical reruns | the plan put the pipeline's milliseconds into the State header | counts in the frames, time in the summary only |
+
+### The two door-then-beam stalls (2026-12-02)
+
+`v2_door_then_beam_nav`, perceived, seeds 7 and 9 (`medium_diag.py seeds`): the cell asks for the panel on edge through
+the 1.05 m gate and, 1.3 m behind it, under a 1.23 m beam; given exact boxes its smallest plant clearance is 0.04 m.
+
+| Seed | Where it stalls | F2's plans there |
+|---|---|---|
+| 7 | at the beam (x 0.14, past the gate) | infeasible in 161 of 235 cycles; the deepest pair is a wrist link or the panel against a `perceived/*` box of the beam, 0.055-0.086 m inside F2's margin |
+| 9 | before the gate (x -1.51), turned | infeasible in 141 of 213 cycles; every posture is blocked at a gate post once the lowered pose the beam needs is added (`left+lowered+blocked`) |
+
+Cause: the perceived beam is the true beam plus up to a voxel (its underside at 1.20 m for a true 1.23 m) and the
+noise shell; the pose that clears the true beam by a few centimetres no longer fits. This is the perception's cost in
+the phase's tightest sequencing cell (2 of 20, p 0.24), as accepted in the design; not tuned.
+
+Observed beside it: the perceived boxes' names change often (ids above 400 within one run): a box keeps its name only
+while it overlaps its predecessor most, and the ragged voxel set is re-merged into different boxes from scan to scan.
+B5 and F2 keep some state per obstacle name (the depth guard's references, the plans' deepest obstacle). Recorded as
+an improvement to look at with the stop check (slice 2): naming by region instead of by box.
+
+The box cap's overflow (65-70 boxes in three turn cells) is fixed (commit ae5dbf2).
