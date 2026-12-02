@@ -14,6 +14,7 @@ routes found blocked, and the validation audit's phantom boxes and detection del
 """
 import argparse
 import json
+import re
 import statistics
 import sys
 from collections import Counter
@@ -26,19 +27,34 @@ ROOT = Path(__file__).resolve().parents[2]
 BUDGET_MS = 30.0
 
 
+RUN_CELL = re.compile(r"^(?P<cell>.+?)-(?:f2|b5)-(?:ideal|realistic)(?:-|$)")
+
+
 def summaries(directory):
-    """{cell: [summary, ...]} of the runs under a set's directory."""
+    """{cell: [summary, ...]} of the runs under a set's directory. A run directory without a readable summary (the run
+    died) is a None entry under the cell its name gives (Task 4-5 review I3: it counts, as a run not reached)."""
     cells = {}
-    for path in sorted(Path(directory).glob("*/summary.json")):
+    root = Path(directory)
+    if not root.is_dir():
+        return cells
+    for run_dir in sorted(p for p in root.iterdir() if p.is_dir()):
         try:
-            summary = json.loads(path.read_text())
+            summary = json.loads((run_dir / "summary.json").read_text())
         except (OSError, ValueError):
+            m = RUN_CELL.match(run_dir.name)
+            cells.setdefault(m.group("cell") if m else re.sub(r"-s\d+(-n)?$", "", run_dir.name), []).append(None)
             continue
-        cells.setdefault(summary.get("cell", path.parent.name), []).append(summary)
+        cells.setdefault(summary.get("cell", run_dir.name), []).append(summary)
     return cells
 
 
+def ok(summary):
+    return summary is not None and plant_campaign.succeeded(summary)
+
+
 def why(summary):
+    if summary is None:
+        return "no summary"
     if summary.get("stalled"):
         return "stalled"
     if summary.get("timed_out"):
@@ -53,19 +69,21 @@ def rows(given_dir, perceived_dir):
     out = []
     for cell in sorted(set(given) | set(perceived)):
         g, p = given.get(cell, []), perceived.get(cell, [])
-        g_ok, p_ok = sum(plant_campaign.succeeded(r) for r in g), sum(plant_campaign.succeeded(r) for r in p)
-        stats = [r["perception_stats"] for r in p if "perception_stats" in r]
-        audits = [r["perception_audit"] for r in p if "perception_audit" in r]
+        g_ok, p_ok = sum(ok(r) for r in g), sum(ok(r) for r in p)
+        p_read, g_read = [r for r in p if r is not None], [r for r in g if r is not None]
+        stats = [r["perception_stats"] for r in p_read if "perception_stats" in r]
+        audits = [r["perception_audit"] for r in p_read if "perception_audit" in r]
         delays = [d for a in audits for d in (a.get("detection_delay_s") or {}).values() if d is not None]
         out.append({
             "cell": cell, "given": (g_ok, len(g)), "perceived": (p_ok, len(p)),
             "p": compare_variants.fisher_greater(g_ok, len(g), p_ok, len(p)) if g and p else None,
-            "contact_runs": sum((r.get("plant_contacts") or 0) > 0 for r in p),
-            "given_contact_runs": sum((r.get("plant_contacts") or 0) > 0 for r in g),
-            "not_reached": dict(Counter(why(r) for r in p if not plant_campaign.succeeded(r))),
-            "time_given": statistics.median(r["time_s"] for r in g if plant_campaign.succeeded(r)) if g_ok else None,
-            "time_perceived": statistics.median(r["time_s"] for r in p if plant_campaign.succeeded(r)) if p_ok else None,
-            "min_clearance": min((r["plant_min_clearance_m"] for r in p if r.get("plant_min_clearance_m") is not None),
+            "contact_runs": sum((r.get("plant_contacts") or 0) > 0 for r in p_read),
+            "given_contact_runs": sum((r.get("plant_contacts") or 0) > 0 for r in g_read),
+            "no_summary": (len(g) - len(g_read), len(p) - len(p_read)),
+            "not_reached": dict(Counter(why(r) for r in p if not ok(r))),
+            "time_given": statistics.median(r["time_s"] for r in g_read if ok(r)) if g_ok else None,
+            "time_perceived": statistics.median(r["time_s"] for r in p_read if ok(r)) if p_ok else None,
+            "min_clearance": min((r["plant_min_clearance_m"] for r in p_read if r.get("plant_min_clearance_m") is not None),
                                  default=None),
             "ms_p99": max((s["ms_p99"] for s in stats), default=None),
             "boxes_max": max((s.get("boxes_max", 0) for s in stats), default=None),
@@ -77,9 +95,21 @@ def rows(given_dir, perceived_dir):
 
 
 def gate(table):
-    """What fails the anti-goals: a perceived contact run, a significant loss against given, a phantom box."""
+    """What fails the anti-goals: a perceived contact run, a significant loss against given, a phantom box; and what
+    makes the comparison unsound (review I3): runs without a summary, unequal run counts, a cell on one side only, a
+    contact run in the given condition (the baseline itself is broken)."""
     problems = []
     for r in table:
+        if r["given"][1] == 0 or r["perceived"][1] == 0:
+            problems.append(f"{r['cell']}: no {'perceived' if r['perceived'][1] == 0 else 'given'} runs")
+            continue
+        if r["perceived"][1] != r["given"][1]:
+            problems.append(f"{r['cell']}: {r['perceived'][1]} perceived runs against {r['given'][1]} given")
+        for side, missing in zip(("given", "perceived"), r["no_summary"]):
+            if missing:
+                problems.append(f"{r['cell']}: {missing} run(s) without a summary ({side})")
+        if r["given_contact_runs"]:
+            problems.append(f"{r['cell']}: {r['given_contact_runs']} contact run(s) in the given condition")
         if r["contact_runs"]:
             problems.append(f"{r['cell']}: {r['contact_runs']} contact run(s) in the perceived condition")
         if r["p"] is not None and r["p"] < 0.05:

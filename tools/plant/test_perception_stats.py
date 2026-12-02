@@ -45,6 +45,7 @@ def test_table_compares_the_conditions_per_cell(tmp_path):
 def test_table_marks_a_contact_run(tmp_path):
     given, perceived = tmp_path / "given", tmp_path / "perceived"
     write(given, "a-s1", "a", True)
+    write(given, "a-s2", "a", True)
     write(perceived, "a-s1", "a", True, contacts=3)
     write(perceived, "a-s2", "a", True)
     row = pst.rows(given, perceived)[0]
@@ -81,3 +82,38 @@ def test_a_cell_missing_on_one_side_is_reported(tmp_path):
     cells = {r["cell"]: r for r in pst.rows(given, perceived)}
     assert cells["a"]["perceived"] == (0, 0) and cells["b"]["given"] == (0, 0)
     assert cells["a"]["p"] is None
+
+
+# Task 4-5 review I3: the gate must not pass a set whose runs died (no summary.json) or whose cells differ.
+def test_a_run_without_a_summary_counts_and_fails_the_gate(tmp_path):
+    given, perceived = tmp_path / "given", tmp_path / "perceived"
+    for seed in range(1, 21):
+        write(given, f"a-f2-realistic-s{seed}", "a", True)
+        if seed <= 15:
+            write(perceived, f"a-f2-realistic-s{seed}", "a", True)
+        else:
+            (perceived / f"a-f2-realistic-s{seed}").mkdir(parents=True)  # the run died: a directory, no summary
+    row = pst.rows(given, perceived)[0]
+    assert row["perceived"] == (15, 20)
+    assert row["not_reached"] == {"no summary": 5}
+    problems = pst.gate(pst.rows(given, perceived))
+    assert any("5 run(s) without a summary" in p for p in problems)
+
+
+def test_unequal_run_counts_and_one_sided_cells_fail_the_gate(tmp_path):
+    given, perceived = tmp_path / "given", tmp_path / "perceived"
+    for seed in range(1, 21):
+        write(given, f"a-s{seed}", "a", True)
+    for seed in range(1, 11):
+        write(perceived, f"a-s{seed}", "a", True)
+    write(given, "b-s1", "b", True)
+    problems = pst.gate(pst.rows(given, perceived))
+    assert any(p.startswith("a: 10 perceived runs against 20 given") for p in problems)
+    assert any(p.startswith("b: no perceived runs") for p in problems)
+
+
+def test_a_given_contact_run_is_reported(tmp_path):
+    given, perceived = tmp_path / "given", tmp_path / "perceived"
+    write(given, "a-s1", "a", True, contacts=2)
+    write(perceived, "a-s1", "a", True)
+    assert any("given" in p and "contact" in p for p in pst.gate(pst.rows(given, perceived)))
