@@ -81,6 +81,7 @@ TEST(Approach, ARouteBesideTheGateCrossesNothing)
   EXPECT_TRUE(mr::crossed_passages(line({{7.825, 12.0}, {7.825, 15.0}}), {}).empty());
   EXPECT_TRUE(mr::crossed_passages({}, {kR4}).empty());
   EXPECT_THROW(mr::crossed_passages(line({{0.0, 0.0}, {1.0, 0.0}}), {{{0.5, 0.0}, {0.5, 0.0}, 1.0}}), std::invalid_argument);
+  EXPECT_THROW(mr::crossed_passages(line({{0.0, 0.0}, {1.0, 0.0}}), {{{0.4, 0.0}, {0.6, 0.0}, 0.0}}), std::invalid_argument);
   EXPECT_TRUE(mr::crossed_passages({{7.825, 13.75, kHalfPi}}, {kR4}).empty());
 }
 
@@ -230,6 +231,9 @@ TEST(Approach, EndsAtAndStraightBetween)
   EXPECT_FALSE(mr::straight_between(line({{7.825, 13.95}, {7.825, 14.40}}), from, to));
   EXPECT_FALSE(mr::straight_between(line({{7.825, 12.95}, {7.825, 14.60}}), from, to));
   EXPECT_FALSE(mr::straight_between(line({{7.825, 12.95}, {7.825, 14.60}, {7.825, 14.40}}), from, to));
+  // Task 2 review I3: it moves, and reaches `to`
+  EXPECT_FALSE(mr::straight_between({from, from}, from, to));
+  EXPECT_FALSE(mr::straight_between(line({{7.825, 12.95}, {7.825, 13.90}}), from, to));
 }
 
 TEST(Approach, StraightUpTo)
@@ -247,6 +251,10 @@ TEST(Approach, StraightUpTo)
   EXPECT_FALSE(mr::straight_up_to(line({{7.825, 12.0}, {7.825, 14.40}}), from, far));  // does not start at `from`
   EXPECT_FALSE(mr::straight_up_to(line({{7.825, 12.95}, {7.825, 12.5}, {7.825, 14.40}}), from, far));  // backs up
   EXPECT_FALSE(mr::straight_up_to({from}, from, far));
+  // Task 2 review I3: poses that never move along the line
+  EXPECT_FALSE(mr::straight_up_to({from, from}, from, far));
+  EXPECT_FALSE(mr::straight_up_to({from, {from.x, from.y, from.yaw + 1.0}}, from, far));
+  EXPECT_FALSE(mr::straight_up_to({from, far}, from, from));
 }
 
 TEST(Approach, OnAxisAndLength)

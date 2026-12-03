@@ -263,5 +263,9 @@ TEST(CollisionPrefilter, WithoutStatsTheCountIsNotPaidFor)
     plain = std::min(plain, mean_ms([&] { model.rows(c->nominal, kDt, 0.0, *c->world, nullptr); }, 1));
   }
   std::printf("with the count %.3f ms, without stats %.3f ms\n", counted, plain);
+#if MPC_OPTIMIZED_BUILD
   EXPECT_LT(plain, 0.9 * counted);
+#else
+  GTEST_SKIP() << "timing only checked in an optimized build";
+#endif
 }

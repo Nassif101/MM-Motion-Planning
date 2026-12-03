@@ -49,7 +49,7 @@ Pose2 exit_pose(const Passage & passage, double run_out_m, const std::vector<dou
 // The given passages the route's polyline crosses, in route order, directed by the crossing; a passage crossed twice
 // appears twice. A passage's gate is the segment of `width_m` through the middle of its axis, normal to it; a crossing
 // goes from strictly one side of it to strictly the other. A route that starts or ends on the gate has not crossed it.
-// Throws std::invalid_argument for a passage without an axis (a == b).
+// Throws std::invalid_argument for a passage without an axis (a == b) or a width.
 std::vector<Passage> crossed_passages(const std::vector<Pose2> & route, const std::vector<GivenPassage> & given);
 
 // Whether the two lists cross the same passages in the same order and direction: pairwise, the middles within 0.5 m and
@@ -63,8 +63,8 @@ bool turns_in_place(const std::vector<Pose2> & poses, bool allow_at_start, bool 
 // Whether the poses end at `pose` (1e-4 m, 1e-4 rad).
 bool ends_at(const std::vector<Pose2> & poses, const Pose2 & pose);
 
-// Whether the polyline is the straight line between the two positions: it starts at `from` (1e-4 m), every pose lies
-// within 0.05 m of the line and between its ends (0.05 m), every chord within 0.09 rad of its direction.
+// Whether the polyline is the straight line between the two positions: it starts at `from` and ends at `to` (1e-4 m),
+// every pose lies within 0.05 m of the line, every chord within 0.09 rad of its direction (so it only advances).
 bool straight_between(const std::vector<Pose2> & poses, const Pose2 & from, const Pose2 & to);
 
 // The same up to `to`'s distance along the line only: what comes after may turn away. A polyline that ends before it is

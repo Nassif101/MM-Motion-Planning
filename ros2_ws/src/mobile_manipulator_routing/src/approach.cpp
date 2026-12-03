@@ -36,7 +36,7 @@ struct Crossing
 void find_crossings(const std::vector<Pose2> & route, const GivenPassage & given, std::vector<Crossing> & out)
 {
   const double length = distance(given.a, given.b);
-  if (!(length > kPoseM)) throw std::invalid_argument("a given passage has no axis");
+  if (!(length > kPoseM) || !(given.width_m > 0.0)) throw std::invalid_argument("a given passage has no axis or width");
   const Point2 axis{(given.b.x - given.a.x) / length, (given.b.y - given.a.y) / length};
   const Point2 middle{0.5 * (given.a.x + given.b.x), 0.5 * (given.a.y + given.b.y)};
   const double half = 0.5 * given.width_m;
@@ -93,6 +93,26 @@ struct Line
   Point2 origin;
   double length, ux, uy, yaw;
 };
+
+// Whether the poses start at `from` and follow the line to `to`: up to `to`'s distance along it, or all of them (`whole`).
+bool straight(const std::vector<Pose2> & poses, const Pose2 & from, const Pose2 & to, bool whole)
+{
+  if (poses.size() < 2 || separation(from, to) <= kPoseM || separation(poses.front(), from) > kPoseM) return false;
+  const Line line(from, to);
+  bool moved = false;
+  for (std::size_t i = 1; i < poses.size(); ++i) {
+    if (separation(poses[i - 1], poses[i]) <= kSamePositionM) continue;
+    moved = true;
+    const double yaw = std::atan2(poses[i].y - poses[i - 1].y, poses[i].x - poses[i - 1].x);
+    if (std::abs(wrap_angle(yaw - line.yaw)) > kAxisRad) return false;  // so the poses only advance along the line
+    const double s0 = line.along(poses[i - 1]), s1 = line.along(poses[i]);
+    const double t = !whole && s1 > line.length ? (line.length - s0) / (s1 - s0) : 1.0;  // the part before `to`
+    const double beside = line.beside(poses[i - 1]) + t * (line.beside(poses[i]) - line.beside(poses[i - 1]));
+    if (std::abs(beside) > kAxisM) return false;
+    if (!whole && s1 >= line.length - kPoseM) return true;
+  }
+  return moved;
+}
 }  // namespace
 
 void validate(const ApproachSettings & s)
@@ -176,35 +196,12 @@ bool ends_at(const std::vector<Pose2> & poses, const Pose2 & pose)
 
 bool straight_up_to(const std::vector<Pose2> & poses, const Pose2 & from, const Pose2 & to)
 {
-  const Line line(from, to);
-  if (poses.size() < 2 || !(line.length > kPoseM) || separation(poses.front(), from) > kPoseM) return false;
-  for (std::size_t i = 1; i < poses.size(); ++i) {
-    const double chord = separation(poses[i - 1], poses[i]);
-    if (chord <= kSamePositionM) continue;
-    const double yaw = std::atan2(poses[i].y - poses[i - 1].y, poses[i].x - poses[i - 1].x);
-    if (std::abs(wrap_angle(yaw - line.yaw)) > kAxisRad) return false;  // so the route advances along the line
-    const double s0 = line.along(poses[i - 1]), s1 = line.along(poses[i]);
-    const double t = s1 > line.length ? (line.length - s0) / (s1 - s0) : 1.0;  // the part before `to`
-    const double beside = line.beside(poses[i - 1]) + t * (line.beside(poses[i]) - line.beside(poses[i - 1]));
-    if (std::abs(beside) > kAxisM) return false;
-    if (s1 >= line.length - kPoseM) return true;
-  }
-  return true;
+  return straight(poses, from, to, false);
 }
 
 bool straight_between(const std::vector<Pose2> & poses, const Pose2 & from, const Pose2 & to)
 {
-  if (!straight_up_to(poses, from, to)) return false;
-  const Line line(from, to);
-  for (std::size_t i = 0; i < poses.size(); ++i) {
-    if (std::abs(line.beside(poses[i])) > kAxisM || line.along(poses[i]) < -kAxisM ||
-        line.along(poses[i]) > line.length + kAxisM)
-      return false;
-    if (i == 0 || separation(poses[i - 1], poses[i]) <= kSamePositionM) continue;
-    const double yaw = std::atan2(poses[i].y - poses[i - 1].y, poses[i].x - poses[i - 1].x);
-    if (std::abs(wrap_angle(yaw - line.yaw)) > kAxisRad) return false;
-  }
-  return true;
+  return straight(poses, from, to, true) && separation(poses.back(), to) <= kPoseM;
 }
 
 bool on_axis(const Pose2 & pose, const Passage & passage)

@@ -320,8 +320,10 @@ struct Search::Impl
     leg->advance(budget, canceled);
     output.statistics = leg->statistics();
     if (leg->status() == SearchStatus::Pending) return output;
-    output.poses = leg->poses();
-    output.smoothed = leg->smoothed();
+    if (leg->status() != SearchStatus::Canceled) {
+      output.poses = leg->poses();
+      output.smoothed = leg->smoothed();
+    }
     if (leg->status() == SearchStatus::Found) accept();
     finish(leg->status(), leg->reason());
     return output;

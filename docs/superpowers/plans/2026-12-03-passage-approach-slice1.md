@@ -166,26 +166,32 @@ struct RoutePlanner { /* as today */ std::vector<double> headings; };  // the la
    today plus `first_pass_*` equal to the totals.
 2. More than `max_passages` crossings: the first pass's result, every outcome `applied` false, reason
    "more than max_passages".
-3. A choice per passage: (run-in index, exit pose or not), first (`run_in_m`, with exit pose). Without a search:
-   the start between the approach pose and the entry drops the passage (reason "start inside the run-in"), keeping its
-   exit pose alone when `on_axis(start, passage)`; a goal less than `run_out_m` + 0.1 m past `far` along the axis leaves
-   no exit pose (Smac returns a one-pose route when start and goal share a cell).
+3. A choice per passage: (run-in index, exit pose or not), first (`run_in_m`, with exit pose). The run-in index only
+   grows and a dropped exit pose stays dropped, so the attempts are bounded. Without a search: a start inside the
+   first passage's run-in (along the axis at most `run_in_m` before `entry` and not past `far`, beside it at most half
+   the width) drops its approach pose (reason "start inside the run-in"), keeping the exit pose alone when
+   `on_axis(start, passage)`; a goal less than `run_out_m` + 0.1 m past the last passage's `far` along the axis leaves no
+   exit pose (Smac returns a one-pose route when start and goal share a cell); nor does a next passage whose `entry` is
+   nearer to `far` than `run_out_m` + `run_in_m`.
 4. Before a leg is searched: `FootprintChecker::pose_clear` of the approach and the exit pose on the validation
    grid, and a swept check of the straight segment between them (without an exit pose: up to `far`). An approach pose
    blocked: the next run-in. The exit pose blocked: without it. Reason "pose blocked".
-5. Legs: start to approach 1, approach 1 to exit 1, exit 1 to approach 2, ..., to the goal; each a `Leg`, capped at
-   `leg_iterations` Smac iterations (0: 2 x the first pass's + 4,096); over the cap: a failed leg, reason
-   "leg over its cap". A leg between the same two poses is searched once per request (kept for the next attempt).
-6. The first failure decides what is tried next, and the attempt starts again with the changed choice:
-   - the leg to an approach pose not Found, not `ends_at` it, or turning in place (allowed: at the route's first
-     pose): that passage's next run-in; none left: the passage dropped;
-   - the approach-to-exit leg not Found, not `ends_at`, turning in place or not `straight_between`: that passage's
-     exit pose dropped;
-   - the leg after an exit pose turning in place, or not Found when it leads to the goal: that exit pose dropped;
-   - without an exit pose, the leg after the approach pose not `straight_up_to` `far`, turning in place (allowed: at
-     the route's last pose) or not Found: the passage dropped.
-   Each passage has at most one attempt per run-in plus one, so the attempts are bounded. A dropped passage contributes
-   no poses. All dropped: the first pass's route.
+5. Legs: start to approach 1, approach 1 to exit 1, exit 1 to approach 2, ..., to the goal; each a `Leg` with a cap of
+   `leg_iterations` Smac iterations (0: 2 x the first pass's + 4,096), kept inside `Leg` over all its re-plans: it fails
+   at exactly the cap, reason "leg over its cap", however the work is cut into calls (Task 2 review I1, I2). A leg
+   between the same two poses is searched once per request (kept for the next attempt). Work is counted as the
+   iterations Smac ran, not as its counter (which keeps the last search's value when a search ends in `begin`).
+6. The first failing leg decides what is tried next, and the attempt starts again with the changed choice. A leg fails
+   when it is not Found, does not `ends_at` its pose (every leg but the last), turns in place (but at the route's first
+   and at the route's last pose), or breaks its straightness (approach to exit: `straight_between`; an exit pose alone:
+   `straight_between` from the start; approach without exit: `straight_up_to` `far`). What it costs, in this order:
+   - a turn in place at the leg's first pose: the passage that pose belongs to (its exit pose dropped; an approach
+     pose: as the leg after it, below);
+   - a leg to an approach pose: that passage's next run-in; none left: the passage dropped;
+   - a leg to an exit pose: that exit pose dropped (an exit pose alone: the passage dropped);
+   - the leg to the goal, or the leg after an approach pose without its exit: from an exit pose, that exit pose
+     dropped; from an approach pose, that passage dropped.
+   A dropped passage contributes no poses. All dropped: the first pass's route.
 7. The joined route (legs concatenated, each joint pose once) replaces the first pass's when every leg is Found, at
    least one passage is applied, `length_m(joined) <= length_m(first pass) + detour_m x applied`, and
    `same_crossings(crossed_passages(joined), the first pass's list)`. Otherwise the first pass's route, whole, with the outcomes'
@@ -228,7 +234,10 @@ a wall at y 2.9 to 3.1 with a 1.05 m door from x 3.45 to 4.5, axis x = 3.975; th
     (every approach pose meets the wall at y 0.1): Found, poses equal the switch-off result, the outcome not applied,
     reason "pose blocked".
   - `Search.ALegOverItsCapKeepsTheFirstPass`: `approach.leg_iterations = 1`: Found, poses equal the switch-off
-    result, the outcome's reason "leg over its cap".
+    result, the outcome's reason "leg over its cap"; with budgets {1000000, 1, 7, 256} and `leg_iterations` one less
+    than the first leg needs: identical results and statistics.
+  - `Search.TwoDoorsInARowDropTheFirstExitPose`: a second wall 0.8 m behind the first, its door on the same axis: both
+    passages applied, the first without its exit pose; no in-place turn inside the route.
   - `Search.SlicingDoesNotChangeTheLegs`: the applied case with budgets {1000000, 1, 7, 256} as in
     `SlicingDoesNotChangeTheResult`: identical poses and outcomes.
   - `Search.CancelBetweenLegsIsCanceled`: advance with budget {64, 524288} until `statistics.legs >= 1`, then
