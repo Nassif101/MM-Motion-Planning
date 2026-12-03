@@ -1,7 +1,9 @@
 # Route search: an aligned approach to narrow passages (design)
 
 Date: 2026-12-03. Branch `review-fixes` (off `perception` at `c1090a8`). Status: approved by the user
-2026-12-03 (revised before that after the builder check and the design review).
+2026-12-03 (revised before that after the builder check and the design review, and after the approval for the second
+design review's findings: the exit pose can be dropped on its own, the detection's rules quantified, the search-work
+gate split).
 Item 1 of the plan adopted on 2026-12-03 (roadmap decision log, "External pipeline review").
 
 ## Intent
@@ -70,18 +72,24 @@ The session passes the setting and logs the outcome; it is otherwise unchanged.
 - **Narrow passages on the first pass's route.** At a route point, the free width is the distance to the nearest
   occupied cell left of the direction of travel plus the distance to the nearest one right of it (Euclidean, on the
   validation grid: unknown cells free; not rays across the route, which read too wide on a crooked crossing). The
-  two cells count only when the segment between them straddles the route point and lies within 45 degrees of the
-  normal to the direction of travel (a wall ahead, or a wall on one side only, is no passage). A passage is a run of
-  consecutive route points whose free width is at or below `approach.narrow_width_m`; a run is split where the route
-  turns by more than 45 degrees. Its gate is the pair of cells with the smallest free width in the run (the first in
-  route order on ties); the gate's centre is their midpoint; its axis is the normal of the line between them, in the
-  direction of travel. Its entry and its far side are where the passage's two walls begin and end along the axis,
-  found with rays normal to the axis from points on it (for R4's door, the jambs' faces). At R4 this reading gives,
-  on all 159 first passes, the axis exactly north through x = 7.825.
+  two cells count only when the route point sees them at least 135 degrees apart (they lie on either side of it, not
+  both ahead: two cells of a wall 0.5 m ahead are within 90 degrees) and the segment between them lies within 45
+  degrees of the normal to the direction of travel. The free width is the sum of the two distances less one cell
+  (cell centres to edges: the true opening). A passage is a run of consecutive route points whose free width is at or
+  below `approach.narrow_width_m`; a run is split where the direction of travel has turned by more than 45 degrees
+  since the run's first point (a corridor's bend turns in small steps). Its gate is the pair of cells with the
+  smallest free width in the run (the first in route order on ties); the gate's centre is their midpoint; its axis is
+  the normal of the line between them, in the direction of travel. Its entry and its far side are the ends of the
+  stretch of the axis around the gate on which the rays to both sides, normal to the axis, meet an occupied cell
+  within the gate's width plus 0.10 m in all (so a wall that runs on along one side of the room does not extend the
+  passage; for R4's door, the jambs' faces). Two boxes offset along the lane have a skewed closest pair, whose axis
+  can point into a box: the pose checks below then refuse it, and the passage is left as the first pass had it. A
+  first reading of these rules gave, at R4 on all 159 first passes, the axis exactly north through x = 7.825; slice 2
+  measures the rules as written here again.
 - **Approach and exit pose.** Both on the axis, at a lattice state, with the lattice heading nearest to the axis:
   the approach pose `approach.run_in_m` before the entry, the exit pose `approach.run_out_m` past the far side (the
-  base's rear has then left the passage). A goal nearer to the far side than the exit pose takes the exit pose's
-  place. Two passages on one axis closer together than run-out plus run-in are joined into one; otherwise the first
+  base's rear has then left the passage). A goal nearer to the far side than the exit pose (or
+  within 0.1 m of it) leaves no exit pose. Two passages on one axis closer together than run-out plus run-in are joined into one; otherwise the first
   one's exit pose is dropped. For an axis between two lattice headings the poses are up to 0.23 rad off the axis
   (within 0.09 rad for 46 % of directions); every site door is on a lattice heading. This limit is stated, not
   solved.
@@ -95,17 +103,24 @@ The session passes the setting and logs the outcome; it is otherwise unchanged.
   - every leg but the route's last ends exactly at its pose (not at another state within the goal tolerance), and
     consecutive legs meet there;
   - no leg turns in place except at the route's start or at the route's goal;
-  - the leg from the approach pose to the exit pose is the straight line between them.
-  Otherwise the approach pose is tried at the shorter run-ins of `approach.run_in_steps_m`; when none is applied the
-  passage contributes no poses, and the leg across it is an ordinary search between its neighbours.
+  - the leg from the approach pose to the exit pose is the straight line between them, or, without an exit pose, the
+    leg from the approach pose is straight up to the passage's far side.
+  What failed decides what is tried next: an approach pose that is blocked or not reached is tried at the shorter
+  run-ins of `approach.run_in_steps_m`; an exit pose that is blocked, not reached straight or turned at is dropped, the
+  approach pose kept (a tight exit side does not cost the aligned entry); when neither is left the passage contributes
+  no poses, and the leg across it is an ordinary search between its neighbours.
 - **A start inside a passage's run-in** drops that passage's approach pose. Its exit pose is kept when the start is
   on the axis (within 0.09 rad and one cell), as after a re-plan beside a door.
 - **Never worse than the first pass.** The joined route replaces the first pass's only when every leg is found and
   validated, its length is at most the first pass's plus `approach.detour_m` per applied passage, and the detection
-  run on it finds no passage that the first pass did not have (a leg must not take another door). An exhausted
+  run on it finds the first pass's passages, in order and direction (a leg must not take another door; the same passage
+  is one whose centre lies within 0.5 m and whose axis agrees within 0.5 rad, since an aligned crossing shifts the gate
+  found by a cell or two). An exhausted
   budget, a capped or failed leg, a longer detour or a new passage: the first pass's route is the result, whole.
 - **The outcome is logged.** With the switch on, the route record carries, per passage, the gate, whether the
   approach was applied, the run-in used, or the reason it was not. With the switch off the record is as today.
+- **A route map that changes while the legs are searched** (the perceived route layer, at most 2 Hz) makes the search
+  Stale, as today; more search work per request makes that more likely. Slice 2 counts it in perceived mode.
 - **Determinism.** The detection and the poses follow from the grid, the footprint and the first pass's route only.
 
 ## Slices and gates
@@ -129,10 +144,11 @@ The session passes the setting and logs the outcome; it is otherwise unchanged.
    lattice heading and one between two headings, a wall ahead, a wall on one side, two doors in a row on one axis and
    on two, a start inside the run-in on and off the axis. Offline: on the 159 requests the detected poses equal
    slice 1's; over the V2 scenarios' routes no route is lost and the passages found are listed.
-   Search work per request, the first pass and the legs together: Smac iterations plus validation cell tests at most
-   three times the first pass's, on the door requests and on each V2 scenario route; the wall time of a tick (p99
-   over those searches, the heuristic's set-up for each leg included) reported against today's. Beyond three times,
-   checkpoint 2 decides whether only the part of the route around a passage is planned again; that needs a design of
+   Search work per request, the first pass and the legs together, on the door requests and on each V2 scenario route:
+   Smac iterations at most the larger of three times the first pass's and one tick's 4,096; validation cell tests at
+   most three times the first pass's; the planning hold at most 0.2 s (10 ticks) longer than today's; the wall time of
+   a tick (p99 over those searches, the heuristic's set-up for each leg included) at most 1.5 times today's. A
+   request with a forced fallback is measured apart. Beyond any of these, checkpoint 2 decides whether only the part of the route around a passage is planned again; that needs a design of
    its own (the first pass's raw plan gives the lattice states to cut at) and is not in this plan.
    Then the door set again. **Checkpoint 2 (user):** the switch on by default, and the reference logs re-frozen.
 
@@ -147,9 +163,9 @@ Each task: test first, one commit, a review prompt file (git-ignored) and a revi
   first pass's iterations plus one tick's 4,096.
 - An exit pose, so that the route is straight through the passage for a goal off the axis as well (leaving a room
   into the hallway turns right behind the door). Where the leg after it would turn in place at the exit pose, the
-  passage is not applied; slice 1 reports how often.
-- The search-work gate at three times the first pass's work: the first pass alone is today's work, and the legs
-  cost about as much again.
+  exit pose is dropped and the passage keeps its approach pose; slice 1 reports how often.
+- The search-work gate in four separate numbers (above): iterations and cell tests differ by two orders of magnitude,
+  so one sum would hide either; the hold and the tick's wall time are what the running robot feels.
 - Every leg is a whole Smac search; planning only around the passage is kept back for the search-work gate.
 - The reverse trip is measured offline only until checkpoint 1 (a closed-loop cell needs a baseline set of its own).
 - The legs live in `Search`, not in the session: `session.cpp` carries uncommitted perception work on `perception`.
@@ -157,8 +173,7 @@ Each task: test first, one commit, a review prompt file (git-ignored) and a revi
 
 ## Left to the builder
 
-The search radius and the sampling of the free width; whether the free width is taken between cell centres or cell
-edges (R4's 1.05 m door reads 1.10 m between centres); how the legs' statistics add up; the names of the settings;
+The search radius and the sampling of the free width; how the legs' statistics add up; the names of the settings;
 where the session reads the switch (a `plant_campaign` flag for the experiments).
 
 ## Checks

@@ -86,6 +86,8 @@ std::vector<Passage> crossed_passages(const std::vector<Pose2> & route, const st
 bool turns_in_place(const std::vector<Pose2> & poses, bool allow_at_start, bool allow_at_end);
 bool ends_at(const std::vector<Pose2> & poses, const Pose2 & pose);          // 1e-4 m and 1e-4 rad
 bool straight_between(const std::vector<Pose2> & poses, const Pose2 & from, const Pose2 & to);  // 0.09 rad, 0.05 m
+bool straight_up_to(const std::vector<Pose2> & poses, const Pose2 & from, const Pose2 & to);  // up to `to` only
+bool same_crossings(const std::vector<Passage> &, const std::vector<Passage> &);  // middles 0.5 m, axes 0.5 rad
 bool on_axis(const Pose2 & pose, const Passage &);                             // 0.09 rad, 0.05 m
 double length_m(const std::vector<Pose2> & poses);
 }
@@ -149,7 +151,7 @@ marked costmap, blocking cells, `first_end` and retry count. `Leg(planner, start
 
 ```cpp
 struct SearchConfiguration { /* as today */ ApproachSettings approach; };
-struct PassageOutcome { Passage passage; bool applied = false; double run_in_m = 0.0; std::string reason; };
+struct PassageOutcome { Passage passage; bool applied = false, exit_pose = false; double run_in_m = 0.0; std::string reason; };
 struct SearchStatistics { /* as today: the first pass and the legs summed */
   std::size_t first_pass_expansions = 0, first_pass_cell_tests = 0, legs = 0; };
 struct SearchResult { /* as today */ std::vector<PassageOutcome> passages; };  // empty with the switch off
@@ -164,23 +166,29 @@ struct RoutePlanner { /* as today */ std::vector<double> headings; };  // the la
    today plus `first_pass_*` equal to the totals.
 2. More than `max_passages` crossings: the first pass's result, every outcome `applied` false, reason
    "more than max_passages".
-3. Per passage, in route order, candidate run-ins `run_in_m` then `run_in_steps_m`. Not applied, without a search,
-   when the start lies between the approach pose and the entry (reason "start inside the run-in"); the exit pose is
-   then kept if `on_axis(start, passage)`. A goal nearer to `far` than `run_out_m` (along the axis) takes the exit
-   pose's place: the leg from the approach pose ends at the goal and must be `straight_between` up to `far` only.
+3. A choice per passage: (run-in index, exit pose or not), first (`run_in_m`, with exit pose). Without a search:
+   the start between the approach pose and the entry drops the passage (reason "start inside the run-in"), keeping its
+   exit pose alone when `on_axis(start, passage)`; a goal less than `run_out_m` + 0.1 m past `far` along the axis leaves
+   no exit pose (Smac returns a one-pose route when start and goal share a cell).
 4. Before a leg is searched: `FootprintChecker::pose_clear` of the approach and the exit pose on the validation
-   grid, and a swept check of the straight segment between them; a failure moves to the next run-in (reason
-   "pose blocked").
+   grid, and a swept check of the straight segment between them (without an exit pose: up to `far`). An approach pose
+   blocked: the next run-in. The exit pose blocked: without it. Reason "pose blocked".
 5. Legs: start to approach 1, approach 1 to exit 1, exit 1 to approach 2, ..., to the goal; each a `Leg`, capped at
    `leg_iterations` Smac iterations (0: 2 x the first pass's + 4,096); over the cap: a failed leg, reason
-   "leg over its cap".
-6. A passage is applied when its approach leg `ends_at` the approach pose, the approach-to-exit leg `ends_at` the
-   exit pose and is `straight_between`, and no leg `turns_in_place` (allowed: at the route's first pose, and at the
-   route's last pose). Otherwise the next run-in; with none left the passage contributes no poses and its neighbours
-   are joined by one ordinary leg.
+   "leg over its cap". A leg between the same two poses is searched once per request (kept for the next attempt).
+6. The first failure decides what is tried next, and the attempt starts again with the changed choice:
+   - the leg to an approach pose not Found, not `ends_at` it, or turning in place (allowed: at the route's first
+     pose): that passage's next run-in; none left: the passage dropped;
+   - the approach-to-exit leg not Found, not `ends_at`, turning in place or not `straight_between`: that passage's
+     exit pose dropped;
+   - the leg after an exit pose turning in place, or not Found when it leads to the goal: that exit pose dropped;
+   - without an exit pose, the leg after the approach pose not `straight_up_to` `far`, turning in place (allowed: at
+     the route's last pose) or not Found: the passage dropped.
+   Each passage has at most one attempt per run-in plus one, so the attempts are bounded. A dropped passage contributes
+   no poses. All dropped: the first pass's route.
 7. The joined route (legs concatenated, each joint pose once) replaces the first pass's when every leg is Found, at
    least one passage is applied, `length_m(joined) <= length_m(first pass) + detour_m x applied`, and
-   `crossed_passages(joined)` equals the first pass's list. Otherwise the first pass's route, whole, with the outcomes'
+   `same_crossings(crossed_passages(joined), the first pass's list)`. Otherwise the first pass's route, whole, with the outcomes'
    reasons ("leg failed: ...", "detour", "another passage").
 8. `resolved_goal`, `kind`, `length_m`, `smoothed` (all legs smoothed) describe the returned route; `reason` gains
    " ; approach applied at N of M passages" when M > 0.
@@ -204,16 +212,21 @@ a wall at y 2.9 to 3.1 with a 1.05 m door from x 3.45 to 4.5, axis x = 3.975; th
     length + 1.0; `statistics.legs` 3; `statistics.expansions > statistics.first_pass_expansions`.
   - `Search.BothDirectionsAreApplied`: start (3.975, 5.0, -pi/2), goal (1.0, 1.5, pi): applied, the approach pose
     (3.975, 3.75, -pi/2) and the exit pose (3.975, 2.4, -pi/2) on the route.
-  - `Search.AGoalNearerThanTheExitPoseTakesItsPlace`: goal (3.975, 3.4, pi/2): applied; the route ends at the goal;
+  - `Search.AGoalNearerThanTheExitPoseTakesItsPlace`: goal (3.975, 3.4, pi/2): applied, `exit_pose` false; the route ends at the goal;
     no pose with y above 3.4 + 1e-6; no in-place turn.
   - `Search.StartInsideTheRunInKeepsTheFirstPass`: start (3.6, 2.4, 0.8) (0.5 m before the entry, off the axis):
     Found; poses equal the switch-off result; the outcome not applied, reason "start inside the run-in".
   - `Search.ABlockedPoseFallsBackToAShorterRunIn`: `door_room()` with one extra box behind the 0.65 m pose on the
     axis, placed from the test footprint so that `pose_clear` fails for the 0.65 m pose and holds for the 0.45 m one
     (the test asserts both with a `FootprintChecker` before searching): applied with `run_in_m` 0.55 or 0.45.
-  - `Search.EveryPoseBlockedKeepsTheFirstPass`: `approach.run_out_m = 2.5` in a room whose far wall is 2.9 m behind
-    the door (the exit pose's footprint meets the room's wall), goal (1.5, 5.0, pi): Found, poses equal the
-    switch-off result, the outcome not applied, reason "pose blocked".
+  - `Search.ABlockedExitPoseKeepsTheApproach`: `approach.run_out_m = 2.5` in a room whose far wall is 2.9 m behind the
+    door (the exit pose's footprint meets the room's wall), goal (3.975, 5.0, pi/2): applied, `exit_pose` false,
+    `run_in_m` 0.65; the route contains (3.975, 2.25, pi/2) and is `straight_up_to` (3.975, 3.1).
+  - `Search.ATurnAtTheExitPoseDropsIt`: goal (1.5, 3.7, pi) (beside the door, level with the exit pose): Found; no
+    in-place turn inside the route; the outcome is applied without its exit pose, or dropped with a reason.
+  - `Search.EveryApproachPoseBlockedKeepsTheFirstPass`: `approach.run_in_m = 2.8`, steps {2.75, 2.7} in `door_room()`
+    (every approach pose meets the wall at y 0.1): Found, poses equal the switch-off result, the outcome not applied,
+    reason "pose blocked".
   - `Search.ALegOverItsCapKeepsTheFirstPass`: `approach.leg_iterations = 1`: Found, poses equal the switch-off
     result, the outcome's reason "leg over its cap".
   - `Search.SlicingDoesNotChangeTheLegs`: the applied case with budgets {1000000, 1, 7, 256} as in
@@ -249,7 +262,7 @@ a wall at y 2.9 to 3.1 with a 1.05 m door from x 3.45 to 4.5, axis x = 3.975; th
     unknown key or a wrong type throws `std::invalid_argument`; the result is validated.
   - `plant_campaign --route-approach FILE` sets `config.routing_search.approach`; without `--routes lattice` it throws.
   - `RouteRecord::approach` (`nlohmann::json`, null by default): with the switch on, an array of
-    `{"entry": [x, y], "far": [x, y], "yaw": r, "width_m": w, "applied": b, "run_in_m": r, "reason": s}`. The Route
+    `{"entry": [x, y], "far": [x, y], "yaw": r, "width_m": w, "applied": b, "exit_pose": b, "run_in_m": r, "reason": s}`. The Route
     frame's header gets the key `approach` only when it is not null; the `RouteAccepted` details likewise.
   - The summary's `routing` metadata gets `approach` (the settings) only when enabled, so the routing fingerprint of
     a switch-off build is unchanged and a switch-on set cannot resume into a switch-off one.
@@ -299,8 +312,9 @@ a wall at y 2.9 to 3.1 with a 1.05 m door from x 3.45 to 4.5, axis x = 3.975; th
 - `route_approach_report.py --results FILE.jsonl --requests FILE.json --axis-x 7.825 --plane-y 13.75 [--gate]`:
   prints, per cell and in total, routes found, the share applied, the reasons of the others, the polyline's heading
   error to the axis at 0.6, 0.45 and 0.3 m before the plane (median, p90, maximum), routes with an in-place turn
-  after the first move, the length against the first pass, and the search work ratio
-  `(expansions + cell_tests) / (first_pass_expansions + first_pass_cell_tests)` (median, maximum). With `--gate` it
+  after the first move, the share applied without an exit pose, the length against the first pass, and the search work
+  against the first pass's: `expansions / max(first_pass_expansions, 1)` and `cell_tests / max(first_pass_cell_tests, 1)`
+  apart (median, maximum), and the requests over the larger of three times the first pass's expansions and 4,096. With `--gate` it
   exits 1 unless: every request has a route; at least 95 % applied; on the applied routes the maximum heading error
   at 0.6, 0.45 and 0.3 m is at most 0.09 rad; no applied route turns in place after its first move.
 
@@ -315,7 +329,7 @@ a wall at y 2.9 to 3.1 with a 1.05 m door from x 3.45 to 4.5, axis x = 3.975; th
   Expected: without the file the 159 routes equal the recorded ones' statistics of the spec (heading error at 0.6 m
   0.48 rad median); with it the gate passes. If it fails: stop, write the numbers to `results.md`, report to the user.
 - [ ] **Step 5: Write `results.md`** (the three tables, the reasons of every route not applied, the search work
-  ratio) and the roadmap problem table's line. Run the campaign suite. Commit ("Passage approach slice 1, Task 5:
+  ratios) and the roadmap problem table's line. Run the campaign suite. Commit ("Passage approach slice 1, Task 5:
   the offline gate").
 
 ### Task 6: The door set and checkpoint 1
