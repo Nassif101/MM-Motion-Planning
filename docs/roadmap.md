@@ -1850,6 +1850,16 @@ Decision: (user, 2026-12-03) the failures are two populations with two causes, a
 5. a limited reverse as a recovery, only if door stops remain after 1.
 Not adopted: F2 on HPIPM, the per-sample slack and one-sided hinge, the reference-time clamp. The pair budget and the
 clamp are measured again in perceived mode inside perception Tasks 7-10.
+Reviewed, not tested and not planned (no measured failure points at them; listed so that they are not lost): the
+turning centre's offset in F2's base model (4 mm median, 15 mm p99 sideways in turns), panel-against-arm rows in F2
+(the deepest pair in 0 % of door holds, 3 % of gap holds), torque rows in B5 (ratio above 1 in 2 of 240 runs), the
+arm's lag against B5's collision rows (at most 10 mm of a 50 mm margin), panel corner rows, a damped second RTI
+iteration, swept masks inside the lattice expansion, 3D blockage feedback to the router, a per-block trust region in
+F2 (the reviewer's reserve if the seed bank misses its clock gate), a smaller base margin.
+Not covered by this entry: the same reviewer's two companion reviews of 2026-12-02 (perception and the stop check;
+the MuJoCo plant). Two of the plant review's code facts hold on this branch and bear on every "no contact run"
+count: the campaign counts contacts at the 50 Hz samples only (`Plant::substep_contacts` is read by one test), and
+the plant's model pairs the panel with the base only (no arm-against-arm or arm-against-base contact).
 Reason: the door failures are the route's: over 330 lattice routes the heading error to the door's axis is 0.49, 0.28
 and 0.13 rad (median) at 0.6, 0.45 and 0.3 m before the plane, where B5's base margin needs about 0.09 rad at 0.5 m; of
 254 failed stops 230 stand more than 0.3 rad off the axis and within 0.09 m of it sideways. The gap failures are F2's
