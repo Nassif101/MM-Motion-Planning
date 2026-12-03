@@ -56,6 +56,12 @@ def test_heading_errors_at_distances_before_the_passage():
     around = [(4.0, 12.0), (5.0, 14.5), (6.0, 14.5), (6.5, 12.5)] + STRAIGHT[1:]
     assert rep.heading_errors(poses(around), PASSAGE)[0.6] == pytest.approx(0.0, abs=1e-9)
     assert rep.heading_errors(poses([(4.0, 12.0), (5.0, 14.5)]), PASSAGE) == {0.6: None, 0.45: None, 0.3: None}
+    # the passage's plane touched and left again is no crossing (Task 5 review M1)
+    touched = [(7.0, 12.0), (7.825, 13.75), (7.0, 12.0), (6.5, 12.5)] + STRAIGHT[1:]
+    assert rep.heading_errors(poses(touched), PASSAGE)[0.6] == pytest.approx(0.0, abs=1e-9)
+    assert rep.crossings(poses(touched), PASSAGE) == [1]
+    assert rep.crossings(poses(STRAIGHT[::-1]), PASSAGE) == [-1]
+    assert rep.crossings(poses(STRAIGHT + [(9.5, 15.2), (9.5, 12.0)]), PASSAGE) == [1]  # back beside it
     # a route that starts 0.5 m before the passage has no heading farther out
     assert rep.heading_errors(poses([(7.825, 13.25), (7.825, 15.2)]), PASSAGE) == {0.6: None, 0.45: pytest.approx(0.0), 0.3: pytest.approx(0.0)}
 
@@ -90,8 +96,10 @@ def test_summary_counts_per_set():
     assert row["cells_ratio"] == pytest.approx((2.0, 2.0))
     assert row["over_work"] == 0
     assert row["calls_off"] == (2, 2)
-    assert row["call_ms_on"][1] == 2.0
+    assert row["call_ms_on"] == (2.0, 2.0)  # the requests' slowest ticks: p99, maximum (Task 5 review I1)
     assert row["length_diff"][1] == pytest.approx(on[0]["length_m"] - off[0]["length_m"])
+    slow = [result(CROOKED, calls=(0.1,) * 500 + (9.0,))]  # one slow tick among fast ones is the request's
+    assert rep.summarize(requests(1), slow, slow)["all"]["call_ms_off"] == (9.0, 9.0)
     over = rep.summarize(requests(1), [result(CROOKED)], [result(STRAIGHT, [PASSAGE], expansions=5000)])
     assert over["all"]["over_work"] == 1
     none = dict(PASSAGE, exit_pose=False, run_out_m=0.0)
@@ -114,19 +122,42 @@ def test_gate():
     crooked = rep.gate(requests(20), off, good[:19] + [result(CROOKED, [PASSAGE])])
     assert any("heading" in p for p in crooked) and any("not on" in p for p in crooked)  # nor through the approach pose
     # through the approach pose, then 0.15 rad off the axis: the heading alone
-    bent = STRAIGHT[:3] + [(7.825 + 0.2 * math.tan(0.15), 13.15), (7.825, 13.55), (7.825, 15.2)]
+    bent = STRAIGHT[:3] + [(7.825 + 0.2 * math.tan(0.15), 13.15), (7.825, 13.55), (7.825, 14.40), (7.825, 15.2)]
     assert [("heading" in p) for p in rep.gate(requests(20), off, good[:19] + [result(bent, [PASSAGE])])] == [True]
     # through the approach pose and then beside the passage: no heading to show
     beside = STRAIGHT[:3] + [(9.5, 12.95), (9.5, 15.2)]
-    assert [("heading" in p) for p in rep.gate(requests(20), off, good[:19] + [result(beside, [PASSAGE])])] == [True]
+    assert any("heading" in p for p in rep.gate(requests(20), off, good[:19] + [result(beside, [PASSAGE])]))
     # a shorter run-in answers for its own stretch: 0.45 m before the entry is 0.6 m before the middle, its arc ends there
     short = dict(PASSAGE, run_in_m=0.45)
-    late = [(6.5, 12.6), (7.3, 12.6), (7.825, 13.15), (7.825, 15.2)]
+    late = [(6.5, 12.6), (7.3, 12.6), (7.825, 13.15), (7.825, 14.40), (7.825, 15.2)]
     assert rep.gate(requests(20), off, good[:19] + [result(late, [short])]) == []
     assert rep.gate(requests(20), off, good[:19] + [result(late, [dict(PASSAGE)])]) != []
     assert any("approach pose" in p for p in rep.gate(requests(20), [result(CROOKED, turns=(1,))] * 20,
                                                       good[:19] + [result(STRAIGHT, [PASSAGE], turns=(1,))]))
     far = [(5.0, 12.5), (6.0, 12.5), (7.3, 12.5)] + STRAIGHT[2:]
+    # Task 5 review I2: along the axis but beside it, through the approach pose first
+    swerved = [(6.5, 12.5), (7.3, 12.5), (7.825, 12.95), (8.225, 13.0), (8.225, 14.4), (7.825, 14.4), (7.825, 15.2)]
+    assert any("beside" in p for p in rep.gate(requests(20), off, good[:19] + [result(swerved, [PASSAGE])]))
+    # straight up to the passage, bent inside it or before the exit pose, or without the exit pose on it
+    inside = STRAIGHT[:3] + [(7.825, 13.80), (7.95, 14.0), (7.95, 14.2), (7.825, 14.40), (7.825, 15.2)]
+    assert any("heading" in p for p in rep.gate(requests(20), off, good[:19] + [result(inside, [PASSAGE])]))
+    missed = STRAIGHT[:3] + [(7.825, 13.95), (8.4, 15.2)]
+    assert any("exit pose" in p for p in rep.gate(requests(20), off, good[:19] + [result(missed, [PASSAGE])]))
+    no_exit = dict(PASSAGE, exit_pose=False, run_out_m=0.0)
+    assert rep.gate(requests(20), off, good[:19] + [result(missed, [no_exit])]) == []
+    # a turn in place behind the door, near the exit pose
+    behind = STRAIGHT[:4] + [(7.825, 14.8), (7.2, 15.2)]
+    turning = [result(CROOKED, turns=(1,))] * 20
+    assert any("exit pose" in p for p in rep.gate(requests(20), turning, good[:19] + [result(behind, [PASSAGE], turns=(4,))]))
+    # the same passages as off, as often and in the same direction
+    twice = STRAIGHT + [(8.0, 15.2), (8.0, 12.0)]
+    assert any("crosses" in p for p in rep.gate(requests(20), off, good[:19] + [result(twice, [PASSAGE])]))
+    # an exit pose alone (the start in the run-in): its stretch is checked as well
+    alone = dict(PASSAGE, run_in_m=0.0, reason="start inside the run-in")
+    inner = [(7.825, 13.2), (7.825, 14.4), (7.825, 15.2)]
+    assert rep.gate(requests(20), off, good[:19] + [result(inner, [alone])]) == []
+    bowed = [(7.825, 13.2), (7.95, 13.7), (7.95, 14.0), (7.825, 14.4), (7.825, 15.2)]
+    assert rep.gate(requests(20), off, good[:19] + [result(bowed, [alone])]) != []
     assert any("more often" in p for p in rep.gate(requests(20), off, good[:19] + [result(far, [PASSAGE], turns=(1,))]))
     assert rep.gate(requests(20), [result(CROOKED, turns=(1,))] * 20, good[:19] + [result(far, [PASSAGE], turns=(1,))]) == []
 

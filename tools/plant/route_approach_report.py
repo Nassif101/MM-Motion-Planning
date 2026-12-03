@@ -18,6 +18,7 @@ from pathlib import Path
 
 DISTANCES_M = (0.6, 0.45, 0.3)  # before the passage's middle
 GATE_HEADING_RAD = 0.09         # B5's margin at R4's door
+GATE_BESIDE_M = 0.05            # one cell
 GATE_APPLIED = 0.95
 TURN_CLEAR_M = 1.0              # no turn in place within this much route of the approach pose
 TICK_ITERATIONS = 4096
@@ -33,33 +34,59 @@ def spread(values):
     return (quantile(values, 0.5), quantile(values, 0.9), max(values)) if values else (float("nan"),) * 3
 
 
-def heading_errors(poses, passage):
-    """By distance before the passage's middle: the angle between the polyline and the passage's axis there (None when the
-    route does not pass that distance)."""
+def _frame(poses, passage):
+    """Each pose's place along the passage's axis from its middle, and beside it."""
     ux, uy = math.cos(passage["yaw"]), math.sin(passage["yaw"])
     mx, my = ((a + b) / 2.0 for a, b in zip(passage["entry"], passage["far"]))
-    along = [(p[0] - mx) * ux + (p[1] - my) * uy for p in poses]
-    half = passage["width_m"] / 2.0
-    crossing = next((i for i in range(1, len(poses)) if along[i - 1] < 0.0 <= along[i] and
-                     abs(_beside(poses, along, i, 0.0, mx, my, ux, uy)) <= half), None)
-    out = {}
-    for d in DISTANCES_M:
-        out[d] = None
-        if crossing is None:
+    return ([(p[0] - mx) * ux + (p[1] - my) * uy for p in poses], [(p[1] - my) * ux - (p[0] - mx) * uy for p in poses])
+
+
+def _crossings(along, beside, half):
+    """The segments that cross the passage's middle inside it, as (index of the segment's end, direction): from strictly one
+    side to strictly the other."""
+    out, last = [], None
+    for i, s in enumerate(along):
+        if abs(s) <= 1e-9:
             continue
-        for i in range(crossing, 0, -1):  # the last time before the crossing
-            if along[i - 1] <= -d < along[i]:
+        if last is not None and (along[last] < 0.0) != (s < 0.0):
+            at = beside[i - 1] if i - last > 1 else beside[last] + (beside[i] - beside[last]) * along[last] / (along[last] - s)
+            if abs(at) <= half:
+                out.append((i, 1 if s > 0.0 else -1))
+        last = i
+    return out
+
+
+def crossings(poses, passage):
+    """The directions in which the polyline crosses the passage: 1 along its axis, -1 against it."""
+    return [d for _, d in _crossings(*_frame(poses, passage), passage["width_m"] / 2.0)]
+
+
+def course(poses, passage, places):
+    """By place along the passage's axis from its middle (negative: before it): the angle between the polyline and the axis
+    there and how far beside the axis it lies, on the way to the first crossing and on from it. None where the route does not
+    pass."""
+    along, beside = _frame(poses, passage)
+    first = next((i for i, d in _crossings(along, beside, passage["width_m"] / 2.0) if d > 0), None)
+    out = {}
+    for place in places:
+        out[place] = None
+        if first is None:
+            continue
+        for i in (range(first, 0, -1) if place <= 0.0 else range(first, len(poses))):
+            if along[i - 1] <= place < along[i]:
                 a, b = poses[i - 1], poses[i]
-                out[d] = abs(math.remainder(math.atan2(b[1] - a[1], b[0] - a[0]) - passage["yaw"], 2.0 * math.pi))
+                t = (place - along[i - 1]) / (along[i] - along[i - 1])
+                out[place] = (abs(math.remainder(math.atan2(b[1] - a[1], b[0] - a[0]) - passage["yaw"], 2.0 * math.pi)),
+                              abs(beside[i - 1] + t * (beside[i] - beside[i - 1])))
                 break
     return out
 
 
-def _beside(poses, along, i, at, mx, my, ux, uy):
-    t = (at - along[i - 1]) / (along[i] - along[i - 1])
-    x = poses[i - 1][0] + t * (poses[i][0] - poses[i - 1][0])
-    y = poses[i - 1][1] + t * (poses[i][1] - poses[i - 1][1])
-    return (y - my) * ux - (x - mx) * uy
+def heading_errors(poses, passage):
+    """By distance before the passage's middle: the angle between the polyline and the passage's axis there (None when the
+    route does not pass that distance)."""
+    found = course(poses, passage, [-d for d in DISTANCES_M])
+    return {d: found[-d][0] if found[-d] else None for d in DISTANCES_M}
 
 
 def _turns(poses):
@@ -81,10 +108,12 @@ def inner_turns(poses):
     return [at for at, start, goal in _turns(poses) if not start and not goal]
 
 
-def approach_place(poses, passage):
-    """How far along the route its passage's approach pose lies; None when it is not on the route."""
-    x = passage["entry"][0] - passage["run_in_m"] * math.cos(passage["yaw"])
-    y = passage["entry"][1] - passage["run_in_m"] * math.sin(passage["yaw"])
+def pose_place(poses, passage, kind):
+    """How far along the route its passage's approach or exit pose lies; None when it is not on the route."""
+    ux, uy = math.cos(passage["yaw"]), math.sin(passage["yaw"])
+    x, y = ((passage["entry"][0] - passage["run_in_m"] * ux, passage["entry"][1] - passage["run_in_m"] * uy)
+            if kind == "approach" else
+            (passage["far"][0] + passage["run_out_m"] * ux, passage["far"][1] + passage["run_out_m"] * uy))
     along = 0.0
     for i, p in enumerate(poses):
         along += math.dist(p[:2], poses[i - 1][:2]) if i else 0.0
@@ -97,10 +126,27 @@ def has_approach(passage):
     return passage["applied"] and passage["run_in_m"] > 0.0
 
 
-def turns_near_approach(poses, passage):
-    """Turns in place within TURN_CLEAR_M of route of the passage's approach pose, but at the route's start and goal."""
-    place = approach_place(poses, passage) if has_approach(passage) else None
+def has_exit(passage):
+    return passage["applied"] and passage["exit_pose"]
+
+
+def turns_near(poses, passage, kind):
+    """Turns in place within TURN_CLEAR_M of route of the passage's approach or exit pose, but at the route's start and goal."""
+    place = pose_place(poses, passage, kind) if (has_approach if kind == "approach" else has_exit)(passage) else None
     return 0 if place is None else sum(1 for at in inner_turns(poses) if abs(at - place) < TURN_CLEAR_M)
+
+
+def turns_near_approach(poses, passage):
+    return turns_near(poses, passage, "approach")
+
+
+def checked_places(passage):
+    """Where an applied passage's route must lie on its axis: from the approach pose (the start in the run-in: from the
+    middle) through the passage to the exit pose (none: to the far side)."""
+    half = math.dist(passage["entry"], passage["far"]) / 2.0
+    before = [-d for d in DISTANCES_M if has_approach(passage) and d < passage["run_in_m"] + half - 1e-6]
+    end = half + passage["run_out_m"] if has_exit(passage) else half
+    return before + [0.0] + [end * f for f in (0.25, 0.5, 0.75)] + [end - 0.01]
 
 
 def _check(requests, off, on):
@@ -144,8 +190,8 @@ def _row(off, on):
            "calls_off": _median_max([len(o["calls_ms"]) for o, r in both]),
            "calls_on": _median_max([len(r["calls_ms"]) for o, r in both])}
     for name, rows in (("call_ms_off", off), ("call_ms_on", on)):
-        calls = [ms for r in rows for ms in r["calls_ms"]]
-        row[name] = (quantile(calls, 0.99), max(calls) if calls else float("nan"))
+        slowest = [max(r["calls_ms"]) for r in rows if r["calls_ms"]]  # per request: pooled, fast ticks would hide slow ones
+        row[name] = (quantile(slowest, 0.99), max(slowest) if slowest else float("nan"))
     for name, by_distance in errors.items():
         row[name] = {d: spread(by_distance[d]) for d in DISTANCES_M}
     return row
@@ -177,29 +223,26 @@ def gate(requests, off, on):
     applied = [(i, o, r) for i, o, r in counted if _found(r) and any(p["applied"] for p in r["passages"])]
     if len(applied) < GATE_APPLIED * len(counted):
         problems.append(f"applied on {len(applied)} of {len(counted)}, under {GATE_APPLIED:.0%}")
-    crooked, near, more, missing = [], [], [], []
+    found = collections.defaultdict(list)
     for i, o, r in applied:
         for p in r["passages"]:
             if not p["applied"]:
                 continue
-            errors = heading_errors(r["poses"], p)
-            if any(e is None or e > GATE_HEADING_RAD for d, e in errors.items()
-                   if has_approach(p) and d < p["run_in_m"] + math.dist(p["entry"], p["far"]) / 2.0 - 1e-6):
-                crooked.append(i)
-            if has_approach(p) and approach_place(r["poses"], p) is None:
-                missing.append(i)
-            if turns_near_approach(r["poses"], p):
-                near.append(i)
+            at = list(course(r["poses"], p, checked_places(p)).values())
+            if any(v is None or v[0] > GATE_HEADING_RAD for v in at):
+                found[f"heading over {GATE_HEADING_RAD} rad"].append(i)
+            if any(v is not None and v[1] > GATE_BESIDE_M for v in at):
+                found[f"more than {GATE_BESIDE_M} m beside the axis"].append(i)
+            for kind, has in (("approach", has_approach), ("exit", has_exit)):
+                if has(p) and pose_place(r["poses"], p, kind) is None:
+                    found[f"the {kind} pose is not on the route"].append(i)
+                if turns_near(r["poses"], p, kind):
+                    found[f"a turn in place near the {kind} pose"].append(i)
+            if crossings(r["poses"], p) != crossings(o["poses"], p):
+                found["crosses the passage differently from off"].append(i)
         if len(inner_turns(r["poses"])) > len(inner_turns(o["poses"])):
-            more.append(i)
-    if missing:
-        problems.append(f"the approach pose is not on {len(missing)} applied routes: {missing[:10]}")
-    if crooked:
-        problems.append(f"heading over {GATE_HEADING_RAD} rad on {len(crooked)} applied routes: {crooked[:10]}")
-    if near:
-        problems.append(f"a turn in place near the approach pose on {len(near)} applied routes: {near[:10]}")
-    if more:
-        problems.append(f"turns in place inside the route more often than off on {len(more)}: {more[:10]}")
+            found["turns in place inside the route more often than off"].append(i)
+    problems += [f"{what} on {len(where)} applied routes: {where[:10]}" for what, where in found.items()]
     return problems
 
 
@@ -223,7 +266,7 @@ def _print(name, row):
           f"{row['expansions_ratio'][1]:.2f}; cell tests {row['cells_ratio'][0]:.2f}, {row['cells_ratio'][1]:.2f}; "
           f"over the larger of 3x and {TICK_ITERATIONS}: {row['over_work']}")
     print(f"  calls (median, max): off {row['calls_off'][0]}, {row['calls_off'][1]}; on {row['calls_on'][0]}, "
-          f"{row['calls_on'][1]}; a call's ms (p99, max): off {row['call_ms_off'][0]:.2f}, {row['call_ms_off'][1]:.2f}; "
+          f"{row['calls_on'][1]}; the slowest tick's ms (p99 and max over the requests): off {row['call_ms_off'][0]:.2f}, {row['call_ms_off'][1]:.2f}; "
           f"on {row['call_ms_on'][0]:.2f}, {row['call_ms_on'][1]:.2f}")
 
 

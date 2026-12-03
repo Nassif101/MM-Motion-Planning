@@ -1876,6 +1876,33 @@ pushing the base off the axis; gaps at least 158 of 160 with `straight_4` at lea
 row and DAQP's `primal_init` path are changed with item 2 (one gate, one re-freeze of the reference logs).
 References: branch `review-checks` (the counters, variants and scripts, `docs/experiments/review-checks/`).
 
+## 2026-12-03 - Passage approach, slice 1: the rules as built
+
+Phase: review plan item 1 (branch `review-fixes`)
+Component: `mobile_manipulator_routing` (`ApproachPlan`, `Search`), `mobile_manipulator_campaign` (`--route-approach`)
+Problem / hypothesis: the lattice route reaches R4's door crooked (0.48 rad at 0.6 m) and B5 stops; a route planned through
+a pose on the door's axis arrives straight. The approved design left the failure rules to measurements.
+Variants considered: (a) an exit pose that is dropped when it fails; (b) an exit pose tried nearer first (0.25 m, 0 m); (c)
+no turn in place anywhere but at the route's ends; (d) none within 1 m of route of a pose; (e) the detour limit 1.0 m or
+none; (f) a leg's set-up free, or charged to the tick's budget.
+Decision: (b) with 0.25 m only, (d) with no more turns inside the route than the first pass, 1.0 m, charged (the user's
+second agent reviewed each task; the user approved the design on 2026-12-03 and was told of these changes).
+Reason: out of R4 (a) and (c) applied the approach on 0 of 15 requests: 0.5 m past the door the 2.0 m hallway leaves no arc,
+and today's routes turn 5 m away as well. From the far side itself the base's rear would turn inside the passage. Without a
+detour limit 20 of 25 requests out of R4 would be applied, 15 of them 1.2-3.6 m longer: the base cannot reverse and loops to
+line up. A leg's set-up costs wall time that no iteration counts.
+Benchmark scenario(s): 159 recorded door requests, 636 into R4 off the axis, 25 out of it (routes only).
+Metrics before / after: door requests: heading error at 0.6 m 0.478 -> 0.000 rad, 159 of 159 applied; off the axis 634 of
+634 found; out of R4 5 of 25; 4 ticks of planning hold against 1 (median).
+Trade-offs / regressions: 0.46 m longer (median), 60 ms more hold. Off: routes and logs byte-identical.
+Keep old variant as baseline? Yes: off by default.
+Closed loop (door set, 60 runs, 2026-12-03): R4 reached in 58 against 57 (east 20 against 17, west 18 against 20; no
+difference on the count), no contact; the gate, 58 of 60 by script success, failed at 55 and could not have passed (goal 1's
+hallway timeouts, the same three runs in both sets, count in it). The base arrives at the approach pose aligned but 0.10-0.12
+m outside of its turn: F2 plans it so.
+Follow-up: checkpoint 1 (the gate's count, F2 in the run-in, `detour_m`, the trip out of R4); slice 2, the detection.
+References: [review-fixes/results.md](experiments/review-fixes/results.md).
+
 ## 2026-12-01 - F1 (dense) and F3 (MINCO) do not replace F2
 
 Phase: 5B, step 4 (the representations; user 2026-11-25: their own spec after the hand-over fixes)
