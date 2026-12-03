@@ -24,7 +24,7 @@ covers its slice 1 up to checkpoint 1; slice 2 (the detection) gets its own plan
 - No change to `smac/` (ADR 0019: an exact port), to `nav2_global_planning.yaml`, `dynamic_footprint.yaml`, F2 or B5.
 - `session.cpp` carries uncommitted perception work on `perception`: touch only the lines Task 4 names.
 - Defaults (spec, "My calls"): `narrow_width_m` 1.25, `run_in_m` 0.65, `run_in_steps_m` {0.55, 0.45}, `run_out_m`
-  0.5, `run_out_steps_m` {0.25, 0.0}, `detour_m` 1.0, `max_passages` 4, leg cap = 2 x the first pass's Smac iterations + 4,096.
+  0.5, `run_out_steps_m` {0.25}, `detour_m` 1.0, `max_passages` 4, leg cap = 2 x the first pass's Smac iterations + 4,096.
 - Test first, watch it fail. Build in the dev container with `--executor sequential`, check the build's exit code
   before running tests (a failed build leaves stale binaries), `touch` edited sources in the container first.
 - Never commit: `ros2_ws/src/mobile_manipulator_campaign/src/route_probe.cpp` and its two CMake lines (the design
@@ -159,7 +159,7 @@ struct RoutePlanner { /* as today */ std::vector<double> headings; };  // the la
 ```
 
 `validate(SearchConfiguration)` calls `validate(approach)`. As built (2026-12-03, with the Task 3 review's changes): an exit pose steps
-through `run_out_steps_m` {0.25, 0.0} before it is dropped, at least 0.1 m before the goal and the next approach pose
+through `run_out_steps_m` ({0.25}; Task 4 review: not the far side itself) before it is dropped, at least 0.1 m before the goal and the next approach pose
 (`PassageOutcome::run_out_m`); a turn in place counts within 1 m of route of a pose; a leg's set-up is charged 4,096
 iterations of the call's budget; the joined route keeps `max_path_poses`. `PassageOutcome` lives in
 `approach.hpp`, beside `ApproachPlan`, which holds the choices and the rules of items 3, 6 and 7 without a search or a

@@ -1,0 +1,8 @@
+{
+  "enabled": true,
+  "run_in_m": 0.45,
+  "run_in_steps_m": [],
+  "given_passages": [
+    {"a": [7.825, 13.60], "b": [7.825, 13.90], "width_m": 1.05}
+  ]
+}

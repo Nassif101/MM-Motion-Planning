@@ -52,7 +52,10 @@ add_executable(plant_demo_server src/plant_demo_server.cpp)
 target_link_libraries(plant_demo_server campaign_cases campaign ament_index_cpp::ament_index_cpp)
 add_executable(plant_lidar_fixture src/plant_lidar_fixture.cpp)
 target_link_libraries(plant_lidar_fixture campaign_cases campaign ament_index_cpp::ament_index_cpp)
-install(TARGETS plant_replay plant_campaign plant_demo_server plant_lidar_fixture DESTINATION lib/${PROJECT_NAME})
+# Plans recorded route requests without a closed loop (passage approach slice 1).
+add_executable(route_requests src/route_requests.cpp)
+target_link_libraries(route_requests campaign_cases campaign ament_index_cpp::ament_index_cpp)
+install(TARGETS plant_replay plant_campaign plant_demo_server plant_lidar_fixture route_requests DESTINATION lib/${PROJECT_NAME})
 install(TARGETS campaign campaign_cases EXPORT export_${PROJECT_NAME} ARCHIVE DESTINATION lib LIBRARY DESTINATION lib RUNTIME DESTINATION bin)
 install(DIRECTORY include/ DESTINATION include)
 

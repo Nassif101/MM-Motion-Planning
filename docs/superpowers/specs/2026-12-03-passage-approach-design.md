@@ -89,8 +89,8 @@ The session passes the setting and logs the outcome; it is otherwise unchanged.
 - **Approach and exit pose.** Both on the axis, at a lattice state, with the lattice heading nearest to the axis:
   the approach pose `approach.run_in_m` before the entry, the exit pose `approach.run_out_m` past the far side (the
   base's rear has then left the passage). The exit pose is at least 0.1 m
-  before the goal and before the next passage's approach pose, measured along the axis; nearer ones
-  (`approach.run_out_steps_m`, 0.25 m and the far side itself) are tried before none (slice 1, measured: 0.5 m past
+  before the goal and before the next passage's approach pose, measured along the axis; a nearer one
+  (`approach.run_out_steps_m`, 0.25 m; nearer still, the base's rear would turn inside the passage) is tried before none (slice 1, measured: 0.5 m past
   R4's door, leaving it, the 2.0 m hallway leaves no arc and the route turns on the spot; 0.25 m past it, it does not).
   Two passages on one axis closer together than run-out plus run-in are joined into one in slice 2. For an axis between two lattice headings the poses are up to 0.23 rad off the axis
   (within 0.09 rad for 46 % of directions); every site door is on a lattice heading. This limit is stated, not
@@ -105,7 +105,7 @@ The session passes the setting and logs the outcome; it is otherwise unchanged.
   - every leg but the route's last ends exactly at its pose (not at another state within the goal tolerance), and
     consecutive legs meet there;
   - no leg turns in place within 1 m of route of an approach or exit pose, except at the route's start or goal (a turn
-    farther away is the lattice's own, as in today's routes);
+    farther away is the lattice's own), and the joined route turns in place inside it no more often than the first pass;
   - the leg from the approach pose to the exit pose is the straight line between them, or, without an exit pose, the
     leg from the approach pose is straight up to the passage's far side.
   What failed decides what is tried next: an approach pose that is blocked or not reached is tried at the shorter
