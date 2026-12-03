@@ -88,9 +88,11 @@ The session passes the setting and logs the outcome; it is otherwise unchanged.
   measures the rules as written here again.
 - **Approach and exit pose.** Both on the axis, at a lattice state, with the lattice heading nearest to the axis:
   the approach pose `approach.run_in_m` before the entry, the exit pose `approach.run_out_m` past the far side (the
-  base's rear has then left the passage). A goal nearer to the far side than the exit pose (or
-  within 0.1 m of it) leaves no exit pose. Two passages on one axis closer together than run-out plus run-in are joined into one; otherwise the first
-  one's exit pose is dropped. For an axis between two lattice headings the poses are up to 0.23 rad off the axis
+  base's rear has then left the passage). The exit pose is at least 0.1 m
+  before the goal and before the next passage's approach pose, measured along the axis; nearer ones
+  (`approach.run_out_steps_m`, 0.25 m and the far side itself) are tried before none (slice 1, measured: 0.5 m past
+  R4's door, leaving it, the 2.0 m hallway leaves no arc and the route turns on the spot; 0.25 m past it, it does not).
+  Two passages on one axis closer together than run-out plus run-in are joined into one in slice 2. For an axis between two lattice headings the poses are up to 0.23 rad off the axis
   (within 0.09 rad for 46 % of directions); every site door is on a lattice heading. This limit is stated, not
   solved.
 - **Before a leg is searched** the approach and the exit pose are checked with the validation footprint, and so is
@@ -102,12 +104,13 @@ The session passes the setting and logs the outcome; it is otherwise unchanged.
 - **A passage's approach is applied** when
   - every leg but the route's last ends exactly at its pose (not at another state within the goal tolerance), and
     consecutive legs meet there;
-  - no leg turns in place except at the route's start or at the route's goal;
+  - no leg turns in place within 1 m of route of an approach or exit pose, except at the route's start or goal (a turn
+    farther away is the lattice's own, as in today's routes);
   - the leg from the approach pose to the exit pose is the straight line between them, or, without an exit pose, the
     leg from the approach pose is straight up to the passage's far side.
   What failed decides what is tried next: an approach pose that is blocked or not reached is tried at the shorter
-  run-ins of `approach.run_in_steps_m`; an exit pose that is blocked, not reached straight or turned at is dropped, the
-  approach pose kept (a tight exit side does not cost the aligned entry); when neither is left the passage contributes
+  run-ins of `approach.run_in_steps_m`; an exit pose that is blocked, not reached straight or turned at is tried
+  nearer and then dropped, the approach pose kept (a tight exit side does not cost the aligned entry); when neither is left the passage contributes
   no poses, and the leg across it is an ordinary search between its neighbours.
 - **A start inside a passage's run-in** drops that passage's approach pose. Its exit pose is kept when the start is
   on the axis (within 0.09 rad and one cell), as after a re-plan beside a door.
@@ -119,6 +122,8 @@ The session passes the setting and logs the outcome; it is otherwise unchanged.
   budget, a capped or failed leg, a longer detour or a new passage: the first pass's route is the result, whole.
 - **The outcome is logged.** With the switch on, the route record carries, per passage, the gate, whether the
   approach was applied, the run-in used, or the reason it was not. With the switch off the record is as today.
+- **Work per tick.** A leg's set-up (the port's graph and heuristic) costs wall time that no iteration counts; it is
+  charged to the tick's budget as 4,096 iterations, so that a default tick starts one leg.
 - **A route map that changes while the legs are searched** (the perceived route layer, at most 2 Hz) makes the search
   Stale, as today; more search work per request makes that more likely. Slice 2 counts it in perceived mode.
 - **Determinism.** The detection and the poses follow from the grid, the footprint and the first pass's route only.

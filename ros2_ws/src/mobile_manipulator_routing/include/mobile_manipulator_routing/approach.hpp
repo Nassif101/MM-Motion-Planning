@@ -32,6 +32,7 @@ struct ApproachSettings
   double run_in_m = 0.65;                      // the approach pose before the entry
   std::vector<double> run_in_steps_m{0.55, 0.45};  // the shorter run-ins tried when a leg fails, decreasing
   double run_out_m = 0.5;                      // the exit pose past the far side
+  std::vector<double> run_out_steps_m{0.25, 0.0};  // the nearer exit poses tried when one fails, decreasing
   double detour_m = 1.0;                       // the joined route's extra length allowed per applied passage
   int max_passages = 4;
   int leg_iterations = 0;  // a leg's Smac iteration cap; 0: twice the first pass's iterations + 4,096
@@ -59,12 +60,10 @@ std::vector<Passage> crossed_passages(const std::vector<Pose2> & route, const st
 // the axes within 0.5 rad (a crossing found again on another route through the same door lies a cell or two beside).
 bool same_crossings(const std::vector<Passage> & a, const std::vector<Passage> & b);
 
-// Whether a position repeats (within 1e-6 m) with another yaw (over 1e-3 rad) anywhere but at the positions allowed:
-// the unbroken run of poses at the route's first (last) position.
+// The places where a position repeats (within 1e-6 m) with another yaw (over 1e-3 rad), as distances along the poses;
+// without the unbroken run of poses at the first (last) position when turning there is allowed.
+std::vector<double> turn_places(const std::vector<Pose2> & poses, bool allow_at_start, bool allow_at_end);
 bool turns_in_place(const std::vector<Pose2> & poses, bool allow_at_start, bool allow_at_end);
-
-// Whether the run of poses at the first position turns (the same criterion).
-bool turns_at_start(const std::vector<Pose2> & poses);
 
 // Whether the poses start (end) at `pose` (1e-4 m, 1e-4 rad).
 bool starts_at(const std::vector<Pose2> & poses, const Pose2 & pose);
@@ -97,6 +96,7 @@ struct PassageOutcome
   bool applied = false;    // the route is planned through this passage's approach pose, or its exit pose alone
   bool exit_pose = false;  // and through its exit pose
   double run_in_m = 0.0;   // the approach pose's run-in; 0 without one
+  double run_out_m = 0.0;  // the exit pose's run-out; 0 without one
   std::string reason;      // why it was not applied, or why not with every pose as set
 };
 
@@ -106,24 +106,25 @@ struct RouteNode
 {
   Pose2 pose;
   NodeKind kind = NodeKind::Start;
-  std::size_t passage = 0, run_in = 0;
+  std::size_t passage = 0, step = 0;  // which of the run-ins (an approach pose) or run-outs (an exit pose)
 };
 struct LegResult
 {
   bool found = false;
   std::string reason;  // why it was not found
   std::vector<Pose2> poses;
-  bool smoothed = false;
+  bool smoothed = false;       // the plan as Smac returned it (smoothed where Smac smooths), not its raw fallback
+  bool start_blocked = false;  // not found because of where it starts
 };
 struct JoinedRoute
 {
   std::vector<Pose2> poses;
-  bool smoothed = false;
+  bool smoothed = false;  // of every leg
 };
 
 // The poses a route is planned through at the passages its first pass crosses, and what a failure costs: an approach
-// pose is tried at the shorter run-ins and then dropped with its passage, an exit pose is dropped. The choices only
-// narrow, so the attempts are bounded. No search, no grid.
+// pose is tried at the shorter run-ins and then dropped with its passage, an exit pose at the shorter run-outs and then
+// dropped. The choices only narrow, so the attempts are bounded. No search, no grid.
 class ApproachPlan
 {
 public:
@@ -140,25 +141,26 @@ public:
   void blocked(const RouteNode & node);  // its sweep is not clear
   // Whether leg k can stay; otherwise what it costs is dropped and nodes() has changed.
   bool accept(std::size_t k, const LegResult & leg);
-  // The accepted legs joined, each joint pose once. None, and no passage left, when the route is longer than the first
-  // pass's by more than the detour allowed or does not cross the same passages.
-  std::optional<JoinedRoute> join(const std::vector<LegResult> & legs, double first_pass_length_m);
+  // The accepted legs joined, each joint pose once. None, and no passage left, when the route has too many poses, is
+  // longer than the first pass's by more than the detour allowed or does not cross the same passages.
+  std::optional<JoinedRoute> join(const std::vector<LegResult> & legs, double first_pass_length_m, std::size_t max_poses);
 
 private:
   struct Choice
   {
-    std::size_t run_in = 0;
+    std::size_t run_in = 0, run_out = 0;
     bool approach = true, exit = true;
     std::string reason;
   };
   void give_up(const std::string & reason);
   void drop(std::size_t passage, const std::string & reason);
-  void drop_exit(std::size_t passage, const std::string & reason);
+  void limit_exit(std::size_t passage, double run_out_m, const std::string & reason);
+  void next_run_out(std::size_t passage, const std::string & reason);
   void next_run_in(std::size_t passage, const std::string & reason);
   Pose2 far_side(std::size_t passage) const;
 
   ApproachSettings settings_;
-  std::vector<double> headings_, run_ins_;
+  std::vector<double> headings_, run_ins_, run_outs_;
   Pose2 start_, goal_;
   std::vector<Passage> crossed_;
   std::vector<Choice> choices_;

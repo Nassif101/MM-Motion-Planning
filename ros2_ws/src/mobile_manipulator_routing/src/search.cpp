@@ -75,7 +75,9 @@ RoutePlanner::RoutePlanner(std::shared_ptr<const GridSnapshot> grid_in, const sm
 namespace
 {
 constexpr const char * kOverCap = "leg over its cap";
-constexpr std::size_t kTickIterations = 4096;  // added to a leg's cap
+// A default tick's iterations. Added to a leg's cap, and a leg's begin_cost: its set-up (clearing the port's graph and
+// heuristic, then a first iteration that searches the heuristic) does not stack up in one tick (Task 3 review I1).
+constexpr std::size_t kTickIterations = 4096;
 
 // One Smac search from a start to a goal with its swept validation and its re-plans around refused segments: the whole
 // of a search without an approach, and each part of a route planned through poses. The planner's one Smac port serves
@@ -83,15 +85,17 @@ constexpr std::size_t kTickIterations = 4096;  // added to a leg's cap
 class Leg
 {
 public:
-  // `max_iterations`: Smac's iterations over all of the leg's searches; at exactly this many it fails.
+  // `max_iterations`: Smac's iterations over all of the leg's searches; at exactly this many it fails. `begin_cost`:
+  // iterations taken from a call's budget (and from nothing else) for the set-up of each search.
   Leg(std::shared_ptr<RoutePlanner> planner, const Pose2 & start, const Pose2 & goal,
-      std::size_t max_iterations = std::numeric_limits<std::size_t>::max())
-  : planner_(std::move(planner)), start_(start), goal_(goal), max_iterations_(max_iterations) {}
+      std::size_t max_iterations = std::numeric_limits<std::size_t>::max(), std::size_t begin_cost = 0)
+  : planner_(std::move(planner)), start_(start), goal_(goal), max_iterations_(max_iterations), begin_cost_(begin_cost) {}
 
   SearchStatus status() const { return status_; }
   const std::string & reason() const { return reason_; }
   const std::vector<Pose2> & poses() const { return poses_; }  // the last plan checked; the route once Found
   bool smoothed() const { return smoothed_; }
+  bool raw_fallback() const { return raw_fallback_; }  // the smoothed plan failed the validation, `poses` is the raw one
   // As the port reports them: `expansions` is its last search's, and stays the one before's for a search that ends
   // before its first iteration.
   const SearchStatistics & statistics() const { return statistics_; }
@@ -110,7 +114,11 @@ public:
     if (status == CheckStatus::Canceled) { finish(SearchStatus::Canceled, "search canceled"); return; }
     if (status == CheckStatus::Clear) { accept(); return; }
     note_blocking();
-    if (checking_smoothed_) { start_check(false); return; }
+    if (checking_smoothed_) {
+      start_check(false);
+      raw_fallback_ = true;
+      return;
+    }
     refuse(planner_->smac->smoothed() ?
            "the smoothed and the raw plan failed the swept validation" : "the plan failed the swept validation");
   }
@@ -128,9 +136,17 @@ private:
   {
     Outcome outcome;
     if (!started_) {
+      if (iterations_ >= max_iterations_) {
+        finish(SearchStatus::BudgetExhausted, kOverCap);
+        return false;
+      }
       started_ = true;
       if (!costmap_) costmap_ = planner_->costmap;
       outcome = planner_->smac->begin(costmap_, start_.x, start_.y, start_.yaw, goal_.x, goal_.y, goal_.yaw);
+      if (outcome == Outcome::Pending && begin_cost_ > 0) {
+        budget.expansions -= std::min(begin_cost_, budget.expansions);
+        if (budget.expansions == 0) return false;
+      }
     } else {
       outcome = planner_->smac->outcome();
     }
@@ -213,6 +229,7 @@ private:
     check_.reset();
     poses_.clear();
     smoothed_ = false;
+    raw_fallback_ = false;
     return true;
   }
 
@@ -280,11 +297,11 @@ private:
 
   std::shared_ptr<RoutePlanner> planner_;
   Pose2 start_, goal_;
-  std::size_t max_iterations_, iterations_ = 0;
+  std::size_t max_iterations_, begin_cost_, iterations_ = 0;
   SearchStatus status_ = SearchStatus::Pending;
   std::string reason_;
   std::vector<Pose2> poses_;
-  bool smoothed_ = false;
+  bool smoothed_ = false, raw_fallback_ = false;
   SearchStatistics statistics_;
   bool started_ = false;
   std::optional<FootprintChecker> checker_;
@@ -335,15 +352,17 @@ public:
 
   void advance(WorkBudget & budget, const std::function<bool()> & canceled)
   {
-    while (!done_ && !canceled_ && budget.expansions > 0 && budget.cell_tests > 0)
-      if (!step(budget, canceled)) return;
+    while (!done_ && budget.expansions > 0 && budget.cell_tests > 0) {
+      if (canceled && canceled()) canceled_ = true;
+      if (canceled_ || !step(budget, canceled)) return;
+    }
   }
 
 private:
   // A pose of the plan, whatever its position in the route.
   using NodeKey = std::array<std::size_t, 3>;
   using LegKey = std::pair<NodeKey, NodeKey>;
-  static NodeKey key(const RouteNode & n) { return {static_cast<std::size_t>(n.kind), n.passage, n.run_in}; }
+  static NodeKey key(const RouteNode & n) { return {static_cast<std::size_t>(n.kind), n.passage, n.step}; }
 
   static void add(const Leg & leg, SearchStatistics & total)
   {
@@ -378,7 +397,7 @@ private:
       if (!plan_.accept(k, known->second)) return true;
       legs.push_back(known->second);
     }
-    joined_ = plan_.join(legs, first_pass_length_m_);
+    joined_ = plan_.join(legs, first_pass_length_m_, planner_->configuration.max_path_poses);
     done_ = true;
     return true;
   }
@@ -398,7 +417,7 @@ private:
 
   bool search(const RouteNode & a, const RouteNode & b, WorkBudget & budget, const std::function<bool()> & canceled)
   {
-    if (!leg_) leg_.emplace(planner_, a.pose, b.pose, cap_);
+    if (!leg_) leg_.emplace(planner_, a.pose, b.pose, cap_, kTickIterations);
     const auto expansions = budget.expansions, cells = budget.cell_tests;
     leg_->advance(budget, canceled);
     if (leg_->status() == SearchStatus::Pending)  // go on within this call while the leg uses its budget
@@ -411,7 +430,7 @@ private:
     ++work_.legs;
     const bool found = leg_->status() == SearchStatus::Found;
     legs_[{key(a), key(b)}] = {found, leg_->reason() == kOverCap ? kOverCap : "leg failed: " + leg_->reason(),
-                               leg_->poses(), leg_->smoothed()};
+                               leg_->poses(), !leg_->raw_fallback(), leg_->status() == SearchStatus::InvalidStart};
     leg_.reset();
     return true;
   }
@@ -464,9 +483,11 @@ struct Search::Impl
   void update_statistics()
   {
     output.statistics = first_pass->statistics();
-    output.statistics.first_pass_expansions = output.statistics.expansions;
+    output.statistics.first_pass_expansions = first_pass->iterations();
     output.statistics.first_pass_cell_tests = output.statistics.cell_tests;
-    if (approach) approach->add_to(output.statistics);
+    if (!approach) return;
+    output.statistics.expansions = first_pass->iterations();  // all of them, as the legs'
+    approach->add_to(output.statistics);
   }
 
   const SearchResult & advance(WorkBudget budget, const std::function<bool()> & canceled,
@@ -510,7 +531,7 @@ struct Search::Impl
     output.smoothed = joined ? joined->smoothed : first_pass->smoothed();
     output.passages = approach->plan().outcomes();
     accept();
-    finish(SearchStatus::Found, first_pass->reason() + "; approach applied at " +
+    finish(SearchStatus::Found, (joined ? "" : first_pass->reason() + "; ") + "approach applied at " +
            std::to_string(approach->plan().applied()) + " of " + std::to_string(output.passages.size()) + " passages");
     return output;
   }

@@ -38,7 +38,8 @@ struct SearchStatistics
   std::size_t generated = 0;    // graph nodes
   std::size_t peak_queue = 0;
   std::size_t refusal_retries = 0;  // the re-plans around refused segments this search ran
-  // Passage approach: the totals above are the first pass and the legs together
+  // Passage approach: the totals above are the first pass and the legs together, and `expansions` counts every re-plan's
+  // iterations then (the first pass alone reports its last search's, as without the approach)
   std::size_t first_pass_expansions = 0, first_pass_cell_tests = 0;
   std::size_t legs = 0;  // the legs searched
 };
@@ -49,7 +50,7 @@ struct SearchResult
   Revisions revisions;
   Pose2 requested_goal, resolved_goal;
   std::vector<Pose2> poses;  // the validated plan (smoothed, or raw when the smoothed plan failed validation)
-  bool smoothed = false;     // whether `poses` is the smoothed plan
+  bool smoothed = false;     // whether `poses` is the smoothed plan (a joined route: no leg is its plan's raw fallback)
   SearchStatistics statistics;
   double length_m = 0.0;
   std::string reason;

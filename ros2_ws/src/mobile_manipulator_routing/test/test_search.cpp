@@ -3,10 +3,13 @@
 // the container-only package mobile_manipulator_routing_nav2_check.
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <memory>
 #include <string>
+#include <tuple>
+#include <utility>
 #include <vector>
 
 #include "mobile_manipulator_routing/search.hpp"
@@ -127,6 +130,7 @@ void expect_first_pass(const mr::SearchResult & on, const mr::SearchResult & off
     EXPECT_FALSE(p.applied);
     EXPECT_FALSE(p.exit_pose);
     EXPECT_EQ(p.run_in_m, 0.0);
+    EXPECT_EQ(p.run_out_m, 0.0);
     EXPECT_EQ(p.reason, reason);
   }
 }
@@ -284,6 +288,7 @@ TEST(SearchApproach, AppliedThroughTheDoor)
     EXPECT_TRUE(on.passages[0].applied) << on.passages[0].reason;
     EXPECT_TRUE(on.passages[0].exit_pose) << on.passages[0].reason;
     EXPECT_EQ(on.passages[0].run_in_m, 0.65);
+    EXPECT_EQ(on.passages[0].run_out_m, 0.5);
     EXPECT_NEAR(on.passages[0].passage.yaw, kNorth, 1e-9);
     expect_straight(on, {3.975, 2.25, kNorth}, {3.975, 3.6, kNorth});
     EXPECT_FALSE(mr::turns_in_place(on.poses, true, true));
@@ -297,7 +302,8 @@ TEST(SearchApproach, AppliedThroughTheDoor)
     EXPECT_EQ(on.statistics.first_pass_cell_tests, off.statistics.cell_tests);
     EXPECT_GT(on.statistics.expansions, on.statistics.first_pass_expansions);
     EXPECT_GT(on.statistics.cell_tests, on.statistics.first_pass_cell_tests);
-    EXPECT_NE(on.reason.find("approach applied at 1 of 1 passages"), std::string::npos) << on.reason;
+    EXPECT_EQ(on.reason, "approach applied at 1 of 1 passages");
+    EXPECT_TRUE(on.smoothed);  // no leg is its plan's raw fallback (the straight ones Smac leaves unsmoothed)
     // no joint pose is repeated
     for (std::size_t i = 1; i < on.poses.size(); ++i)
       EXPECT_FALSE(std::hypot(on.poses[i].x - on.poses[i - 1].x, on.poses[i].y - on.poses[i - 1].y) < 1e-9 &&
@@ -312,24 +318,46 @@ TEST(SearchApproach, BothDirectionsAreApplied)
   ASSERT_EQ(r.passages.size(), 1u);
   EXPECT_TRUE(r.passages[0].applied) << r.passages[0].reason;
   EXPECT_NEAR(r.passages[0].passage.yaw, -kNorth, 1e-9);
-  expect_straight(r, {3.975, 3.75, -kNorth}, {3.975, r.passages[0].exit_pose ? 2.4 : 2.9, -kNorth});
+  EXPECT_TRUE(r.passages[0].exit_pose) << r.passages[0].reason;
+  expect_straight(r, {3.975, 3.75, -kNorth}, {3.975, 2.9 - r.passages[0].run_out_m, -kNorth});
 }
 
-TEST(SearchApproach, AGoalNearerThanTheExitPoseLeavesNone)
+TEST(SearchApproach, AGoalNearTheDoorTakesANearerExitPoseOrNone)
 {
-  for (const double y : {3.4, 3.6, 3.65}) {
+  // the far side at 3.1 m: exit poses 0.5, 0.25 and 0 m past it, 0.1 m before the goal at least
+  for (const auto & [y, run_out] : std::vector<std::pair<double, double>>{{3.75, 0.5}, {3.6, 0.25}, {3.3, 0.0}, {3.15, -1.0}}) {
     SCOPED_TRACE(y);
     const auto r = plan(door_room(), approach_on(), {1.0, 1.5, 0.0}, {3.975, y, kNorth});
     ASSERT_EQ(r.status, mr::SearchStatus::Found) << r.reason;
     ASSERT_EQ(r.passages.size(), 1u);
     EXPECT_TRUE(r.passages[0].applied) << r.passages[0].reason;
-    EXPECT_FALSE(r.passages[0].exit_pose);
+    EXPECT_EQ(r.passages[0].exit_pose, run_out >= 0.0) << r.passages[0].reason;
+    EXPECT_EQ(r.passages[0].run_out_m, std::max(run_out, 0.0));
     EXPECT_EQ(r.passages[0].run_in_m, 0.65);
     for (const auto & p : r.poses) EXPECT_LE(p.y, y + 1e-6);
     EXPECT_FALSE(mr::turns_in_place(r.poses, true, true));
     const int a = index_of(r.poses, {3.975, 2.25, kNorth});
     ASSERT_GE(a, 0);
     EXPECT_TRUE(mr::straight_up_to({r.poses.begin() + a, r.poses.end()}, {3.975, 2.25, kNorth}, {3.975, 3.1, kNorth}));
+  }
+}
+
+TEST(SearchApproach, ATightSpaceBehindTheDoorTakesANearerExitPose)
+{
+  // a corridor 1.4 m deep behind the door: 0.5 m past it there is no room for an arc, nearer there is
+  const auto grid = door_room({{0.0, 4.5, 8.0, 4.7}});
+  for (const mr::Pose2 goal : {mr::Pose2{1.0, 3.8, mr::kPi}, mr::Pose2{7.0, 3.8, 0.0}}) {
+    SCOPED_TRACE(goal.x);
+    const auto r = plan(grid, approach_on(), {3.975, 0.8, kNorth}, goal);
+    ASSERT_EQ(r.status, mr::SearchStatus::Found) << r.reason;
+    ASSERT_EQ(r.passages.size(), 1u);
+    EXPECT_TRUE(r.passages[0].applied) << r.passages[0].reason;
+    EXPECT_TRUE(r.passages[0].exit_pose) << r.passages[0].reason;
+    EXPECT_LT(r.passages[0].run_out_m, 0.5);
+    expect_straight(r, {3.975, 2.25, kNorth}, {3.975, 3.1 + r.passages[0].run_out_m, kNorth});
+    EXPECT_FALSE(mr::turns_in_place(r.poses, true, true));
+    // each leg is searched once: the way to the approach pose, and two per exit pose tried (Task 3 review I5b)
+    EXPECT_EQ(r.statistics.legs, r.passages[0].run_out_m == 0.25 ? 5u : 7u);
   }
 }
 
@@ -381,35 +409,30 @@ TEST(SearchApproach, ABlockedPoseFallsBackToAShorterRunIn)
   expect_straight(r, {3.975, 2.9 - r.passages[0].run_in_m, kNorth}, {3.975, 3.6, kNorth});
 }
 
-TEST(SearchApproach, ABlockedExitPoseKeepsTheApproach)
+TEST(SearchApproach, ABlockedExitPoseTakesANearerOneOrNone)
 {
-  auto c = approach_on();
-  c.approach.run_out_m = 2.5;  // at y = 5.6, its footprint in the room's wall
-  const auto r = plan(door_room(), c, {1.0, 1.5, 0.0}, {3.975, 5.0, kNorth});
-  ASSERT_EQ(r.status, mr::SearchStatus::Found) << r.reason;
-  ASSERT_EQ(r.passages.size(), 1u);
-  EXPECT_TRUE(r.passages[0].applied) << r.passages[0].reason;
-  EXPECT_FALSE(r.passages[0].exit_pose);
-  EXPECT_EQ(r.passages[0].run_in_m, 0.65);
-  EXPECT_EQ(r.passages[0].reason, "the goal is too near");
-  // a goal far past it, beside the axis: only the block costs the exit pose
-  c.approach.run_out_m = 2.0;  // at y = 5.1
-  const std::vector<std::array<double, 4>> door{{0.0, 2.9, 3.45, 3.1}, {4.5, 2.9, 8.0, 3.1}};
-  auto with_box = door;
-  with_box.push_back({4.15, 5.0, 4.6, 5.3});
-  const auto blocked = room(8.0, 8.0, with_box);
-  const mr::FootprintChecker checker(blocked, kFootprint);
+  // a box over the exit pose 2.0 m past the door (y = 5.1); the goal is beyond, beside the axis
+  const auto grid = room(8.0, 8.0, {{0.0, 2.9, 3.45, 3.1}, {4.5, 2.9, 8.0, 3.1}, {4.15, 5.0, 4.6, 5.3}});
+  const mr::FootprintChecker checker(grid, kFootprint);
   ASSERT_FALSE(checker.pose_clear({3.975, 5.1, kNorth}));
-  const auto b = plan(blocked, c, {1.0, 1.5, 0.0}, {3.4, 7.0, kNorth});
-  ASSERT_EQ(b.status, mr::SearchStatus::Found) << b.reason;
-  ASSERT_EQ(b.passages.size(), 1u);
-  EXPECT_TRUE(b.passages[0].applied) << b.passages[0].reason;
-  EXPECT_FALSE(b.passages[0].exit_pose);
-  EXPECT_EQ(b.passages[0].run_in_m, 0.65);
-  EXPECT_EQ(b.passages[0].reason, "pose blocked");
-  const int a = index_of(b.poses, {3.975, 2.25, kNorth});
+  auto c = approach_on();
+  c.approach.run_out_m = 2.0;
+  const auto nearer = plan(grid, c, {1.0, 1.5, 0.0}, {3.4, 7.0, kNorth});
+  ASSERT_EQ(nearer.passages.size(), 1u) << nearer.reason;
+  EXPECT_TRUE(nearer.passages[0].applied);
+  EXPECT_EQ(nearer.passages[0].run_out_m, 0.25);
+  EXPECT_EQ(nearer.passages[0].reason, "pose blocked");
+  expect_straight(nearer, {3.975, 2.25, kNorth}, {3.975, 3.35, kNorth});
+  c.approach.run_out_steps_m.clear();
+  const auto none = plan(grid, c, {1.0, 1.5, 0.0}, {3.4, 7.0, kNorth});
+  ASSERT_EQ(none.passages.size(), 1u) << none.reason;
+  EXPECT_TRUE(none.passages[0].applied) << none.passages[0].reason;
+  EXPECT_FALSE(none.passages[0].exit_pose);
+  EXPECT_EQ(none.passages[0].run_in_m, 0.65);
+  EXPECT_EQ(none.passages[0].reason, "pose blocked");
+  const int a = index_of(none.poses, {3.975, 2.25, kNorth});
   ASSERT_GE(a, 0);
-  EXPECT_TRUE(mr::straight_up_to({b.poses.begin() + a, b.poses.end()}, {3.975, 2.25, kNorth}, {3.975, 3.1, kNorth}));
+  EXPECT_TRUE(mr::straight_up_to({none.poses.begin() + a, none.poses.end()}, {3.975, 2.25, kNorth}, {3.975, 3.1, kNorth}));
 }
 
 TEST(SearchApproach, ATurnAtTheExitPoseIsNotLeftInTheRoute)
@@ -421,7 +444,7 @@ TEST(SearchApproach, ATurnAtTheExitPoseIsNotLeftInTheRoute)
     ASSERT_EQ(r.status, mr::SearchStatus::Found) << r.reason;
     ASSERT_EQ(r.passages.size(), 1u);
     if (r.passages[0].applied) EXPECT_FALSE(mr::turns_in_place(r.poses, true, true)) << r.passages[0].reason;
-    else EXPECT_FALSE(r.passages[0].reason.empty());
+    else EXPECT_EQ(r.passages[0].reason, "detour");
   }
 }
 
@@ -482,23 +505,26 @@ TEST(SearchApproach, MoreThanMaxPassagesKeepsTheFirstPass)
   EXPECT_EQ(on.statistics.legs, 0u);
 }
 
-TEST(SearchApproach, TwoDoorsInARowDropTheFirstExitPose)
+TEST(SearchApproach, TwoDoorsInARowMoveOrDropTheFirstExitPose)
 {
+  // 0.8 m between the walls: room for the second approach pose (0.65 m) and an exit pose at the first far side only
   const auto grid = room(8.0, 8.0, {{0.0, 2.9, 3.45, 3.1}, {4.5, 2.9, 8.0, 3.1}, {0.0, 3.9, 3.45, 4.1}, {4.5, 3.9, 8.0, 4.1}});
   auto c = approach_on();
   c.approach.given_passages = {{{3.975, 3.9}, {3.975, 4.1}, 1.05}, kDoor};
-  const auto r = plan(grid, c, {1.0, 1.5, 0.0}, {3.975, 6.5, kNorth});
-  ASSERT_EQ(r.status, mr::SearchStatus::Found) << r.reason;
-  ASSERT_EQ(r.passages.size(), 2u);
-  EXPECT_NEAR(r.passages[0].passage.entry.y, 2.9, 1e-9);
-  for (const auto & p : r.passages) EXPECT_TRUE(p.applied) << p.reason;
-  EXPECT_FALSE(r.passages[0].exit_pose);
-  EXPECT_TRUE(r.passages[1].exit_pose) << r.passages[1].reason;
-  EXPECT_FALSE(mr::turns_in_place(r.poses, true, true));
-  const int a = index_of(r.poses, {3.975, 2.25, kNorth}), b = index_of(r.poses, {3.975, 4.6, kNorth});
-  ASSERT_GE(a, 0);
-  ASSERT_GT(b, a);
-  EXPECT_TRUE(mr::straight_between({r.poses.begin() + a, r.poses.begin() + b + 1}, {3.975, 2.25, kNorth}, {3.975, 4.6, kNorth}));
+  for (const bool steps : {true, false}) {
+    SCOPED_TRACE(steps);
+    if (!steps) c.approach.run_out_steps_m.clear();
+    const auto r = plan(grid, c, {1.0, 1.5, 0.0}, {3.975, 6.5, kNorth});
+    ASSERT_EQ(r.status, mr::SearchStatus::Found) << r.reason;
+    ASSERT_EQ(r.passages.size(), 2u);
+    EXPECT_NEAR(r.passages[0].passage.entry.y, 2.9, 1e-9);
+    for (const auto & p : r.passages) EXPECT_TRUE(p.applied) << p.reason;
+    EXPECT_EQ(r.passages[0].exit_pose, steps);
+    EXPECT_EQ(r.passages[0].run_out_m, 0.0);
+    EXPECT_EQ(r.passages[1].run_out_m, 0.5) << r.passages[1].reason;
+    EXPECT_FALSE(mr::turns_in_place(r.poses, true, true));
+    expect_straight(r, {3.975, 2.25, kNorth}, {3.975, 4.6, kNorth});
+  }
 }
 
 TEST(SearchApproach, SlicingDoesNotChangeTheLegs)
@@ -548,6 +574,10 @@ TEST(SearchApproach, TheSamePlannerServesTheNextSearch)
   auto p = planner(door_room(), approach_on());
   mr::Search first(p, request({1.0, 1.5, 0.0}, {3.975, 5.0, kNorth}));
   const auto a = run(first);
+  mr::Search again(p, request({1.0, 1.5, 0.0}, {3.975, 5.0, kNorth}));  // the same goal at once: the heuristic is kept
+  const auto d = run(again);
+  expect_same_poses(d.poses, a.poses, "at once");
+  EXPECT_EQ(d.statistics.expansions, a.statistics.expansions);
   mr::Search second(p, request({1.0, 1.0, 0.0}, {6.5, 1.5, 0.0}));
   const auto b = run(second);
   mr::Search third(p, request({1.0, 1.5, 0.0}, {3.975, 5.0, kNorth}));
@@ -638,4 +668,106 @@ TEST(SearchApproach, ALegThatEndsInBeginAddsNoStaleCounts)
   EXPECT_EQ(on.statistics.expansions, direct.statistics.expansions);
   EXPECT_EQ(on.statistics.generated, direct.statistics.generated);
   EXPECT_EQ(on.statistics.peak_queue, direct.statistics.peak_queue);
+}
+
+namespace
+{
+// A request whose first leg is refused by the validation and planned again: the validation footprint is wider than the
+// planner's, and a box stands beside the way to the approach pose.
+struct Retried
+{
+  std::shared_ptr<const mr::GridSnapshot> grid;
+  mr::Polygon wide{{0.34, 0.29}, {0.34, -0.29}, {-0.34, -0.29}, {-0.34, 0.29}};
+  mr::Pose2 start, goal{3.975, 5.0, kNorth};
+};
+// Work of the first leg, and the re-plans in it.
+std::pair<std::size_t, std::size_t> first_leg_work(const Retried & c, mr::SearchConfiguration config)
+{
+  mr::Search search(planner(c.grid, std::move(config), c.wide), request(c.start, c.goal));
+  mr::SearchStatistics at_first;
+  bool first_pass_done = false;
+  std::size_t before = 0;
+  while (search.result().status == mr::SearchStatus::Pending && search.result().statistics.legs < 1) {
+    const auto & s = search.advance({1, 100000}).statistics;
+    if (first_pass_done) EXPECT_GE(s.expansions, before);  // a re-plan's work adds to the leg's
+    before = s.expansions;
+    if (!first_pass_done && s.expansions > s.first_pass_expansions) first_pass_done = true;
+    if (!first_pass_done) at_first = s;
+  }
+  const auto & s = search.result().statistics;
+  return {s.expansions - s.first_pass_expansions, s.refusal_retries - at_first.refusal_retries};
+}
+}  // namespace
+
+TEST(SearchApproach, ALegsCapCountsItsReplans)
+{
+  // Task 3 review I5a: with this box the first leg is refused once and planned again
+  Retried c;
+  c.grid = door_room({{1.75, 1.45, 1.85, 1.55}});
+  c.start = {1.0, 1.5, 0.0};
+  const auto [work, retries] = first_leg_work(c, approach_on());
+  ASSERT_EQ(retries, 1u);
+  const auto with_cap = [&](std::size_t cap) {
+    auto config = approach_on();
+    config.approach.leg_iterations = static_cast<int>(cap);
+    mr::Search search(planner(c.grid, config, c.wide), request(c.start, c.goal));
+    return run(search);
+  };
+  const auto enough = with_cap(work), short_by_one = with_cap(work - 1);
+  ASSERT_EQ(enough.passages.size(), 1u) << enough.reason;
+  EXPECT_TRUE(enough.passages[0].applied);
+  EXPECT_EQ(enough.passages[0].run_in_m, 0.65);
+  EXPECT_EQ(enough.passages[0].reason, "");
+  ASSERT_EQ(short_by_one.passages.size(), 1u);
+  EXPECT_NE(short_by_one.passages[0].run_in_m, 0.65);
+  EXPECT_EQ(short_by_one.passages[0].reason, "leg over its cap");
+}
+
+TEST(SearchApproach, OneLegsSetUpPerDefaultTick)
+{
+  // Task 3 review I1: a search's set-up costs wall time that no iteration counts, so a default tick starts one leg
+  mr::Search search(planner(door_room(), approach_on()), request({1.0, 1.5, 0.0}, {3.975, 5.0, kNorth}));
+  std::size_t legs = 0;
+  int calls = 0;
+  while (search.result().status == mr::SearchStatus::Pending) {
+    const auto now = search.advance({4096, 100000000}).statistics.legs;
+    EXPECT_LE(now, legs + 1);
+    legs = now;
+    ++calls;
+  }
+  EXPECT_EQ(legs, 3u);
+  EXPECT_LE(calls, 5);  // the first pass and a first leg's set-up, then one call per leg
+  // the cost is the budget's alone: the same statistics as in one call
+  mr::Search at_once(planner(door_room(), approach_on()), request({1.0, 1.5, 0.0}, {3.975, 5.0, kNorth}));
+  EXPECT_EQ(at_once.advance({1000000, 100000000}).status, mr::SearchStatus::Found);
+  EXPECT_EQ(search.result().statistics.expansions, at_once.result().statistics.expansions);
+  EXPECT_EQ(search.result().statistics.cell_tests, at_once.result().statistics.cell_tests);
+}
+
+TEST(SearchApproach, TheJoinedRouteKeepsThePoseLimit)
+{
+  const mr::Pose2 start{3.0, 2.0, 0.0}, goal{3.975, 5.0, kNorth};
+  const auto off = plan(door_room(), configuration(), start, goal), on = plan(door_room(), approach_on(), start, goal);
+  ASSERT_GT(on.poses.size(), off.poses.size());
+  auto c = approach_on();
+  c.max_path_poses = on.poses.size();
+  EXPECT_TRUE(plan(door_room(), c, start, goal).passages.at(0).applied);
+  c.max_path_poses = on.poses.size() - 1;
+  expect_first_pass(plan(door_room(), c, start, goal), off, "the route exceeds the pose limit");
+}
+
+TEST(SearchApproach, TheFirstPassCountsItsReplans)
+{
+  // a first pass refused once and planned again: its share and the total count both searches
+  Retried c;
+  c.grid = door_room({{1.8, 1.65, 1.9, 1.75}});
+  c.start = {1.0, 1.5, 0.0};
+  mr::Search off(planner(c.grid, configuration(), c.wide), request(c.start, c.goal));
+  mr::Search on(planner(c.grid, approach_on(), c.wide), request(c.start, c.goal));
+  const auto o = run(off), r = run(on);
+  ASSERT_EQ(o.status, mr::SearchStatus::Found) << o.reason;
+  ASSERT_EQ(o.statistics.refusal_retries, 1u);
+  ASSERT_TRUE(r.passages.at(0).applied) << r.passages.at(0).reason;
+  EXPECT_GT(r.statistics.first_pass_expansions, o.statistics.expansions);  // off: the last search's, as ever
+  EXPECT_GE(r.statistics.expansions, r.statistics.first_pass_expansions + r.statistics.legs);
 }

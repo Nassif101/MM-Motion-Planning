@@ -24,7 +24,7 @@ covers its slice 1 up to checkpoint 1; slice 2 (the detection) gets its own plan
 - No change to `smac/` (ADR 0019: an exact port), to `nav2_global_planning.yaml`, `dynamic_footprint.yaml`, F2 or B5.
 - `session.cpp` carries uncommitted perception work on `perception`: touch only the lines Task 4 names.
 - Defaults (spec, "My calls"): `narrow_width_m` 1.25, `run_in_m` 0.65, `run_in_steps_m` {0.55, 0.45}, `run_out_m`
-  0.5, `detour_m` 1.0, `max_passages` 4, leg cap = 2 x the first pass's Smac iterations + 4,096.
+  0.5, `run_out_steps_m` {0.25, 0.0}, `detour_m` 1.0, `max_passages` 4, leg cap = 2 x the first pass's Smac iterations + 4,096.
 - Test first, watch it fail. Build in the dev container with `--executor sequential`, check the build's exit code
   before running tests (a failed build leaves stale binaries), `touch` edited sources in the container first.
 - Never commit: `ros2_ws/src/mobile_manipulator_campaign/src/route_probe.cpp` and its two CMake lines (the design
@@ -158,7 +158,10 @@ struct SearchResult { /* as today */ std::vector<PassageOutcome> passages; };  /
 struct RoutePlanner { /* as today */ std::vector<double> headings; };  // the lattice file's heading_angles
 ```
 
-`validate(SearchConfiguration)` calls `validate(approach)`. As built (2026-12-03): `PassageOutcome` lives in
+`validate(SearchConfiguration)` calls `validate(approach)`. As built (2026-12-03, with the Task 3 review's changes): an exit pose steps
+through `run_out_steps_m` {0.25, 0.0} before it is dropped, at least 0.1 m before the goal and the next approach pose
+(`PassageOutcome::run_out_m`); a turn in place counts within 1 m of route of a pose; a leg's set-up is charged 4,096
+iterations of the call's budget; the joined route keeps `max_path_poses`. `PassageOutcome` lives in
 `approach.hpp`, beside `ApproachPlan`, which holds the choices and the rules of items 3, 6 and 7 without a search or a
 grid, so that they are tested on hand-made legs; `search.cpp`'s `Approach` does the work (sweeps, legs, budget).
 
@@ -269,11 +272,12 @@ a wall at y 2.9 to 3.1 with a 1.05 m door from x 3.45 to 4.5, axis x = 3.975; th
 - Produces:
   - `mobile_manipulator_routing::ApproachSettings load_approach_settings(const std::string & path)` in
     `routing_inputs.hpp`: a JSON object with any of `enabled`, `narrow_width_m`, `run_in_m`, `run_in_steps_m`,
-    `run_out_m`, `detour_m`, `max_passages`, `leg_iterations`, `given_passages` ([{"a": [x, y], "b": [x, y], "width_m": w}]); an
+    `run_out_m`, `run_out_steps_m`, `detour_m`, `max_passages`, `leg_iterations`, `given_passages` ([{"a": [x, y], "b": [x, y], "width_m": w}]); an
     unknown key or a wrong type throws `std::invalid_argument`; the result is validated.
   - `plant_campaign --route-approach FILE` sets `config.routing_search.approach`; without `--routes lattice` it throws.
   - `RouteRecord::approach` (`nlohmann::json`, null by default): with the switch on, an array of
-    `{"entry": [x, y], "far": [x, y], "yaw": r, "width_m": w, "applied": b, "exit_pose": b, "run_in_m": r, "reason": s}`. The Route
+    `{"entry": [x, y], "far": [x, y], "yaw": r, "width_m": w, "applied": b, "exit_pose": b, "run_in_m": r, "run_out_m": r,
+    "reason": s}`. The Route
     frame's header gets the key `approach` only when it is not null; the `RouteAccepted` details likewise.
   - The summary's `routing` metadata gets `approach` (the settings) only when enabled, so the routing fingerprint of
     a switch-off build is unchanged and a switch-on set cannot resume into a switch-off one.
@@ -323,7 +327,7 @@ a wall at y 2.9 to 3.1 with a 1.05 m door from x 3.45 to 4.5, axis x = 3.975; th
 - `route_approach_report.py --results FILE.jsonl --requests FILE.json --axis-x 7.825 --plane-y 13.75 [--gate]`:
   prints, per cell and in total, routes found, the share applied, the reasons of the others, the polyline's heading
   error to the axis at 0.6, 0.45 and 0.3 m before the plane (median, p90, maximum), routes with an in-place turn
-  after the first move, the share applied without an exit pose, the length against the first pass, and the search work
+  after the first move, the run-outs used and the share applied without an exit pose, the length against the first pass, and the search work
   against the first pass's: `expansions / max(first_pass_expansions, 1)` and `cell_tests / max(first_pass_cell_tests, 1)`
   apart (median, maximum), and the requests over the larger of three times the first pass's expansions and 4,096. With `--gate` it
   exits 1 unless: every request has a route; at least 95 % applied; on the applied routes the maximum heading error
