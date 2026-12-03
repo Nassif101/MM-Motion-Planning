@@ -160,6 +160,14 @@ void expect_same(const Case & c, double now)
   expect_same_rows(got, want, c.label);
   EXPECT_EQ(got_stats.active_pairs, want_stats.active_pairs) << c.label;
   EXPECT_EQ(got_stats.dropped_pairs, want_stats.dropped_pairs) << c.label;
+  // Review fix 3: a pass that does not count the dropped pairs (no count requested, or no stats) returns the
+  // reference's rows as well.
+  CollisionStats lean_stats;
+  lean_stats.count_dropped = false;
+  expect_same_rows(model.rows(c.nominal, kDt, now, *c.world, &lean_stats), want, c.label + " (no dropped count)");
+  EXPECT_EQ(lean_stats.active_pairs, want_stats.active_pairs) << c.label;
+  EXPECT_EQ(lean_stats.dropped_pairs, 0) << c.label;
+  expect_same_rows(model.rows(c.nominal, kDt, now, *c.world, nullptr), want, c.label + " (no stats)");
   for (const std::string pose : {"carry", "home"}) {
     const double got_clearance = model.clearance_with_joints(c.nominal, joints(pose), kDt, now, *c.world);
     EXPECT_EQ(got_clearance, oracle.clearance_with_joints(c.nominal, joints(pose), kDt, now, *c.world))

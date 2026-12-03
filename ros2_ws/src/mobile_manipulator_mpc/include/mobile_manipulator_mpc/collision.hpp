@@ -75,12 +75,14 @@ struct DistanceRow
 
 struct CollisionStats
 {
-  // In: count the pairs beyond the budget. The count needs exact distances for pairs that cannot be kept; a caller
+  // In: count the pairs beyond the budget. The count needs exact distances for pairs that are not kept; a caller
   // that does not read dropped_pairs sets this false (or passes no stats) and gets the same rows for less work.
   bool count_dropped = true;
   int active_pairs = 0;   // rows returned
   int dropped_pairs = 0;  // pairs within activation_m beyond the per-stage budget (0 when not counted)
-  int exact_distances = 0;  // exact obstacle and panel-base distances computed (the cost the bounds save)
+  // Exact evaluations of obstacle and panel-base candidates (the work the bounds and count_dropped reduce). A
+  // panel-base candidate counts once; the self rows' panel-arm distances and the mid-stage rows are not counted.
+  int exact_distances = 0;
   int self_pairs = 0;     // panel-against-arm-link rows among them (collision.self_rows)
   double compute_s = 0.0;
 };
@@ -121,6 +123,8 @@ public:
   // an obstacle it cannot reach in height. Per stage the pairs_per_stage closest pairs within
   // activation_m are returned, ordered by stage then distance; with collision.self_rows each stage then gets the
   // panel against its self_pairs_per_stage closest self_links (own budget, after that stage's other rows).
+  // Without `stats`, or with stats->count_dropped false, the pairs beyond the budget are not counted and their
+  // exact distances are not computed; the rows are the same.
   std::vector<DistanceRow> rows(const std::vector<State> & nominal, double dt, double now, const World & world,
                                 CollisionStats * stats) const;
 

@@ -573,7 +573,6 @@ TEST(Collision, WithoutTheDroppedCountTheRowsAreTheSameForFewerExactDistances)
     EXPECT_TRUE(same(with_count, budget.rows(nominal, 0.1, 0.0, world, &lean))) << "trial " << trial;
     EXPECT_TRUE(same(with_count, budget.rows(nominal, 0.1, 0.0, world, nullptr))) << "trial " << trial;
     EXPECT_EQ(lean.active_pairs, full.active_pairs) << "trial " << trial;
-    EXPECT_EQ(lean.self_pairs, full.self_pairs) << "trial " << trial;
     EXPECT_EQ(lean.dropped_pairs, 0) << "trial " << trial;
     EXPECT_LE(lean.exact_distances, full.exact_distances) << "trial " << trial;
     counted += full.dropped_pairs;

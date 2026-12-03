@@ -542,9 +542,10 @@ std::vector<DistanceRow> CollisionModel::rows(const std::vector<State> & nominal
       if (closest.size() > budget) closest.pop();
     }
     // The others only need to be known within or beyond activation, for the dropped count:
-    // an upper bound within activation settles it, otherwise the exact distance. None of them can be among the
+    // an upper bound within activation settles it, otherwise the exact distance. None of them is closer than the
     // budget's closest (their lower bounds are at or beyond the budget's largest distance), so a caller that does
-    // not read the count is spared them.
+    // not read the count is spared them. (As for the first loop's own stop, this rests on the bounds: an exact
+    // distance from the penetration estimate at contact, below kSeparatedM, can lie under its lower bound.)
     int unevaluated_within = 0;
     for (size_t i = next; count_dropped && i < candidates.size(); ++i) {
       Candidate & cand = candidates[i];
@@ -559,8 +560,10 @@ std::vector<DistanceRow> CollisionModel::rows(const std::vector<State> & nominal
     std::vector<const Candidate *> within;
     for (const auto & cand : candidates)
       if (cand.evaluated && cand.bound <= c.activation_m) within.push_back(&cand);
-    std::sort(within.begin(), within.end(),
-              [](const Candidate * a, const Candidate * b) { return a->bound < b->bound; });
+    // Stable: of pairs at exactly the same distance the one earlier in the lower bounds' order is kept, so a pair
+    // the count alone evaluated never takes the place of one of the budget's (the rows do not depend on the count).
+    std::stable_sort(within.begin(), within.end(),
+                     [](const Candidate * a, const Candidate * b) { return a->bound < b->bound; });
     const size_t keep = std::min(budget, within.size());
     active += static_cast<int>(keep);
     if (count_dropped) dropped += static_cast<int>(within.size() - keep) + unevaluated_within;
