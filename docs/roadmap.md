@@ -1821,6 +1821,51 @@ Keep old variant as baseline? the representation and backend options remain in `
 Follow-up: Task 12 (closed loop): motion quality for both arm masks; Phase 6: tilted openings, contact points.
 References: [phase5a.md](experiments/medium-horizon/phase5a.md) "Open-loop bench, solver and seeds".
 
+## 2026-12-03 - External pipeline review: the tested findings and the adopted plan
+
+Phase: beside perception (halted 2026-12-02 at Task 6); branches `review-checks` (the tests, local) and `review-fixes`
+(the fixes, off `perception` at `c1090a8`)
+Component: `mobile_manipulator_routing` (the approach to a door), `mobile_manipulator_medium` (the pose seeds per
+cycle), `mobile_manipulator_mpc` (`CollisionModel::rows`)
+Problem / hypothesis: an external review of the router, F2 and B5 (2026-12-02) read the code and proposed, among
+others, F2 rewritten on HPIPM ("5 to 10 times faster per iteration"), per-sample slacks and one-sided hinge variables
+in F2's QP, margin-relative pair ranking, a reference-time clamp in B5 and the dropped-pair loop skipped. Its claims
+were code facts without measurements. Each was tested behind an environment switch (defaults bit-identical) on the
+given sets, realistic plant, seeds 1-20: R4 door 60 runs, gaps 160, beam 20.
+Variants considered and measured (control: door 54 of 60, gaps 155 of 160, beam 20 of 20, no contact run):
+- per-sample slack with a one-sided hinge in F2's QP: door 53, the tight gaps 34 of 40 against 35, SCP steps rejected
+  44-50 % as before, 13.4 against 4.1 ms per iteration;
+- margin-relative pair ranking: door 52; reference-time clamp: gaps 154 (the lead stays within 0.13 m of a 0.30 m cap);
+- F2's problem on HPIPM: the serial cost per iteration is equal (F2 1.67-1.72 ms; B5 at 32 stages of 0.25 s
+  1.73-1.76 ms; the collision pass dominates both). B5 alone with an 8 s horizon: gaps 109 of 160, door 8 of 35;
+- every pose seed in every cycle (`seeds_per_cycle: 5`, a fixed budget of 120 iterations): gaps 160 of 160, beam 20 of
+  20, door 53; B5 cycles holding on a valid F2 plan 18,763 -> 79; smallest clearance on the gaps 20 -> 41 mm;
+- a start aligned with the door's axis in place of the lattice route's approach: door 59 of 60, the east approach 20
+  of 20 against 14 of 20.
+Decision: (user, 2026-12-03) the failures are two populations with two causes, and the plan follows them:
+1. the router brings the base to a door aligned with its axis (design first);
+2. F2 solves every pose seed in every cycle, in parallel, merged in seed order (design first);
+3. `CollisionModel::rows` counts the pairs beyond the budget only on request (done on `review-fixes`);
+4. the mover times in F2 and the mover extrapolation, with the perception plan's worker cells (Tasks 8-9);
+5. a limited reverse as a recovery, only if door stops remain after 1.
+Not adopted: F2 on HPIPM, the per-sample slack and one-sided hinge, the reference-time clamp. The pair budget and the
+clamp are measured again in perceived mode inside perception Tasks 7-10.
+Reason: the door failures are the route's: over 330 lattice routes the heading error to the door's axis is 0.49, 0.28
+and 0.13 rad (median) at 0.6, 0.45 and 0.3 m before the plane, where B5's base margin needs about 0.09 rad at 0.5 m; of
+254 failed stops 230 stand more than 0.3 rad off the axis and within 0.09 m of it sideways. The gap failures are F2's
+search breadth: one pose seed per cycle tries a homotopy once every 2 s. No formulation change moved either set.
+Benchmark scenario(s): `corpus_door.json` (lattice routes, R4 from C1, west, east), the E3 gap cells (`straight_1..4`,
+`turn_1..4`), the beam cell; seeds 1-20, realistic plant, given obstacles.
+Metrics before / after: see the variants; item 3: reference logs EQUAL, F2's solve time 6.6 % lower (12 % on the R4 run).
+Trade-offs / regressions: item 2 costs 63-67 SCP iterations per cycle against 20 and was measured at a fixed budget,
+not under the real clock: its gate is the cycle's p99 within 75 % of the period. Item 1 must not rely on the
+smoother (it passed validation on 330 of 330 routes and still cut the corner inside Smac's footprint).
+Keep old variant as baseline? Yes: `seeds_per_cycle: 1` stays a setting; the router's approach is to get a switch.
+Follow-up: gates: door at least 58 of 60 with the east approach at least 19 of 20, and F2's 0.25 m clearance hinge not
+pushing the base off the axis; gaps at least 158 of 160 with `straight_4` at least 19 of 20. The F2 yaw-acceleration
+row and DAQP's `primal_init` path are changed with item 2 (one gate, one re-freeze of the reference logs).
+References: branch `review-checks` (the counters, variants and scripts, `docs/experiments/review-checks/`).
+
 ## 2026-12-01 - F1 (dense) and F3 (MINCO) do not replace F2
 
 Phase: 5B, step 4 (the representations; user 2026-11-25: their own spec after the hand-over fixes)
