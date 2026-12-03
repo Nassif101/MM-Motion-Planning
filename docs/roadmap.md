@@ -1903,8 +1903,11 @@ m outside of its turn: F2 plans it so.
 Then (the user's word each): a probe of F2 (18 runs: the clearance hinge is not the cause; a lower speed or a higher contour
 weight is followed) and the door set at `speed_fraction` 0.6: R4 in 58 of 60 (20/19/19), no contact, sideways at the mouth 0.011
 against 0.094 m; its control (approach off at 0.6) is not run.
-Follow-up: checkpoint 1 (the gate's count, the control, slowing down on arcs only, an aligned base that turns away in the mouth,
-`detour_m`, the trip out of R4); slice 2, the detection.
+The control (user's word, approach off at `speed_fraction` 0.6): R4 in 59 of 60, no failure at the door. The approach adds nothing to
+the count; every door failure of the four sets (6 of 238 crossings) is a base that leaves F2's plan in the mouth by 0.21 rad or
+more, every success by 0.145 or less.
+Rulings (user, 2026-12-03): the door is judged on the R4 goal, 58 of 60 with no cell under 19.
+Follow-up (proposed, open): stop the approach at slice 1 (off by default); find why B5 leaves F2's plan in the mouth.
 References: [review-fixes/results.md](experiments/review-fixes/results.md).
 
 ## 2026-12-01 - F1 (dense) and F3 (MINCO) do not replace F2
