@@ -570,9 +570,8 @@ MediumQp MediumProblem::linearize(const Trajectory & nominal, const RouteTask & 
   };
   // collision (soft, metres) and the clearance hinge on each sample's closest obstacle row (a hinge on every row would
   // price a legal tight passage, under a beam or through a door, per pair and stall the plan in front of it)
-  mmm::CollisionStats stats;
   CollisionRows computed;
-  if (rows_in == nullptr) computed = collision_.rows(X, dt, now, world, &stats);
+  if (rows_in == nullptr) computed = collision_.rows(X, dt, now, world, nullptr);  // no stats: no dropped count
   const CollisionRows & collision_rows = rows_in != nullptr ? *rows_in : computed;
   std::vector<const mmm::DistanceRow *> closest(K, nullptr);
   for (const auto & row : collision_rows) {
@@ -700,9 +699,8 @@ MediumProblem::Evaluation MediumProblem::evaluate(const Trajectory & t, const Ro
     V[k] = rate_at(t, k);
   }
   // collision: the clearance hinge and the margin violation from one pass
-  mmm::CollisionStats stats;
   std::vector<double> closest(K, kInf);
-  CollisionRows pass = collision_.rows(X, dt, now, world, &stats);
+  CollisionRows pass = collision_.rows(X, dt, now, world, nullptr);  // no stats: no dropped count
   for (const auto & row : pass) {
     if (row.stage <= 0 || row.stage >= K) continue;
     if (row.margin - row.distance > e.violations.collision_m) {

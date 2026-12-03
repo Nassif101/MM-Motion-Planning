@@ -541,6 +541,48 @@ TEST(Collision, BoundsLoseNoPairWithinActivation)
   }
 }
 
+TEST(Collision, WithoutTheDroppedCountTheRowsAreTheSameForFewerExactDistances)
+{
+  // The count of dropped pairs is the only use of the exact distances beyond the budget's closest pairs: a caller that
+  // does not ask for it (count_dropped false, or no stats) gets the rows it would get with it.
+  World world = map_world();
+  world.update_mover("worker", Vector2d(-7.0, -7.9), Vector3d(0.5, 0.5, 1.8), 0.0);
+  const CollisionModel budget = model();
+  std::mt19937 rng(23);
+  std::uniform_real_distribution<double> along(-8.2, -6.2), across(-8.3, -7.15), yaw(-M_PI, M_PI), joint(-2.0, 2.0);
+  auto same = [](const std::vector<DistanceRow> & a, const std::vector<DistanceRow> & b) {
+    if (a.size() != b.size()) return false;
+    for (size_t i = 0; i < a.size(); ++i)
+      if (a[i].stage != b[i].stage || a[i].primitive != b[i].primitive || a[i].obstacle != b[i].obstacle ||
+          a[i].corner != b[i].corner || a[i].distance != b[i].distance || a[i].margin != b[i].margin ||
+          a[i].gradient != b[i].gradient)
+        return false;
+    return true;
+  };
+  int counted = 0, saved = 0;
+  for (int trial = 0; trial < 30; ++trial) {
+    std::vector<State> nominal;
+    for (int k = 0; k < 4; ++k) {
+      State x;
+      x << along(rng), across(rng), yaw(rng), joint(rng), joint(rng), joint(rng), joint(rng), joint(rng), joint(rng);
+      nominal.push_back(x);
+    }
+    CollisionStats full, lean;
+    lean.count_dropped = false;
+    const auto with_count = budget.rows(nominal, 0.1, 0.0, world, &full);
+    EXPECT_TRUE(same(with_count, budget.rows(nominal, 0.1, 0.0, world, &lean))) << "trial " << trial;
+    EXPECT_TRUE(same(with_count, budget.rows(nominal, 0.1, 0.0, world, nullptr))) << "trial " << trial;
+    EXPECT_EQ(lean.active_pairs, full.active_pairs) << "trial " << trial;
+    EXPECT_EQ(lean.self_pairs, full.self_pairs) << "trial " << trial;
+    EXPECT_EQ(lean.dropped_pairs, 0) << "trial " << trial;
+    EXPECT_LE(lean.exact_distances, full.exact_distances) << "trial " << trial;
+    counted += full.dropped_pairs;
+    saved += full.exact_distances - lean.exact_distances;
+  }
+  EXPECT_GT(counted, 0);  // the scenes do exceed the budget
+  EXPECT_GT(saved, 0);    // and the count did cost exact distances
+}
+
 TEST(Collision, RowsAreInStageOrder)
 {
   // The slack gate maps slack j to the (j % budget)-th row of stage j / budget + 1 by walking the

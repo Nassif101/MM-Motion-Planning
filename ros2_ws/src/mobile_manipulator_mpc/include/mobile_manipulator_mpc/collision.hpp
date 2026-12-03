@@ -75,8 +75,12 @@ struct DistanceRow
 
 struct CollisionStats
 {
+  // In: count the pairs beyond the budget. The count needs exact distances for pairs that cannot be kept; a caller
+  // that does not read dropped_pairs sets this false (or passes no stats) and gets the same rows for less work.
+  bool count_dropped = true;
   int active_pairs = 0;   // rows returned
-  int dropped_pairs = 0;  // pairs within activation_m beyond the per-stage budget
+  int dropped_pairs = 0;  // pairs within activation_m beyond the per-stage budget (0 when not counted)
+  int exact_distances = 0;  // exact obstacle and panel-base distances computed (the cost the bounds save)
   int self_pairs = 0;     // panel-against-arm-link rows among them (collision.self_rows)
   double compute_s = 0.0;
 };

@@ -481,7 +481,8 @@ std::vector<DistanceRow> CollisionModel::rows(const std::vector<State> & nominal
   std::vector<Candidate> candidates;
   std::vector<ObstacleBox> movers;
   std::vector<Obstacle> obstacles;
-  int active = 0, dropped = 0, self_pairs = 0;
+  int active = 0, dropped = 0, self_pairs = 0, exact_distances = 0;
+  const bool count_dropped = stats != nullptr && stats->count_dropped;
   for (size_t k = 0; k < stages; ++k) {
     const State & x = nominal[k];
     const Placed * at = &placed[k * count];
@@ -515,6 +516,7 @@ std::vector<DistanceRow> CollisionModel::rows(const std::vector<State> & nominal
 
     auto evaluate = [&](Candidate & cand) {
       if (cand.evaluated) return;
+      ++exact_distances;
       if (cand.kind == Kind::Self) {
         m.evaluate_self(at, cand);
         return;
@@ -540,9 +542,11 @@ std::vector<DistanceRow> CollisionModel::rows(const std::vector<State> & nominal
       if (closest.size() > budget) closest.pop();
     }
     // The others only need to be known within or beyond activation, for the dropped count:
-    // an upper bound within activation settles it, otherwise the exact distance.
+    // an upper bound within activation settles it, otherwise the exact distance. None of them can be among the
+    // budget's closest (their lower bounds are at or beyond the budget's largest distance), so a caller that does
+    // not read the count is spared them.
     int unevaluated_within = 0;
-    for (size_t i = next; i < candidates.size(); ++i) {
+    for (size_t i = next; count_dropped && i < candidates.size(); ++i) {
       Candidate & cand = candidates[i];
       if (cand.kind == Kind::Obstacle &&
           surely_within(at[cand.body].solid, obstacles[static_cast<size_t>(cand.other)].solid, c.activation_m)) {
@@ -559,7 +563,7 @@ std::vector<DistanceRow> CollisionModel::rows(const std::vector<State> & nominal
               [](const Candidate * a, const Candidate * b) { return a->bound < b->bound; });
     const size_t keep = std::min(budget, within.size());
     active += static_cast<int>(keep);
-    dropped += static_cast<int>(within.size() - keep) + unevaluated_within;
+    if (count_dropped) dropped += static_cast<int>(within.size() - keep) + unevaluated_within;
 
     for (size_t i = 0; i < keep; ++i) {
       const Candidate & cand = *within[i];
@@ -646,6 +650,7 @@ std::vector<DistanceRow> CollisionModel::rows(const std::vector<State> & nominal
     stats->self_pairs = self_pairs;
     stats->active_pairs = active;
     stats->dropped_pairs = dropped;
+    stats->exact_distances = exact_distances;
     stats->compute_s = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
   }
   return out;
