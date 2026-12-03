@@ -1,7 +1,7 @@
 # Route search: an aligned approach to narrow passages (design)
 
-Date: 2026-12-03. Branch `review-fixes` (off `perception` at `c1090a8`). Status: draft, for the user's approval
-(revised after the builder check and the design review of 2026-12-03).
+Date: 2026-12-03. Branch `review-fixes` (off `perception` at `c1090a8`). Status: approved by the user
+2026-12-03 (revised before that after the builder check and the design review).
 Item 1 of the plan adopted on 2026-12-03 (roadmap decision log, "External pipeline review").
 
 ## Intent
@@ -136,8 +136,7 @@ The session passes the setting and logs the outcome; it is otherwise unchanged.
    its own (the first pass's raw plan gives the lattice states to cut at) and is not in this plan.
    Then the door set again. **Checkpoint 2 (user):** the switch on by default, and the reference logs re-frozen.
 
-Each task: test first, one commit, a review prompt file (`docs/reviews/review-fixes/`, git-ignored) and a subagent
-review. The mpc suite runs only when that package changes; all suites at the final check.
+Each task: test first, one commit, a review prompt file (git-ignored) and a review by the user's own agent. The mpc suite runs only when that package changes; all suites at the final check.
 
 ## My calls (the user can override)
 

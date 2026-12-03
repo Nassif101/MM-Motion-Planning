@@ -1,6 +1,6 @@
 # Passage approach, slice 1 (the legs through a given passage) Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task, in the session (user, 2026-12-03: Opus, no reviewer subagents). Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** With R4's door given by hand, the plant's router plans its route as legs through an approach pose and an
 exit pose on the door's axis, and the door set shows whether that removes the door stops.
@@ -31,7 +31,8 @@ covers its slice 1 up to checkpoint 1; slice 2 (the detection) gets its own plan
   spike; Task 5 deletes them), the `WORKSPACE` line of `tools/plant/plant_campaign.py`, anything under `docs/reviews/`.
 - Every ensemble or timing run needs the user's word first. Never build while a set runs.
 - After each task: commit, save a review prompt to `docs/reviews/review-fixes/slice1-taskN-prompt.md` (git-ignored),
-  dispatch an Opus subagent reviewer on it, fix Critical and Important findings test-first.
+  and wait: the user's own agent reviews from it (user, 2026-12-03; no reviewer subagents). Fix its Critical and
+  Important findings test-first, write `slice1-taskN-response.md`, then start the next task.
 - Suites per task: routing always; campaign when the campaign changed; mpc and medium only at the final check.
 
 ## Review Focus
