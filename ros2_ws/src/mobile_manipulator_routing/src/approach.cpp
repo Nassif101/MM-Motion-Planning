@@ -15,12 +15,28 @@ constexpr double kPoseM = 1e-4, kPoseRad = 1e-4;
 constexpr double kAxisM = 0.05, kAxisRad = 0.09;
 constexpr double kOnGateM = 1e-9;
 constexpr double kSamePassageM = 0.5, kSamePassageRad = 0.5;
+constexpr double kGoalPastExitM = 0.1;  // a goal less than this past the exit pose leaves none
 
 bool finite(const Point2 & p) { return std::isfinite(p.x) && std::isfinite(p.y); }
 
 double separation(const Pose2 & a, const Pose2 & b) { return std::hypot(b.x - a.x, b.y - a.y); }
 
-Pose2 along_axis(const Point2 & from, double yaw, double distance_m, const std::vector<double> & lattice_headings)
+bool same_pose(const Pose2 & a, const Pose2 & b)
+{
+  return separation(a, b) <= kPoseM && std::abs(wrap_angle(a.yaw - b.yaw)) <= kPoseRad;
+}
+
+// Along and beside a passage's axis from its entry.
+double along_axis(const Pose2 & pose, const Passage & p)
+{
+  return (pose.x - p.entry.x) * std::cos(p.yaw) + (pose.y - p.entry.y) * std::sin(p.yaw);
+}
+double beside_axis(const Pose2 & pose, const Passage & p)
+{
+  return (pose.y - p.entry.y) * std::cos(p.yaw) - (pose.x - p.entry.x) * std::sin(p.yaw);
+}
+
+Pose2 pose_on_axis(const Point2 & from, double yaw, double distance_m, const std::vector<double> & lattice_headings)
 {
   return {from.x + distance_m * std::cos(yaw), from.y + distance_m * std::sin(yaw),
           nearest_heading(yaw, lattice_headings)};
@@ -144,12 +160,12 @@ double nearest_heading(double yaw, const std::vector<double> & lattice_headings)
 
 Pose2 approach_pose(const Passage & passage, double run_in_m, const std::vector<double> & lattice_headings)
 {
-  return along_axis(passage.entry, passage.yaw, -run_in_m, lattice_headings);
+  return pose_on_axis(passage.entry, passage.yaw, -run_in_m, lattice_headings);
 }
 
 Pose2 exit_pose(const Passage & passage, double run_out_m, const std::vector<double> & lattice_headings)
 {
-  return along_axis(passage.far, passage.yaw, run_out_m, lattice_headings);
+  return pose_on_axis(passage.far, passage.yaw, run_out_m, lattice_headings);
 }
 
 std::vector<Passage> crossed_passages(const std::vector<Pose2> & route, const std::vector<GivenPassage> & given)
@@ -188,10 +204,21 @@ bool turns_in_place(const std::vector<Pose2> & poses, bool allow_at_start, bool 
   return false;
 }
 
+bool turns_at_start(const std::vector<Pose2> & poses)
+{
+  for (std::size_t i = 0; i + 1 < poses.size() && separation(poses[i], poses[i + 1]) <= kSamePositionM; ++i)
+    if (std::abs(wrap_angle(poses[i + 1].yaw - poses[i].yaw)) > kTurnRad) return true;
+  return false;
+}
+
+bool starts_at(const std::vector<Pose2> & poses, const Pose2 & pose)
+{
+  return !poses.empty() && same_pose(poses.front(), pose);
+}
+
 bool ends_at(const std::vector<Pose2> & poses, const Pose2 & pose)
 {
-  return !poses.empty() && separation(poses.back(), pose) <= kPoseM &&
-         std::abs(wrap_angle(poses.back().yaw - pose.yaw)) <= kPoseRad;
+  return !poses.empty() && same_pose(poses.back(), pose);
 }
 
 bool straight_up_to(const std::vector<Pose2> & poses, const Pose2 & from, const Pose2 & to)
@@ -206,9 +233,18 @@ bool straight_between(const std::vector<Pose2> & poses, const Pose2 & from, cons
 
 bool on_axis(const Pose2 & pose, const Passage & passage)
 {
-  const double ux = std::cos(passage.yaw), uy = std::sin(passage.yaw);
-  return std::abs((pose.y - passage.entry.y) * ux - (pose.x - passage.entry.x) * uy) <= kAxisM &&
-         std::abs(wrap_angle(pose.yaw - passage.yaw)) <= kAxisRad;
+  return std::abs(beside_axis(pose, passage)) <= kAxisM && std::abs(wrap_angle(pose.yaw - passage.yaw)) <= kAxisRad;
+}
+
+bool inside_run_in(const Pose2 & pose, const Passage & passage, double run_in_m)
+{
+  return along_axis(pose, passage) >= -run_in_m && past_far_side(pose, passage) <= 0.0 &&
+         std::abs(beside_axis(pose, passage)) <= 0.5 * passage.width_m;
+}
+
+double past_far_side(const Pose2 & pose, const Passage & passage)
+{
+  return along_axis(pose, passage) - distance(passage.entry, passage.far);
 }
 
 double length_m(const std::vector<Pose2> & poses)
@@ -216,5 +252,146 @@ double length_m(const std::vector<Pose2> & poses)
   double length = 0.0;
   for (std::size_t i = 1; i < poses.size(); ++i) length += separation(poses[i - 1], poses[i]);
   return length;
+}
+
+ApproachPlan::ApproachPlan(ApproachSettings settings, std::vector<double> lattice_headings, const Pose2 & start,
+                           const Pose2 & goal, std::vector<Passage> crossed)
+: settings_(std::move(settings)), headings_(std::move(lattice_headings)), run_ins_{settings_.run_in_m}, start_(start),
+  goal_(goal), crossed_(std::move(crossed)), choices_(crossed_.size())
+{
+  run_ins_.insert(run_ins_.end(), settings_.run_in_steps_m.begin(), settings_.run_in_steps_m.end());
+  if (crossed_.empty()) return;
+  if (crossed_.size() > static_cast<std::size_t>(settings_.max_passages)) {
+    give_up("more than max_passages");
+    return;
+  }
+  for (std::size_t i = 0; i + 1 < crossed_.size(); ++i)
+    if (distance(crossed_[i].far, crossed_[i + 1].entry) < settings_.run_out_m + settings_.run_in_m)
+      drop_exit(i, "the next passage is too near");
+  if (past_far_side(goal_, crossed_.back()) < settings_.run_out_m + kGoalPastExitM)
+    drop_exit(crossed_.size() - 1, "the goal is too near");
+  if (inside_run_in(start_, crossed_.front(), settings_.run_in_m)) {
+    auto & c = choices_.front();
+    c.approach = false;
+    c.exit = c.exit && on_axis(start_, crossed_.front());
+    c.reason = "start inside the run-in";
+  }
+}
+
+std::size_t ApproachPlan::applied() const
+{
+  return static_cast<std::size_t>(std::count_if(choices_.begin(), choices_.end(),
+                                                [](const Choice & c) { return c.approach || c.exit; }));
+}
+
+std::vector<PassageOutcome> ApproachPlan::outcomes() const
+{
+  std::vector<PassageOutcome> out;
+  for (std::size_t i = 0; i < crossed_.size(); ++i) {
+    const auto & c = choices_[i];
+    out.push_back({crossed_[i], c.approach || c.exit, c.exit, c.approach ? run_ins_[c.run_in] : 0.0, c.reason});
+  }
+  return out;
+}
+
+std::vector<RouteNode> ApproachPlan::nodes() const
+{
+  std::vector<RouteNode> out{{start_, NodeKind::Start}};
+  for (std::size_t i = 0; i < crossed_.size(); ++i) {
+    const auto & c = choices_[i];
+    if (c.approach) out.push_back({approach_pose(crossed_[i], run_ins_[c.run_in], headings_), NodeKind::Approach, i, c.run_in});
+    if (c.exit) out.push_back({exit_pose(crossed_[i], settings_.run_out_m, headings_), NodeKind::Exit, i});
+  }
+  out.push_back({goal_, NodeKind::Goal});
+  return out;
+}
+
+Pose2 ApproachPlan::far_side(std::size_t passage) const { return exit_pose(crossed_[passage], 0.0, headings_); }
+
+std::vector<Pose2> ApproachPlan::sweep(const RouteNode & node) const
+{
+  const Pose2 far = far_side(node.passage);
+  return node.kind == NodeKind::Approach ? std::vector<Pose2>{node.pose, far} : std::vector<Pose2>{far, node.pose};
+}
+
+void ApproachPlan::blocked(const RouteNode & node)
+{
+  if (node.kind == NodeKind::Approach) next_run_in(node.passage, "pose blocked");
+  else drop_exit(node.passage, "pose blocked");
+}
+
+bool ApproachPlan::accept(std::size_t k, const LegResult & leg)
+{
+  const auto route = nodes();
+  const RouteNode & a = route.at(k), & b = route.at(k + 1);
+  const bool first = k == 0, last = k + 2 == route.size();
+  std::string why;
+  bool at_start = false, crooked = false;
+  if (!leg.found) {
+    why = leg.reason;
+  } else if (!first && !starts_at(leg.poses, a.pose)) {
+    why = "the legs do not meet";
+  } else if (!last && !ends_at(leg.poses, b.pose)) {
+    why = "leg ends beside its pose";
+  } else if (turns_in_place(leg.poses, first, last)) {
+    why = "leg turns in place";
+    at_start = !first && turns_at_start(leg.poses);
+  } else if (b.kind == NodeKind::Exit
+               ? !straight_between(leg.poses, a.pose, b.pose)
+               : a.kind == NodeKind::Approach && !straight_up_to(leg.poses, a.pose, far_side(a.passage))) {
+    why = "leg not straight through the passage";
+    crooked = true;
+  } else {
+    return true;
+  }
+  if (b.kind == NodeKind::Exit) drop_exit(b.passage, why);
+  else if (at_start && a.kind == NodeKind::Exit) drop_exit(a.passage, why);
+  else if (at_start || crooked) drop(a.passage, why);
+  else if (b.kind == NodeKind::Approach) next_run_in(b.passage, why);
+  else if (a.kind == NodeKind::Exit) drop_exit(a.passage, why);
+  else drop(a.passage, why);
+  return false;
+}
+
+std::optional<JoinedRoute> ApproachPlan::join(const std::vector<LegResult> & legs, double first_pass_length_m)
+{
+  JoinedRoute joined;
+  joined.smoothed = true;
+  for (std::size_t k = 0; k < legs.size(); ++k) {
+    joined.poses.insert(joined.poses.end(), legs[k].poses.begin() + (k == 0 ? 0 : 1), legs[k].poses.end());
+    joined.smoothed = joined.smoothed && legs[k].smoothed;
+  }
+  if (length_m(joined.poses) > first_pass_length_m + settings_.detour_m * static_cast<double>(applied())) {
+    give_up("detour");
+    return std::nullopt;
+  }
+  if (!same_crossings(crossed_passages(joined.poses, settings_.given_passages), crossed_)) {
+    give_up("another passage");
+    return std::nullopt;
+  }
+  return joined;
+}
+
+void ApproachPlan::give_up(const std::string & reason)
+{
+  for (std::size_t i = 0; i < choices_.size(); ++i) drop(i, reason);
+}
+
+void ApproachPlan::drop(std::size_t passage, const std::string & reason)
+{
+  choices_[passage] = {0, false, false, reason};
+}
+
+void ApproachPlan::drop_exit(std::size_t passage, const std::string & reason)
+{
+  choices_[passage].exit = false;
+  choices_[passage].reason = reason;
+}
+
+void ApproachPlan::next_run_in(std::size_t passage, const std::string & reason)
+{
+  if (choices_[passage].run_in + 1 == run_ins_.size()) return drop(passage, reason);
+  ++choices_[passage].run_in;
+  choices_[passage].reason = reason;
 }
 }  // namespace mobile_manipulator_routing

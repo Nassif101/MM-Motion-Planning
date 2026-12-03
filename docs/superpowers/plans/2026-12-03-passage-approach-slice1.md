@@ -158,7 +158,9 @@ struct SearchResult { /* as today */ std::vector<PassageOutcome> passages; };  /
 struct RoutePlanner { /* as today */ std::vector<double> headings; };  // the lattice file's heading_angles
 ```
 
-`validate(SearchConfiguration)` calls `validate(approach)`.
+`validate(SearchConfiguration)` calls `validate(approach)`. As built (2026-12-03): `PassageOutcome` lives in
+`approach.hpp`, beside `ApproachPlan`, which holds the choices and the rules of items 3, 6 and 7 without a search or a
+grid, so that they are tested on hand-made legs; `search.cpp`'s `Approach` does the work (sweeps, legs, budget).
 
 **Behaviour** (spec, "Design"; in this order):
 1. The first pass as today. Switch off, a status other than Found, a Stationary route, or

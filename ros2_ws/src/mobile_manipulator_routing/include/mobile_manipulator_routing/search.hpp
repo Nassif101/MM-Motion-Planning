@@ -3,6 +3,8 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <vector>
+#include "mobile_manipulator_routing/approach.hpp"
 #include "mobile_manipulator_routing/footprint.hpp"
 #include "mobile_manipulator_routing/smac/planner.hpp"
 
@@ -25,6 +27,9 @@ struct SearchConfiguration
   // Route refusal retry (2026-11-25): a route the validation refuses is planned again this many times, Smac's costmap
   // copied with the blocking cells' free 8-neighbours made lethal (cumulative); 0: the refusal stands at once.
   int refusal_retries = 3;
+  // Passage approach (2026-12-03): with `approach.enabled`, a found route that crosses narrow passages is planned again
+  // through an approach and an exit pose on each passage's axis; off, every result is as without it.
+  ApproachSettings approach;
 };
 struct SearchStatistics
 {
@@ -33,6 +38,9 @@ struct SearchStatistics
   std::size_t generated = 0;    // graph nodes
   std::size_t peak_queue = 0;
   std::size_t refusal_retries = 0;  // the re-plans around refused segments this search ran
+  // Passage approach: the totals above are the first pass and the legs together
+  std::size_t first_pass_expansions = 0, first_pass_cell_tests = 0;
+  std::size_t legs = 0;  // the legs searched
 };
 struct SearchResult
 {
@@ -45,6 +53,7 @@ struct SearchResult
   SearchStatistics statistics;
   double length_m = 0.0;
   std::string reason;
+  std::vector<PassageOutcome> passages;  // passage approach: in the first pass's route order; empty when off
   static constexpr const char * planner = "smac_lattice_1.3.13_port";
 };
 
@@ -59,6 +68,7 @@ struct RoutePlanner
   Polygon validation_footprint;
   SearchConfiguration configuration;
   std::shared_ptr<smac::SmacPlannerLattice> smac;
+  std::vector<double> headings;  // the lattice's, with configuration.approach.enabled
 };
 
 class Search

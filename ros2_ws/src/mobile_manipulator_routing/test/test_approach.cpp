@@ -299,3 +299,316 @@ TEST(Approach, ValidateRejects)
   };
   for (std::size_t i = 0; i < bad.size(); ++i) EXPECT_THROW(mr::validate(bad[i]), std::invalid_argument) << i;
 }
+
+namespace
+{
+// Two doors on two axes: kR4 northwards, then an eastward one far enough on.
+const mr::GivenPassage kEast{{10.0, 16.0}, {10.3, 16.0}, 1.05};
+const mr::Pose2 kStart{5.0, 12.6, 0.0}, kGoalNorth{7.825, 15.2, kHalfPi}, kGoalEast{12.0, 16.0, 0.0};
+
+mr::ApproachSettings settings()
+{
+  mr::ApproachSettings s;
+  s.enabled = true;
+  s.given_passages = {kR4, kEast};
+  return s;
+}
+mr::Passage eastwards() { return mr::crossed_passages(line({{9.0, 16.0}, {11.0, 16.0}}), {kEast}).at(0); }
+
+mr::ApproachPlan one(const mr::Pose2 & start = kStart, const mr::Pose2 & goal = kGoalNorth,
+                     const mr::ApproachSettings & s = settings())
+{
+  return mr::ApproachPlan(s, headings(), start, goal, {northwards()});
+}
+mr::ApproachPlan two(const mr::ApproachSettings & s = settings())
+{
+  return mr::ApproachPlan(s, headings(), kStart, kGoalEast, {northwards(), eastwards()});
+}
+
+mr::LegResult leg(std::vector<mr::Pose2> poses, bool smoothed = true) { return {true, "", std::move(poses), smoothed}; }
+mr::LegResult not_found() { return {false, "leg failed: no_valid_path", {}, false}; }
+
+// A good leg between nodes k and k + 1: from pose to pose.
+mr::LegResult good(const mr::ApproachPlan & plan, std::size_t k)
+{
+  return leg({plan.nodes().at(k).pose, plan.nodes().at(k + 1).pose});
+}
+// The same with poses put in at `at`.
+mr::LegResult with(const mr::LegResult & from, std::size_t at, const std::vector<mr::Pose2> & more)
+{
+  auto l = from;
+  l.poses.insert(l.poses.begin() + static_cast<std::ptrdiff_t>(at), more.begin(), more.end());
+  return l;
+}
+mr::LegResult turned_at_start(mr::LegResult l)
+{
+  auto p = l.poses.front();
+  p.yaw += 0.4;
+  return with(l, 1, {p});
+}
+mr::LegResult turned_at_end(mr::LegResult l)
+{
+  auto p = l.poses.back();
+  p.yaw += 0.4;
+  return with(l, l.poses.size() - 1, {p});
+}
+mr::LegResult turned_inside(mr::LegResult l)
+{
+  const auto & a = l.poses.front(), & b = l.poses.back();
+  const mr::Pose2 m{0.5 * (a.x + b.x), 0.5 * (a.y + b.y), a.yaw};
+  return with(l, 1, {m, {m.x, m.y, m.yaw + 0.4}});
+}
+mr::LegResult ending_beside(mr::LegResult l)
+{
+  l.poses.back().x += 0.02;
+  return l;
+}
+mr::LegResult starting_beside(mr::LegResult l)
+{
+  l.poses.front().x += 0.02;
+  return l;
+}
+// A bend of 0.2 m to the side in the middle of the leg.
+mr::LegResult crooked(mr::LegResult l)
+{
+  const auto & a = l.poses.front(), & b = l.poses.back();
+  const double d = std::hypot(b.x - a.x, b.y - a.y);
+  return with(l, 1, {{0.5 * (a.x + b.x) - 0.2 * (b.y - a.y) / d, 0.5 * (a.y + b.y) + 0.2 * (b.x - a.x) / d, 0.0}});
+}
+
+void expect_outcome(const mr::ApproachPlan & plan, std::size_t i, bool applied, bool exit, double run_in, const std::string & reason)
+{
+  const auto o = plan.outcomes().at(i);
+  EXPECT_EQ(o.applied, applied);
+  EXPECT_EQ(o.exit_pose, exit);
+  EXPECT_EQ(o.run_in_m, run_in);
+  EXPECT_EQ(o.reason, reason);
+}
+// The leg is refused and costs this much at passage i.
+void expect_costs(mr::ApproachPlan plan, std::size_t k, const mr::LegResult & l, std::size_t i, bool applied, bool exit,
+                  double run_in, const std::string & reason)
+{
+  SCOPED_TRACE("leg " + std::to_string(k) + ", " + reason);
+  const auto before = plan.outcomes();
+  EXPECT_FALSE(plan.accept(k, l));
+  expect_outcome(plan, i, applied, exit, run_in, reason);
+  for (std::size_t other = 0; other < before.size(); ++other)  // and nothing at the others
+    if (other != i) expect_outcome(plan, other, before[other].applied, before[other].exit_pose, before[other].run_in_m,
+                                   before[other].reason);
+}
+}  // namespace
+
+TEST(ApproachPlan, ThePosesInRouteOrder)
+{
+  const auto plan = two();
+  const auto n = plan.nodes();
+  ASSERT_EQ(n.size(), 6u);
+  const std::vector<mr::NodeKind> kinds{mr::NodeKind::Start, mr::NodeKind::Approach, mr::NodeKind::Exit,
+                                        mr::NodeKind::Approach, mr::NodeKind::Exit, mr::NodeKind::Goal};
+  for (std::size_t i = 0; i < n.size(); ++i) EXPECT_EQ(n[i].kind, kinds[i]) << i;
+  expect_pose(n[0].pose, kStart.x, kStart.y, kStart.yaw);
+  expect_pose(n[1].pose, 7.825, 12.95, kHalfPi);
+  expect_pose(n[2].pose, 7.825, 14.40, kHalfPi);
+  expect_pose(n[3].pose, 9.35, 16.0, 0.0);
+  expect_pose(n[4].pose, 10.8, 16.0, 0.0);
+  expect_pose(n[5].pose, kGoalEast.x, kGoalEast.y, kGoalEast.yaw);
+  EXPECT_EQ(n[1].passage, 0u);
+  EXPECT_EQ(n[4].passage, 1u);
+  EXPECT_EQ(plan.applied(), 2u);
+  expect_outcome(plan, 0, true, true, 0.65, "");
+  expect_outcome(plan, 1, true, true, 0.65, "");
+  // the sweeps: between the pose and the far side, along the axis
+  const auto in = plan.sweep(n[1]), out = plan.sweep(n[2]);
+  ASSERT_EQ(in.size(), 2u);
+  expect_pose(in[0], 7.825, 12.95, kHalfPi);
+  expect_pose(in[1], 7.825, 13.90, kHalfPi);
+  expect_pose(out[0], 7.825, 13.90, kHalfPi);
+  expect_pose(out[1], 7.825, 14.40, kHalfPi);
+}
+
+TEST(ApproachPlan, ThePosesThatCannotBe)
+{
+  // a goal less than 0.1 m past the exit pose (far side 13.90, exit pose 14.40)
+  expect_outcome(one(kStart, {7.825, 14.49, kHalfPi}), 0, true, false, 0.65, "the goal is too near");
+  expect_outcome(one(kStart, {7.825, 14.51, kHalfPi}), 0, true, true, 0.65, "");
+  expect_outcome(one(kStart, {3.0, 14.2, kHalfPi}), 0, true, false, 0.65, "the goal is too near");
+  const mr::ApproachPlan near_second(settings(), headings(), kStart, {10.8, 16.0, 0.0}, {northwards(), eastwards()});
+  expect_outcome(near_second, 0, true, true, 0.65, "");
+  expect_outcome(near_second, 1, true, false, 0.65, "the goal is too near");
+  // a start inside the run-in: beside the axis, along it, beside the passage, before the run-in, past the far side
+  expect_outcome(one({7.5, 13.2, kHalfPi}), 0, false, false, 0.0, "start inside the run-in");
+  expect_outcome(one({7.825, 13.2, kHalfPi - 0.2}), 0, false, false, 0.0, "start inside the run-in");
+  expect_outcome(one({7.825, 13.2, kHalfPi}), 0, true, true, 0.0, "start inside the run-in");
+  expect_outcome(one({7.825, 13.7, kHalfPi}), 0, true, true, 0.0, "start inside the run-in");
+  expect_outcome(one({7.2, 13.2, kHalfPi}), 0, true, true, 0.65, "");
+  expect_outcome(one({7.825, 12.94, kHalfPi}), 0, true, true, 0.65, "");
+  expect_outcome(one({7.825, 13.2, kHalfPi}, {7.825, 14.2, kHalfPi}), 0, false, false, 0.0, "start inside the run-in");
+  EXPECT_EQ(one({7.825, 13.2, kHalfPi}).nodes().size(), 3u);  // the exit pose alone
+  EXPECT_EQ(one({7.5, 13.2, kHalfPi}).applied(), 0u);
+  EXPECT_EQ(one({7.5, 13.2, kHalfPi}).nodes().size(), 2u);
+  EXPECT_TRUE(mr::inside_run_in({7.825, 13.89, kHalfPi}, northwards(), 0.65));
+  EXPECT_FALSE(mr::inside_run_in({7.825, 13.91, kHalfPi}, northwards(), 0.65));  // past the far side
+  // a next passage nearer than run-out plus run-in (1.15 m)
+  for (const double gap : {1.14, 1.16}) {
+    const mr::Passage next{{7.825, 13.90 + gap}, {7.825, 14.2 + gap}, kHalfPi, 1.05};
+    const mr::ApproachPlan plan(settings(), headings(), kStart, {7.825, 18.0, kHalfPi}, {northwards(), next});
+    expect_outcome(plan, 0, true, gap > 1.15, 0.65, gap > 1.15 ? "" : "the next passage is too near");
+    expect_outcome(plan, 1, true, true, 0.65, "");
+  }
+  // too many
+  auto s = settings();
+  s.max_passages = 1;
+  for (std::size_t i : {0u, 1u}) expect_outcome(two(s), i, false, false, 0.0, "more than max_passages");
+  EXPECT_EQ(two(s).applied(), 0u);
+  EXPECT_EQ(mr::ApproachPlan(settings(), headings(), kStart, kGoalNorth, {}).applied(), 0u);
+}
+
+TEST(ApproachPlan, BlockedPosesNarrowTheChoice)
+{
+  auto plan = two();
+  plan.blocked(plan.nodes()[1]);
+  expect_outcome(plan, 0, true, true, 0.55, "pose blocked");
+  expect_pose(plan.nodes()[1].pose, 7.825, 13.05, kHalfPi);
+  plan.blocked(plan.nodes()[2]);
+  expect_outcome(plan, 0, true, false, 0.55, "pose blocked");
+  plan.blocked(plan.nodes()[1]);
+  expect_outcome(plan, 0, true, false, 0.45, "pose blocked");  // the exit pose stays dropped
+  plan.blocked(plan.nodes()[1]);
+  expect_outcome(plan, 0, false, false, 0.0, "pose blocked");
+  expect_outcome(plan, 1, true, true, 0.65, "");
+  EXPECT_EQ(plan.applied(), 1u);
+  EXPECT_EQ(plan.nodes().size(), 4u);
+  auto alone = one({7.825, 13.2, kHalfPi});
+  alone.blocked(alone.nodes()[1]);
+  expect_outcome(alone, 0, false, false, 0.0, "pose blocked");
+}
+
+TEST(ApproachPlan, AcceptsGoodLegs)
+{
+  auto plan = two();
+  for (std::size_t k = 0; k < 5; ++k) EXPECT_TRUE(plan.accept(k, good(plan, k))) << k;
+  EXPECT_TRUE(plan.accept(0, turned_at_start(good(plan, 0))));   // the route's own start
+  EXPECT_TRUE(plan.accept(4, turned_at_end(good(plan, 4))));     // and goal
+  EXPECT_TRUE(plan.accept(4, ending_beside(good(plan, 4))));     // within the goal tolerance
+  EXPECT_TRUE(plan.accept(0, starting_beside(good(plan, 0))));   // the start's own rounding
+  EXPECT_TRUE(plan.accept(0, crooked(good(plan, 0))));           // straight only through a passage
+  EXPECT_TRUE(plan.accept(2, crooked(good(plan, 2))));
+  EXPECT_TRUE(plan.accept(4, crooked(good(plan, 4))));
+  for (std::size_t i : {0u, 1u}) expect_outcome(plan, i, true, true, 0.65, "");
+}
+
+TEST(ApproachPlan, WhatAFailureCosts)
+{
+  const auto p = two();  // start, approach 0, exit 0, approach 1, exit 1, goal
+  const std::string lost = "leg failed: no_valid_path", turn = "leg turns in place", beside = "leg ends beside its pose",
+                    meet = "the legs do not meet", bent = "leg not straight through the passage";
+  // a leg to an approach pose: that passage's next run-in
+  expect_costs(p, 0, not_found(), 0, true, true, 0.55, lost);
+  expect_costs(p, 0, ending_beside(good(p, 0)), 0, true, true, 0.55, beside);
+  expect_costs(p, 0, turned_inside(good(p, 0)), 0, true, true, 0.55, turn);
+  expect_costs(p, 0, turned_at_end(good(p, 0)), 0, true, true, 0.55, turn);
+  expect_costs(p, 2, not_found(), 1, true, true, 0.55, lost);
+  expect_costs(p, 2, ending_beside(good(p, 2)), 1, true, true, 0.55, beside);
+  expect_costs(p, 2, starting_beside(good(p, 2)), 1, true, true, 0.55, meet);
+  expect_costs(p, 2, turned_inside(good(p, 2)), 1, true, true, 0.55, turn);
+  expect_costs(p, 2, turned_at_end(good(p, 2)), 1, true, true, 0.55, turn);
+  auto other_heading = good(p, 2);
+  other_heading.poses.front().yaw += 0.4;
+  expect_costs(p, 2, other_heading, 1, true, true, 0.55, meet);
+  // a turn at the exit pose the leg starts from: that exit pose
+  expect_costs(p, 2, turned_at_start(good(p, 2)), 0, true, false, 0.65, turn);
+  expect_costs(p, 4, turned_at_start(good(p, 4)), 1, true, false, 0.65, turn);
+  // a leg to an exit pose: that exit pose
+  expect_costs(p, 1, not_found(), 0, true, false, 0.65, lost);
+  expect_costs(p, 1, ending_beside(good(p, 1)), 0, true, false, 0.65, beside);
+  expect_costs(p, 1, starting_beside(good(p, 1)), 0, true, false, 0.65, meet);
+  expect_costs(p, 1, turned_at_start(good(p, 1)), 0, true, false, 0.65, turn);
+  expect_costs(p, 1, turned_inside(good(p, 1)), 0, true, false, 0.65, turn);
+  expect_costs(p, 1, turned_at_end(good(p, 1)), 0, true, false, 0.65, turn);
+  expect_costs(p, 1, crooked(good(p, 1)), 0, true, false, 0.65, bent);
+  expect_costs(p, 3, crooked(good(p, 3)), 1, true, false, 0.65, bent);
+  // the leg to the goal from an exit pose: that exit pose
+  expect_costs(p, 4, not_found(), 1, true, false, 0.65, lost);
+  expect_costs(p, 4, starting_beside(good(p, 4)), 1, true, false, 0.65, meet);
+  expect_costs(p, 4, turned_inside(good(p, 4)), 1, true, false, 0.65, turn);
+
+  // without the first exit pose: approach 0 to approach 1 (a leg that turns east behind the door)
+  auto q = two();
+  q.blocked(q.nodes()[2]);
+  ASSERT_EQ(q.nodes().size(), 5u);
+  const auto through = leg({{7.825, 12.95, kHalfPi}, {7.825, 14.0, kHalfPi}, {8.5, 16.0, 0.0}, {9.35, 16.0, 0.0}});
+  EXPECT_TRUE(q.accept(1, through));
+  expect_costs(q, 1, not_found(), 1, true, true, 0.55, lost);
+  expect_costs(q, 1, ending_beside(through), 1, true, true, 0.55, beside);
+  expect_costs(q, 1, turned_at_end(through), 1, true, true, 0.55, turn);
+  expect_costs(q, 1, turned_at_start(through), 0, false, false, 0.0, turn);
+  expect_costs(q, 1, leg({{7.825, 12.95, kHalfPi}, {7.825, 13.4, kHalfPi}, {8.5, 16.0, 0.0}, {9.35, 16.0, 0.0}}), 0, false, false,
+               0.0, bent);  // bends in the door
+
+  // the leg to the goal from an approach pose: the passage
+  auto r = one(kStart, {7.4, 14.3, kHalfPi});
+  ASSERT_EQ(r.nodes().size(), 3u);
+  const auto to_goal = leg({{7.825, 12.95, kHalfPi}, {7.825, 13.95, kHalfPi}, {7.4, 14.3, kHalfPi}});
+  EXPECT_TRUE(r.accept(1, to_goal));
+  EXPECT_TRUE(r.accept(1, turned_at_end(to_goal)));
+  expect_costs(r, 1, not_found(), 0, false, false, 0.0, lost);
+  expect_costs(r, 1, starting_beside(to_goal), 0, false, false, 0.0, meet);
+  expect_costs(r, 1, turned_at_start(to_goal), 0, false, false, 0.0, turn);
+  expect_costs(r, 1, with(to_goal, 2, {{7.825, 13.95, kHalfPi + 0.4}}), 0, false, false, 0.0, turn);
+  expect_costs(r, 1, leg({{7.825, 12.95, kHalfPi}, {7.825, 13.6, kHalfPi}, {7.4, 14.3, kHalfPi}}), 0, false, false, 0.0, bent);
+
+  // an exit pose alone: straight from the start, or the passage
+  auto s = one({7.825, 13.2, kHalfPi});
+  ASSERT_EQ(s.nodes().size(), 3u);
+  EXPECT_TRUE(s.accept(0, good(s, 0)));
+  EXPECT_TRUE(s.accept(0, turned_at_start(good(s, 0))));
+  expect_costs(s, 0, crooked(good(s, 0)), 0, false, false, 0.0, bent);
+  expect_costs(s, 0, not_found(), 0, false, false, 0.0, lost);
+  expect_costs(s, 1, turned_at_start(good(s, 1)), 0, false, false, 0.0, turn);
+}
+
+TEST(ApproachPlan, TheAttemptsAreBounded)
+{
+  // the worst leg at every place ends with every passage dropped, after at most one failure per run-in, one for the
+  // exit pose and one more, per passage
+  for (std::size_t place = 0; place < 5; ++place) {
+    auto plan = two();
+    int failures = 0;
+    while (plan.applied() > 0 && failures < 100) {
+      plan.accept(std::min(place, plan.nodes().size() - 2), not_found());
+      ++failures;
+    }
+    EXPECT_EQ(plan.applied(), 0u);
+    EXPECT_LE(failures, 2 * 5) << place;
+  }
+}
+
+TEST(ApproachPlan, Join)
+{
+  auto plan = two();
+  const std::vector<mr::LegResult> legs{good(plan, 0), good(plan, 1), good(plan, 2), good(plan, 3), good(plan, 4)};
+  double length = 0.0;
+  for (const auto & l : legs) length += mr::length_m(l.poses);
+  const auto joined = plan.join(legs, length);
+  ASSERT_TRUE(joined);
+  ASSERT_EQ(joined->poses.size(), 6u);  // each joint once
+  for (std::size_t i = 0; i < 6; ++i) expect_pose(joined->poses[i], plan.nodes()[i].pose.x, plan.nodes()[i].pose.y,
+                                                   plan.nodes()[i].pose.yaw);
+  EXPECT_TRUE(joined->smoothed);
+  EXPECT_EQ(plan.applied(), 2u);
+  auto one_raw = legs;
+  one_raw[3].smoothed = false;
+  EXPECT_FALSE(two().join(one_raw, length)->smoothed);
+  // the detour: 1.0 m per passage applied
+  EXPECT_TRUE(two().join(legs, length - 1.99));
+  auto far = two();
+  EXPECT_FALSE(far.join(legs, length - 2.01));
+  EXPECT_EQ(far.applied(), 0u);
+  for (std::size_t i : {0u, 1u}) expect_outcome(far, i, false, false, 0.0, "detour");
+  // not the same passages: one missed, one in the other direction
+  auto missed = legs;
+  missed[1] = leg({plan.nodes()[1].pose, {9.0, 13.0, 0.0}, {9.0, 14.4, kHalfPi}, plan.nodes()[2].pose});
+  auto other = two();
+  EXPECT_FALSE(other.join(missed, 100.0));
+  for (std::size_t i : {0u, 1u}) expect_outcome(other, i, false, false, 0.0, "another passage");
+}

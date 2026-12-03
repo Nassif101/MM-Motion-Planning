@@ -1,5 +1,8 @@
 #pragma once
 
+#include <optional>
+#include <string>
+#include <utility>
 #include <vector>
 #include "mobile_manipulator_routing/types.hpp"
 
@@ -60,7 +63,11 @@ bool same_crossings(const std::vector<Passage> & a, const std::vector<Passage> &
 // the unbroken run of poses at the route's first (last) position.
 bool turns_in_place(const std::vector<Pose2> & poses, bool allow_at_start, bool allow_at_end);
 
-// Whether the poses end at `pose` (1e-4 m, 1e-4 rad).
+// Whether the run of poses at the first position turns (the same criterion).
+bool turns_at_start(const std::vector<Pose2> & poses);
+
+// Whether the poses start (end) at `pose` (1e-4 m, 1e-4 rad).
+bool starts_at(const std::vector<Pose2> & poses, const Pose2 & pose);
 bool ends_at(const std::vector<Pose2> & poses, const Pose2 & pose);
 
 // Whether the polyline is the straight line between the two positions: it starts at `from` and ends at `to` (1e-4 m),
@@ -74,5 +81,86 @@ bool straight_up_to(const std::vector<Pose2> & poses, const Pose2 & from, const 
 // Whether the pose stands on the passage's axis and faces along it (0.05 m, 0.09 rad).
 bool on_axis(const Pose2 & pose, const Passage & passage);
 
+// Whether the position is inside the passage or its run-in: along the axis from `run_in_m` before the entry to the far
+// side, beside it at most half the width.
+bool inside_run_in(const Pose2 & pose, const Passage & passage, double run_in_m);
+
+// How far past the passage's far side the position is, along the axis.
+double past_far_side(const Pose2 & pose, const Passage & passage);
+
 double length_m(const std::vector<Pose2> & poses);
+
+// What became of a passage the first pass's route crosses.
+struct PassageOutcome
+{
+  Passage passage;
+  bool applied = false;    // the route is planned through this passage's approach pose, or its exit pose alone
+  bool exit_pose = false;  // and through its exit pose
+  double run_in_m = 0.0;   // the approach pose's run-in; 0 without one
+  std::string reason;      // why it was not applied, or why not with every pose as set
+};
+
+// A pose the route is planned through, and a leg between two of them as its search ended.
+enum class NodeKind { Start, Approach, Exit, Goal };
+struct RouteNode
+{
+  Pose2 pose;
+  NodeKind kind = NodeKind::Start;
+  std::size_t passage = 0, run_in = 0;
+};
+struct LegResult
+{
+  bool found = false;
+  std::string reason;  // why it was not found
+  std::vector<Pose2> poses;
+  bool smoothed = false;
+};
+struct JoinedRoute
+{
+  std::vector<Pose2> poses;
+  bool smoothed = false;
+};
+
+// The poses a route is planned through at the passages its first pass crosses, and what a failure costs: an approach
+// pose is tried at the shorter run-ins and then dropped with its passage, an exit pose is dropped. The choices only
+// narrow, so the attempts are bounded. No search, no grid.
+class ApproachPlan
+{
+public:
+  ApproachPlan(ApproachSettings settings, std::vector<double> lattice_headings, const Pose2 & start, const Pose2 & goal,
+               std::vector<Passage> crossed);
+
+  // The passages with a pose left; none: the first pass's route stands.
+  std::size_t applied() const;
+  std::vector<PassageOutcome> outcomes() const;
+  // Start, the poses in route order, goal. Leg k goes from node k to node k + 1.
+  std::vector<RouteNode> nodes() const;
+  // The straight sweep that must be clear for an approach or exit pose: between it and the passage's far side.
+  std::vector<Pose2> sweep(const RouteNode & node) const;
+  void blocked(const RouteNode & node);  // its sweep is not clear
+  // Whether leg k can stay; otherwise what it costs is dropped and nodes() has changed.
+  bool accept(std::size_t k, const LegResult & leg);
+  // The accepted legs joined, each joint pose once. None, and no passage left, when the route is longer than the first
+  // pass's by more than the detour allowed or does not cross the same passages.
+  std::optional<JoinedRoute> join(const std::vector<LegResult> & legs, double first_pass_length_m);
+
+private:
+  struct Choice
+  {
+    std::size_t run_in = 0;
+    bool approach = true, exit = true;
+    std::string reason;
+  };
+  void give_up(const std::string & reason);
+  void drop(std::size_t passage, const std::string & reason);
+  void drop_exit(std::size_t passage, const std::string & reason);
+  void next_run_in(std::size_t passage, const std::string & reason);
+  Pose2 far_side(std::size_t passage) const;
+
+  ApproachSettings settings_;
+  std::vector<double> headings_, run_ins_;
+  Pose2 start_, goal_;
+  std::vector<Passage> crossed_;
+  std::vector<Choice> choices_;
+};
 }  // namespace mobile_manipulator_routing
