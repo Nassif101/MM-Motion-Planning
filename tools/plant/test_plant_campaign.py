@@ -456,6 +456,42 @@ def test_iteration_budget_reaches_the_command_line(tmp_path):
         pc.runs_of(cells, seeds=1, mode="realistic", kinds=("f2",), iteration_budget=0, tag="b0")
 
 
+def test_route_approach_reaches_the_command_line():
+    # passage approach, slice 1: the settings file is a variant: passed to every lattice run, needs a tag
+    cells = [{"cell": "c1", "scenario": "v2_open_yard_nav", "goals": "tools/plant/goals.json"}]
+    runs = pc.runs_of(cells, seeds=1, mode="realistic", kinds=("f2",), routes="lattice", tag="approach",
+                      route_approach="docs/experiments/review-fixes/approach_r4.json")
+    assert runs and all(r["args"][r["args"].index("--route-approach") + 1]
+                        == "docs/experiments/review-fixes/approach_r4.json" for r in runs)
+    assert all("--route-approach" not in r["args"]
+               for r in pc.runs_of(cells, seeds=1, mode="realistic", kinds=("f2",), routes="lattice"))
+    with pytest.raises(ValueError, match="tag"):
+        pc.runs_of(cells, seeds=1, mode="realistic", kinds=("f2",), routes="lattice", route_approach="x.json")
+    with pytest.raises(ValueError, match="lattice"):
+        pc.runs_of(cells, seeds=1, mode="realistic", kinds=("f2",), tag="approach", route_approach="x.json")
+
+
+def test_resume_asks_for_the_fingerprint_with_the_runs_approach(tmp_path, installed, monkeypatch):
+    # the approach settings are part of a run's routing fingerprint: the installed binary is asked with the run's file
+    asked = []
+
+    def fingerprint(container=None, approach=None):
+        asked.append(approach)
+        return {"map_yaml_sha256": "m", "known_additions": [], **({"approach": {"run_in_m": 0.65}} if approach else {})}
+
+    monkeypatch.setattr(pc, "routing_fingerprint", fingerprint)
+    cells = [{"cell": "v2_open_yard_nav", "scenario": "v2_open_yard_nav"}]
+    runs = pc.runs_of(cells, seeds=2, mode="ideal", kinds=("f2",), routes="lattice", tag="approach",
+                      route_approach="docs/experiments/review-fixes/approach_r4.json")
+    for r, approach in zip(runs, ({"run_in_m": 0.65}, {"run_in_m": 0.55})):  # the second planned with other settings
+        d = tmp_path / r["name"]
+        d.mkdir()
+        (d / "summary.json").write_text(json.dumps({
+            "args": r["args"], **EFFECTIVE, "routing": {"map_yaml_sha256": "m", "known_additions": [], "approach": approach}}))
+    assert pc.pending(runs, tmp_path) == [runs[1]]
+    assert asked == ["docs/experiments/review-fixes/approach_r4.json"]  # once per file
+
+
 def test_lattice_routes_drop_the_bag_and_pass_the_goal_script():
     cells = [{"cell": "c1", "scenario": "v2_open_yard_nav", "bag": "bags/x", "goals": "tools/plant/goals.json"},
              {"cell": "c2", "scenario": "v2_spine_nav", "bag": "bags/y"}]

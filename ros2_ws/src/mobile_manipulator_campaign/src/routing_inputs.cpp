@@ -234,4 +234,81 @@ RoutingInputs load_routing_inputs(const std::string & navigation_root, const std
   out.metadata["costmap_footprint"]=costmap_footprint;
   return out;
 }
+
+namespace
+{
+double approach_number(const nlohmann::json & v,const std::string & key)
+{
+  if (!v.is_number()) throw std::invalid_argument("approach settings: "+key+" must be a number");
+  return v.get<double>();
+}
+std::vector<double> approach_numbers(const nlohmann::json & v,const std::string & key)
+{
+  if (!v.is_array()) throw std::invalid_argument("approach settings: "+key+" must be a list of numbers");
+  std::vector<double> out;
+  for (const auto & item:v) out.push_back(approach_number(item,key));
+  return out;
+}
+int approach_integer(const nlohmann::json & v,const std::string & key)
+{
+  if (!v.is_number_integer()) throw std::invalid_argument("approach settings: "+key+" must be an integer");
+  return v.get<int>();
+}
+mr::Point2 approach_point(const nlohmann::json & v,const std::string & key)
+{
+  const auto xy=approach_numbers(v,key);
+  if (xy.size()!=2) throw std::invalid_argument("approach settings: "+key+" must be [x, y]");
+  return {xy[0],xy[1]};
+}
+mr::GivenPassage approach_passage(const nlohmann::json & v)
+{
+  if (!v.is_object() || v.size()!=3 || !v.contains("a") || !v.contains("b") || !v.contains("width_m"))
+    throw std::invalid_argument("approach settings: a given passage has a, b and width_m");
+  return {approach_point(v["a"],"a"),approach_point(v["b"],"b"),approach_number(v["width_m"],"width_m")};
+}
+}  // namespace
+
+mr::ApproachSettings load_approach_settings(const std::string & path)
+{
+  nlohmann::json data;
+  try {
+    std::ifstream stream(path);
+    if (!stream) throw std::invalid_argument("approach settings: cannot read "+path);
+    stream>>data;
+  } catch (const nlohmann::json::exception & error) {
+    throw std::invalid_argument("approach settings: "+path+": "+error.what());
+  }
+  if (!data.is_object()) throw std::invalid_argument("approach settings: "+path+" must hold an object");
+  mr::ApproachSettings s;
+  for (const auto & [key,value]:data.items()) {
+    if (key=="enabled") {
+      if (!value.is_boolean()) throw std::invalid_argument("approach settings: enabled must be true or false");
+      s.enabled=value.get<bool>();
+    } else if (key=="narrow_width_m") s.narrow_width_m=approach_number(value,key);
+    else if (key=="run_in_m") s.run_in_m=approach_number(value,key);
+    else if (key=="run_in_steps_m") s.run_in_steps_m=approach_numbers(value,key);
+    else if (key=="run_out_m") s.run_out_m=approach_number(value,key);
+    else if (key=="run_out_steps_m") s.run_out_steps_m=approach_numbers(value,key);
+    else if (key=="detour_m") s.detour_m=approach_number(value,key);
+    else if (key=="max_passages") s.max_passages=approach_integer(value,key);
+    else if (key=="leg_iterations") s.leg_iterations=approach_integer(value,key);
+    else if (key=="given_passages") {
+      if (!value.is_array()) throw std::invalid_argument("approach settings: given_passages must be a list");
+      for (const auto & passage:value) s.given_passages.push_back(approach_passage(passage));
+    } else throw std::invalid_argument("approach settings: unknown key "+key);
+  }
+  mr::validate(s);
+  return s;
+}
+
+nlohmann::json approach_metadata(const mr::ApproachSettings & s)
+{
+  nlohmann::json passages=nlohmann::json::array();
+  for (const auto & p:s.given_passages)
+    passages.push_back({{"a",{p.a.x,p.a.y}},{"b",{p.b.x,p.b.y}},{"width_m",p.width_m}});
+  return {{"enabled",s.enabled},{"narrow_width_m",s.narrow_width_m},{"run_in_m",s.run_in_m},
+    {"run_in_steps_m",s.run_in_steps_m},{"run_out_m",s.run_out_m},{"run_out_steps_m",s.run_out_steps_m},
+    {"detour_m",s.detour_m},{"max_passages",s.max_passages},{"leg_iterations",s.leg_iterations},
+    {"given_passages",passages}};
+}
 }  // namespace mobile_manipulator_campaign

@@ -1102,6 +1102,7 @@ void Session::publish_goal_events()
         details["resolved_goal"] = {result.resolved_goal.x, result.resolved_goal.y, result.resolved_goal.yaw};
         details["expansions"] = result.statistics.expansions;
         details["cell_tests"] = result.statistics.cell_tests;
+        if (config_.routing_search.approach.enabled) details["approach"] = passage_records(result.passages);
       }
     }
     event(name, std::move(details));
@@ -1125,6 +1126,7 @@ json Session::routing_fingerprint() const
                    {"max_point_step_m", config_.routing_search.max_point_step_m},
                    {"connector_radius_cells", config_.routing_search.connector_radius_cells},
                    {"max_path_poses", config_.routing_search.max_path_poses}};
+  if (config_.routing_search.approach.enabled) out["approach"] = approach_metadata(config_.routing_search.approach);
   return out;
 }
 
@@ -1253,6 +1255,7 @@ void Session::advance_search()
     r.length_m = result.length_m;
     r.expansions = result.statistics.expansions;
     r.cell_tests = result.statistics.cell_tests;
+    if (config_.routing_search.approach.enabled) r.approach = passage_records(result.passages);
     r.path = adoption_poses_;
     for (const auto & p : points) r.route.emplace_back(p.x(), p.y());
     pending_route_ = std::move(r);

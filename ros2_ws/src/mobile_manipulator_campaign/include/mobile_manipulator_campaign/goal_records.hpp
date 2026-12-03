@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "mobile_manipulator_campaign/goal_manager.hpp"
+#include "mobile_manipulator_routing/approach.hpp"
 #include "mobile_manipulator_routing/types.hpp"
 
 namespace mobile_manipulator_campaign
@@ -29,8 +30,12 @@ struct RouteRecord
   double length_m = 0.0;
   std::size_t expansions = 0, cell_tests = 0;
   std::vector<mobile_manipulator_routing::Pose2> path;  // the adopted path: connector from the plant, then the plan
+  nlohmann::json approach;                              // the passages' outcomes (passage_records); null: not recorded
   std::vector<std::pair<double, double>> route;         // the hierarchy route's points
 };
+
+// What became of the narrow passages a route crosses (passage approach, 2026-12-03), one object per passage.
+nlohmann::json passage_records(const std::vector<mobile_manipulator_routing::PassageOutcome> & passages);
 
 // A Route frame: its header, and blocks [path x, y, yaw ...] and [route x, y ...] (float32).
 std::pair<nlohmann::json, std::vector<std::vector<float>>> route_record(const RouteRecord & route);

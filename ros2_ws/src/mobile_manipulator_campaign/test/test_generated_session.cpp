@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "mobile_manipulator_campaign/routing_inputs.hpp"
 #include "mobile_manipulator_campaign/session.hpp"
 #include "mobile_manipulator_plant/frames.hpp"
 
@@ -471,4 +472,97 @@ TEST(GeneratedSession, NoPredictionWithoutABSolve)
   EXPECT_EQ(tracking.near, tracking.predictions);
   for (int k = 0; k < 40; ++k) s.advance();
   EXPECT_EQ(scan().predictions, 0) << "idle after the goal";
+}
+
+namespace
+{
+// The headers of the Route frames among the session's frames so far.
+std::vector<json> route_headers(mmc::Session & s)
+{
+  std::vector<json> out;
+  for (const auto & frame : s.take_frames()) {
+    mmp::FrameType type{};
+    json header;
+    std::vector<std::vector<float>> blocks;
+    size_t used = 0;
+    if (!mmp::decode(frame, type, header, blocks, used) || type != mmp::FrameType::Route) continue;
+    header["path"] = blocks.at(0);
+    out.push_back(header);
+  }
+  return out;
+}
+bool route_accepted(const mmc::Session & s)
+{
+  return s.goal_manager().current() && s.goal_manager().current()->route_id > 0;
+}
+// The session's R4 goal of the door corpus, from the hallway.
+mmc::GoalSubmission into_r4(const mmc::Session & s) { return request(s, 1, {7.825, 15.2, 1.570796}, 120.0); }
+}  // namespace
+
+TEST(GeneratedSession, ApproachOffLeavesTheRouteRecordAsItWas)
+{
+  // passage approach, slice 1: given passages without the switch change nothing that is recorded
+  auto c = generated();
+  c.routing_search.approach.given_passages = {{{7.825, 13.60}, {7.825, 13.90}, 1.05}};
+  mmc::Session s(c);
+  s.reset("v2_room_r4_nav", "", std::nullopt, 1);
+  ASSERT_EQ(s.submit_goal(into_r4(s)).action, mmc::GoalAction::Accepted);
+  ASSERT_TRUE(advance_until(s, 10.0, [&] { return route_accepted(s); })) << journal(s);
+  const auto routes = route_headers(s);
+  ASSERT_EQ(routes.size(), 1u);
+  EXPECT_FALSE(routes[0].contains("approach"));
+  EXPECT_FALSE(s.summary().at("routing").contains("approach"));
+  for (const auto & e : s.take_events()) EXPECT_FALSE(e.contains("approach")) << e.dump();
+}
+
+TEST(GeneratedSession, ApproachOnRecordsTheOutcome)
+{
+  auto c = generated();
+  c.routing_search.approach.enabled = true;
+  c.routing_search.approach.given_passages = {{{7.825, 13.60}, {7.825, 13.90}, 1.05}};
+  mmc::Session s(c);
+  s.reset("v2_room_r4_nav", "", std::nullopt, 1);
+  EXPECT_EQ(s.summary().at("routing").at("approach"), mmc::approach_metadata(c.routing_search.approach));
+  ASSERT_EQ(s.submit_goal(into_r4(s)).action, mmc::GoalAction::Accepted);
+  ASSERT_TRUE(advance_until(s, 10.0, [&] { return route_accepted(s); })) << journal(s);
+  const auto routes = route_headers(s);
+  ASSERT_EQ(routes.size(), 1u);
+  const auto & approach = routes[0].at("approach");
+  ASSERT_EQ(approach.size(), 1u);
+  EXPECT_TRUE(approach[0].at("applied").get<bool>()) << approach.dump();
+  EXPECT_TRUE(approach[0].at("exit_pose").get<bool>());
+  EXPECT_EQ(approach[0].at("run_in_m").get<double>(), 0.65);
+  EXPECT_EQ(approach[0].at("run_out_m").get<double>(), 0.5);
+  EXPECT_EQ(approach[0].at("reason").get<std::string>(), "");
+  EXPECT_NEAR(approach[0].at("entry").at(1).get<double>(), 13.60, 1e-9);
+  EXPECT_NEAR(approach[0].at("far").at(1).get<double>(), 13.90, 1e-9);
+  EXPECT_NEAR(approach[0].at("yaw").get<double>(), M_PI / 2.0, 1e-9);
+  EXPECT_EQ(approach[0].at("width_m").get<double>(), 1.05);
+  // the adopted path goes through the approach pose
+  const auto path = routes[0].at("path").get<std::vector<float>>();
+  double nearest = 1e9;
+  for (size_t i = 0; i + 2 < path.size(); i += 3) nearest = std::min(nearest, std::hypot(path[i] - 7.825, path[i + 1] - 12.95));
+  EXPECT_LT(nearest, 1e-3);
+  // and the event carries the same
+  bool seen = false;
+  for (const auto & e : s.take_events())
+    if (e.at("event") == "route_accepted") {
+      seen = true;
+      EXPECT_EQ(e.at("approach"), approach);
+    }
+  EXPECT_TRUE(seen);
+}
+
+TEST(GeneratedSession, ApproachOnWithoutAPassageRecordsAnEmptyList)
+{
+  auto c = generated();
+  c.routing_search.approach.enabled = true;
+  c.routing_search.approach.given_passages = {{{7.825, 13.60}, {7.825, 13.90}, 1.05}};
+  mmc::Session s(c);
+  s.reset("v2_open_yard_nav", "", std::nullopt, 1);
+  ASSERT_EQ(s.submit_goal(request(s, 1, ahead(s, 2.0))).action, mmc::GoalAction::Accepted);
+  ASSERT_TRUE(advance_until(s, 5.0, [&] { return route_accepted(s); })) << journal(s);
+  const auto routes = route_headers(s);
+  ASSERT_EQ(routes.size(), 1u);
+  EXPECT_EQ(routes[0].at("approach"), json::array());
 }

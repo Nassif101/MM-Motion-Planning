@@ -6,7 +6,10 @@
 //                  [--routes recorded|lattice] [--goals FILE] [--sim-time-limit S] [--prediction] [--seed-detail]
 //                  [--fork-at T --fork-set KEY=VALUE ... [--fork-cycles N]] [--iteration-budget N (default 30)]
 // Spec 4B-2: --prediction adds B5's Prediction frames to the run log (off by default; the run is unchanged).
-//   plant_campaign --print-routing-fingerprint (the routing inputs' fingerprint of this build, for resume)
+//   plant_campaign --print-routing-fingerprint [--route-approach FILE] (the routing inputs' fingerprint of this build,
+//                  for resume)
+// Passage approach (2026-12-03): --route-approach FILE (with --routes lattice) plans routes through narrow passages with
+// the file's settings (routing_inputs.hpp load_approach_settings).
 // Spec 2 Task 8: --routes lattice plans the routes with the Smac Lattice port (no bag): the scenario's destination, or
 // the goal script's goals (--goals, goal_script.hpp); the run ends by the script's policy or --sim-time-limit.
 #include <cmath>
@@ -19,6 +22,7 @@
 #include <vector>
 
 #include "mobile_manipulator_campaign/goal_script.hpp"
+#include "mobile_manipulator_campaign/routing_inputs.hpp"
 #include "mobile_manipulator_campaign/session.hpp"
 
 namespace mmc = mobile_manipulator_campaign;
@@ -29,7 +33,7 @@ int main(int argc, char ** argv)
   try {
     mmc::SessionConfig config;
     config.stall_s = 45.0;  // campaigns: a run without progress for 45 s ends as stalled (user, 2026-11-07); 0: off
-    std::string scenario, bag, out, mode, routes = "recorded", goals;
+    std::string scenario, bag, out, mode, routes = "recorded", goals, approach;
     std::optional<double> sim_time_limit;
     uint64_t seed = 1;
     std::vector<std::string> args;  // the run's arguments but --out, into its summary
@@ -50,6 +54,9 @@ int main(int argc, char ** argv)
         mmc::SessionConfig probe;
         probe.generated_routes = true;
         probe.auto_goal = false;
+        for (int j = 1; j + 1 < argc; ++j)
+          if (std::string(argv[j]) == "--route-approach")
+            probe.routing_search.approach = mmc::load_approach_settings(argv[j + 1]);
         mmc::Session session(probe);
         session.reset("v2_open_yard_nav", "", std::nullopt, 1);
         std::cout << session.summary().at("routing").dump() << "\n";
@@ -123,6 +130,7 @@ int main(int argc, char ** argv)
       else if (a == "--cell") config.cell = next();
       else if (a == "--out") out = next();
       else if (a == "--routes") routes = next();
+      else if (a == "--route-approach") approach = next();
       else if (a == "--goals") goals = next();
       else if (a == "--sim-time-limit") sim_time_limit = std::stod(next());
       else throw std::invalid_argument("unknown option " + a);
@@ -133,6 +141,10 @@ int main(int argc, char ** argv)
     if (routes != "recorded" && routes != "lattice") throw std::invalid_argument("--routes recorded|lattice");
     const bool lattice = routes == "lattice";
     if (lattice && !bag.empty()) throw std::invalid_argument("--routes lattice plans its own routes: no --bag");
+    if (!approach.empty()) {
+      if (!lattice) throw std::invalid_argument("--route-approach needs --routes lattice");
+      config.routing_search.approach = mmc::load_approach_settings(approach);
+    }
     if (!lattice && (!goals.empty() || sim_time_limit)) throw std::invalid_argument("--goals and --sim-time-limit need --routes lattice");
     if (config.fork.cycles > 0 && !goals.empty())  // Task 4 review I2: a script would go on (or wait) after the stop
       throw std::invalid_argument("--fork-cycles does not end a --goals run: fork it closed loop");

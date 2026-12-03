@@ -64,6 +64,16 @@ json goal_record(const GoalEvent & e, double t)
   return r;
 }
 
+json passage_records(const std::vector<mobile_manipulator_routing::PassageOutcome> & passages)
+{
+  json out = json::array();
+  for (const auto & p : passages)
+    out.push_back({{"entry", {p.passage.entry.x, p.passage.entry.y}}, {"far", {p.passage.far.x, p.passage.far.y}},
+                   {"yaw", p.passage.yaw}, {"width_m", p.passage.width_m}, {"applied", p.applied},
+                   {"exit_pose", p.exit_pose}, {"run_in_m", p.run_in_m}, {"run_out_m", p.run_out_m}, {"reason", p.reason}});
+  return out;
+}
+
 std::pair<json, std::vector<std::vector<float>>> route_record(const RouteRecord & route)
 {
   const auto pose = [](const mobile_manipulator_routing::Pose2 & p) { return json::array({p.x, p.y, p.yaw}); };
@@ -74,6 +84,7 @@ std::pair<json, std::vector<std::vector<float>>> route_record(const RouteRecord 
                  {"expansions", route.expansions}, {"cell_tests", route.cell_tests},
                  {"path_poses", route.path.size()}, {"route_points", route.route.size()},
                  {"layout", "block 0: path x, y, yaw per pose; block 1: route x, y per point"}};
+  if (!route.approach.is_null()) header["approach"] = route.approach;
   std::vector<std::vector<float>> blocks(2);
   for (const auto & p : route.path) {
     blocks[0].push_back(static_cast<float>(p.x));

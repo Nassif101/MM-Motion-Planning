@@ -108,3 +108,66 @@ TEST(RoutingInputs, RejectsStaleExportMetadata)
   std::ofstream(map.root/"map.metadata.json")<<"{\"pgmSha256\":\"wrong\"}";
   EXPECT_THROW(mc::load_routing_inputs(navigation.string(),robot(),payload(),(map.root/"map.yaml").string(),primitives.string()),std::invalid_argument);
 }
+
+TEST(RoutingInputs, LoadsApproachSettings)
+{
+  // passage approach, slice 1: R4's door, everything else the defaults
+  const auto file=packages/"../../docs/experiments/review-fixes/approach_r4.json";
+  const auto s=mc::load_approach_settings(file.string());
+  EXPECT_TRUE(s.enabled);
+  ASSERT_EQ(s.given_passages.size(),1u);
+  EXPECT_DOUBLE_EQ(s.given_passages[0].a.x,7.825);
+  EXPECT_DOUBLE_EQ(s.given_passages[0].a.y,13.60);
+  EXPECT_DOUBLE_EQ(s.given_passages[0].b.y,13.90);
+  EXPECT_DOUBLE_EQ(s.given_passages[0].width_m,1.05);
+  const mr::ApproachSettings defaults;
+  EXPECT_EQ(s.run_in_m,defaults.run_in_m);
+  EXPECT_EQ(s.run_in_steps_m,defaults.run_in_steps_m);
+  EXPECT_EQ(s.run_out_m,defaults.run_out_m);
+  EXPECT_EQ(s.run_out_steps_m,defaults.run_out_steps_m);
+  EXPECT_EQ(s.narrow_width_m,defaults.narrow_width_m);
+  EXPECT_EQ(s.detour_m,defaults.detour_m);
+  EXPECT_EQ(s.max_passages,defaults.max_passages);
+  EXPECT_EQ(s.leg_iterations,defaults.leg_iterations);
+  // every key, and the settings as a run records them, read back to the same
+  MapFixture fixture;
+  const auto all=fixture.root/"all.json";
+  std::ofstream(all)<<R"({"enabled": true, "narrow_width_m": 1.1, "run_in_m": 0.7, "run_in_steps_m": [0.6], "run_out_m": 0.4,
+    "run_out_steps_m": [], "detour_m": 2.0, "max_passages": 2, "leg_iterations": 9000,
+    "given_passages": [{"a": [1, 2], "b": [1, 2.5], "width_m": 0.9}]})";
+  const auto t=mc::load_approach_settings(all.string());
+  EXPECT_EQ(t.narrow_width_m,1.1);
+  EXPECT_EQ(t.run_in_m,0.7);
+  EXPECT_EQ(t.run_in_steps_m,std::vector<double>{0.6});
+  EXPECT_EQ(t.run_out_m,0.4);
+  EXPECT_TRUE(t.run_out_steps_m.empty());
+  EXPECT_EQ(t.detour_m,2.0);
+  EXPECT_EQ(t.max_passages,2);
+  EXPECT_EQ(t.leg_iterations,9000);
+  const auto written=fixture.root/"written.json";
+  std::ofstream(written)<<mc::approach_metadata(t).dump();
+  EXPECT_EQ(mc::approach_metadata(mc::load_approach_settings(written.string())),mc::approach_metadata(t));
+}
+
+TEST(RoutingInputs, RejectsAMalformedApproachFile)
+{
+  MapFixture fixture;
+  const auto file=fixture.root/"approach.json";
+  const auto rejects=[&](const std::string & text) {
+    std::ofstream(file)<<text;
+    EXPECT_THROW(mc::load_approach_settings(file.string()),std::invalid_argument) << text;
+  };
+  rejects(R"({"enabled": true, "run_in": 0.7})");  // an unknown key
+  rejects(R"({"enabled": true, "run_in_m": "x"})");
+  rejects(R"({"enabled": 1})");
+  rejects(R"({"enabled": true, "max_passages": 1.5})");
+  rejects(R"({"enabled": true, "run_in_steps_m": 0.5})");
+  rejects(R"({"enabled": true, "given_passages": [{"a": [1, 2], "width_m": 1.0}]})");  // no b
+  rejects(R"({"enabled": true, "given_passages": [{"a": [1, 2], "b": [1, 3, 0], "width_m": 1.0}]})");
+  rejects(R"({"enabled": true, "given_passages": [{"a": [1, 2], "b": [1, 3], "width_m": 1.0, "name": "x"}]})");
+  rejects(R"({"enabled": true, "given_passages": [{"a": [1, 2], "b": [1, 2], "width_m": 1.0}]})");  // no axis
+  rejects(R"({"enabled": true, "run_in_m": -1})");
+  rejects("[]");
+  rejects("{");
+  EXPECT_THROW(mc::load_approach_settings((fixture.root/"missing.json").string()),std::invalid_argument);
+}

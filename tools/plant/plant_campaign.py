@@ -34,7 +34,7 @@ def runs_of(cells, seeds, mode, kinds=("f2", "b5"), lidar=False, timeout_s=None,
             b5_config=None, start_nudge=None, seed_list=None, cells_only=None, diagnostics=False,
             tracking_model=None, tracking_adaptation=None, profile_timing=False, row_trace=False, medium_config=None,
             routes="recorded", prediction=False, seed_detail=False, iteration_budget=None, perception="given",
-            stop_check=False, scan_decimation=None):
+            stop_check=False, scan_decimation=None, route_approach=None):
     """One run per cell, seed (1..seeds) and kind: its directory name and the binary's arguments (but --out). A
     `profile` variant (the grip ensemble) or a `b5_config` variant (E1) is passed to every run, its `tag` in the run
     names; `start_nudge` (rad, E1's twins) is added to every run's start yaw and marks the runs `twin` (name suffix
@@ -52,7 +52,8 @@ def runs_of(cells, seeds, mode, kinds=("f2", "b5"), lidar=False, timeout_s=None,
     (--perception perceived: unknown obstacles and movers reach the planners through the lidar only; needs `lidar`, takes
     no recorded bag), `stop_check` (--stop-check) and `scan_decimation` (--scan-decimation N: every N-th scan into the
     log) go to every run; a cell's `map_error` (a list of {box, dx, dy}) moves the plant's copy of a known scenario box
-    (--map-error BOX:DX,DY each). These conditions are told apart by the output directory, not by a tag."""
+    (--map-error BOX:DX,DY each). These conditions are told apart by the output directory, not by a tag. Passage approach:
+    `route_approach` (a repository-relative settings file, --route-approach) goes to every lattice run and needs a `tag`."""
     if perception not in ("given", "perceived"):
         raise ValueError(f"perception {perception!r}: given|perceived")
     if perception == "perceived" and not lidar:
@@ -80,6 +81,12 @@ def runs_of(cells, seeds, mode, kinds=("f2", "b5"), lidar=False, timeout_s=None,
         if not tag:
             raise ValueError("a --medium-config variant needs a --tag: its runs would take the baseline runs' names")
         medium_config = repository_relative(medium_config)
+    if route_approach:
+        if routes != "lattice":
+            raise ValueError("--route-approach plans lattice routes: use --routes lattice")
+        if not tag:
+            raise ValueError("a --route-approach variant needs a --tag: its runs would take the baseline runs' names")
+        route_approach = repository_relative(route_approach)
     if iteration_budget is not None:
         if isinstance(iteration_budget, bool) or not isinstance(iteration_budget, int) or iteration_budget < 1:
             raise ValueError(f"iteration_budget {iteration_budget!r}: a positive integer")
@@ -104,6 +111,8 @@ def runs_of(cells, seeds, mode, kinds=("f2", "b5"), lidar=False, timeout_s=None,
                     args += ["--routes", "lattice"]
                     if cell.get("goals"):
                         args += ["--goals", str(repository_relative(cell["goals"]))]
+                    if route_approach:
+                        args += ["--route-approach", str(route_approach)]
                 elif cell.get("bag"):
                     if perception == "perceived":
                         raise ValueError(f"cell {cell['cell']}: the perceived condition takes no recorded route (a bag)")
@@ -179,10 +188,11 @@ INSTALLED_B5_CONFIG = INSTALL + "mobile_manipulator_mpc/share/mobile_manipulator
 INSTALLED_TRACKING_MODEL = INSTALL + "mobile_manipulator_mpc/share/mobile_manipulator_mpc/config/tracking_model_mujoco.yaml"
 
 
-def routing_fingerprint(container=CONTAINER):
+def routing_fingerprint(container=CONTAINER, approach=None):
     """The routing inputs' fingerprint of the installed plant_campaign, as its lattice runs record it (their summary's
-    `routing`): the binary resolves its own map, primitives, configs and URDF (Task 9 review I5, I6). {} when it fails."""
-    inner = f"{WORKSPACE}/{BINARY} --print-routing-fingerprint"
+    `routing`): the binary resolves its own map, primitives, configs and URDF (Task 9 review I5, I6). With `approach`,
+    the fingerprint of runs with that --route-approach file (repository-relative). {} when it fails."""
+    inner = f"{WORKSPACE}/{BINARY} --print-routing-fingerprint" + (f" --route-approach {approach}" if approach else "")
     if not container or ROOT.as_posix() == WORKSPACE:
         out = subprocess.run(["bash", "-lc", f"cd {WORKSPACE} && source ros2_ws/install/setup.bash && {inner}"],
                              capture_output=True, text=True)
@@ -242,7 +252,7 @@ def pending(runs, out_dir, container=CONTAINER):
     depends on the scenario and the condition and is compared with route_additions() instead (a run from before those
     obstacles entered the route map is stale where the scenario has any)."""
     hashes = {}
-    fingerprint = {}  # the installed binary's routing fingerprint, asked once (lattice runs only)
+    fingerprint = {}  # the installed binary's routing fingerprint by approach file, asked once each (lattice runs only)
 
     def sha(path):
         if path not in hashes:
@@ -266,9 +276,11 @@ def pending(runs, out_dir, container=CONTAINER):
                 script = ROOT / r["args"][r["args"].index("--goals") + 1]
                 if summary.get("goal_script_sha256") != file_sha256(script):
                     return False
-            if "routing" not in fingerprint:
-                fingerprint["routing"] = routing_fingerprint(container)
-            installed = {k: v for k, v in fingerprint["routing"].items() if k != "known_additions"}
+            # passage approach: its settings are in the fingerprint, as the binary reads the run's file now
+            approach = r["args"][r["args"].index("--route-approach") + 1] if "--route-approach" in r["args"] else None
+            if approach not in fingerprint:
+                fingerprint[approach] = routing_fingerprint(container, approach) if approach else routing_fingerprint(container)
+            installed = {k: v for k, v in fingerprint[approach].items() if k != "known_additions"}
             recorded = dict(summary.get("routing") or {})
             additions = recorded.pop("known_additions", [])
             if not installed or recorded != installed:
@@ -402,7 +414,7 @@ def run(args):
                    profile_timing=args.profile_timing, row_trace=args.row_trace,
                    medium_config=args.medium_config, routes=args.routes, prediction=args.prediction,
                    seed_detail=args.seed_detail, iteration_budget=args.iteration_budget, perception=args.perception,
-                   stop_check=args.stop_check, scan_decimation=args.scan_decimation)
+                   stop_check=args.stop_check, scan_decimation=args.scan_decimation, route_approach=args.route_approach)
     left = pending(runs, ROOT / out, args.container)
     print(f"{len(runs)} runs, {len(runs) - len(left)} already done", flush=True)
     try:
@@ -440,6 +452,7 @@ def main():
     r.add_argument("--row-trace", action="store_true", help="record B5's row trace, rows/rows_x/rows_u (E3)")
     r.add_argument("--prediction", action="store_true", help="record B5's solved plan, Prediction frames (medium diagnosis)")
     r.add_argument("--seed-detail", action="store_true", help="record the richer Plans seed rows (medium diagnosis)")
+    r.add_argument("--route-approach", help="passage approach settings (a repository-relative JSON file), every lattice run")
     r.add_argument("--iteration-budget", type=int, help="F2's SCP iterations per cycle (default 30), every run (5B)")
     r.add_argument("--tracking-model", help="B5's tracking model (repository-relative) or none, every run (E2)")
     r.add_argument("--tracking-adaptation", choices=["on", "off", "gain"],
