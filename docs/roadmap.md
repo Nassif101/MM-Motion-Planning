@@ -1900,7 +1900,11 @@ Closed loop (door set, 60 runs, 2026-12-03): R4 reached in 58 against 57 (east 2
 difference on the count), no contact; the gate, 58 of 60 by script success, failed at 55 and could not have passed (goal 1's
 hallway timeouts, the same three runs in both sets, count in it). The base arrives at the approach pose aligned but 0.10-0.12
 m outside of its turn: F2 plans it so.
-Follow-up: checkpoint 1 (the gate's count, F2 in the run-in, `detour_m`, the trip out of R4); slice 2, the detection.
+Then (the user's word each): a probe of F2 (18 runs: the clearance hinge is not the cause; a lower speed or a higher contour
+weight is followed) and the door set at `speed_fraction` 0.6: R4 in 58 of 60 (20/19/19), no contact, sideways at the mouth 0.011
+against 0.094 m; its control (approach off at 0.6) is not run.
+Follow-up: checkpoint 1 (the gate's count, the control, slowing down on arcs only, an aligned base that turns away in the mouth,
+`detour_m`, the trip out of R4); slice 2, the detection.
 References: [review-fixes/results.md](experiments/review-fixes/results.md).
 
 ## 2026-12-01 - F1 (dense) and F3 (MINCO) do not replace F2

@@ -95,28 +95,69 @@ from the east and brings two from the west; on the count the sets do not differ.
 **The base does not follow the straight route in.** At the approach pose (y = 12.95) it faces the door (heading error 0.01 to
 0.03 rad, median) but stands 0.10 to 0.12 m beside the axis, on the outside of its turn, in every cell, and steers back over
 the run-in: 0.12 to 0.16 rad at 0.45 m before the plane. **F2 plans it so:** 5 to 7 s ahead its plan passes the approach pose
-0.17 to 0.22 m outside, 1 s ahead 0.10 to 0.13 m, and the base drives within about 0.02 m of that. Three things can do it, not told
-apart here: the contour weight (0.5) against F2's smoothness; the clearance hinge (0.25 m, weight 8), which pushes away from
-the inner jamb while the door leaves 0.16 m a side; and the yaw rate: over the last 4 s before the pose the command is 0.31
-rad/s (median), 0.38 (p90), at the envelope's 0.4 in 5 % of the cycles, at 0.14 m/s, and the 0.5 m arc would need more than
-0.4 rad/s above 0.2 m/s.
+0.17 to 0.22 m outside, 1 s ahead 0.10 to 0.13 m, and the base drives within about 0.02 m of that. What in F2 does it: the probe below
+(`probe_f2.md`) and the logs (Task 6 review) point to the progress term (weight 10, towards 0.24 m/s whatever the curvature)
+over the contour term (0.5), with the route's tangent taken over a 0.6 m chord, longer than the 0.5 m arc's own; not told apart
+further. Not the clearance hinge (a smaller target makes it worse; the nearer jamb is the outer one). Not the yaw-rate limit of
+0.4 rad/s as such: C1 is the slowest (0.12 m/s, 0.24 rad/s needed on the arc) with the smallest command (0.29 rad/s median, at
+0.395 in 1 % of the cycles) and overshoots most. An earlier wording of this section blamed the limit.
 
-**The two failures** (west, seeds 12 and 13): the base comes in 0.07 to 0.11 m to the east, stops at y = 13.1 to 13.3 while
-F2 turns the arm, and turns away from the axis (0.1 to 0.9 rad) against the east jamb: the nearest pair in the infeasible
-cycles is the base against that jamb (1,563 of 2,170 and 2,214 of 2,718), F2's plans alternate between ok and infeasible,
-and it does not come free. Class `infeasible_gate_hold`.
+**The two failures** (west, seeds 12 and 13) do not come in wider than the others: +0.066 and +0.021 m at the approach pose
+(successes +0.053 to +0.147), +0.087 and +0.030 m at the mouth (+0.055 to +0.114). What sets them apart is the heading at the mouth:
+all 18 successes have turned past the axis (+0.02 to +0.17 rad, steering back to it), these two have not (-0.21 and -0.13 rad, still
+facing the outer, east, jamb). They then stop at y = 13.1 to 13.3 and turn farther towards it; only after that does the base stand
+0.11 to 0.16 m beside the axis, the base against that jamb the nearest pair (1,563 of 2,170 infeasible cycles and 2,214 of
+2,718). In the baseline the same two seeds crossed the mouth on the west side of the axis (-0.027 and -0.096 m, headings -0.21 and
+-0.35 rad), where the same heading aims into the opening: the approach shifts all 20 west runs to the east of it. The arm's late
+turn is a symptom (seconds after the stop). Class `infeasible_gate_hold`. An earlier wording said they came in wide.
 
 The route search's tick in the closed loop (`--profile-timing`, four runs at a time, goal 1's long searches included): p99
-20.7 ms (median run), at most 33.0 ms; the baseline has no such times.
+20.7 ms (median run), 33.0 ms at most, the slowest tick 43.1 ms; the baseline has no such times. The set ran with this branch's
+collision fix (31aedc6), so its F2 solves are faster than the baseline's (6.6 % measured on the review branch); goal 1 is the same in all 60 runs, so it
+biases no outcome.
+
+### The door set at a lower speed (2026-12-03)
+
+The same 60 runs with `probe_speed.yaml` (F2's `speed_fraction` 0.8 -> 0.6, whole run), 15.9 minutes;
+experiment_runs/review_fixes/door_speed. The criterion was set before the runs: R4 goal in at least 58 of 60, no cell under 19, no
+contact (`--gate-r4`). **It is met, at its limit: 58 of 60 (C1 20, west 19, east 19), no contact.**
+
+| | Off, 0.8 (baseline) | Approach, 0.8 | Approach, 0.6 |
+|---|---|---|---|
+| R4 goal reached (C1 / west / east) | 57 (20 / 20 / 17) | 58 (20 / 18 / 20) | 58 (20 / 19 / 19) |
+| Failures at the door | 3 | 2 | 1 |
+| Failures before it | 0 | 0 | 1 (no route) |
+| Script success | 54 | 55 | 58 |
+| Goal 1 timeouts (east) | 3 | 3 | 1 |
+| Sideways at the mouth (median / p90 / max, m) | 0.050 / 0.119 / 0.197 | 0.094 / 0.111 / 0.122 | 0.011 / 0.037 / 0.067 |
+| Heading at the mouth (rad) | 0.276 / 0.478 / 0.815 | 0.119 / 0.170 / 0.208 | 0.053 / 0.090 / 0.138 |
+| Sideways at the plane (m) | 0.011 / 0.021 / 0.029 | 0.028 / 0.031 / 0.032 | 0.014 / 0.020 / 0.021 |
+| Heading at the plane (rad) | 0.053 / 0.093 / 0.153 | 0.043 / 0.120 / 0.141 | 0.019 / 0.039 / 0.095 |
+| Time to R4 (median, s) | 32.9 | 33.4 | 41.0 |
+| Smallest clearance (mm) | 38 | 38 | 37 |
+| Contact runs | 0 | 0 | 0 |
+
+- **The base now drives the aligned route in** (a ninth of the sideways offset at the mouth, less than half the heading error), in
+  every cell.
+- **The count does not show it:** 57, 58 and 58 of 60 do not differ. One door failure is left against three: with one set each that
+  is no result either.
+- **The control is missing:** a lower speed with the approach off was not run, so what the speed gives alone is not known.
+- The failure before the door (east, seed 10): goal 1 timed out with the base at (12.74, 13.43) beside the hallway's wall, where no
+  validated route into R4 starts. The door is not involved. (At 0.8 the same seed reached goal 1 and failed at the door with the
+  approach off.)
+- The failure at the door (west, seed 11): in at +0.00 m and -0.03 rad at y = 13.075, then the base turns left while the arm
+  moves, 0.19 rad 1 s later and 0.44 rad after 7 s, and does not come free. The same as the contour probe's run: an aligned base
+  turns away in the mouth. Two runs now.
+- It costs 8 s to R4 and 30 s on goal 1 from the east (107 to 137 s of 150).
 
 ### For checkpoint 1 (the user)
 
-1. The gate: judge the door set on the R4 goal (as the aligned-start test was), or on script success against what goal 1
-   allows (57 and 17)?
-2. F2 in the run-in: the route is straight and F2 does not drive it. To be told apart by forked or repeated runs (asked for
-   first): a higher contour weight near an applied passage, the clearance hinge capped at what the passage leaves, a lower
-   speed on the arc, or a longer run-in (the arc leaves room for 0.65 m only; 1.1 m needs a turn in place inside the route).
-3. `detour_m` and the trip out of R4; a closed-loop cell for it.
+1. The gate: the R4 goal (as the aligned-start test was judged), 58 of 60 with no cell under 19?
+2. The control (approach off at `speed_fraction` 0.6, 60 runs, about 16 minutes) before anything is built on the lower speed.
+3. If the approach adds to it: slow down where it is needed (F2's reference speed bounded by the route's curvature, possibly
+   through the passage), off by default, gated on the door, gap and beam sets. Not the global setting.
+4. The second effect, an aligned base that turns away in the mouth while the arm turns the panel: the remaining door failures.
+5. `detour_m` and the trip out of R4; a closed-loop cell for it.
 
 ## Problems and resolutions
 
@@ -145,4 +186,7 @@ Found by: the design spike, the tests, the reviews of each task (a second agent)
 | 18 | The offline timings made the approach look faster | Ticks pooled: three cheap leg ticks per request hid the slow first one | The slowest tick per request | Task 5 review |
 | 19 | One "EQUAL" of the reference logs came from an old binary | The compiler was killed (10 jobs, 7 GB) and the run went on | Three jobs; every script stops on a failed build | - |
 | 20 | The door set's gate could not be passed | It counted goal 1's hallway timeouts, which no route into R4 changes, while its limits came from a test judged on the door goal | Found by comparing goal 1 run for run; reported both ways, the gate is the user's at checkpoint 1 | Task 6 |
-| 21 | The base does not follow the straight route in: 0.10-0.12 m outside at the approach pose | F2 plans it: contour weight, clearance hinge or the yaw-rate limit on a 0.5 m arc, not told apart | Open (checkpoint 1) | Task 6 |
+| 21 | The base does not follow the straight route in: 0.10-0.12 m outside at the approach pose | F2 plans it: its progress term outweighs the contour term on the arc (probe_f2.md, Task 6 review); not the clearance hinge, not the yaw-rate limit as such | Open (checkpoint 1) | Task 6 |
+| 22 | The record blamed the yaw-rate limit, and said the failed runs came in wide | Read off one run and one number each; the per-cell and per-run tables were not made first | Both corrected from the tables (Task 6 review) | Task 6 |
+| 23 | The set's report called script success "reached R4" | One flag for two questions | Both counts, `--gate-r4`; the time to R4 over the runs that reached it | Task 6 |
+| 24 | An aligned base turns away in the door's mouth and wedges (contour probe C1 seed 12, lower speed west seed 11) | Seen with the arm turning the panel near the jamb; not shown | Open (checkpoint 1) | Task 6 |

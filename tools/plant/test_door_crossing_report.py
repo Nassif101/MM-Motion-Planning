@@ -48,7 +48,7 @@ def test_the_first_crossing_northwards_on_the_axis():
 def test_a_reached_run():
     path = states([(7.8, 12.0, NORTH), (7.8, 13.10, NORTH), (7.85, 13.20, NORTH), (7.83, 13.70, NORTH), (7.83, 13.80, NORTH)])
     row = rep.run_row(summary(), path, [route(1), route(), route(run_in=0.55, reason="pose blocked")])
-    assert row["ok"] and row["cell"] == "r4_from_c1" and row["contacts"] == 0
+    assert row["ok"] and row["r4"] and row["cell"] == "r4_from_c1" and row["contacts"] == 0
     assert row["failed_goal"] is None
     assert (row["run_in"], row["run_out"], row["note"]) == (0.55, 0.5, "pose blocked")  # the last route of the second goal
     assert row["replans"] == 1
@@ -68,15 +68,19 @@ def test_a_failed_run_says_which_goal_and_where_it_stopped():
     assert row["mouth"] is None and row["plane"] is None
     assert row["stop"] == (pytest.approx(-0.025), pytest.approx(13.12), pytest.approx(1.3 - NORTH))
     first = rep.run_row(summary(ok=False, ends=("goal_timed_out", "not_started")), path, [])
-    assert first["failed_goal"] == 1 and first["replans"] is None and first["note"] == "no route"
+    assert first["failed_goal"] == 1 and first["replans"] is None and first["note"] == "no route" and not first["r4"]
+    # goal 1 timed out, R4 reached all the same: no script success, but the door was passed (Task 6)
+    late = rep.run_row(summary(ok=False, ends=("goal_timed_out", "goal_reached")), path, [route()])
+    assert not late["ok"] and late["r4"] and late["failed_goal"] == 1 and late["stop"] is None
     # a run of the baseline: routes without the approach
     old = rep.run_row(summary(), path, [{"goal_id": 2}])
     assert old["run_in"] is None and old["note"] == "off"
 
 
 def test_table_and_gate():
-    def rows(n, ok, cell="r4_from_c1", contacts=0):
-        return [{"cell": cell, "ok": i < ok, "contacts": contacts, "time_s": 20.0, "holds": 5, "run_in": 0.65, "run_out": 0.5,
+    def rows(n, ok, cell="r4_from_c1", contacts=0, r4=None):
+        r4 = ok if r4 is None else r4
+        return [{"cell": cell, "ok": i < ok, "r4": i < r4, "contacts": contacts, "time_s": 20.0 + (i >= ok), "holds": 5, "run_in": 0.65, "run_out": 0.5,
                  "note": "", "replans": 0, "mouth": (0.01, -0.02, 1.0), "plane": (0.02, 0.03, 2.0), "clearance_m": 0.05}
                 for i in range(n)]
     good = rows(20, 20) + rows(20, 20, "r4_from_west") + rows(20, 19, "r4_from_east")
@@ -85,7 +89,16 @@ def test_table_and_gate():
     assert t["all"]["plane_x"] == (pytest.approx(0.02),) * 3 and t["all"]["plane_yaw"][2] == pytest.approx(0.03)
     assert t["all"]["mouth_yaw"] == (pytest.approx(0.02),) * 3  # magnitudes
     assert t["all"]["run_ins"] == {0.65: 60}
-    assert rep.gate(good) == []
+    assert rep.gate(good) == [] and rep.gate_r4(good) == []
+    assert (t["r4_from_east"]["r4"], t["all"]["r4"]) == (19, 59)
+    # by the R4 goal: the time over those runs, 58 of 60, no cell under 19, no contact
+    g1 = rows(20, 20) + rows(20, 20, "r4_from_west") + rows(20, 5, "r4_from_east", r4=20)
+    assert rep.table(g1)["r4_from_east"]["time_s"] == 21.0 and rep.table(g1)["r4_from_east"]["r4"] == 20
+    assert rep.gate_r4(g1) == [] and any("script" in p for p in rep.gate(g1))
+    assert any("r4_from_west" in p for p in rep.gate_r4(rows(20, 20) + rows(20, 18, "r4_from_west") + rows(20, 20, "r4_from_east")))
+    assert any("58" in p for p in rep.gate_r4(rows(20, 19) + rows(20, 19, "r4_from_west") + rows(20, 19, "r4_from_east")))
+    assert any("contact" in p for p in rep.gate_r4(rows(20, 20, contacts=1) + rows(20, 20, "r4_from_west") + rows(20, 20, "r4_from_east")))
+    assert any("60" in p for p in rep.gate_r4(good[:59]))
     assert any("east" in p for p in rep.gate(rows(20, 20) + rows(20, 20, "r4_from_west") + rows(20, 18, "r4_from_east")))
     assert any("58" in p for p in rep.gate(rows(20, 18) + rows(20, 20, "r4_from_west") + rows(20, 19, "r4_from_east")))
     assert any("contact" in p for p in rep.gate(rows(20, 20, contacts=1) + rows(20, 20, "r4_from_west") + rows(20, 20, "r4_from_east")))
