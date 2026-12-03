@@ -247,3 +247,21 @@ TEST(CollisionPrefilter, V2CycleFitsTheBudget)
   GTEST_SKIP() << "timing only checked in an optimized build; worst " << worst_checked << " ms";
 #endif
 }
+
+TEST(CollisionPrefilter, WithoutStatsTheCountIsNotPaidFor)
+{
+  // Review fix 3, second review I2: F2 passes no stats. With 1,362 pairs beyond the budget (the door, standing) the
+  // count is about a quarter of the pass (0.74 of the time without it); the best of 200 calls each.
+  const CollisionModel model(primitives(), CollisionConfig{});
+  const auto all = cases();
+  const auto c = std::find_if(all.begin(), all.end(), [](const Case & x) { return x.label == "V2 door B (16.2, 5.27)"; });
+  ASSERT_NE(c, all.end());
+  double counted = 1e9, plain = 1e9;
+  for (int i = 0; i < 200; ++i) {
+    CollisionStats stats;
+    counted = std::min(counted, mean_ms([&] { model.rows(c->nominal, kDt, 0.0, *c->world, &stats); }, 1));
+    plain = std::min(plain, mean_ms([&] { model.rows(c->nominal, kDt, 0.0, *c->world, nullptr); }, 1));
+  }
+  std::printf("with the count %.3f ms, without stats %.3f ms\n", counted, plain);
+  EXPECT_LT(plain, 0.9 * counted);
+}

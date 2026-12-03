@@ -27,7 +27,7 @@ struct CollisionConfig
   // monitor's wholebody StopZone (wholebody_mpc.yaml collision.base_margin_m); equal to margin_m by default.
   double base_margin_m = 0.05;
   double activation_m = 0.8;  // only pairs closer than this produce rows
-  int pairs_per_stage = 8;    // closest pairs kept per stage; the rest are counted as dropped
+  int pairs_per_stage = 8;    // closest pairs kept per stage; the rest are counted as dropped when asked for
   double floor_top_m = 0.15;  // the panel and wrist links stay above this plane
   // Panel-against-arm-link rows (Phase 4B-B spec Section 4.6): off in the frozen B5; when on, the panel against
   // each of self_links, at most self_pairs_per_stage rows per stage on top of pairs_per_stage.

@@ -541,32 +541,30 @@ std::vector<DistanceRow> CollisionModel::rows(const std::vector<State> & nominal
       closest.push(candidates[next].bound);
       if (closest.size() > budget) closest.pop();
     }
-    // The others only need to be known within or beyond activation, for the dropped count:
-    // an upper bound within activation settles it, otherwise the exact distance. None of them is closer than the
-    // budget's closest (their lower bounds are at or beyond the budget's largest distance), so a caller that does
-    // not read the count is spared them. (As for the first loop's own stop, this rests on the bounds: an exact
-    // distance from the penetration estimate at contact, below kSeparatedM, can lie under its lower bound.)
-    int unevaluated_within = 0;
-    for (size_t i = next; count_dropped && i < candidates.size(); ++i) {
-      Candidate & cand = candidates[i];
-      if (cand.kind == Kind::Obstacle &&
-          surely_within(at[cand.body].solid, obstacles[static_cast<size_t>(cand.other)].solid, c.activation_m)) {
-        ++unevaluated_within;
-        continue;
-      }
-      evaluate(cand);
-    }
-
+    // The rows come from the pairs up to here; the others are at or beyond the budget's largest distance by their lower
+    // bounds. For the dropped count they only need to be known within or beyond activation: an upper bound within
+    // activation settles it, otherwise the exact distance. The count never changes the rows, not even where an exact
+    // distance lies under its lower bound (the penetration estimate at contact, below kSeparatedM).
     std::vector<const Candidate *> within;
-    for (const auto & cand : candidates)
-      if (cand.evaluated && cand.bound <= c.activation_m) within.push_back(&cand);
-    // Stable: of pairs at exactly the same distance the one earlier in the lower bounds' order is kept, so a pair
-    // the count alone evaluated never takes the place of one of the budget's (the rows do not depend on the count).
-    std::stable_sort(within.begin(), within.end(),
-                     [](const Candidate * a, const Candidate * b) { return a->bound < b->bound; });
+    for (size_t i = 0; i < next; ++i)
+      if (candidates[i].bound <= c.activation_m) within.push_back(&candidates[i]);
+    std::sort(within.begin(), within.end(),
+              [](const Candidate * a, const Candidate * b) { return a->bound < b->bound; });
     const size_t keep = std::min(budget, within.size());
     active += static_cast<int>(keep);
-    if (count_dropped) dropped += static_cast<int>(within.size() - keep) + unevaluated_within;
+    if (count_dropped) {
+      dropped += static_cast<int>(within.size() - keep);
+      for (size_t i = next; i < candidates.size(); ++i) {
+        Candidate & cand = candidates[i];
+        if (cand.kind == Kind::Obstacle &&
+            surely_within(at[cand.body].solid, obstacles[static_cast<size_t>(cand.other)].solid, c.activation_m)) {
+          ++dropped;
+          continue;
+        }
+        evaluate(cand);
+        if (cand.bound <= c.activation_m) ++dropped;
+      }
+    }
 
     for (size_t i = 0; i < keep; ++i) {
       const Candidate & cand = *within[i];

@@ -8,6 +8,7 @@
 #include <limits>
 #include <optional>
 #include <random>
+#include <map>
 #include <set>
 #include <sstream>
 #include <stdexcept>
@@ -580,6 +581,59 @@ TEST(Collision, WithoutTheDroppedCountTheRowsAreTheSameForFewerExactDistances)
   }
   EXPECT_GT(counted, 0);  // the scenes do exceed the budget
   EXPECT_GT(saved, 0);    // and the count did cost exact distances
+}
+
+TEST(Collision, TheCountDoesNotChangeTheRowsAtContact)
+{
+  // Review fix 3, second review I1: below kSeparatedM the exact distance is the penetration estimate, which can lie far
+  // under the pair's lower bound (here with contact_points: the estimate uses the obstacle's axes only). Such a pair is
+  // beyond the budget by its bound; that the count evaluates it must not bring it into the rows.
+  const mmg::Primitive big{"base_link", Eigen::Isometry3d::Identity(), mmg::Shape::Box, Vector3d(4.0, 4.0, 0.5)};
+  CollisionConfig config;
+  config.contact_points = true;
+  config.pairs_per_stage = 1;
+  config.floor_top_m = -10.0;
+  const CollisionModel collision({big}, config);
+  const State x = state(0.0, 0.0, M_PI / 4.0, joints("carry"));
+  const Vector3d centre = link_pose(link_index("base_link"), x).translation();
+  const Vector3d n(M_SQRT1_2, M_SQRT1_2, 0.0), along(-M_SQRT1_2, M_SQRT1_2, 0.0);
+  // `grazing`: its corner 0.5 um off the rotated base's face, its length such that surely_within does not settle it
+  const Vector3d corner = centre + (4.0 + 5e-7) * n + 3.0 * along;
+  const mmn::Box grazing = box("grazing", corner + Vector3d(10.0, 1.0, 0.0), Vector3d(20.0, 2.0, 1.0));
+  // `deep`: overlaps the base's corner at -x by 0.1 m along its own x axis
+  const double reach = 4.0 * M_SQRT2;
+  const mmn::Box deep = box("deep", centre + Vector3d(-reach + 0.1 - 0.5, 0.0, 0.0), Vector3d(1.0, 1.0, 1.0));
+  const World world = world_of({grazing, deep});
+
+  CollisionConfig all = config;
+  all.pairs_per_stage = 10;
+  const auto both = CollisionModel({big}, all).rows({x}, 0.1, 0.0, world, nullptr);
+  // (contact_points: several rows per pair) the scene is the case: the estimate is under the other pair's distance
+  std::map<std::string, double> closest;
+  for (const auto & row : both) {
+    const auto it = closest.emplace(row.obstacle, row.distance).first;
+    it->second = std::min(it->second, row.distance);
+  }
+  ASSERT_EQ(closest.size(), 2u);
+  EXPECT_LT(closest.at("grazing"), -0.5);
+  EXPECT_NEAR(closest.at("deep"), -0.1, 1e-9);
+
+  CollisionStats full, lean;
+  lean.count_dropped = false;
+  const auto with_count = collision.rows({x}, 0.1, 0.0, world, &full);
+  const auto without = collision.rows({x}, 0.1, 0.0, world, &lean);
+  const auto no_stats = collision.rows({x}, 0.1, 0.0, world, nullptr);
+  const auto same = [](const std::vector<DistanceRow> & a, const std::vector<DistanceRow> & b) {
+    if (a.size() != b.size()) return false;
+    for (size_t i = 0; i < a.size(); ++i)
+      if (a[i].obstacle != b[i].obstacle || a[i].distance != b[i].distance || a[i].gradient != b[i].gradient) return false;
+    return true;
+  };
+  ASSERT_FALSE(without.empty());
+  EXPECT_TRUE(same(with_count, without)) << with_count.at(0).obstacle << " against " << without.at(0).obstacle;
+  EXPECT_TRUE(same(no_stats, without));
+  EXPECT_EQ(full.dropped_pairs, 1);
+  EXPECT_GT(full.exact_distances, lean.exact_distances);
 }
 
 TEST(Collision, RowsAreInStageOrder)
