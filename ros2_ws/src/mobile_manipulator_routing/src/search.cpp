@@ -326,6 +326,7 @@ public:
   Approach(std::shared_ptr<RoutePlanner> planner, const SearchRequest & request, const Leg & first_pass,
            std::vector<Passage> crossed)
   : planner_(std::move(planner)), first_pass_length_m_(length_m(first_pass.poses())),
+    first_pass_turns_(turn_places(first_pass.poses(), true, true).size()),
     plan_(planner_->configuration.approach, planner_->headings, request.start, request.goal, std::move(crossed)),
     checker_(planner_->validation_grid, planner_->validation_footprint)
   {
@@ -397,7 +398,7 @@ private:
       if (!plan_.accept(k, known->second)) return true;
       legs.push_back(known->second);
     }
-    joined_ = plan_.join(legs, first_pass_length_m_, planner_->configuration.max_path_poses);
+    joined_ = plan_.join(legs, first_pass_length_m_, first_pass_turns_, planner_->configuration.max_path_poses);
     done_ = true;
     return true;
   }
@@ -437,6 +438,7 @@ private:
 
   std::shared_ptr<RoutePlanner> planner_;
   double first_pass_length_m_;
+  std::size_t first_pass_turns_;
   ApproachPlan plan_;
   FootprintChecker checker_;
   std::size_t cap_ = 0;

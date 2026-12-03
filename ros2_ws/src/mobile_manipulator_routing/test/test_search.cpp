@@ -75,6 +75,7 @@ mr::SearchConfiguration approach_on()
 {
   auto c = configuration();
   c.approach.enabled = true;
+  c.approach.run_out_steps_m = {0.25, 0.0};
   c.approach.given_passages = {kDoor};
   return c;
 }
@@ -770,4 +771,16 @@ TEST(SearchApproach, TheFirstPassCountsItsReplans)
   ASSERT_TRUE(r.passages.at(0).applied) << r.passages.at(0).reason;
   EXPECT_GT(r.statistics.first_pass_expansions, o.statistics.expansions);  // off: the last search's, as ever
   EXPECT_GE(r.statistics.expansions, r.statistics.first_pass_expansions + r.statistics.legs);
+}
+
+TEST(SearchApproach, NoMoreTurnsInPlaceThanTheFirstPass)
+{
+  // Task 4 review I1: facing west below the door, lining up with the approach pose takes a turn in place inside the route,
+  // which the first pass does without
+  auto c = approach_on();
+  c.approach.detour_m = 99.0;
+  const mr::Pose2 start{3.975, 1.6, mr::kPi}, goal{3.975, 5.0, kNorth};
+  const auto off = plan(door_room(), configuration(), start, goal);
+  EXPECT_TRUE(mr::turn_places(off.poses, true, true).empty());
+  expect_first_pass(plan(door_room(), c, start, goal), off, "more turns in place than the first pass");
 }

@@ -303,6 +303,25 @@ TEST(Approach, ValidateRejects)
     with([nan](auto & s) { s.given_passages[0].a.x = nan; }),
   };
   for (std::size_t i = 0; i < bad.size(); ++i) EXPECT_THROW(mr::validate(bad[i]), std::invalid_argument) << i;
+  // the message names what is wrong (Task 4 review I3)
+  const auto message = [](const mr::ApproachSettings & s) {
+    try {
+      mr::validate(s);
+    } catch (const std::invalid_argument & error) {
+      return std::string(error.what());
+    }
+    return std::string();
+  };
+  const std::vector<std::pair<mr::ApproachSettings, std::string>> named{
+    {with([](auto & s) { s.narrow_width_m = 0.0; }), "narrow_width_m"}, {with([](auto & s) { s.run_in_m = -1.0; }), "run_in_m"},
+    {with([](auto & s) { s.run_out_m = 0.0; }), "run_out_m"},           {with([](auto & s) { s.detour_m = -1.0; }), "detour_m"},
+    {with([](auto & s) { s.max_passages = 0; }), "max_passages"},       {with([](auto & s) { s.leg_iterations = -1; }), "leg_iterations"},
+    {with([](auto & s) { s.run_in_steps_m = {9.0}; }), "run_in_steps_m"},
+    {with([](auto & s) { s.run_out_steps_m = {9.0}; }), "run_out_steps_m"},
+    {with([](auto & s) { s.given_passages[0].width_m = 0.0; }), "given_passages"}};
+  for (const auto & [s, key] : named) EXPECT_NE(message(s).find(key), std::string::npos) << key << ": " << message(s);
+  // the exit pose steps no nearer than 0.25 m by default: from the far side itself the base would turn in the passage
+  EXPECT_EQ(mr::ApproachSettings{}.run_out_steps_m, std::vector<double>{0.25});
 }
 
 namespace
@@ -315,6 +334,7 @@ mr::ApproachSettings settings()
 {
   mr::ApproachSettings s;
   s.enabled = true;
+  s.run_out_steps_m = {0.25, 0.0};
   s.given_passages = {kR4, kEast};
   return s;
 }
@@ -637,7 +657,7 @@ TEST(ApproachPlan, Join)
   const std::vector<mr::LegResult> legs{good(plan, 0), good(plan, 1), good(plan, 2), good(plan, 3), good(plan, 4)};
   double length = 0.0;
   for (const auto & l : legs) length += mr::length_m(l.poses);
-  const auto joined = plan.join(legs, length, 1000);
+  const auto joined = plan.join(legs, length, 0, 1000);
   ASSERT_TRUE(joined);
   ASSERT_EQ(joined->poses.size(), 6u);  // each joint once
   for (std::size_t i = 0; i < 6; ++i) expect_pose(joined->poses[i], plan.nodes()[i].pose.x, plan.nodes()[i].pose.y,
@@ -646,30 +666,41 @@ TEST(ApproachPlan, Join)
   EXPECT_EQ(plan.applied(), 2u);
   auto one_raw = legs;
   one_raw[3].smoothed = false;
-  EXPECT_FALSE(two().join(one_raw, length, 1000)->smoothed);
+  EXPECT_FALSE(two().join(one_raw, length, 0, 1000)->smoothed);
   // the detour: 1.0 m per passage applied
-  EXPECT_TRUE(two().join(legs, length - 1.99, 1000));
+  EXPECT_TRUE(two().join(legs, length - 1.99, 0, 1000));
   auto far = two();
-  EXPECT_FALSE(far.join(legs, length - 2.01, 1000));
+  EXPECT_FALSE(far.join(legs, length - 2.01, 0, 1000));
   EXPECT_EQ(far.applied(), 0u);
   for (std::size_t i : {0u, 1u}) expect_outcome(far, i, false, kNone, 0.0, "detour");
   // the pose limit (Task 3 review I4)
-  EXPECT_TRUE(two().join(legs, length, 6));
+  EXPECT_TRUE(two().join(legs, length, 0, 6));
   auto long_route = two();
-  EXPECT_FALSE(long_route.join(legs, length, 5));
+  EXPECT_FALSE(long_route.join(legs, length, 0, 5));
   expect_outcome(long_route, 0, false, kNone, 0.0, "the route exceeds the pose limit");
+  // no more turns in place inside the route than the first pass makes (Task 4 review I1); those at its ends do not count
+  auto turning = legs;
+  turning[0] = turned_at(turned_at_start(legs[0]), 0.63);
+  turning[4] = turned_at_end(turned_at(legs[4], 1.1));
+  EXPECT_TRUE(two().join(turning, length, 2, 1000));
+  auto more_turns = two();
+  EXPECT_FALSE(more_turns.join(turning, length, 1, 1000));
+  for (std::size_t i : {0u, 1u})
+    expect_outcome(more_turns, i, false, kNone, 0.0, "more turns in place than the first pass");
+  EXPECT_FALSE(two().join(turning, length, 0, 1000));
+  EXPECT_TRUE(two().join({turned_at_start(legs[0]), legs[1], legs[2], legs[3], turned_at_end(legs[4])}, length, 0, 1000));
   // a passage dropped before keeps its own reason
   auto partly = two();
   for (int n = 0; n < 3; ++n) partly.blocked(partly.nodes()[1]);
   ASSERT_EQ(partly.applied(), 1u);
-  EXPECT_FALSE(partly.join(legs, 0.0, 1000));
+  EXPECT_FALSE(partly.join(legs, 0.0, 0, 1000));
   expect_outcome(partly, 0, false, kNone, 0.0, "pose blocked");
   expect_outcome(partly, 1, false, kNone, 0.0, "detour");
   // not the same passages: one missed, one in the other direction
   auto missed = legs;
   missed[1] = leg({plan.nodes()[1].pose, {9.0, 13.0, 0.0}, {9.0, 14.4, kHalfPi}, plan.nodes()[2].pose});
   auto other = two();
-  EXPECT_FALSE(other.join(missed, 100.0, 1000));
+  EXPECT_FALSE(other.join(missed, 100.0, 0, 1000));
   for (std::size_t i : {0u, 1u}) expect_outcome(other, i, false, kNone, 0.0, "another passage");
 }
 

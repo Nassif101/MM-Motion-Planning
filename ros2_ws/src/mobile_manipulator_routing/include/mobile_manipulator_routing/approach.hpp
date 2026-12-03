@@ -32,7 +32,7 @@ struct ApproachSettings
   double run_in_m = 0.65;                      // the approach pose before the entry
   std::vector<double> run_in_steps_m{0.55, 0.45};  // the shorter run-ins tried when a leg fails, decreasing
   double run_out_m = 0.5;                      // the exit pose past the far side
-  std::vector<double> run_out_steps_m{0.25, 0.0};  // the nearer exit poses tried when one fails, decreasing
+  std::vector<double> run_out_steps_m{0.25};   // the nearer exit poses tried when one fails, decreasing
   double detour_m = 1.0;                       // the joined route's extra length allowed per applied passage
   int max_passages = 4;
   int leg_iterations = 0;  // a leg's Smac iteration cap; 0: twice the first pass's iterations + 4,096
@@ -142,8 +142,10 @@ public:
   // Whether leg k can stay; otherwise what it costs is dropped and nodes() has changed.
   bool accept(std::size_t k, const LegResult & leg);
   // The accepted legs joined, each joint pose once. None, and no passage left, when the route has too many poses, is
-  // longer than the first pass's by more than the detour allowed or does not cross the same passages.
-  std::optional<JoinedRoute> join(const std::vector<LegResult> & legs, double first_pass_length_m, std::size_t max_poses);
+  // longer than the first pass's by more than the detour allowed, turns in place inside the route more often than the
+  // first pass or does not cross the same passages.
+  std::optional<JoinedRoute> join(const std::vector<LegResult> & legs, double first_pass_length_m,
+                                  std::size_t first_pass_turns, std::size_t max_poses);
 
 private:
   struct Choice

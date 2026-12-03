@@ -134,25 +134,30 @@ bool straight(const std::vector<Pose2> & poses, const Pose2 & from, const Pose2 
 
 void validate(const ApproachSettings & s)
 {
+  const auto require = [](bool valid, const std::string & what) {
+    if (!valid) throw std::invalid_argument("invalid passage approach settings: " + what);
+  };
   const auto positive = [](double v) { return std::isfinite(v) && v > 0.0; };
-  if (!positive(s.narrow_width_m) || !positive(s.run_in_m) || !positive(s.run_out_m) || !std::isfinite(s.detour_m) ||
-      s.detour_m < 0.0 || s.max_passages < 1 || s.leg_iterations < 0)
-    throw std::invalid_argument("invalid passage approach settings");
+  require(positive(s.narrow_width_m), "narrow_width_m must be positive");
+  require(positive(s.run_in_m), "run_in_m must be positive");
+  require(positive(s.run_out_m), "run_out_m must be positive");
+  require(std::isfinite(s.detour_m) && s.detour_m >= 0.0, "detour_m must not be negative");
+  require(s.max_passages >= 1, "max_passages must be at least 1");
+  require(s.leg_iterations >= 0, "leg_iterations must not be negative");
   double previous = s.run_in_m;
   for (const double step : s.run_in_steps_m) {
-    if (!positive(step) || step >= previous)
-      throw std::invalid_argument("the passage approach's run-in steps must decrease from run_in_m");
+    require(positive(step) && step < previous, "run_in_steps_m must decrease from run_in_m and stay positive");
     previous = step;
   }
   previous = s.run_out_m;
   for (const double step : s.run_out_steps_m) {
-    if (!std::isfinite(step) || step < 0.0 || step >= previous)
-      throw std::invalid_argument("the passage approach's run-out steps must decrease from run_out_m");
+    require(std::isfinite(step) && step >= 0.0 && step < previous,
+            "run_out_steps_m must decrease from run_out_m and not be negative");
     previous = step;
   }
   for (const auto & p : s.given_passages)
-    if (!finite(p.a) || !finite(p.b) || distance(p.a, p.b) <= kPoseM || !positive(p.width_m))
-      throw std::invalid_argument("invalid given passage");
+    require(finite(p.a) && finite(p.b) && distance(p.a, p.b) > kPoseM && positive(p.width_m),
+            "given_passages need two different points and a positive width_m");
 }
 
 double nearest_heading(double yaw, const std::vector<double> & lattice_headings)
@@ -372,7 +377,7 @@ bool ApproachPlan::accept(std::size_t k, const LegResult & leg)
 }
 
 std::optional<JoinedRoute> ApproachPlan::join(const std::vector<LegResult> & legs, double first_pass_length_m,
-                                              std::size_t max_poses)
+                                              std::size_t first_pass_turns, std::size_t max_poses)
 {
   JoinedRoute joined;
   joined.smoothed = true;
@@ -386,6 +391,10 @@ std::optional<JoinedRoute> ApproachPlan::join(const std::vector<LegResult> & leg
   }
   if (length_m(joined.poses) > first_pass_length_m + settings_.detour_m * static_cast<double>(applied())) {
     give_up("detour");
+    return std::nullopt;
+  }
+  if (turn_places(joined.poses, true, true).size() > first_pass_turns) {
+    give_up("more turns in place than the first pass");
     return std::nullopt;
   }
   if (!same_crossings(crossed_passages(joined.poses, settings_.given_passages), crossed_)) {

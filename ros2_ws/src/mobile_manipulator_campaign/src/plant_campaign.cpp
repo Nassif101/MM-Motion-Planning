@@ -54,9 +54,11 @@ int main(int argc, char ** argv)
         mmc::SessionConfig probe;
         probe.generated_routes = true;
         probe.auto_goal = false;
-        for (int j = 1; j + 1 < argc; ++j)
-          if (std::string(argv[j]) == "--route-approach")
+        for (int j = 1; j < argc; ++j)
+          if (std::string(argv[j]) == "--route-approach") {
+            if (j + 1 == argc) throw std::invalid_argument("--route-approach needs a value");
             probe.routing_search.approach = mmc::load_approach_settings(argv[j + 1]);
+          }
         mmc::Session session(probe);
         session.reset("v2_open_yard_nav", "", std::nullopt, 1);
         std::cout << session.summary().at("routing").dump() << "\n";

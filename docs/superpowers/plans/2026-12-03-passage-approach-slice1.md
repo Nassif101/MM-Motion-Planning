@@ -314,37 +314,44 @@ a wall at y 2.9 to 3.1 with a 1.05 m door from x 3.45 to 4.5, axis x = 3.975; th
 - Modify: `ros2_ws/src/mobile_manipulator_campaign/CMakeLists.txt`
 
 **Interfaces:**
-- `route_requests --scenario NAME --requests FILE [--route-approach FILE]`: plans every `{"start": [x, y, yaw],
-  "goal": [x, y, yaw]}` of FILE with the session's router settings (`load_routing_inputs`, as `Session` builds its
-  planner) and prints one JSON object per request: `status`, `reason`, `smoothed`, `length_m`, `poses`, `passages`
-  (as `RouteRecord::approach`), `expansions`, `cell_tests`, `first_pass_expansions`, `first_pass_cell_tests`, `legs`.
-- `door_requests.json`: the 159 recorded requests to R4 (`start`, `goal`, `cell`, `run`), copied from
+- `route_requests --scenario NAME --requests FILE [--route-approach FILE]`: plans every request of FILE
+  (`{"description": ..., "requests": [{"set": s, "start": [x, y, yaw], "goal": [x, y, yaw]}, ...]}`) with the session's
+  router settings (`load_routing_inputs`, as `Session` builds its planner; the scenario's own obstacles are not in the
+  map) and the default tick budget, one planner for all in order, and prints one JSON object per request: `status`,
+  `reason`, `smoothed`, `length_m`, `poses`, `passages` (`passage_records`), `expansions`, `cell_tests`,
+  `first_pass_expansions`, `first_pass_cell_tests`, `legs`, `calls_ms` (wall time of each `advance`).
+- `door_requests.json`: the 159 recorded requests to R4 (set = the corpus cell), copied from
   `experiment_runs/review_fixes/route_probe/door_cases_full.json` without the recorded routes.
-- `door_requests_extra.json`: the same 159 starts with three goals in R4 off the door's axis (at least 0.8 m off
-  the axis and 0.8 m from any wall, facing west, east and north; chosen from the map and stated in the file's
-  `description`), and the reverse trip: starts (7.825, 15.2) facing north, east and south, to (5.275, 12.65, pi/2),
-  (3.5, 12.65, 0) and (11.5, 12.65, pi).
-- `route_approach_report.py --results FILE.jsonl --requests FILE.json --axis-x 7.825 --plane-y 13.75 [--gate]`:
-  prints, per cell and in total, routes found, the share applied, the reasons of the others, the polyline's heading
-  error to the axis at 0.6, 0.45 and 0.3 m before the plane (median, p90, maximum), routes with an in-place turn
-  after the first move, the run-outs used and the share applied without an exit pose, the length against the first pass, and the search work
-  against the first pass's: `expansions / max(first_pass_expansions, 1)` and `cell_tests / max(first_pass_cell_tests, 1)`
-  apart (median, maximum), and the requests over the larger of three times the first pass's expansions and 4,096. With `--gate` it
-  exits 1 unless: every request has a route; at least 95 % applied; on the applied routes the maximum heading error
-  at 0.6, 0.45 and 0.3 m is at most 0.09 rad; no applied route turns in place after its first move.
+- `door_requests_extra.json`: the same starts to four goals in R4 off the door's axis ((6.4, 15.2) facing west,
+  (9.1, 15.2) east, (6.6, 15.9) north, (9.0, 14.7) south), and out of R4: from (7.825, 15.2) facing north, east and
+  south, (6.4, 15.2) west and (9.1, 15.2) east, to C1's mouth (5.275, 12.65, north) and the hallway's two ends
+  (3.5, 12.65) and (11.5, 12.65), each facing towards R4's door and away from it.
+- Settings files beside `approach_r4.json`: `approach_r4_free.json` (`detour_m` 100: what the detour limit costs) and
+  `approach_r4_short.json` (`run_in_m` 0.45, no steps: what a shorter run-in changes).
+- `route_approach_report.py --requests FILE.json --off OFF.jsonl --on ON.jsonl [--gate]`: per set and in total: routes
+  found with the approach off and on, the share applied, the run-ins and run-outs used, the reasons of the others, the
+  polyline's heading error to the passage's axis at 0.6, 0.45 and 0.3 m before its middle (off and on: median, p90,
+  maximum), turns in place inside the route (off and on) and within 1 m of route of the approach pose, the length
+  against off (median, maximum), the search work against the first pass's (`expansions`, `cell_tests` apart: median,
+  maximum; requests over the larger of three times the first pass's expansions and 4,096), the calls per request and
+  their wall time (p99, maximum; off and on). With `--gate` it exits 1 unless: every request found with the approach off
+  is found with it on; at least 95 % of those are applied; on the applied routes the heading error at 0.6, 0.45 and
+  0.3 m is at most 0.09 rad, no turn in place lies within 1 m of route of the approach pose (but at the route's start),
+  and none turns in place inside the route more often than off.
 
-- [ ] **Step 1: Write the failing tests** `test_route_approach_report.py`: on three hand-made results (an applied
-  straight route, a crooked not-applied one, a request without a route) `summarize()` returns found 2 of 3, applied
-  1, the heading errors of each (0.0 and the crooked one's known angle), and `gate()` is False; on applied straight
-  routes only it is True; a result count different from the request count raises `ValueError`.
+- [ ] **Step 1: Write the failing tests** `test_route_approach_report.py`, on hand-made results: the heading error of a
+  straight and of a crooked route at each distance, in both directions through the passage; turns at the start, inside
+  and near the approach pose; the gate's pass and each of its failures; a result count different from the request count
+  raises `ValueError`.
 - [ ] **Step 2: Run pytest.** Expected: FAIL (no module).
-- [ ] **Step 3: Implement the report; write `route_requests.cpp`; create the two request files; delete the spike.**
-- [ ] **Step 4: Run** `route_requests` on `door_requests.json` without and with `approach_r4.json`, and on
-  `door_requests_extra.json` with it (seconds; no closed loop), then the report with `--gate` on the first.
-  Expected: without the file the 159 routes equal the recorded ones' statistics of the spec (heading error at 0.6 m
-  0.48 rad median); with it the gate passes. If it fails: stop, write the numbers to `results.md`, report to the user.
-- [ ] **Step 5: Write `results.md`** (the three tables, the reasons of every route not applied, the search work
-  ratios) and the roadmap problem table's line. Run the campaign suite. Commit ("Passage approach slice 1, Task 5:
+- [ ] **Step 3: Implement the report; write `route_requests.cpp`; create the request and settings files; delete the spike.**
+- [ ] **Step 4: Run** `route_requests` on `door_requests.json` without and with `approach_r4.json` and the report with
+  `--gate`; on `door_requests_extra.json` without and with each of the three settings files, and `door_requests.json`
+  with `approach_r4_short.json` (seconds to a minute; no closed loop). Expected: without the file the 159 routes have the
+  spec's heading error (0.48 rad median at 0.6 m); with it the gate passes. If it fails: stop, write the numbers to
+  `results.md`, report to the user.
+- [ ] **Step 5: Write `results.md`** (the tables, the reasons of every route not applied, the search work ratios, what the detour limit and
+  a shorter run-in change) and the roadmap problem table's line. Run the campaign suite. Commit ("Passage approach slice 1, Task 5:
   the offline gate").
 
 ### Task 6: The door set and checkpoint 1

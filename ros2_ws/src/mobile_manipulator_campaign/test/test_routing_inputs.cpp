@@ -160,6 +160,9 @@ TEST(RoutingInputs, RejectsAMalformedApproachFile)
   rejects(R"({"enabled": true, "run_in": 0.7})");  // an unknown key
   rejects(R"({"enabled": true, "run_in_m": "x"})");
   rejects(R"({"enabled": 1})");
+  rejects(R"({"given_passages": []})");  // `enabled` is said, so that a file cannot switch nothing on unnoticed
+  rejects(R"({"enabled": true, "leg_iterations": 4294967296})");
+  rejects(R"({"enabled": true, "max_passages": -4294967295})");
   rejects(R"({"enabled": true, "max_passages": 1.5})");
   rejects(R"({"enabled": true, "run_in_steps_m": 0.5})");
   rejects(R"({"enabled": true, "given_passages": [{"a": [1, 2], "width_m": 1.0}]})");  // no b

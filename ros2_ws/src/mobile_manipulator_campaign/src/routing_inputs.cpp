@@ -251,7 +251,9 @@ std::vector<double> approach_numbers(const nlohmann::json & v,const std::string 
 }
 int approach_integer(const nlohmann::json & v,const std::string & key)
 {
-  if (!v.is_number_integer()) throw std::invalid_argument("approach settings: "+key+" must be an integer");
+  if (!v.is_number_integer() || (v.is_number_unsigned() && v.get<std::uint64_t>()>1000000000u) ||
+      (!v.is_number_unsigned() && v.get<std::int64_t>()<-1000000000))
+    throw std::invalid_argument("approach settings: "+key+" must be an integer (at most 1e9)");
   return v.get<int>();
 }
 mr::Point2 approach_point(const nlohmann::json & v,const std::string & key)
@@ -279,6 +281,7 @@ mr::ApproachSettings load_approach_settings(const std::string & path)
     throw std::invalid_argument("approach settings: "+path+": "+error.what());
   }
   if (!data.is_object()) throw std::invalid_argument("approach settings: "+path+" must hold an object");
+  if (!data.contains("enabled")) throw std::invalid_argument("approach settings: "+path+" does not say enabled");
   mr::ApproachSettings s;
   for (const auto & [key,value]:data.items()) {
     if (key=="enabled") {

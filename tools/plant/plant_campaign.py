@@ -192,7 +192,7 @@ def routing_fingerprint(container=CONTAINER, approach=None):
     """The routing inputs' fingerprint of the installed plant_campaign, as its lattice runs record it (their summary's
     `routing`): the binary resolves its own map, primitives, configs and URDF (Task 9 review I5, I6). With `approach`,
     the fingerprint of runs with that --route-approach file (repository-relative). {} when it fails."""
-    inner = f"{WORKSPACE}/{BINARY} --print-routing-fingerprint" + (f" --route-approach {approach}" if approach else "")
+    inner = f"{WORKSPACE}/{BINARY} --print-routing-fingerprint" + (f" --route-approach {shlex.quote(str(approach))}" if approach else "")
     if not container or ROOT.as_posix() == WORKSPACE:
         out = subprocess.run(["bash", "-lc", f"cd {WORKSPACE} && source ros2_ws/install/setup.bash && {inner}"],
                              capture_output=True, text=True)
