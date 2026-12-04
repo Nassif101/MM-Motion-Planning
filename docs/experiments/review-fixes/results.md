@@ -248,6 +248,11 @@ on a measure that every run has (the mouth departure's distribution, the far-end
 Neither setting has run as a default: (a) touches F2's room everywhere (narrow doors, the gap, the beam), (b) B5's heading
 everywhere (B5 is the frozen baseline; its changes go to the comparability log).
 
+**Closed (user, 2026-12-04, "Option 2").** The cause stays recorded; no setting is tested as a default. (a) is Phase 5B slice 2's
+s2a widened to the base (F2 at B5's margin + 0.02 m for the arm cost the gap 129 to 102/160 with the door unchanged; ruled off on
+2026-11-27), and the door's whole stake is about 3 failures in 60 at `speed_fraction` 0.8, none at the door at 0.6. Next: the
+parallel seed bank (review plan item 2), its control runs agreed before any design.
+
 ## Problems and resolutions
 
 Found by: the design spike, the tests, the reviews of each task (a second agent), or the offline sets. Commits on
@@ -278,7 +283,7 @@ Found by: the design spike, the tests, the reviews of each task (a second agent)
 | 21 | The base does not follow the straight route in: 0.10-0.12 m outside at the approach pose | F2 plans it: its progress term outweighs the contour term on the arc (probe_f2.md, Task 6 review); not the clearance hinge, not the yaw-rate limit as such | Open (checkpoint 1) | Task 6 |
 | 22 | The record blamed the yaw-rate limit, and said the failed runs came in wide | Read off one run and one number each; the per-cell and per-run tables were not made first | Both corrected from the tables (Task 6 review) | Task 6 |
 | 23 | The set's report called script success "reached R4" | One flag for two questions | Both counts, `--gate-r4`; the time to R4 over the runs that reached it | Task 6 |
-| 24 | An aligned base turns away in the door's mouth and wedges (contour probe C1 seed 12, lower speed west seed 11) | B5 turns it against F2's plan, as in every door failure of the four sets: a row against the door post binds at its plan's far end (the panel's in 4 of 7, a front wheel's in 3; F2 plans them on B5's margins) and B5 turns out of it | Forks: either setting rescues 7 of 7, a negligible change 6 of 7: knife-edge, not attributable by forks; a fix needs an ensemble judgement | Task 6, row traces, forks |
+| 24 | An aligned base turns away in the door's mouth and wedges (contour probe C1 seed 12, lower speed west seed 11) | B5 turns it against F2's plan, as in every door failure of the four sets: a row against the door post binds at its plan's far end (the panel's in 4 of 7, a front wheel's in 3; F2 plans them on B5's margins) and B5 turns out of it | Not fixed (user, 2026-12-04): knife-edge (forks 7 of 7 per setting, control 6 of 7); the margin buffer that would remove it cost the gap in Phase 5B (slice 2, s2a); speed 0.6 is the measured lever | Task 6, row traces, forks |
 | 25 | The premise (the door failures are the route's, 6 of 60) did not hold | Three of the six were goal 1's; the aligned-start test was slow as well as aligned; the gate asked more than 60 runs can show | The control: off at 0.6 reaches R4 in 59 of 60 | Task 6 |
 | 26 | The row trace could not show where the departure starts | It covered stages 1, 2, 5, 10; the first binding row is at stage 20 | `--row-trace-all`: every stage, on request | f686bd29 |
 | 27 | A first-order estimate put F2's pose 0.08-0.24 m inside B5's margin | The row's gradient extrapolated over 0.3 rad of yaw | F2's exact check: at the margin, not inside; estimates kept to poses within 3 cm and 0.05 rad | row traces |

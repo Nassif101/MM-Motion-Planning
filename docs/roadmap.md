@@ -1821,6 +1821,32 @@ Keep old variant as baseline? the representation and backend options remain in `
 Follow-up: Task 12 (closed loop): motion quality for both arm masks; Phase 6: tilted openings, contact points.
 References: [phase5a.md](experiments/medium-horizon/phase5a.md) "Open-loop bench, solver and seeds".
 
+## 2026-12-04 - Why B5 leaves F2's plan in the door's mouth: a knife-edge at the post; closed without a fix
+
+Phase: review plan, after item 1 (branch `review-fixes`)
+Component: `mobile_manipulator_mpc` (`--row-trace-all`: the row trace at every stage), `mobile_manipulator_medium`,
+`mobile_manipulator_campaign` (fork keys `medium_plan_extra`, `b5_medium_feasibility`, `b5_heading_weight`; diagnostics only)
+Problem / hypothesis: the door's remaining failures (6 of 238 crossings in the four sets, 1 in the contour probe) are a base
+that turns away from F2's plan in R4's mouth and wedges; why B5 turns was not in the logs.
+Variants considered: from the logs first, then (the user's word each) 14 runs with B5's row trace, 10 with it at every stage,
+14 forks 3 s before the drift ((a) F2 planning every row 3 cm beyond B5's margins with B5 judging at its own; (b) B5's heading
+weight 10), 7 control forks (heading 2.02); offered next: (a) as a default on a 60-run set.
+Decision: (user, 2026-12-04, "Option 2") the investigation closes with the cause recorded; (a) is not tested as a default.
+Reason: the departure starts at the far end of B5's 2 s plan, where a row against the door frame's post binds (the panel's in 4
+of 7, a front wheel's in 3) because F2 plans those parts exactly on B5's margins; B5 cannot slide, so its step turns and slows,
+and the turn grows. The forks rescue 7 of 7 with either setting and 6 of 7 with the control: the failures are knife-edge,
+not attributable to a setting. (a) is Phase 5B slice 2's s2a widened (F2 at B5's margin + 0.02 m for the arm: gap 129 to
+102/160, door unchanged, ruled off on 2026-11-27); the door's whole stake is about 3 failures in 60 at `speed_fraction` 0.8
+(none at the door at 0.6), too few for a 60-run set to show.
+Benchmark scenario(s): `corpus_door.json` (R4 through the 1.05 m door).
+Metrics before / after: no default changed; reference logs EQUAL after each change.
+Trade-offs / regressions: none; the trace and the fork keys are off unless asked for.
+Keep old variant as baseline? n/a.
+Follow-up: the parallel seed bank (review plan item 2), its control runs agreed before any design. If the door rate matters
+later, the measured lever is the speed (0.6: 59 of 60, 8 s slower to R4).
+References: [review-fixes/results.md](experiments/review-fixes/results.md) ("Where B5 leaves F2's plan in the mouth", "Forks at
+the mouth"), [ADR 0021](adr/0021-medium-b5-hand-over.md).
+
 ## 2026-12-03 - External pipeline review: the tested findings and the adopted plan
 
 Phase: beside perception (halted 2026-12-02 at Task 6); branches `review-checks` (the tests, local) and `review-fixes`
