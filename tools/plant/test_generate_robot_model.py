@@ -109,11 +109,21 @@ def test_wheels_meet_obstacles_not_the_ground(model):
 def test_robot_geoms_collide_with_the_world_only(model):
     robot = next(d for d in model.iter("default") if d.get("class") == "robot").find("geom")
     assert (robot.get("contype"), robot.get("conaffinity")) == ("6", "1")
-    # self contact: the panel against every base geom (B5's panel-against-base row), by explicit pairs
-    pairs = sorted(p.get("geom2") for p in model.iter("pair") if p.get("geom1") == "robot/panel")
-    assert pairs == sorted(["robot/base_chassis_collision", "robot/arm_mount_collision", "robot/front_left_wheel_collision",
-                            "robot/front_right_wheel_collision", "robot/rear_left_wheel_collision",
-                            "robot/rear_right_wheel_collision"])
+    # self contact by explicit pairs only (perception plan Task 6b, the plant review's Critical): the panel against every
+    # base geom (B5's panel-against-base row) and against B5's self links; the arm links that can swing down against the
+    # base geoms; never two geoms joined at a joint (a pair bypasses MuJoCo's parent-child filter)
+    base = ["robot/base_chassis_collision", "robot/arm_mount_collision", "robot/front_left_wheel_collision",
+            "robot/front_right_wheel_collision", "robot/rear_left_wheel_collision", "robot/rear_right_wheel_collision"]
+    pairs = {(p.get("geom1"), p.get("geom2")) for p in model.iter("pair")}
+    panel = {b for a, b in pairs if a == "robot/panel"}
+    assert panel == set(base) | {f"robot/{link}" for link in grm.SELF_LINK_GEOMS}
+    b5 = yaml.safe_load((ROOT / "ros2_ws/src/mobile_manipulator_mpc/config/wholebody_mpc.yaml").read_text())
+    assert sorted(grm.SELF_LINK_GEOMS) == sorted(f"{link.removesuffix('_link')}_collision"
+                                                 for link in b5["collision"]["self_links"])  # B5's self rows
+    arm_base = {(a, b) for a, b in pairs if a != "robot/panel"}
+    assert arm_base == {(f"robot/{arm}", geom) for arm in grm.ARM_BASE_GEOMS for geom in base
+                        if not (arm == "upper_arm_collision" and geom == "robot/arm_mount_collision")}
+    assert len(pairs) == len(list(model.iter("pair")))  # no pair twice
 
 
 def test_servo_actuators_from_profile(model, urdf):

@@ -97,5 +97,9 @@ struct GroundTruth
   std::string robot_geom, other_geom;
   Eigen::Vector3d witness_robot = Eigen::Vector3d::Zero(), witness_other = Eigen::Vector3d::Zero();
   std::vector<Contact> contacts;
+  // Perception plan Task 6b: the smallest distance between two robot geoms that can touch (the model's explicit self
+  // pairs: the panel against the base and B5's self links, the arm links that swing down against the base); +inf
+  // without such a pair.
+  double min_self_clearance_m = std::numeric_limits<double>::infinity();
 };
 }  // namespace mobile_manipulator_plant

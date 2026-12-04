@@ -466,6 +466,14 @@ GroundTruth Plant::ground_truth() const
     contact.pos = Eigen::Vector3d(con.pos[0], con.pos[1], con.pos[2]);
     truth.contacts.push_back(contact);
   }
+  // perception plan Task 6b: the robot against itself, over the model's explicit self pairs (robot geoms touch only
+  // through them)
+  for (int p = 0; p < m_->npair; ++p) {
+    const int a = m_->pair_geom1[p], b = m_->pair_geom2[p];
+    const double cap = std::min(kReach, truth.min_self_clearance_m);
+    const double dist = mj_geomDistance(m_, d, a, b, cap, nullptr);
+    if (dist < cap) truth.min_self_clearance_m = dist;
+  }
   return truth;
 }
 

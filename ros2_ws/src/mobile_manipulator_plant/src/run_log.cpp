@@ -56,7 +56,7 @@ void RunLogWriter::write(const std::string & frame)
 void RunLogWriter::flush()
 {
   if (raw_.empty()) {
-    out_.flush();
+    if (!out_.flush()) throw std::runtime_error("run log: the file refused a write (disk full?)");
     return;
   }
   uLongf size = compressBound(raw_.size());
@@ -66,16 +66,18 @@ void RunLogWriter::flush()
   put_u32(out_, static_cast<uint32_t>(raw_.size()));
   put_u32(out_, static_cast<uint32_t>(size));
   out_.write(reinterpret_cast<const char *>(packed.data()), static_cast<std::streamsize>(size));
-  out_.flush();
+  // perception plan Task 6b (the plant review's F5): a refused write is an error, never a silently short log
+  if (!out_.flush()) throw std::runtime_error("run log: the file refused a write (disk full?)");
   raw_.clear();
 }
 
 void RunLogWriter::close()
 {
   if (!open_) return;
+  open_ = false;  // once: a failed close is not retried by the destructor
   flush();
   out_.close();
-  open_ = false;
+  if (!out_) throw std::runtime_error("run log: closing the file failed");
 }
 
 RunLogReader::RunLogReader(const std::string & path) : in_(path, std::ios::binary)

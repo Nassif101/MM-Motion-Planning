@@ -10,8 +10,8 @@
   Unity shifts its drive target, so the force limit caps the total.
 - Collision geoms are the URDF's collision primitives (class `robot`: contype 6, conaffinity 1, group 1: obstacles and
   the ground; wheels contype 2: obstacles only); the panel is the qualified payload's box (group 2) on a body under
-  tool0; the panel against every base geom (chassis, arm mount, wheels) are the self contacts (pairs), as B5's
-  panel-against-base row.
+  tool0; the self contacts are explicit pairs: the panel against every base geom (chassis, arm mount, wheels), as
+  B5's panel-against-base row, and against B5's self links; the arm links that can swing down against the base geoms.
 - The base has a velocity actuator per planar joint (kv from the profile), used by the realistic mode.
 - `--wheels` model (amendment 2026-11-06, `model_wheels`): the base is free (`base_free`) and stands on its wheels:
   hinge joints with the URDF's axis, damping and friction, wheel geoms of the robot class (they touch the ground), and a
@@ -34,7 +34,13 @@ import yaml
 ROOT = Path(__file__).resolve().parents[2]
 SRC = ROOT / "ros2_ws/src"
 PROFILE = SRC / "mobile_manipulator_plant/robots/mobile_manipulator/profile.yaml"
-GENERATOR = "generate_robot_model 1"
+GENERATOR = "generate_robot_model 2"
+# Self contacts (perception plan Task 6b): the robot class's contype 6 / conaffinity 1 never lets two robot geoms touch,
+# so a robot-robot contact exists only as an explicit pair (which bypasses MuJoCo's parent-child filter: never pair two
+# geoms joined at a joint). The panel against B5's self links (wholebody_mpc.yaml collision.self_links) and the arm
+# links that can swing down against every base geom (the upper arm not against the arm mount it turns on).
+SELF_LINK_GEOMS = ["shoulder_pan_collision", "upper_arm_collision", "forearm_collision", "wrist_1_collision"]
+ARM_BASE_GEOMS = ["upper_arm_collision", "forearm_collision", "wrist_1_collision", "wrist_2_collision", "wrist_3_collision"]
 
 
 def num(value):
@@ -187,6 +193,13 @@ class Generator:
         self.lines += ["    </body>", "  </worldbody>", "  <contact>"]
         for geom in self.base_geoms():
             self.emit(2, f'<pair geom1="robot/panel" geom2="robot/{geom}"/>')
+        for geom in SELF_LINK_GEOMS:
+            self.emit(2, f'<pair geom1="robot/panel" geom2="robot/{geom}"/>')
+        for arm in ARM_BASE_GEOMS:
+            for geom in self.base_geoms():
+                if arm == "upper_arm_collision" and geom == "arm_mount_collision":
+                    continue
+                self.emit(2, f'<pair geom1="robot/{arm}" geom2="robot/{geom}"/>')
         self.lines += ["  </contact>", "  <actuator>"]
         efforts = {j.get("name"): float(j.find("limit").get("effort")) for j in self.urdf.findall("joint")
                    if j.find("limit") is not None}

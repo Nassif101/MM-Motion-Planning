@@ -184,3 +184,24 @@ TEST(RunLog, AnUnwritablePathIsAnError)
 {
   EXPECT_THROW(mmp::RunLogWriter w("/nonexistent-directory/x.mmlog", {{"schema", mmp::kSchemaVersion}}), std::runtime_error);
 }
+
+// Perception plan Task 6b (the plant review, its F5): a write the file system refuses is an error, never a silent
+// truncation: a full disk must not leave a short log beside a summary that marks the run done. /dev/full refuses every
+// write (Linux). Mutant caught: flush or close not checking the stream.
+TEST(RunLog, AWriteTheDiskRefusesIsAnError)
+{
+  if (!std::filesystem::exists("/dev/full")) GTEST_SKIP() << "no /dev/full on this system";
+  mobile_manipulator_plant::RunLogWriter log("/dev/full", nlohmann::json{{"run", "full"}});
+  EXPECT_THROW(log.flush(), std::runtime_error);
+  mobile_manipulator_plant::RunLogWriter closing("/dev/full", nlohmann::json{{"run", "full"}});
+  EXPECT_THROW(closing.close(), std::runtime_error);
+  // the destructor of a writer that failed does not throw
+  {
+    mobile_manipulator_plant::RunLogWriter dropped("/dev/full", nlohmann::json{{"run", "full"}});
+  }
+  // many frames: the chunk written on the way fails too
+  mobile_manipulator_plant::RunLogWriter big("/dev/full", nlohmann::json{{"run", "full"}});
+  const std::string frame = mobile_manipulator_plant::encode(mobile_manipulator_plant::FrameType::Event,
+                                                             nlohmann::json{{"pad", std::string(4096, 'x')}}, {});
+  EXPECT_THROW({ for (int k = 0; k < 2000; ++k) big.write(frame); }, std::runtime_error);
+}
