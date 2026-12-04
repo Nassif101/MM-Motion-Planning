@@ -1585,6 +1585,108 @@ TEST(Session, ForkSkidReachesThePlanner)
   EXPECT_TRUE(plans_differ);
 }
 
+// ---- Review plan item 2: F2's seeds side by side in the session ----
+namespace
+{
+// The installed medium.yaml with parallel_seeds `n`
+std::string medium_parallel_variant(int n)
+{
+  std::ifstream in(ament_index_cpp::get_package_share_directory("mobile_manipulator_medium") + "/config/medium.yaml");
+  const auto path = std::filesystem::temp_directory_path() / ("medium_parallel_" + std::to_string(n) + ".yaml");
+  std::ofstream out(path);
+  for (std::string line; std::getline(in, line);) {
+    if (line.rfind("parallel_seeds:", 0) == 0) line = "parallel_seeds: " + std::to_string(n);
+    out << line << "\n";
+  }
+  return path.string();
+}
+
+// door_105 for 150 cycles (3 s, about 8 plans) with `n` workers, an iteration budget, optionally a fork
+ForkRun parallel_run(int n, int budget, const mmc::ForkConfig & fork = {}, bool profile = false)
+{
+  auto c = ideal();
+  c.medium_config = medium_parallel_variant(n);
+  c.iteration_budget = budget;
+  c.fork = fork;
+  c.profile_timing = profile;
+  mmc::Session s(c);
+  s.reset("v2_door_105_nav", "", std::nullopt, 1);
+  s.set_goal(ahead(s));
+  for (int k = 0; k < 150 && s.step_cycle(); ++k) {
+  }
+  ForkRun r;
+  for (const auto & f : s.take_frames()) {
+    mmp::FrameType type{};
+    json h;
+    std::vector<std::vector<float>> b;
+    size_t used = 0;
+    if (mmp::decode(f, type, h, b, used)) r.frames.emplace_back(type, h, b);
+  }
+  r.summary = s.summary();
+  return r;
+}
+}  // namespace
+
+TEST(Session, ParallelSeedsChangeOnlyTheLanesKey)
+{
+  // 4 workers against 1, no binding budget: the same run; the Plans frames of the 4-worker run carry `lanes` (the
+  // rounds' iterations per worker), the 1-worker run's none
+  const ForkRun one = parallel_run(1, 1000), four = parallel_run(4, 1000);
+  ASSERT_EQ(one.frames.size(), four.frames.size());
+  int plans = 0;
+  for (size_t i = 0; i < one.frames.size(); ++i) {
+    json a = std::get<1>(one.frames[i]), b = std::get<1>(four.frames[i]);
+    if (a.contains("config")) {  // Hello: the variants' paths and bytes differ
+      for (const char * key : {"medium_config", "medium_config_sha256"}) {
+        a.at("config").erase(key);
+        b.at("config").erase(key);
+      }
+    }
+    if (std::get<0>(four.frames[i]) == mmp::FrameType::Plans) {
+      ++plans;
+      EXPECT_FALSE(a.contains("lanes")) << "frame " << i;
+      ASSERT_TRUE(b.contains("lanes")) << "frame " << i;
+      for (const auto & round : b.at("lanes")) EXPECT_EQ(round.size(), 4u) << "frame " << i;
+      b.erase("lanes");
+    }
+    EXPECT_EQ(a, b) << "frame " << i;
+    EXPECT_EQ(std::get<2>(one.frames[i]), std::get<2>(four.frames[i])) << "frame " << i;
+  }
+  EXPECT_GT(plans, 3);
+}
+
+TEST(Session, ForkIterationBudgetReachesParallelSeeds)
+{
+  // the iteration budget forked to 5 at 1.0 s reaches the 4 workers' lanes from the next plan on
+  const ForkRun plain = parallel_run(4, 30), forked = parallel_run(4, 30, fork_at(1.0, {{"iteration_budget", "5"}}));
+  int after = 0;
+  for (size_t i = 1; i < std::min(plain.frames.size(), forked.frames.size()); ++i) {
+    const json & a = std::get<1>(plain.frames[i]);
+    const json & b = std::get<1>(forked.frames[i]);
+    if (frame_t(a) < 1.0 - 1e-9) {
+      EXPECT_EQ(a, b) << "frame " << i;
+    } else if (std::get<0>(forked.frames[i]) == mmp::FrameType::Plans && frame_t(b) >= 1.0 + 0.4) {
+      ++after;
+      for (const auto & round : b.at("lanes"))
+        for (const auto & spent : round) EXPECT_LE(spent.get<int>(), 5) << "frame " << i;
+    }
+  }
+  EXPECT_GT(after, 0);
+}
+
+TEST(Session, RoundWallTimesGoToTheSummaryOnlyWhenProfiled)
+{
+  // no wall clock in the run log: the rounds' wall times are the summary's, with profile_timing and 4 workers only; a
+  // budget of 0 (the time cap only) is accepted
+  const ForkRun profiled = parallel_run(4, 0, {}, true), plain = parallel_run(4, 0), serial = parallel_run(1, 0, {}, true);
+  ASSERT_TRUE(profiled.summary.contains("medium_round_wall_s"));
+  EXPECT_GT(profiled.summary.at("medium_round_wall_s").size(), 3u);
+  for (const auto & cycle : profiled.summary.at("medium_round_wall_s")) EXPECT_GE(cycle.size(), 1u);
+  EXPECT_FALSE(plain.summary.contains("medium_round_wall_s"));
+  EXPECT_FALSE(serial.summary.contains("medium_round_wall_s"));
+  EXPECT_TRUE(profiled.summary.contains("medium_solve_s"));
+}
+
 TEST(Session, ForkHeadingWeightReachesB5)
 {
   // Review-fixes mouth investigation: B5's heading weight from 1.0 s: the run equal before, B5's motion different after

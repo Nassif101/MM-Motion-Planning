@@ -128,7 +128,8 @@ int main(int argc, char ** argv)
       else if (a == "--stall-s") config.stall_s = std::stod(next());
       else if (a == "--iteration-budget") {  // Phase 5B: F2's SCP iterations per cycle (the session's default 30)
         config.iteration_budget = std::stoi(next());
-        if (config.iteration_budget < 1) throw std::invalid_argument("--iteration-budget must be a positive integer");
+        // review plan item 2: 0 is the time cap only (the timing set)
+        if (config.iteration_budget < 0) throw std::invalid_argument("--iteration-budget must be an integer of at least 0");
       }
       else if (a == "--cell") config.cell = next();
       else if (a == "--out") out = next();

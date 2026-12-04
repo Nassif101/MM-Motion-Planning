@@ -464,7 +464,16 @@ def test_iteration_budget_reaches_the_command_line(tmp_path):
     with pytest.raises(ValueError, match="tag"):
         pc.runs_of(cells, seeds=1, mode="realistic", kinds=("f2",), iteration_budget=90)
     with pytest.raises(ValueError, match="iteration_budget"):
-        pc.runs_of(cells, seeds=1, mode="realistic", kinds=("f2",), iteration_budget=0, tag="b0")
+        pc.runs_of(cells, seeds=1, mode="realistic", kinds=("f2",), iteration_budget=-1, tag="bneg")
+
+
+def test_runs_pass_an_iteration_budget_of_zero(tmp_path):
+    # review plan item 2 (the timing set): budget 0 is the time cap only, still a variant (a tag)
+    cells = pc.load_corpus(corpus(tmp_path))
+    runs = pc.runs_of(cells, seeds=1, mode="realistic", kinds=("f2",), iteration_budget=0, tag="b0")
+    assert runs and all(r["args"][r["args"].index("--iteration-budget") + 1] == "0" for r in runs)
+    with pytest.raises(ValueError, match="tag"):
+        pc.runs_of(cells, seeds=1, mode="realistic", kinds=("f2",), iteration_budget=0)
 
 
 def test_route_approach_reaches_the_command_line():

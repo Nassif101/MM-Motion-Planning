@@ -49,7 +49,7 @@ def runs_of(cells, seeds, mode, kinds=("f2", "b5"), lidar=False, timeout_s=None,
     (a repository-relative goal script) passed with --goals, and "-lattice" in the run names. Medium diagnosis Task 1:
     `prediction` (--prediction, B5's plan) and `seed_detail` (--seed-detail, the richer seed rows) are diagnostics like
     `row_trace`. Phase 5B: `iteration_budget` (F2's SCP iterations per cycle, the session's default 30) is a variant
-    passed to every run (--iteration-budget) and needs a `tag`. Perception plan Task 1: `perception` "perceived"
+    passed to every run (--iteration-budget; 0: the time cap only, review plan item 2) and needs a `tag`. Perception plan Task 1: `perception` "perceived"
     (--perception perceived: unknown obstacles and movers reach the planners through the lidar only; needs `lidar`, takes
     no recorded bag), `stop_check` (--stop-check) and `scan_decimation` (--scan-decimation N: every N-th scan into the
     log) go to every run; a cell's `map_error` (a list of {box, dx, dy}) moves the plant's copy of a known scenario box
@@ -89,8 +89,8 @@ def runs_of(cells, seeds, mode, kinds=("f2", "b5"), lidar=False, timeout_s=None,
             raise ValueError("a --route-approach variant needs a --tag: its runs would take the baseline runs' names")
         route_approach = repository_relative(route_approach)
     if iteration_budget is not None:
-        if isinstance(iteration_budget, bool) or not isinstance(iteration_budget, int) or iteration_budget < 1:
-            raise ValueError(f"iteration_budget {iteration_budget!r}: a positive integer")
+        if isinstance(iteration_budget, bool) or not isinstance(iteration_budget, int) or iteration_budget < 0:
+            raise ValueError(f"iteration_budget {iteration_budget!r}: an integer of at least 0 (0: the time cap only)")
         if not tag:
             raise ValueError("an --iteration-budget variant needs a --tag: its runs would take the baseline runs' names")
     if tracking_adaptation is not None and tracking_adaptation not in ("on", "off", "gain"):

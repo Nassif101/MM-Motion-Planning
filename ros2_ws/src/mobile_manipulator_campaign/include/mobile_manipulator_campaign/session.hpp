@@ -269,6 +269,8 @@ private:
   mobile_manipulator_mpc::State progress_ref_ = mobile_manipulator_mpc::State::Zero();  // stall detector
   double progress_t_ = 0.0;
   std::vector<double> step_wall_s_, scan_cast_s_;  // profile_timing: per cycle, per scan
+  // review plan item 2, profile_timing with parallel_seeds above 1: per F2 cycle, each round's wall time (s)
+  std::vector<std::vector<double>> medium_round_wall_s_;
   std::vector<double> b5_solve_s_, b5_cycle_s_;  // E2 Task 9 (T7): B5 per cycle, with profile_timing
   std::vector<double> search_tick_s_;  // spec 2 Task 14: wall time of each tick with a pending search
   double routing_setup_s_ = 0.0;      // spec 2 Task 14: routing inputs and the planner (costmap) at reset

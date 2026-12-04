@@ -484,6 +484,7 @@ void Session::reset(const std::string & scenario, const std::string & bag, std::
   scans_ = 0;
   observations_.reset();
   step_wall_s_.clear();
+  medium_round_wall_s_.clear();
   b5_solve_s_.clear();
   b5_cycle_s_.clear();
   scan_cast_s_.clear();
@@ -738,6 +739,10 @@ mmd::ClosedLoopOptions Session::loop_options()
           {"homotopy_switched", out.homotopy_switched}, {"seeds", seed_rows(out.seeds, config_.seed_detail)}};
     // Phase 5B slice 2: B5's judgement of the plan, only when F2 plans wider than B5 (default logs unchanged)
     if (medium_ && medium_->problem().config().plan_extra_arm_m > 0.0) header["feasible_b5"] = out.feasible_b5;
+    // review plan item 2: with parallel_seeds above 1 the rounds' SCP iterations per worker (deterministic); their wall
+    // times only in the summary, with profile_timing (no wall clock in run logs)
+    if (!out.round_lanes.empty()) header["lanes"] = out.round_lanes;
+    if (config_.profile_timing && !out.round_wall_s.empty()) medium_round_wall_s_.push_back(out.round_wall_s);
     // Phase 5B slice 3a: the passage and each seed's posture class, only with passage.commitment (logs unchanged off)
     if (medium_ && medium_->problem().config().passage_commitment) {
       header["s0"] = out.s0;
@@ -1525,6 +1530,7 @@ json Session::summary() const
     s["max_torque_ratio"] = torque;
     s["fallbacks"] = fallbacks;
     s["medium_solve_s"] = solve;
+    if (!medium_round_wall_s_.empty()) s["medium_round_wall_s"] = medium_round_wall_s_;  // review plan item 2
     s["side_sequence"] = sides;
   }
   if (config_.generated_routes && stepper_) {

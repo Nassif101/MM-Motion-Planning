@@ -152,7 +152,11 @@ cycle's `seeds` may not list), `full_multistart`, `waiting` (the planner's waiti
 state after the cycle, which widens the next one), `homotopy_switched` and `seeds`, one `[name, merit, feasible 0/1,
 progress_m, merged 0/1]` per seed of the cycle (no timings; `merged`: the seed's solution is an earlier seed's, from
 2026-11-08 CP1; earlier schema-2 logs have four entries).
-No wall-clock solve time (it would make same-seed logs differ, E2): the run summary has `medium_solve_s`. Block 0 holds 9 floats per sample: x, y, yaw, then the six joints.
+With `parallel_seeds` above 1 in the medium config (review plan item 2, 2026-12-04) also `lanes`: per round of the cycle
+(the seeds known at its start; then, after the incumbent's escalation, the other pose seeds), the SCP iterations each
+worker spent; absent with 1 (today's logs unchanged).
+No wall-clock solve time (it would make same-seed logs differ, E2): the run summary has `medium_solve_s`, and with
+`--profile-timing` and `parallel_seeds` above 1 `medium_round_wall_s` (per F2 cycle, each round's wall time). Block 0 holds 9 floats per sample: x, y, yaw, then the six joints.
 Block 1 (spec 4B-2, capability `plan_display_samples`, sessions with the medium layer): the plan every 0.1 s from 0 to
 its horizon, 10 floats each, `[t, x, y, yaw, q0..q5]` (t from the plan's start). For display only: B5 follows block 0.
 Empty for a reused plan (`stale_reused`).
