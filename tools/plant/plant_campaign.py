@@ -34,7 +34,7 @@ def runs_of(cells, seeds, mode, kinds=("f2", "b5"), lidar=False, timeout_s=None,
             b5_config=None, start_nudge=None, seed_list=None, cells_only=None, diagnostics=False,
             tracking_model=None, tracking_adaptation=None, profile_timing=False, row_trace=False, medium_config=None,
             routes="recorded", prediction=False, seed_detail=False, iteration_budget=None, perception="given",
-            stop_check=False, scan_decimation=None, route_approach=None):
+            stop_check=False, scan_decimation=None, route_approach=None, row_trace_all=False):
     """One run per cell, seed (1..seeds) and kind: its directory name and the binary's arguments (but --out). A
     `profile` variant (the grip ensemble) or a `b5_config` variant (E1) is passed to every run, its `tag` in the run
     names; `start_nudge` (rad, E1's twins) is added to every run's start yaw and marks the runs `twin` (name suffix
@@ -42,7 +42,8 @@ def runs_of(cells, seeds, mode, kinds=("f2", "b5"), lidar=False, timeout_s=None,
     `diagnostics` records the gate and command diagnostics (--diagnostics). E2 Task 7: `tracking_model` (a
     repository-relative model file, or "none": the unicycle) and `tracking_adaptation` ("on" or "off") override the B5
     config's for every run; either one is a variant and needs a `tag`. E3 Task 1: `row_trace` records B5's row trace
-    (--row-trace), a diagnostic like `diagnostics`. E3 Task 4: `medium_config` (a repository-relative medium.yaml
+    (--row-trace), a diagnostic like `diagnostics`; review-fixes: `row_trace_all` that trace at every stage of B5's
+    horizon (--row-trace-all, in place of --row-trace). E3 Task 4: `medium_config` (a repository-relative medium.yaml
     variant) is passed to every run and needs a `tag`. Spec 2 Task 8: `routes` "lattice" plans every run's routes with
     the Smac Lattice port (--routes lattice): no bag, the full hierarchy only (no b5 kind), a cell's optional `goals`
     (a repository-relative goal script) passed with --goals, and "-lattice" in the run names. Medium diagnosis Task 1:
@@ -131,7 +132,9 @@ def runs_of(cells, seeds, mode, kinds=("f2", "b5"), lidar=False, timeout_s=None,
                     args += ["--start-nudge", repr(float(start_nudge))]
                 if diagnostics:
                     args.append("--diagnostics")
-                if row_trace:
+                if row_trace_all:
+                    args.append("--row-trace-all")
+                elif row_trace:
                     args.append("--row-trace")
                 if prediction:
                     args.append("--prediction")
@@ -414,7 +417,8 @@ def run(args):
                    profile_timing=args.profile_timing, row_trace=args.row_trace,
                    medium_config=args.medium_config, routes=args.routes, prediction=args.prediction,
                    seed_detail=args.seed_detail, iteration_budget=args.iteration_budget, perception=args.perception,
-                   stop_check=args.stop_check, scan_decimation=args.scan_decimation, route_approach=args.route_approach)
+                   stop_check=args.stop_check, scan_decimation=args.scan_decimation, route_approach=args.route_approach,
+                   row_trace_all=args.row_trace_all)
     left = pending(runs, ROOT / out, args.container)
     print(f"{len(runs)} runs, {len(runs) - len(left)} already done", flush=True)
     try:
@@ -450,6 +454,8 @@ def main():
     r.add_argument("--diagnostics", action="store_true", help="record the gate and command diagnostics (E2)")
     r.add_argument("--medium-config", help="a medium planner config variant (repository-relative), every run (E3)")
     r.add_argument("--row-trace", action="store_true", help="record B5's row trace, rows/rows_x/rows_u (E3)")
+    r.add_argument("--row-trace-all", action="store_true",
+                   help="record that trace at every stage of B5's horizon (review-fixes mouth investigation)")
     r.add_argument("--prediction", action="store_true", help="record B5's solved plan, Prediction frames (medium diagnosis)")
     r.add_argument("--seed-detail", action="store_true", help="record the richer Plans seed rows (medium diagnosis)")
     r.add_argument("--route-approach", help="passage approach settings (a repository-relative JSON file), every lattice run")

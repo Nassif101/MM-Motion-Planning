@@ -163,6 +163,11 @@ struct CycleTiming
 // of the solved plan, at a traced stage (kRowTraceStages). Mid-stage and contact-point rows are not traced.
 constexpr int kRowTraceStages[] = {1, 2, 5, 10};
 constexpr int kRowTraceControls = 10;  // the plan's controls at stages 0..9 (the longest traced lookahead)
+// The traced stages and the number of traced controls (stages 0..that-1) for a horizon of `horizon` stages:
+// kRowTraceStages and kRowTraceControls, or with `all_stages` (ControllerOptions::row_trace_all_stages) every stage
+// 1..horizon and every control.
+std::vector<int> row_trace_stages(bool all_stages, int horizon);
+int row_trace_controls(bool all_stages, int horizon);
 struct RowTrace
 {
   std::string pair;  // "<primitive>|<link>|<obstacle>", gate_pair's format
@@ -247,7 +252,8 @@ struct CycleOutput
   PostureChoice posture_choice = PostureChoice::None;
   std::vector<double> probe_scores;
   // E3 Task 1, with ControllerOptions::row_trace on traced cycles that solved (empty otherwise): the traced rows, the
-  // solved plan's states at kRowTraceStages and its controls at stages 0..kRowTraceControls-1. A row whose pair has no
+  // solved plan's states at the traced stages (row_trace_stages: kRowTraceStages, or every stage with
+  // row_trace_all_stages) and its controls at stages 0..row_trace_controls-1. A row whose pair has no
   // finite distance at its stage (an obstacle gone, a stale mover) is left out.
   std::vector<RowTrace> row_trace;
   std::vector<State> row_trace_x;
@@ -278,6 +284,9 @@ struct ControllerOptions
   // changes a cycle's outcome; its time goes to timing.diagnostics_s.
   bool row_trace = false;
   double row_trace_period_s = 0.1;
+  // Review-fixes mouth investigation: the trace at every stage 1..N with the controls 0..N-1 (row_trace_stages), not
+  // only at kRowTraceStages. A diagnostic like row_trace: never changes a cycle's outcome.
+  bool row_trace_all_stages = false;
   // E2 Task 4b: breakaway_output's follow_plan (MpcConfig::breakaway_follows_plan).
   bool breakaway_follows_plan = false;
   // E2 Task 7: the online correction of the formulation's tracking model (MpcConfig::tracking_adaptation).
@@ -521,6 +530,8 @@ private:
   SlackGate gate_;
   ControllerOptions options_;
   std::optional<long> row_trace_bucket_;  // E3 Task 1: floor(now / row_trace_period_s) of the last traced cycle
+  std::vector<int> row_trace_stages_;     // row_trace_stages for this controller's options and horizon
+  int row_trace_controls_ = 0;            // row_trace_controls for the same
   TightnessFilter tightness_;
   SidePicker picker_;  // carries over goals like the tightness filter
   std::vector<double> probe_comfort_;

@@ -6,6 +6,8 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <numeric>
+#include <set>
 #include <sstream>
 #include <tuple>
 
@@ -1065,58 +1067,70 @@ TEST(Session, DiagnosticsCarryTheTrackingEstimate)
   }
 }
 
-TEST(Session, RowTraceLeavesOtherFramesIdentical)
+namespace
 {
-  // E3 Task 1: with row_trace one State frame per 0.1 s (every fifth at 50 Hz) carries rows (one
-  // [pair, type, stage, margin, d_lin, d_plan, g0..g8] per traced row), rows_x (the plan at stages 1, 2, 5, 10) and
-  // rows_u (its controls at stages 0..9); Hello's config names the period and B5's stage. The trace turns the
-  // diagnostics on (review I1: its analysis reads diag_cmd): against a diagnostics run every other part of every
-  // frame is unchanged.
-  auto run = [](bool trace) {
-    auto c = ideal();
-    c.medium = false;
-    c.row_trace = trace;
-    c.diagnostics = !trace;
-    mmc::Session s(c);
-    s.reset("v2_door_105_nav", "", std::nullopt, 1);
-    s.set_goal(ahead(s));
-    for (int k = 0; k < 40; ++k) s.step_cycle();
-    std::vector<std::tuple<mmp::FrameType, json, std::vector<std::vector<float>>>> frames;
-    for (const auto & f : s.take_frames()) {
-      mmp::FrameType type{};
-      json h;
-      std::vector<std::vector<float>> b;
-      size_t used = 0;
-      if (mmp::decode(f, type, h, b, used)) frames.emplace_back(type, h, b);
-    }
-    return frames;
-  };
-  auto plain = run(false), traced = run(true);
-  ASSERT_EQ(plain.size(), traced.size());
+// 40 cycles at door_105 without the medium: plain (diagnostics on), traced at B5's default stages, or at every stage
+std::vector<std::tuple<mmp::FrameType, json, std::vector<std::vector<float>>>> row_trace_frames(bool trace,
+                                                                                                bool all_stages)
+{
+  auto c = ideal();
+  c.medium = false;
+  c.row_trace = trace && !all_stages;  // the review-fixes switch alone: it turns the trace on itself
+  c.row_trace_all_stages = trace && all_stages;
+  c.diagnostics = !trace;
+  mmc::Session s(c);
+  s.reset("v2_door_105_nav", "", std::nullopt, 1);
+  s.set_goal(ahead(s));
+  for (int k = 0; k < 40; ++k) s.step_cycle();
+  std::vector<std::tuple<mmp::FrameType, json, std::vector<std::vector<float>>>> frames;
+  for (const auto & f : s.take_frames()) {
+    mmp::FrameType type{};
+    json h;
+    std::vector<std::vector<float>> b;
+    size_t used = 0;
+    if (mmp::decode(f, type, h, b, used)) frames.emplace_back(type, h, b);
+  }
+  return frames;
+}
+
+// The traced run against the plain one: every frame equal once the trace's keys are taken out. `stages`: the Hello's
+// row_trace_stages and the traced states per frame; `controls`: the traced controls per frame. Returns the stages seen.
+std::set<int> expect_trace_only(bool all_stages, const std::vector<int> & stages, size_t controls)
+{
+  auto plain = row_trace_frames(false, false), traced = row_trace_frames(true, all_stages);
+  std::set<int> seen;
+  EXPECT_EQ(plain.size(), traced.size());
+  if (plain.size() != traced.size()) return seen;
   int with_rows = 0, rows_total = 0, state_index = 0;
   for (size_t i = 0; i < traced.size(); ++i) {
     json & h = std::get<1>(traced[i]);
     json & p = std::get<1>(plain[i]);
-    ASSERT_EQ(std::get<0>(traced[i]), std::get<0>(plain[i])) << "frame " << i;
+    EXPECT_EQ(std::get<0>(traced[i]), std::get<0>(plain[i])) << "frame " << i;
     if (h.contains("config")) {  // Hello
       EXPECT_DOUBLE_EQ(h.at("config").at("row_trace").get<double>(), 0.1);
       EXPECT_DOUBLE_EQ(h.at("config").at("row_trace_stage_s").get<double>(), 0.1);
+      EXPECT_EQ(h.at("config").at("row_trace_stages").get<std::vector<int>>(), stages);
       EXPECT_TRUE(h.at("config").at("diagnostics").get<bool>());
       EXPECT_FALSE(p.at("config").contains("row_trace")) << "review M1: no trace key without the trace";
       EXPECT_FALSE(p.at("config").contains("row_trace_stage_s"));
+      EXPECT_FALSE(p.at("config").contains("row_trace_stages"));
       h.at("config").erase("row_trace");
       h.at("config").erase("row_trace_stage_s");
+      h.at("config").erase("row_trace_stages");
     }
     if (h.contains("rows_x")) {
       ++with_rows;
       EXPECT_EQ(state_index % 5, 0) << "a traced frame off the period";
-      EXPECT_EQ(h.at("rows_x").size(), 4u * 9u);
-      EXPECT_EQ(h.at("rows_u").size(), 10u * 8u);
+      EXPECT_EQ(h.at("rows_x").size(), stages.size() * 9u);
+      EXPECT_EQ(h.at("rows_u").size(), controls * 8u);
       for (const json & r : h.at("rows")) {
-        ASSERT_EQ(r.size(), 15u) << r.dump();
+        EXPECT_EQ(r.size(), 15u) << r.dump();
         EXPECT_EQ(r.at(0).get<std::string>().size() > 0, true);
         const std::string type = r.at(1).get<std::string>();
         EXPECT_TRUE(type == "arm" || type == "panel" || type == "base" || type == "self" || type == "floor") << type;
+        const int stage = r.at(2).get<int>();
+        EXPECT_TRUE(std::find(stages.begin(), stages.end(), stage) != stages.end()) << "stage " << stage;
+        seen.insert(stage);
         ++rows_total;
       }
       h.erase("rows");
@@ -1132,6 +1146,28 @@ TEST(Session, RowTraceLeavesOtherFramesIdentical)
   }
   EXPECT_EQ(with_rows, 8) << "40 cycles at a period of 5";
   EXPECT_GT(rows_total, 0) << "no row traced at door_105's start: the case does not test the encoding";
+  return seen;
+}
+}  // namespace
+
+TEST(Session, RowTraceLeavesOtherFramesIdentical)
+{
+  // E3 Task 1: with row_trace one State frame per 0.1 s (every fifth at 50 Hz) carries rows (one
+  // [pair, type, stage, margin, d_lin, d_plan, g0..g8] per traced row), rows_x (the plan at stages 1, 2, 5, 10) and
+  // rows_u (its controls at stages 0..9); Hello's config names the period, B5's stage and the traced stages. The trace
+  // turns the diagnostics on (review I1: its analysis reads diag_cmd): against a diagnostics run every other part of
+  // every frame is unchanged.
+  expect_trace_only(false, {1, 2, 5, 10}, 10);
+}
+
+TEST(Session, RowTraceAtEveryStageLeavesOtherFramesIdentical)
+{
+  // Review-fixes mouth investigation: row_trace_all_stages (plant_campaign --row-trace-all) traces every stage of B5's
+  // 20-stage horizon and its 20 controls, and changes nothing else
+  std::vector<int> every(20);
+  std::iota(every.begin(), every.end(), 1);
+  const std::set<int> seen = expect_trace_only(true, every, 20);
+  EXPECT_TRUE(seen.count(3) && seen.count(15) && seen.count(20)) << "no row between or beyond 1, 2, 5, 10";
 }
 
 // E3 Task 3: the tightness cells' routes (their obstacles: test_scenario_setup.cpp E3Cells)

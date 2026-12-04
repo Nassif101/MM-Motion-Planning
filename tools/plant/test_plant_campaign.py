@@ -410,6 +410,17 @@ def test_runs_pass_the_row_trace(tmp_path):
     assert [r["name"] for r in traced] == [r["name"] for r in plain]
 
 
+def test_runs_pass_the_row_trace_at_every_stage(tmp_path):
+    # review-fixes mouth investigation: --row-trace-all (the session turns the trace on with it) reaches every run's
+    # command line in place of --row-trace; a diagnostic, not a variant (the same run names)
+    cells = pc.load_corpus(corpus(tmp_path))
+    every = pc.runs_of(cells, seeds=2, mode="realistic", kinds=("f2", "b5"), row_trace_all=True)
+    assert every and all("--row-trace-all" in r["args"] and "--row-trace" not in r["args"] for r in every)
+    plain = pc.runs_of(cells, seeds=2, mode="realistic", kinds=("f2", "b5"))
+    assert all("--row-trace-all" not in r["args"] for r in plain)
+    assert [r["name"] for r in every] == [r["name"] for r in plain]
+
+
 def test_prediction_and_seed_detail_are_passed(tmp_path):
     # Medium diagnosis Task 1: --prediction (B5's plan) and --seed-detail (the richer seed rows) reach every run's
     # command line; diagnostics, not variants (no tag, the same run names)

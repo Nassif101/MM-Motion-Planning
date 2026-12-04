@@ -97,9 +97,11 @@ Errors come back as `{"event": "error", "reason": "..."}`.
 - `routing` and `epoch` (generated-route sessions): the routing inputs' fingerprint and the goal manager's epoch. The
   fingerprint has the SHA-256 of the map YAML and image, the primitives, the URDF and the dynamic-footprint and
   global-planning configs; the routing and costmap footprints; the effective `lattice` and `costmap` settings; the
-  known additions; and the map geometry. Only with `--row-trace` (E3): `row_trace` (the row trace's period
-  in s, 0.1) and `row_trace_stage_s` (B5's stage, 0.1: a traced row's lookahead is its stage times this); a run without
-  the trace has neither key.
+  known additions; and the map geometry. Only with `--row-trace` (E3) or `--row-trace-all`: `row_trace` (the row
+  trace's period in s, 0.1), `row_trace_stage_s` (B5's stage, 0.1: a traced row's lookahead is its stage times this)
+  and `row_trace_stages` (the traced stages in `rows_x`'s order: [1, 2, 5, 10], or every stage of B5's horizon with
+  `--row-trace-all`; logs from before 2026-12-04 lack the key and trace [1, 2, 5, 10]); a run without the trace has
+  none of these keys.
 
 **State.** Header fields:
 - `t`: the plant's clock in seconds;
@@ -119,8 +121,8 @@ Errors come back as `{"event": "error", "reason": "..."}`.
 - `diag` (only with the session's diagnostics, `plant_campaign --diagnostics`; E1 Task 9): [the deepest pair among the
   gate's rows with slack: its current violation m, that pair's stage-1 slack m (the plan's linearized violation one
   stage ahead), the plan's largest linearization error over its rows of stages 1-10 m, or null without a solve];
-- `rows`, `rows_x`, `rows_u` (only with `plant_campaign --row-trace`, which also turns the diagnostics on: the trace's
-  analysis reads `diag_cmd` and `diag_track`; E3 Task 1). On the State frame of the first B5 cycle that solved in each
+- `rows`, `rows_x`, `rows_u` (only with `plant_campaign --row-trace` or `--row-trace-all`, which also turn the
+  diagnostics on: the trace's analysis reads `diag_cmd` and `diag_track`; E3 Task 1). On the State frame of the first B5 cycle that solved in each
   0.1 s of the plant's clock (floor(t / 0.1) of the cycle's time): every fifth frame while B5 solves every cycle, later
   in a period or not at all after cycles without a solve, so a reader takes the time from the frame, never from a
   count. Evaluated at t minus one cycle, as `diag` (the true state the plan started from is the previous frame's).
@@ -131,7 +133,9 @@ Errors come back as `{"event": "error", "reason": "..."}`.
   distance at the plan's stage state with movers predicted to that stage's time (a row without a finite one, such as a
   mover stale by then, is left out), `g` the row's gradient with respect to the state at the nominal (9). `rows_x`:
   the solved plan's states at stages 1, 2, 5, 10 (4 x 9, flat); `rows_u`: its controls at stages 0..9 (10 x 8, flat).
-  The layout is fixed (B5 refuses the trace with a horizon under 10 stages). A held plan is traced too: it is not
+  The layout is fixed (B5 refuses the trace with a horizon under 10 stages). With `--row-trace-all` (review-fixes mouth
+  investigation, 2026-12-04) the rows of every stage 1..N of B5's horizon (N = 20), `rows_x` their N states and
+  `rows_u` the N controls 0..N-1; the Hello's `row_trace_stages` names the stages. A held plan is traced too: it is not
   executed, which the frame's `status` says (`gate`'s `unsafe` alone does not: a resume dwell or an external hold
   holds with a passing plan);
 - `layout`: a reminder of the blocks' layout.

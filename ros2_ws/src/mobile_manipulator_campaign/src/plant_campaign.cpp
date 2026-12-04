@@ -82,6 +82,7 @@ int main(int argc, char ** argv)
       else if (a == "--start-nudge") config.start_nudge_rad = std::stod(next());
       else if (a == "--diagnostics") config.diagnostics = true;
       else if (a == "--row-trace") config.row_trace = true;  // E3 Task 1
+      else if (a == "--row-trace-all") config.row_trace_all_stages = true;  // review-fixes: every stage (and the trace)
       else if (a == "--prediction") config.prediction = true;  // spec 4B-2: B5's solved plan in the run log
       else if (a == "--seed-detail") config.seed_detail = true;  // medium diagnosis Task 1: the richer seed rows
       else if (a == "--fork-at") config.fork.at = std::stod(next());  // medium diagnosis Task 4: the fork

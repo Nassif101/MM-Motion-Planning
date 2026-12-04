@@ -36,7 +36,7 @@ bool iterations_close(int replayed, int recorded)
 
 std::unique_ptr<Controller> build_controller(const MpcConfig & config, const Limits & limits, const std::string & urdf,
                                              const mobile_manipulator_navigation::Json & payload, double rate_hz,
-                                             bool diagnostics, double row_trace_period_s)
+                                             bool diagnostics, double row_trace_period_s, bool row_trace_all_stages)
 {
   if (!(rate_hz > 0.0)) throw std::invalid_argument("build_controller: rate_hz must be positive");
   if (!(row_trace_period_s >= 0.0)) throw std::invalid_argument("build_controller: row_trace_period_s must be >= 0");
@@ -44,6 +44,7 @@ std::unique_ptr<Controller> build_controller(const MpcConfig & config, const Lim
   controller.diagnostics = diagnostics;
   controller.row_trace = row_trace_period_s > 0.0;
   if (row_trace_period_s > 0.0) controller.row_trace_period_s = row_trace_period_s;
+  controller.row_trace_all_stages = controller.row_trace && row_trace_all_stages;
   Formulation formulation(config.horizon, config.dt, limits, config.weights, config.collision);
   formulation.set_tracking(config.tracking);  // E2 Task 7: the configured tracking model (identity: the unicycle)
   formulation.set_goal_taper(config.goal_taper, config.goal_taper_decel_share);  // Phase 5B Task 10

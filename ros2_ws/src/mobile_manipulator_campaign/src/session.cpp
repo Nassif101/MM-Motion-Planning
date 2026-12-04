@@ -135,6 +135,7 @@ Session::Session(SessionConfig config) : config_(std::move(config))
 {
   // E3 Task 1 (review I1): the row trace's analysis needs the command sent each cycle and the tracking estimate
   // (diag_cmd, diag_track), which the diagnostics carry: a traced run records both
+  if (config_.row_trace_all_stages) config_.row_trace = true;
   if (config_.row_trace) config_.diagnostics = true;
   const std::string share = mmd::package_share("mobile_manipulator_plant");
   profile_path_ = config_.profile.empty() ? share + "/robots/mobile_manipulator/profile.yaml" : config_.profile;
@@ -370,7 +371,7 @@ void Session::reset(const std::string & scenario, const std::string & bag, std::
   plant->set_feed_movers(!perceived);
   if (config_.lidar) plant->plant().enable_lidar();
   auto b5 = mmm::build_controller(c.b5_config, bench.limits(), bench.urdf(), bench.payload(), 50.0, config_.diagnostics,
-                                 config_.row_trace ? kRowTracePeriodS : 0.0);
+                                 config_.row_trace ? kRowTracePeriodS : 0.0, config_.row_trace_all_stages);
   auto medium = std::make_unique<mmd::MediumPlanner>(bench.planner());
   medium->set_iteration_budget(config_.iteration_budget);
   if (config_.iteration_budget > 0) medium->set_solve_cap_s(10.0);  // a budget alone cuts the cycles
@@ -596,6 +597,8 @@ void Session::reset(const std::string & scenario, const std::string & bag, std::
   if (config_.row_trace) {  // E3 Task 1: only when on, so logs without the trace keep their Hello (review M1)
     hello["config"]["row_trace"] = kRowTracePeriodS;                // the trace's period (s)
     hello["config"]["row_trace_stage_s"] = case_.b5_config.dt;       // B5's stage: a row's lookahead is stage x this
+    // the traced stages, rows_x's order (review-fixes: every stage with row_trace_all_stages)
+    hello["config"]["row_trace_stages"] = mmm::row_trace_stages(config_.row_trace_all_stages, case_.b5_config.horizon);
   }
   if (config_.seed_detail) hello["config"]["seed_detail"] = true;  // medium diagnosis Task 1: only when on
   if (config_.fork.active())  // medium diagnosis Task 4: only with a fork

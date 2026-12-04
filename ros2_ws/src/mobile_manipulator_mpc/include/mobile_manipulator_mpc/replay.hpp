@@ -115,10 +115,12 @@ struct ReplayResult
 };
 
 // The controller as wholebody_mpc_node builds it from `config` at rate_hz (`diagnostics`: the bench's
-// measurements on; `row_trace_period_s` > 0: E3's row trace once per that period, 0 off).
+// measurements on; `row_trace_period_s` > 0: E3's row trace once per that period, 0 off; `row_trace_all_stages`: that
+// trace at every stage, ControllerOptions::row_trace_all_stages).
 std::unique_ptr<Controller> build_controller(const MpcConfig & config, const Limits & limits, const std::string & urdf,
                                              const mobile_manipulator_navigation::Json & payload, double rate_hz,
-                                             bool diagnostics, double row_trace_period_s = 0.0);
+                                             bool diagnostics, double row_trace_period_s = 0.0,
+                                             bool row_trace_all_stages = false);
 
 // Replays `recording` cycle by cycle as the node ran it: goals start (first goal, after a gap of more than three
 // recorded periods, or after a goal_reached / failed cycle; there the last goal restarts also without a new /plan,

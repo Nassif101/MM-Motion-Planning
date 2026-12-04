@@ -92,6 +92,9 @@ struct SessionConfig
   // E3 Task 1: B5's row trace once per 0.1 s, State frames carry rows, rows_x, rows_u (--row-trace); turns the
   // diagnostics on too (the trace's analysis reads diag_cmd and diag_track)
   bool row_trace = false;
+  // Review-fixes mouth investigation: that trace at every stage of B5's horizon with all its controls, not only at
+  // stages 1, 2, 5, 10 with the controls 0..9 (plant_campaign --row-trace-all); turns row_trace on
+  bool row_trace_all_stages = false;
   bool lidar = false;
   PerceptionCondition perception = PerceptionCondition::Given;  // plant_campaign --perception given|perceived
   std::vector<MapErrorOffset> map_error;  // plant_campaign --map-error BOX:DX,DY (scenario boxes only)

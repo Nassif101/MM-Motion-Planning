@@ -11,10 +11,10 @@ GX = [1.0] + [0.0] * 8  # a pair whose distance grows with the base's x
 
 def traced_log(path, n=80, v_cmd=0.2, v_true=0.2, rows_at=(1,), stages=(1,), d_lin=0.061, d_plan=0.0605, pair="3|9|beam",
                status="ok", goal_change_at=None, plan_offset=0.0, stage_s=0.1, config=None, w_cmd=0.0, gradient=None,
-               v_before=None):
+               v_before=None, trace_stages=(1, 2, 5, 10)):
     """A straight drive: B5 commands v_cmd, the plant moves at v_true. Frame j in `rows_at` carries a trace made at
-    record j - 1's state: one row per stage with gradient GX, the plan's states (the command's prediction plus
-    plan_offset in x) and the command held over ten stages."""
+    record j - 1's state: one row per stage with gradient GX, the plan's states at `trace_stages` (the command's
+    prediction plus plan_offset in x) and the command held over ten stages (over the last traced stage beyond 10)."""
     cmd = [v_cmd, w_cmd] + [0.0] * 6
     x = [0.0] * 9
     frames = [state_frame(0.0, x, [0.0] * 8)]
@@ -30,8 +30,8 @@ def traced_log(path, n=80, v_cmd=0.2, v_true=0.2, rows_at=(1,), stages=(1,), d_l
         start = poses[j - 1]
         h["status"] = status
         h["rows"] = [[pair, "panel", k, 0.05, d_lin, d_plan] + (gradient or GX) for k in stages]
-        h["rows_x"] = [c for k in (1, 2, 5, 10) for c in [start[0] + v_cmd * stage_s * k + plan_offset] + start[1:]]
-        h["rows_u"] = cmd * 10
+        h["rows_x"] = [c for k in trace_stages for c in [start[0] + v_cmd * stage_s * k + plan_offset] + start[1:]]
+        h["rows_u"] = cmd * max(10, max(trace_stages))
     header = {"schema": 2, "scenario": "v2_x", "seed": 1, "mode": "realistic",
               "config": dict({"row_trace": 0.1, "row_trace_stage_s": stage_s, "diagnostics": True}, **(config or {}))}
     return write_log(path, frames, header)
@@ -87,6 +87,18 @@ def test_total_error_adds_the_plans_departure_from_the_true_state(tmp_path):
     # of the linearization's 0.0005
     r = records(traced_log(tmp_path / "run.mmlog", plan_offset=-0.003))[0]
     assert r["e_total"] == pytest.approx(0.0005 - 0.003, abs=1e-6)
+
+
+def test_a_trace_at_every_stage_reads_its_stages_from_the_hello(tmp_path):
+    # review-fixes: plant_campaign --row-trace-all traces stages 1..20 and names them in Hello's row_trace_stages; a
+    # row at stage 15 is scored against the plan's stage-15 state (another stage's would be v * 0.1 s per stage away)
+    every = tuple(range(1, 21))
+    log = traced_log(tmp_path / "run.mmlog", stages=(15,), trace_stages=every, plan_offset=-0.003,
+                     config={"row_trace_stages": list(every)})
+    r = records(log)
+    assert [x["stage"] for x in r] == [15]
+    assert r[0]["lookahead_s"] == pytest.approx(1.5)
+    assert r[0]["e_total"] == pytest.approx(0.0005 - 0.003, abs=1e-6)
 
 
 def test_state_error_is_the_offset_between_b5s_state_and_the_true_one(tmp_path):

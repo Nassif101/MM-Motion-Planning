@@ -4,6 +4,7 @@
 #include <chrono>
 #include <cmath>
 #include <limits>
+#include <numeric>
 #include <stdexcept>
 #include <utility>
 
@@ -105,6 +106,16 @@ const char * to_string(CycleStatus status)
   return "unknown";
 }
 
+std::vector<int> row_trace_stages(bool all_stages, int horizon)
+{
+  if (!all_stages) return std::vector<int>(std::begin(kRowTraceStages), std::end(kRowTraceStages));
+  std::vector<int> stages(std::max(horizon, 0));
+  std::iota(stages.begin(), stages.end(), 1);
+  return stages;
+}
+
+int row_trace_controls(bool all_stages, int horizon) { return all_stages ? horizon : kRowTraceControls; }
+
 ControllerOptions controller_options(const MpcConfig & config, double period_s)
 {
   ControllerOptions o;
@@ -149,6 +160,8 @@ Controller::Controller(Formulation formulation, CollisionModel collision, std::u
   if (!(gate_.horizon_s > 0.0) || !(gate_.resume_horizon_s > 0.0) || !(gate_.tolerance_m >= 0.0) ||
       !(gate_.resume_dwell_s >= 0.0))
     throw std::invalid_argument("Controller: bad slack gate");
+  row_trace_stages_ = row_trace_stages(options_.row_trace_all_stages, formulation_.horizon());
+  row_trace_controls_ = row_trace_controls(options_.row_trace_all_stages, formulation_.horizon());
   // Buffers of the horizon's size, reused every cycle.
   nominal_ = formulation_.hold(State::Zero());
   out_.plan = nominal_;
@@ -359,14 +372,13 @@ void Controller::trace_rows(const std::vector<DistanceRow> & rows, const QpSolut
   const double dt = formulation_.dt();
   const int n = static_cast<int>(nominal_.x.size());
   const int panel = link_index("panel");
-  for (const int k : kRowTraceStages)
+  for (const int k : row_trace_stages_)
     if (k < n) out_.row_trace_x.push_back(nominal_.x[k]);
-  for (int k = 0; k < kRowTraceControls && k < static_cast<int>(nominal_.u.size()); ++k)
+  for (int k = 0; k < row_trace_controls_ && k < static_cast<int>(nominal_.u.size()); ++k)
     out_.row_trace_u.push_back(nominal_.u[k]);
   for (const DistanceRow & row : rows) {
     if (row.midstage || row.corner >= 0) continue;
-    if (std::find(std::begin(kRowTraceStages), std::end(kRowTraceStages), row.stage) == std::end(kRowTraceStages))
-      continue;
+    if (!std::binary_search(row_trace_stages_.begin(), row_trace_stages_.end(), row.stage)) continue;  // sorted
     if (row.stage >= n || row.stage >= static_cast<int>(solution.dx.size())) continue;
     // the obstacles where they are at the stage's time: a mover predicted there, or gone (stale) by then
     const double d_plan = collision_.pair_distance(nominal_.x[row.stage], row, world, now + row.stage * dt);

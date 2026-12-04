@@ -3,6 +3,7 @@ docs/superpowers/specs/2026-11-15-e3-learned-margin-design.md Section 3.4).
 
 A run recorded with `plant_campaign --row-trace` carries, once per 0.1 s, the rows of B5's solved plan at stages 1, 2,
 5 and 10 (`rows`), the plan's states there (`rows_x`) and its controls at stages 0..9 (`rows_u`); stream-protocol.md.
+With `--row-trace-all` the same at every stage of B5's horizon; the Hello's `row_trace_stages` names rows_x's stages.
 Per traced row this tool gives three errors in metres, positive when the pair ends up closer than predicted:
 
 - e_track: B5's model rolled from B5's state at the planning cycle with the commands that were then sent, against the
@@ -149,6 +150,8 @@ def trace_records(log_path, step=None, prior=None, executed_only=True, model_pat
     hello, recs = mr.records(log_path)
     headers = [h for kind, h, _ in ps.RunLog(log_path).frames() if kind == ps.STATE]
     stage_s = (hello.get("config") or {}).get("row_trace_stage_s", 0.1)
+    # rows_x's stages: the Hello's (review-fixes: --row-trace-all traces every stage), E3's four in older logs
+    traced = list((hello.get("config") or {}).get("row_trace_stages", TRACE_STAGES))
     per_stage = int(round(stage_s / CYCLE_S))
     if per_stage < 1 or abs(stage_s / CYCLE_S - per_stage) > 1e-6:
         raise ValueError(f"{log_path}: B5's stage of {stage_s} s is not a whole number of cycles ({CYCLE_S} s): a row's "
@@ -200,7 +203,7 @@ def trace_records(log_path, step=None, prior=None, executed_only=True, model_pat
         stage = int(stage)
         g = row[6:15]
         true = recs[i1]["pose"]
-        plan = h["rows_x"][9 * TRACE_STAGES.index(stage):9 * TRACE_STAGES.index(stage) + 9]
+        plan = h["rows_x"][9 * traced.index(stage):9 * traced.index(stage) + 9]
         window = [h["rows_u"][8 * k:8 * k + 8] for k in range(stage)]
         d_true = d_plan - _dot(g, _state_delta(plan, true))
         out.append({"run": log_path.parent.name, "t": recs[i0]["t"], "pair": pair, "type": kind, "stage": stage,

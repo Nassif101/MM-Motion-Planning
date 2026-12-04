@@ -15,7 +15,9 @@
 #include <limits>
 #include <map>
 #include <memory>
+#include <numeric>
 #include <ostream>
+#include <set>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -3694,10 +3696,12 @@ TEST(TrackingModelInController, AdaptationWithATurningCentreOffsetObservesTheCen
 
 namespace
 {
-std::unique_ptr<Controller> traced_controller(bool trace, bool rti = false, int horizon = 0, int qp_iterations = 1)
+std::unique_ptr<Controller> traced_controller(bool trace, bool rti = false, int horizon = 0, int qp_iterations = 1,
+                                              bool all_stages = false)
 {
   ControllerOptions o;
   o.row_trace = trace;
+  o.row_trace_all_stages = all_stages;
   o.rti_split = rti;
   if (rti) o.period_s = 0.02;
   o.qp_iterations = qp_iterations;
@@ -3741,6 +3745,60 @@ TEST(RowTrace, RecordsTracedStagesOfTheSolvedPlan)
   // the traced states are the plan's at stages 1, 2, 5, 10
   EXPECT_TRUE(out.row_trace_x[3].isApprox(out.plan.x[10]));
   EXPECT_TRUE(out.row_trace_u[0].isApprox(out.plan.u[0]));
+}
+
+TEST(RowTrace, TheStagesAreTheDefaultFourOrEveryStage)
+{
+  EXPECT_EQ(row_trace_stages(false, 20), (std::vector<int>{1, 2, 5, 10}));
+  std::vector<int> every(20);
+  std::iota(every.begin(), every.end(), 1);
+  EXPECT_EQ(row_trace_stages(true, 20), every);
+  EXPECT_EQ(row_trace_controls(false, 20), 10);
+  EXPECT_EQ(row_trace_controls(true, 20), 20);
+}
+
+TEST(RowTrace, AllStagesRecordsEveryStageOfTheSolvedPlan)
+{
+  // Review-fixes mouth investigation: B5's plan departs from F2's a second before any row at stages 1, 2, 5, 10 binds;
+  // with row_trace_all_stages the trace covers stages 1..N and the controls 0..N-1
+  auto c = traced_controller(true, false, 0, 1, true);
+  World world = trace_beam_world();
+  const PostureTargets targets = posture();
+  Plant plant{state(3.0, 0.0, 0.0, targets.comfort)};
+  c->start(Route({Vector2d(0, 0), Vector2d(8, 0)}), {8.0, 0.0, 0.0}, {}, targets);
+  const CycleOutput & out = c->step(0.0, plant.x, true, world, plant.at_rest());
+  ASSERT_EQ(out.status, CycleStatus::Ok);
+  const int n = static_cast<int>(out.plan.u.size());
+  ASSERT_EQ(out.row_trace_x.size(), static_cast<size_t>(n));
+  ASSERT_EQ(out.row_trace_u.size(), static_cast<size_t>(n));
+  for (int k = 1; k <= n; ++k) EXPECT_TRUE(out.row_trace_x[k - 1].isApprox(out.plan.x[k])) << "stage " << k;
+  for (int k = 0; k < n; ++k) EXPECT_TRUE(out.row_trace_u[k].isApprox(out.plan.u[k])) << "control " << k;
+  std::set<int> stages;
+  for (const RowTrace & r : out.row_trace) {
+    EXPECT_GE(r.stage, 1);
+    EXPECT_LE(r.stage, n);
+    stages.insert(r.stage);
+  }
+  EXPECT_TRUE(stages.count(3) && stages.count(15) && stages.count(n)) << "stages between and beyond 1, 2, 5, 10";
+}
+
+TEST(RowTrace, AllStagesChangesNothing)
+{
+  auto all = traced_controller(true, false, 0, 1, true), off = traced_controller(false);
+  World world = trace_beam_world();
+  const PostureTargets targets = posture();
+  Plant a{state(3.0, 0.0, 0.0, targets.comfort)}, b{state(3.0, 0.0, 0.0, targets.comfort)};
+  all->start(Route({Vector2d(0, 0), Vector2d(8, 0)}), {8.0, 0.0, 0.0}, {}, targets);
+  off->start(Route({Vector2d(0, 0), Vector2d(8, 0)}), {8.0, 0.0, 0.0}, {}, targets);
+  for (int k = 0; k < 10; ++k) {
+    const CycleOutput & oa = all->step(k * config().dt, a.x, true, world, a.at_rest());
+    const CycleOutput & ob = off->step(k * config().dt, b.x, true, world, b.at_rest());
+    EXPECT_EQ(oa.command, ob.command) << "cycle " << k;
+    EXPECT_EQ(oa.gate_slack, ob.gate_slack) << "cycle " << k;
+    EXPECT_FALSE(oa.row_trace.empty()) << "cycle " << k;
+    a.step(oa.command, config().dt);
+    b.step(ob.command, config().dt);
+  }
 }
 
 TEST(RowTrace, OffChangesNothing)
