@@ -1,6 +1,7 @@
 #include "mobile_manipulator_campaign/perception_metrics.hpp"
 
 #include <algorithm>
+#include <limits>
 #include <cmath>
 #include <stdexcept>
 
@@ -31,6 +32,31 @@ void PerceptionAudit::on_scan(double t_scan_end, const ScanLabels & labels)
 
 void PerceptionAudit::on_applied(double t, const std::vector<mobile_manipulator_perception::PerceivedBox> & boxes)
 {
+  // review I2: the boxes' reach and volume beyond the unknown obstacles (the obstacles do not overlap one another in
+  // the scenarios, so the parts inside them add up)
+  double total = 0.0, excess = 0.0;
+  for (const auto & box : boxes) {
+    const Eigen::Vector3d size = (box.box.hi - box.box.lo).cwiseMax(0.0);
+    const double volume = size.prod();
+    double inside = 0.0;
+    for (const TrueObstacle & o : unknown_) {
+      const Eigen::Vector3d lo = box.box.lo.cwiseMax(o.lo - Eigen::Vector3d::Constant(tolerance_));
+      const Eigen::Vector3d hi = box.box.hi.cwiseMin(o.hi + Eigen::Vector3d::Constant(tolerance_));
+      inside += (hi - lo).cwiseMax(0.0).prod();
+    }
+    total += volume;
+    excess += std::max(volume - inside, 0.0);
+    if (unknown_.empty()) continue;
+    for (int corner = 0; corner < 8; ++corner) {
+      const Eigen::Vector3d p((corner & 1) ? box.box.hi.x() : box.box.lo.x(), (corner & 2) ? box.box.hi.y() : box.box.lo.y(),
+                              (corner & 4) ? box.box.hi.z() : box.box.lo.z());
+      double nearest = std::numeric_limits<double>::infinity();
+      for (const TrueObstacle & o : unknown_) nearest = std::min(nearest, (o.lo - p).cwiseMax(p - o.hi).cwiseMax(0.0).norm());
+      overreach_max_ = std::max(overreach_max_, nearest);
+    }
+  }
+  excess_m3_max_ = std::max(excess_m3_max_, excess);
+  if (total > 0.0) excess_share_max_ = std::max(excess_share_max_, excess / total);
   for (const auto & box : boxes) {
     bool on_obstacle = false;
     for (std::size_t i = 0; i < unknown_.size(); ++i) {
@@ -58,6 +84,7 @@ nlohmann::json PerceptionAudit::summary() const
     names.push_back(name);
   }
   return {{"phantom_boxes", phantoms_.size()}, {"phantom_names", names}, {"first_return_s", first_return},
-          {"first_box_s", first_box}, {"detection_delay_s", delay}};
+          {"first_box_s", first_box}, {"detection_delay_s", delay}, {"overreach_max_m", overreach_max_},
+          {"excess_m3_max", excess_m3_max_}, {"excess_share_max", excess_share_max_}};
 }
 }  // namespace mobile_manipulator_campaign

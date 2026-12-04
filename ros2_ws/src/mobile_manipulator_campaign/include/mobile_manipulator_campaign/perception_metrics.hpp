@@ -39,6 +39,11 @@ public:
   void on_applied(double t, const std::vector<mobile_manipulator_perception::PerceivedBox> & boxes);
   // phantom_boxes: distinct perceived boxes (by name) that lay on no unknown obstacle at some time; phantom_names (at
   // most 16); per unknown obstacle first_return_s, first_box_s and detection_delay_s (null until seen or exported).
+  // Task 4-5 review I2, how much more than the obstacles the boxes on them claim: overreach_max_m, the largest
+  // distance of a box corner from the nearest unknown obstacle's true extent over the run (a box exact to the voxel
+  // reaches a voxel and the noise; a coarsened one far more); excess_m3_max, the largest volume of the applied boxes
+  // outside the unknown obstacles grown by the tolerance, at any update; excess_share_max, that volume over the
+  // boxes' whole volume at the same update.
   nlohmann::json summary() const;
 
 private:
@@ -50,5 +55,6 @@ private:
   double tolerance_;
   std::vector<Seen> seen_;
   std::set<std::string> phantoms_;
+  double overreach_max_ = 0.0, excess_m3_max_ = 0.0, excess_share_max_ = 0.0;
 };
 }  // namespace mobile_manipulator_campaign

@@ -1,6 +1,8 @@
 // Perception plan Task 5: the audit of the perceived condition against ground truth.
 #include <gtest/gtest.h>
 
+#include <cmath>
+
 #include "mobile_manipulator_campaign/perception_metrics.hpp"
 
 namespace mmc = mobile_manipulator_campaign;
@@ -72,4 +74,27 @@ TEST(PerceptionAudit, DetectionDelayIsExportMinusFirstReturn)
   audit.on_scan(5.0, labels({42}));
   EXPECT_DOUBLE_EQ(audit.summary().at("first_return_s").at("low_beam").get<double>(), 5.0);
   EXPECT_TRUE(audit.summary().at("detection_delay_s").at("low_beam").is_null());
+}
+
+TEST(PerceptionAudit, MeasuresHowFarTheBoxesReachBeyondTheObstacles)
+{
+  // review I2: a box that touches the obstacle is no phantom, but a coarsened one can claim far more than it
+  mmc::PerceptionAudit audit({kBeam});  // the beam: x 2.9-3.1, y -7.0 to -4.0, z 1.23-1.43
+  audit.on_applied(3.0, {box("perceived/1", Vector3d(2.85, -7.0, 1.20), Vector3d(3.15, -4.0, 1.45))});  // a voxel's slack
+  auto summary = audit.summary();
+  EXPECT_EQ(summary.at("phantom_boxes"), 0);
+  EXPECT_LT(summary.at("overreach_max_m").get<double>(), 0.06);
+  EXPECT_NEAR(summary.at("excess_m3_max").get<double>(), 0.0, 1e-12);  // within the tolerance everywhere
+  // a coarsened box reaching 0.8 m below the beam's underside: on the beam, so no phantom, and measured
+  audit.on_applied(3.1, {box("perceived/2", Vector3d(2.8, -7.2, 0.43), Vector3d(3.2, -3.8, 1.63))});
+  summary = audit.summary();
+  EXPECT_EQ(summary.at("phantom_boxes"), 0);
+  EXPECT_NEAR(summary.at("overreach_max_m").get<double>(), std::sqrt(0.8 * 0.8 + 0.1 * 0.1 + 0.2 * 0.2), 1e-9);
+  // volume 0.4 x 3.4 x 1.2 = 1.632; inside the beam grown by 0.15 m (x 2.75-3.25, y -7.15 to -3.85, z 1.08-1.58):
+  // 0.4 x 3.3 x 0.5 = 0.66
+  EXPECT_NEAR(summary.at("excess_m3_max").get<double>(), 1.632 - 0.66, 1e-9);
+  EXPECT_NEAR(summary.at("excess_share_max").get<double>(), (1.632 - 0.66) / 1.632, 1e-9);
+  // the maximum over the run: a later exact box does not lower it
+  audit.on_applied(3.2, {box("perceived/1", Vector3d(2.85, -7.0, 1.20), Vector3d(3.15, -4.0, 1.45))});
+  EXPECT_NEAR(audit.summary().at("excess_m3_max").get<double>(), 1.632 - 0.66, 1e-9);
 }
