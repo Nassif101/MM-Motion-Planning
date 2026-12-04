@@ -459,7 +459,7 @@ def main():
     r.add_argument("--prediction", action="store_true", help="record B5's solved plan, Prediction frames (medium diagnosis)")
     r.add_argument("--seed-detail", action="store_true", help="record the richer Plans seed rows (medium diagnosis)")
     r.add_argument("--route-approach", help="passage approach settings (a repository-relative JSON file), every lattice run")
-    r.add_argument("--iteration-budget", type=int, help="F2's SCP iterations per cycle (default 30), every run (5B)")
+    r.add_argument("--iteration-budget", type=int, help="F2's SCP iterations per cycle (default 30; 0: the time cap only), every run (5B)")
     r.add_argument("--tracking-model", help="B5's tracking model (repository-relative) or none, every run (E2)")
     r.add_argument("--tracking-adaptation", choices=["on", "off", "gain"],
                    help="B5's online correction, every run (E2; gain: the turn gain alone, Task 10c)")

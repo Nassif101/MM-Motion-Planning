@@ -4,7 +4,7 @@
 //                  [--lidar] [--profile FILE] [--timeout-s T] [--profile-timing] [--stall-s 45] [--cell NAME] --out DIR
 //                  [--perception given|perceived] [--map-error BOX:DX,DY ...] [--scan-decimation N] [--stop-check]
 //                  [--routes recorded|lattice] [--goals FILE] [--sim-time-limit S] [--prediction] [--seed-detail]
-//                  [--fork-at T --fork-set KEY=VALUE ... [--fork-cycles N]] [--iteration-budget N (default 30)]
+//                  [--fork-at T --fork-set KEY=VALUE ... [--fork-cycles N]] [--iteration-budget N (default 30; 0: the time cap only)]
 // Spec 4B-2: --prediction adds B5's Prediction frames to the run log (off by default; the run is unchanged).
 //   plant_campaign --print-routing-fingerprint [--route-approach FILE] (the routing inputs' fingerprint of this build,
 //                  for resume)

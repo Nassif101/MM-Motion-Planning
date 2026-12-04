@@ -1659,6 +1659,13 @@ TEST(Session, ForkIterationBudgetReachesParallelSeeds)
 {
   // the iteration budget forked to 5 at 1.0 s reaches the 4 workers' lanes from the next plan on
   const ForkRun plain = parallel_run(4, 30), forked = parallel_run(4, 30, fork_at(1.0, {{"iteration_budget", "5"}}));
+  // Task 4 review M1: unforked, some lane spends more than 5 after the fork's time (else the bound below tests nothing)
+  int above = 0;
+  for (const auto & f : plain.frames)
+    if (std::get<0>(f) == mmp::FrameType::Plans && frame_t(std::get<1>(f)) >= 1.0 + 0.4)
+      for (const auto & round : std::get<1>(f).at("lanes"))
+        for (const auto & spent : round) above += spent.get<int>() > 5;
+  ASSERT_GT(above, 0) << "the unforked run never spends more than 5 in a lane after 1.4 s: the case tests nothing";
   int after = 0;
   for (size_t i = 1; i < std::min(plain.frames.size(), forked.frames.size()); ++i) {
     const json & a = std::get<1>(plain.frames[i]);
