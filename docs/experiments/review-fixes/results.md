@@ -298,8 +298,26 @@ with today's F2, base_given/door):
 The C1 failures are the mouth's wedge (the base turned 0.3 to 0.9 rad at y 13.2-13.4, F2 infeasible for 1,500-2,100 B5 cycles),
 in 8 runs against none; no contact. Seeds only is out as a default: a fresh seed that had about 5 iterations wins 45 % of the
 cycles, which the gaps take and the door's mouth does not. The bank (every seed with 120 iterations) had no door loss (53 against
-54), so the gain needs the iterations, not the rotation alone. Budget only (1 x 120) is not yet run at the door; it is more compute
-in the peaks (p99 211 ms at 4 jobs, at the limit of 75 % of the 0.28 s cap), which the hot host does not have within the cap.
+54), so the gain needs the iterations, not the rotation alone.
+
+**Budget only keeps the door** (user, 2026-12-04: "Go ahead with the door set"): R4 57 of 60 (C1 20, east 19, west 18) against
+57 (20, 17, 20) with today's F2, script success 56 against 54, no contact, time to R4 32.3 s against 32.9 s. With gap 160 of 160
+and beam 20 of 20 it meets item 2's outcome gate (gap 158 or more with `straight_4` 19 or more, no loss on door and beam). It
+misses the clock:
+
+| F2 cycle at 4 jobs | p50 | p99 | p99.9 | over 210 ms | over 280 ms (the cap) |
+|---|---|---|---|---|---|
+| Today, door | 65 ms | 141 ms | 171 ms | 0.03 % | 0.01 % |
+| Budget only, door | 53 ms | 284 ms | 326 ms | 4.5 % | 1.4 % |
+| Budget only, gap | 48 ms | 211 ms | 261 ms | 1.0 % | 0.04 % |
+| Seeds only, door | 81 ms | 118 ms | 142 ms | 0 | 0 |
+
+The ROS node has no iteration budget: F2 is capped by time (0.28 s); the campaigns' 30 iterations are the reproducible stand-in
+for what the hot host does within the cap. So budget only is not a setting but a measure: F2 with more compute per cycle. Where
+it goes: 3 to 5 % of the cycles exceed 30 iterations, and those are the cycles that solve all six seeds (median 80, at most 90
+iterations), each seed at most 15 (`scp.max_iter`). Solved side by side, such a cycle takes about one seed's time. That is the
+parallel bank's case, now measured: the seeds of a cycle on separate threads with a deterministic merge, to give F2 the
+iterations within the cap.
 
 ## Problems and resolutions
 
