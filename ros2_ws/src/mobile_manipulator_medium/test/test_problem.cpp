@@ -707,6 +707,30 @@ TEST(Problem, PlanningMarginWidensOnlyTheCollisionRows)
   EXPECT_EQ(a.comfort_scale, b.comfort_scale);
 }
 
+TEST(Problem, PlanExtraWidensEveryCollisionRowForF2Only)
+{
+  // Review-fixes mouth investigation (the fork's medium_plan_extra): F2 plans its arm, panel and base rows at B5's
+  // margins plus the extra; the violation at B5's margins (collision_b5_m) stays as without it
+  const auto p0 = problem();
+  auto p3 = problem();
+  p3.set_plan_extra(0.03);
+  // a low block the base drives into (penetrating: the deepest rows are base rows; the arm in carry is above it)
+  const auto low = world_of({mmn::Box{"block", Eigen::Vector3d(0.6, 0.0, 0.1), Eigen::Vector3d(0.4, 2.0, 0.2), 0.0}});
+  // the slab of PlanningMarginWidensOnlyTheCollisionRows: the arm and panel reach into it
+  const auto slab = world_of({mmn::Box{"slab", Eigen::Vector3d(0.9, 0.0, 1.5), Eigen::Vector3d(2.2, 4.0, 1.2), 0.0}});
+  const auto t = moving(p0, state(0.0, 0.0, 0.0, pose("carry")), 0.0);
+  for (const auto * world : {&low, &slab}) {
+    const mmd::Violations v0 = p0.violations(t, *world, 0.0), v3 = p3.violations(t, *world, 0.0);
+    ASSERT_GT(v0.collision_m, 0.0);
+    EXPECT_NEAR(v3.collision_m, v0.collision_m + 0.03, 1e-9);
+    EXPECT_NEAR(v3.collision_b5_m, v0.collision_m, 1e-9);
+  }
+  const std::string deepest = p0.violations(t, low, 0.0).deepest_link;
+  EXPECT_TRUE(deepest == "base_link" || deepest.find("wheel") != std::string::npos) << "the block must test base rows: "
+                                                                                    << deepest;
+  EXPECT_THROW(p3.set_plan_extra(-0.01), std::invalid_argument);
+}
+
 // Phase 5B slice 3a: E3's braces (raised above the base, 0.4 m deep, from 0.75 m up) around a gap `width` wide at x = 0.
 static mmm::World braces(double width)
 {

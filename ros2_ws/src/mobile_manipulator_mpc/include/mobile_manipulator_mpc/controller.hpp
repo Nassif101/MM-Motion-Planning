@@ -428,6 +428,9 @@ public:
     collision_.set_margin(margin_m);
     tightness_.set_margin(margin_m);
   }
+  // Review-fixes mouth investigation (the fork's b5_heading_weight): the formulation's heading weight from the next cycle
+  // on (Formulation::set_heading_weight; a prepared QP of rti_split keeps the old weight for its cycle).
+  void set_heading_weight(double weight) { formulation_.set_heading_weight(weight); }
   const ControllerOptions & options() const { return options_; }
 
 private:

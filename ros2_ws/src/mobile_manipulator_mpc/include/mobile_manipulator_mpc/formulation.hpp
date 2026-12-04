@@ -424,6 +424,9 @@ public:
   const TrackingModel & tracking() const { return tracking_; }
   const Limits & limits() const { return limits_; }
   const Weights & weights() const { return weights_; }
+  // Review-fixes mouth investigation (the fork's b5_heading_weight): the heading residual's weight from the next build
+  // on; std::invalid_argument unless finite and >= 0.
+  void set_heading_weight(double weight);
   int rows_per_stage() const { return row_budget(collision_); }
 
   // Index layout of the QP state z = (x, u_prev).

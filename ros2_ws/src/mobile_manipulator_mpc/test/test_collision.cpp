@@ -1117,6 +1117,36 @@ TEST(Collision, SetMarginKeepsTheBaseMargin)
   (void)base;
 }
 
+TEST(Collision, SetBaseMarginKeepsTheArmMargin)
+{
+  // Review-fixes mouth investigation (the fork's medium_plan_extra, F2's model): the base rows take the new base margin,
+  // the arm and panel rows keep margin_m; the result equals a model built with that base margin
+  CollisionConfig c = unlimited();
+  c.base_margin_m = 0.12;
+  CollisionModel set = model(c);
+  set.set_base_margin(0.15);
+  CollisionConfig c15 = c;
+  c15.base_margin_m = 0.15;
+  const CollisionModel built = model(c15);
+  const State x = state(0.0, 0.0, 0.0, joints("home"));
+  const World world = world_of({box("wall", Vector3d(0.9, 0.0, 1.0), Vector3d(0.2, 3.0, 2.0))});
+  const auto a = set.rows({x}, 0.1, 0.0, world, nullptr), b = built.rows({x}, 0.1, 0.0, world, nullptr);
+  ASSERT_EQ(a.size(), b.size());
+  int base = 0, arm = 0;
+  for (size_t i = 0; i < a.size(); ++i) {
+    EXPECT_DOUBLE_EQ(a[i].margin, b[i].margin) << a[i].obstacle;
+    EXPECT_DOUBLE_EQ(a[i].distance, b[i].distance);
+    if (a[i].base) { ++base; EXPECT_DOUBLE_EQ(a[i].margin, 0.15); }
+    else { ++arm; EXPECT_DOUBLE_EQ(a[i].margin, c.margin_m); }
+  }
+  EXPECT_GT(base, 0);
+  EXPECT_GT(arm, 0);
+  EXPECT_DOUBLE_EQ(set.config().base_margin_m, 0.15);
+  // the base margin stays at or above the arm's, as the constructor requires
+  EXPECT_THROW(set.set_base_margin(c.margin_m - 0.01), std::invalid_argument);
+  EXPECT_THROW(set.set_base_margin(std::numeric_limits<double>::quiet_NaN()), std::invalid_argument);
+}
+
 TEST(Collision, SetMarginRejectsAboveTheBaseMargin)
 {
   CollisionModel m = model();

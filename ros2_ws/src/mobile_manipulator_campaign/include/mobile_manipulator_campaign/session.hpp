@@ -184,6 +184,9 @@ private:
     std::optional<int> iteration_budget, max_iter, waiting_iterations;
     std::optional<double> medium_arm_margin, b5_max_infeasible_s, skid;
     std::optional<mobile_manipulator_mpc::MediumSpeedIndex> b5_medium_speed_index;  // Phase 5B Task 2
+    // review-fixes mouth investigation: F2's planning extra on every collision row, B5's plan judgement and heading weight
+    std::optional<double> medium_plan_extra, b5_heading_weight;
+    std::optional<mobile_manipulator_mpc::MediumFeasibility> b5_medium_feasibility;
     bool full_every_cycle = false;
     std::optional<std::vector<std::string>> seeds;
   };

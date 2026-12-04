@@ -4051,6 +4051,37 @@ TEST(Controller, CollisionMarginSetterMatchesAConstructedController)
   EXPECT_DOUBLE_EQ(set->collision().config().margin_m, 0.03);
 }
 
+TEST(Controller, HeadingWeightSetterMatchesAConstructedController)
+{
+  // Review-fixes mouth investigation (the fork's b5_heading_weight): built with heading weight 10 against built with the
+  // default and set to 10 before the first cycle: the same commands over 40 cycles past a post
+  Weights w = config().weights;
+  w.heading = 10.0;
+  auto built = std::make_unique<Controller>(Formulation(config().horizon, config().dt, limits(), w),
+                                            CollisionModel(primitives(), CollisionConfig{}),
+                                            std::make_unique<OsqpSolver>(solver_options()), breakaway(), 3);
+  auto set = make_controller();
+  set->set_heading_weight(10.0);
+  auto plain = make_controller();
+  const World world = world_of({mobile_manipulator_navigation::Box{"post", Eigen::Vector3d(1.2, 0.6, 1.0),
+                                                                    Eigen::Vector3d(0.3, 0.3, 2.0), 0.0}});
+  Drive db(*built), ds(*set), dp(*plain);
+  db.world = ds.world = dp.world = world;
+  double differs = 0.0;
+  for (int i = 0; i < 40; ++i) {
+    const CycleOutput ob = db.step(*built);
+    const CycleOutput os = ds.step(*set);
+    const CycleOutput op = dp.step(*plain);
+    EXPECT_EQ(ob.status, os.status) << i;
+    EXPECT_NEAR((ob.command - os.command).lpNorm<Eigen::Infinity>(), 0.0, 1e-12) << i;
+    differs = std::max(differs, (ob.command - op.command).lpNorm<Eigen::Infinity>());
+  }
+  EXPECT_GT(differs, 1e-9) << "the heading weight must matter in this case";
+  EXPECT_DOUBLE_EQ(set->formulation().weights().heading, 10.0);
+  EXPECT_THROW(set->set_heading_weight(-1.0), std::invalid_argument);
+  EXPECT_THROW(set->set_heading_weight(std::numeric_limits<double>::infinity()), std::invalid_argument);
+}
+
 TEST(MediumMode, MaxInfeasibleSetterMatchesAConstructedSwitch)
 {
   // The fork's b5_max_infeasible_s: a switch built at 2.0 s and set to 1.0 s (or -1: off) acts as one built so

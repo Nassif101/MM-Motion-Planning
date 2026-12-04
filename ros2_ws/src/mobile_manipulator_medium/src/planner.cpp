@@ -967,6 +967,7 @@ const PlanOutput & MediumPlanner::plan(double now, const mmm::State & measured, 
 namespace mobile_manipulator_medium
 {
 void MediumPlanner::set_arm_margin(double margin_m) { problem_.set_arm_margin(margin_m); }
+void MediumPlanner::set_plan_extra(double extra_m) { problem_.set_plan_extra(extra_m); }
 
 void MediumPlanner::set_max_iter(int iterations) { problem_.set_max_iter(iterations); }
 

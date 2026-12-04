@@ -205,6 +205,18 @@ Session::ForkSettings Session::parse_fork(const ForkConfig & fork)
       f.b5_medium_speed_index = text == "time"         ? mobile_manipulator_mpc::MediumSpeedIndex::Time
                                 : text == "trajectory" ? mobile_manipulator_mpc::MediumSpeedIndex::Trajectory
                                                        : mobile_manipulator_mpc::MediumSpeedIndex::Arc;
+    } else if (key == "medium_plan_extra") {  // review-fixes: F2 plans every collision row at B5's margins + this
+      const double v = number(key, text);
+      if (!(v >= 0.0)) throw std::invalid_argument("Session: fork medium_plan_extra must be >= 0");
+      f.medium_plan_extra = v;
+    } else if (key == "b5_medium_feasibility") {  // review-fixes: B5 judges F2's plans by its status or its own margins
+      if (text != "status" && text != "b5") throw std::invalid_argument("Session: fork b5_medium_feasibility: status or b5");
+      f.b5_medium_feasibility =
+        text == "b5" ? mobile_manipulator_mpc::MediumFeasibility::B5 : mobile_manipulator_mpc::MediumFeasibility::Status;
+    } else if (key == "b5_heading_weight") {  // review-fixes: B5's heading weight (weights.heading)
+      const double v = number(key, text);
+      if (!(v >= 0.0)) throw std::invalid_argument("Session: fork b5_heading_weight must be >= 0");
+      f.b5_heading_weight = v;
     } else if (key == "full_every_cycle") {
       if (text != "0" && text != "1") throw std::invalid_argument("Session: fork full_every_cycle: 0 or 1");
       f.full_every_cycle = text == "1";
@@ -233,10 +245,13 @@ void Session::before_medium_plan(double t, mmd::ClosedLoopStepper & stepper)
     if (fork_.medium_arm_margin) medium_->set_arm_margin(*fork_.medium_arm_margin);
     if (fork_.skid) medium_->set_skid_weight(*fork_.skid);
     if (fork_.seeds) medium_->set_pose_seeds(*fork_.seeds);
+    if (fork_.medium_plan_extra) medium_->set_plan_extra(*fork_.medium_plan_extra);
   }
   // every cycle: a stepper built after the fork (a new goal or leg) takes it too
   if (fork_.b5_max_infeasible_s) stepper.set_b5_max_infeasible_s(*fork_.b5_max_infeasible_s);
   if (fork_.b5_medium_speed_index) stepper.set_b5_medium_speed_index(*fork_.b5_medium_speed_index);
+  if (fork_.b5_medium_feasibility) stepper.set_b5_medium_feasibility(*fork_.b5_medium_feasibility);
+  if (fork_.b5_heading_weight) stepper.set_b5_heading_weight(*fork_.b5_heading_weight);
   if (fork_.full_every_cycle) medium_->request_full_multistart();
 }
 

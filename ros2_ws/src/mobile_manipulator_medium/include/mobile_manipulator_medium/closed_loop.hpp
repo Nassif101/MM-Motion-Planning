@@ -158,6 +158,10 @@ public:
     b5_config_.medium_speed_index = index;
     sw_.set_medium_speed_index(index);
   }
+  // Review-fixes mouth investigation (the fork): how B5 judges the plans it receives from now on (status: F2's status;
+  // b5: feasible at B5's own margins, feasible_b5), and B5's heading weight (Controller::set_heading_weight).
+  void set_b5_medium_feasibility(mmm::MediumFeasibility mode) { b5_config_.medium_feasibility = mode; }
+  void set_b5_heading_weight(double weight) { b5_.set_heading_weight(weight); }
   // The last B5 cycle's slack gate (CycleOutput's gate_slack, gate_violation, gate_unsafe): diagnostics only.
   struct Gate
   {

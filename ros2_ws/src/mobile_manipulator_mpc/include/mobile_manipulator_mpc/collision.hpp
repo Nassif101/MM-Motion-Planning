@@ -172,6 +172,9 @@ public:
   // The arm and panel margin (margin_m) from now on, base_margin_m kept (medium diagnosis Task 4, the fork); this
   // model only (copies keep theirs). std::invalid_argument unless 0 < margin_m <= base_margin_m.
   void set_margin(double margin_m);
+  // The base primitives' margin (base_margin_m) from now on, margin_m kept (review-fixes mouth investigation: the
+  // fork's medium_plan_extra, F2's model); this model only. std::invalid_argument unless finite and >= margin_m.
+  void set_base_margin(double base_margin_m);
   // True for a primitive that no arm joint moves (the base's), by index in the model's primitives.
   bool is_base(int primitive) const;
 

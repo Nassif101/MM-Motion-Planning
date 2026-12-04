@@ -888,6 +888,13 @@ QpProblem Formulation::build(const Inputs & in, const Plan & nominal, const std:
   return p;
 }
 
+void Formulation::set_heading_weight(double weight)
+{
+  if (!(std::isfinite(weight) && weight >= 0.0))
+    throw std::invalid_argument("Formulation::set_heading_weight: a finite weight >= 0");
+  weights_.heading = weight;
+}
+
 double Formulation::objective(const Inputs & in, const Plan & plan, const Plan * anchor) const
 {
   const int N = horizon_;

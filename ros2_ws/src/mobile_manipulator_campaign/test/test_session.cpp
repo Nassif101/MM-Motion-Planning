@@ -1585,6 +1585,45 @@ TEST(Session, ForkSkidReachesThePlanner)
   EXPECT_TRUE(plans_differ);
 }
 
+TEST(Session, ForkHeadingWeightReachesB5)
+{
+  // Review-fixes mouth investigation: B5's heading weight from 1.0 s: the run equal before, B5's motion different after
+  const ForkRun plain = run_fork({}), forked = run_fork(fork_at(1.0, {{"b5_heading_weight", "10"}}));
+  bool states_differ = false;
+  for (size_t i = 1; i < std::min(plain.frames.size(), forked.frames.size()); ++i) {
+    const json & a = std::get<1>(plain.frames[i]);
+    if (frame_t(a) < 1.0 - 1e-9) {
+      EXPECT_EQ(a, std::get<1>(forked.frames[i])) << "frame " << i;
+    } else if (std::get<0>(plain.frames[i]) == mmp::FrameType::State &&
+               std::get<2>(plain.frames[i]) != std::get<2>(forked.frames[i])) {
+      states_differ = true;
+    }
+  }
+  EXPECT_TRUE(states_differ);
+}
+
+TEST(Session, ForkPlanExtraReachesF2)
+{
+  // Review-fixes mouth investigation: medium_plan_extra from 1.0 s: the run equal before; F2's plans after carry the
+  // verdict at B5's margins (feasible_b5, written with a planning extra), the plans before do not. B5's judgement
+  // (b5_medium_feasibility) is ClosedLoop.B5JudgingAtItsOwnMarginsFollowsPlansInfeasibleOnlyAtF2sExtra's.
+  const ForkRun plain = run_fork({}),
+                forked = run_fork(fork_at(1.0, {{"medium_plan_extra", "0.03"}, {"b5_medium_feasibility", "b5"}}));
+  int after = 0;
+  for (size_t i = 1; i < std::min(plain.frames.size(), forked.frames.size()); ++i) {
+    const json & a = std::get<1>(plain.frames[i]);
+    const json & b = std::get<1>(forked.frames[i]);
+    if (frame_t(a) < 1.0 - 1e-9) {
+      EXPECT_EQ(a, b) << "frame " << i;
+    } else if (std::get<0>(forked.frames[i]) == mmp::FrameType::Plans) {
+      EXPECT_TRUE(b.contains("feasible_b5")) << "frame " << i;
+      EXPECT_FALSE(a.contains("feasible_b5")) << "frame " << i;
+      ++after;
+    }
+  }
+  EXPECT_GT(after, 0);
+}
+
 TEST(Session, OneCycleForkStopsAfterOnePlan)
 {
   const ForkRun r = run_fork(fork_at(1.0, {{"iteration_budget", "60"}}, 1), 400);
@@ -1620,7 +1659,10 @@ TEST(Session, UnknownForkKeyIsRejected)
          {{"b5_max_infeasible_s", "-0.5"}}, {{"seeds", "no_such_seed"}}, {{"full_every_cycle", "2"}},
          // Task 4 review I1: B5's margin would not reach the realistic plant's arm hold; M1: above the base margin
          {{"b5_arm_margin", "0.03"}}, {{"medium_arm_margin", "0.5"}}, {{"waiting_iterations", "0"}},
-         {{"b5_medium_speed_index", "frame"}}, {{"skid", "-1"}}, {{"skid", "abc"}}}) {
+         {{"b5_medium_speed_index", "frame"}}, {{"skid", "-1"}}, {{"skid", "abc"}},
+         // review-fixes mouth investigation
+         {{"medium_plan_extra", "-0.01"}}, {{"medium_plan_extra", "abc"}}, {{"b5_medium_feasibility", "maybe"}},
+         {{"b5_heading_weight", "-1"}}, {{"b5_heading_weight", "inf"}}}) {
     auto c = ideal();
     c.fork = fork_at(1.0, set);
     EXPECT_THROW(

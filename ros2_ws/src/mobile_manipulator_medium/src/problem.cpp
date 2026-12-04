@@ -107,7 +107,7 @@ std::vector<int> joint_indices(const std::vector<std::string> & arm_joints)
 
 double MediumProblem::b5_margin(const mmm::DistanceRow & row) const
 {
-  return row.base ? row.margin : config_.arm_margin_m;  // slice 2: the arm and panel rows at B5's margin
+  return row.base ? row.margin - config_.plan_extra_base_m : config_.arm_margin_m;  // slice 2: at B5's margins
 }
 
 MediumProblem::MediumProblem(MediumConfig config, mmm::Limits limits,
@@ -907,6 +907,22 @@ void MediumProblem::set_arm_margin(double margin_m)
   if (!(margin_m > 0.0)) throw std::invalid_argument("MediumProblem::set_arm_margin: the margin must be positive");
   collision_.set_margin(margin_m + config_.plan_extra_arm_m);
   config_.arm_margin_m = margin_m;
+}
+
+void MediumProblem::set_plan_extra(double extra_m)
+{
+  if (!(std::isfinite(extra_m) && extra_m >= 0.0))
+    throw std::invalid_argument("MediumProblem::set_plan_extra: a finite extra >= 0");
+  // the arm's margin stays at or below the base's in the model: widen the base first, narrow the arm first
+  if (extra_m >= config_.plan_extra_base_m) {
+    collision_.set_base_margin(config_.base_margin_m + extra_m);
+    collision_.set_margin(config_.arm_margin_m + extra_m);
+  } else {
+    collision_.set_margin(config_.arm_margin_m + extra_m);
+    collision_.set_base_margin(config_.base_margin_m + extra_m);
+  }
+  config_.plan_extra_arm_m = extra_m;
+  config_.plan_extra_base_m = extra_m;
 }
 
 void MediumProblem::set_skid_weight(double weight)

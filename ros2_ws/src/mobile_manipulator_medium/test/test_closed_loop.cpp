@@ -87,6 +87,41 @@ TEST(ClosedLoop, AngledDoorReachesGoal)
   expect_clean(r);
 }
 
+TEST(ClosedLoop, B5JudgingAtItsOwnMarginsFollowsPlansInfeasibleOnlyAtF2sExtra)
+{
+  // Review-fixes mouth investigation (the fork's medium_plan_extra and b5_medium_feasibility): the base starts in the
+  // angled door's 1.05 m gap, F2 plans every row 0.6 m beyond B5's margins, so its plans are infeasible at its own
+  // margin until the base is well past the door, feasible at B5's. Judged by F2's status B5 falls back after its 2 s;
+  // switched to its own margins (feasible_b5) by the stepper's setter it keeps following, as with the config's mode.
+  const mmm::Route route({Eigen::Vector2d(3.0, 1.2), Eigen::Vector2d(3.0, 5.0)});
+  const auto world = world_of({wall(0.5, 2.475, 1.1, 1.3), wall(3.525, 5.5, 1.1, 1.3)});
+  auto run = [&](mmm::MediumFeasibility config_mode, bool set_b5) {
+    Rig rig;
+    rig.b5_config.medium_feasibility = config_mode;
+    rig.medium->set_plan_extra(0.6);
+    rig.medium->set_solve_cap_s(10.0);
+    mmd::ClosedLoopOptions o;
+    o.timeout_s = 12.0;
+    o.fixed_latency_s = 0.14;
+    if (set_b5)
+      o.before_plan = [](double, mmd::ClosedLoopStepper & s) { s.set_b5_medium_feasibility(mmm::MediumFeasibility::B5); };
+    return mmd::run_closed_loop(*rig.b5, *rig.medium, rig.b5_config, rig.posture, route, {3.0, 5.0, M_PI / 2},
+                                state(3.0, 1.2, M_PI / 2, pose("vertical_carry")), world, primitives(), o);
+  };
+  auto infeasible = [](const mmd::ClosedLoopResult & r) {
+    const auto it = r.fallbacks.find("infeasible");
+    return it == r.fallbacks.end() ? 0 : it->second;
+  };
+  const auto status = run(mmm::MediumFeasibility::Status, false), set = run(mmm::MediumFeasibility::Status, true),
+             config = run(mmm::MediumFeasibility::B5, false);
+  ASSERT_GT(status.medium_infeasible, 0) << "F2 must be infeasible at its extra margin: the case tests nothing";
+  EXPECT_GT(infeasible(status), 0) << "fallbacks: " << status.fallback_summary();
+  EXPECT_EQ(infeasible(set), 0) << "fallbacks: " << set.fallback_summary();
+  EXPECT_EQ(infeasible(config), 0) << "fallbacks: " << config.fallback_summary();
+  EXPECT_EQ(set.time_s, config.time_s);
+  EXPECT_EQ(set.end_status, config.end_status);
+}
+
 TEST(ClosedLoop, SameGoalReplansKeepTheMediumPlan)
 {
   // Nav2 replans the same goal about every 2.5 s near store_room's door S, and B5 announces each replan as a new

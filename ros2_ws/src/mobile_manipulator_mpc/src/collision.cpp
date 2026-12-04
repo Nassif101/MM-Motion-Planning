@@ -449,6 +449,15 @@ void CollisionModel::set_margin(double margin_m)
   impl_ = std::move(next);
 }
 
+void CollisionModel::set_base_margin(double base_margin_m)
+{
+  if (!std::isfinite(base_margin_m) || !(base_margin_m >= impl_->config.margin_m))
+    throw std::invalid_argument("CollisionModel::set_base_margin: the base margin must be finite and at least margin_m");
+  auto next = std::make_shared<Impl>(*impl_);  // copies share their Impl: copy on write
+  next->config.base_margin_m = base_margin_m;
+  impl_ = std::move(next);
+}
+
 std::vector<DistanceRow> CollisionModel::rows(const std::vector<State> & nominal, double dt, double now,
                                               const World & world, CollisionStats * stats) const
 {

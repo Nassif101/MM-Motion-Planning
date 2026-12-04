@@ -94,6 +94,9 @@ struct MediumConfig
   // Phase 5B slice 2: F2 plans with arm_margin_m + this in its collision rows only (margins.plan_extra_arm; 0: today);
   // B5's margin (arm_margin_m) stays the speed and comfort schedules' and the plans' judgement for B5 (feasible_b5).
   double plan_extra_arm_m = 0.0;
+  // Review-fixes mouth investigation (the fork's medium_plan_extra; no yaml key): F2 plans its base rows at
+  // base_margin_m + this; base_margin_m stays B5's (feasible_b5). 0: today.
+  double plan_extra_base_m = 0.0;
   // Phase 5B slice 3 (passage commitment, yaml passage.commitment / passage.commit_m): the passage ahead in the route
   // task (schedule_speed), each seed's posture judged passable or blocked; false: today (logs byte-identical).
   bool passage_commitment = false;
@@ -282,7 +285,12 @@ public:
   // Medium diagnosis Task 4 (the fork): the arm and panel margin everywhere the problem reads it (its collision rows,
   // the clearance hinge, the seeds' speed), or the per-seed SCP cap. std::invalid_argument unless positive.
   void set_arm_margin(double margin_m);
-  // Phase 5B slice 2: a collision row's margin at B5's (arm_margin_m for the arm and panel rows, the base's as is).
+  // Review-fixes mouth investigation (the fork's medium_plan_extra): every collision row (arm, panel, base) planned at
+  // B5's margins plus `extra_m` from now on (plan_extra_arm_m and plan_extra_base_m); B5's margins stay the plans'
+  // judgement for B5 (collision_b5_m, feasible_b5) and the schedules'. std::invalid_argument unless finite and >= 0.
+  void set_plan_extra(double extra_m);
+  // Phase 5B slice 2: a collision row's margin at B5's (arm_margin_m for the arm and panel rows, the base's less
+  // plan_extra_base_m).
   double b5_margin(const mobile_manipulator_mpc::DistanceRow & row) const;
   void set_max_iter(int iterations);
   // Phase 5B Task 2 (the fork): the skid weight (body-frame lateral velocity); std::invalid_argument unless finite >= 0.

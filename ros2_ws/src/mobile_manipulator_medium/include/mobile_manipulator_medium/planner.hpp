@@ -175,6 +175,9 @@ public:
   void set_max_iter(int iterations);
   // Phase 5B Task 2 (the fork): F2's skid weight from the next cycle on (MediumProblem::set_skid_weight).
   void set_skid_weight(double weight);
+  // Review-fixes mouth investigation (the fork): every collision row planned at B5's margins plus `extra_m` from the
+  // next cycle on (MediumProblem::set_plan_extra).
+  void set_plan_extra(double extra_m);
   void set_pose_seeds(const std::vector<std::string> & names);
   // The iterations an incumbent that waits gets before the pose seeds (default kWaitingIncumbentIterations, 5).
   void set_waiting_iterations(int iterations);
