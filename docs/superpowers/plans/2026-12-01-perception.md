@@ -20,6 +20,35 @@ container; Python 3 + pytest for tools; the MuJoCo plant's `plant_campaign`; run
 **Spec:** [docs/superpowers/specs/2026-11-28-perception-design.md](../specs/2026-11-28-perception-design.md)
 (approved 2026-12-01, re-checked after 5B).
 
+## Carried in from branch `review-fixes` (merged into `perception` 2026-12-04)
+
+`review-fixes` (the external pipeline review's adopted plan, off c1090a8) was merged on the user's word. Every default
+leaves the given runs as they were (reference logs EQUAL after every task), so Anti-goal 1 holds. Records:
+[review-fixes/results.md](../../experiments/review-fixes/results.md), the roadmap's entries of 2026-12-03 and 2026-12-04.
+
+- **Landed, off by default:** the second collision loop only on request (F2 about 6.6 % faster, the same rows); the
+  passage approach in the router (`--route-approach`, slice 1, stopped: it adds nothing to the door count); the row trace
+  at every stage (`--row-trace-all`) and the fork keys `medium_plan_extra`, `b5_medium_feasibility`,
+  `b5_heading_weight` (diagnostics); F2's seeds side by side (`parallel_seeds` in medium.yaml, default 1): 4 workers make
+  the plans of an unlimited budget (gap 160/160, door 57/60, beam 20/20) with F2's cycle p99 188 -> 82 ms one run at a
+  time and 244 -> 131 ms four at once. **Pending the user's decision on that default**, and on a live check that also
+  records B5's cycle times and missed deadlines.
+- **For this plan's tasks** (also in the ledger, section of 2026-12-03): Tasks 8-9, before the worker cells are judged:
+  the mover times in F2 (`schedule_speed`'s dt, the extrapolation), never tested on the given sets. Tasks 7-10, perceived
+  mode: re-check the pair budget (margin-relative order, per-obstacle grouping) only if inside-margin drops are frequent.
+  Tasks 7 and 9: the reference-time clamp, only if the stop check or crossing workers produce multi-second holds.
+- **Not yet answered, raise before Task 7:** the external reviewer's two companion reviews of 2026-12-02 (kept outside the
+  repository). Perception and the stop check: 1 Critical (the stop check's sign handling) and 6 Important; they bear on
+  Task 6's stop check and on Task 7. The MuJoCo plant: the plant model has no arm-arm or arm-base contact pairs, and the
+  campaign's contact counts use the 50 Hz samples only (`Plant::substep_contacts` exists but does not feed the counts):
+  both bear on Anti-goal 2, since every "no contact run" so far is blind to those contacts.
+- **Open from the review plan:** item 5 (a limited reverse as a recovery) is not built: the door still fails in about 3 of
+  60 runs at `speed_fraction` 0.8 (none at the door at 0.6), a knife-edge at the door post (the mouth investigation,
+  closed 2026-12-04 without a fix). Item 6's F2 yaw-acceleration row and DAQP `primal_init` path were deferred from
+  item 2 as their own slice (they change plans).
+- The `review-checks` worktree (off c1090a8, uncommitted, the env-gated review counters `MM_REVIEW_*` the pair-budget
+  and clamp re-checks above use): the user has not decided what to keep.
+
 ## Global Constraints
 
 - Branch `perception` (worktree `.worktrees/perception`, off main 6bc7f2f); never commit on main; one commit per task
