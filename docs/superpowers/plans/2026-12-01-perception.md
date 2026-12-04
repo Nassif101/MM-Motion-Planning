@@ -49,7 +49,7 @@ leaves the given runs as they were (reference logs EQUAL after every task), so A
 - The `review-checks` worktree (off c1090a8, uncommitted, the env-gated review counters `MM_REVIEW_*` the pair-budget
   and clamp re-checks above use): the user has not decided what to keep.
 
-## Amendment 1 (2026-12-04, PROPOSED): before Task 7, and what Tasks 7-10 take from the reviews
+## Amendment 1 (2026-12-04, APPROVED by the user): before Task 7, and what Tasks 7-10 take from the reviews
 
 The perception review and the plant review of 2026-12-02 were checked against the code and the run logs (2026-12-03/04).
 What holds goes in here; what did not hold is left out (the coarsening as the stalls' cause: 17 of 18 door-then-beam
@@ -90,7 +90,7 @@ the yaw axis and 1.58 m from the shoulder joints; the box-name churn: B5's depth
   band (not a track, not overhead); the given condition with the check on counts refusal episodes, and if the tight
   cells show false holds the check's arm stop follows `safe_arm_hold`'s faster stops (measure first). The given
   baselines are redone with the substep contact count (the runs themselves are unchanged). `parallel_seeds` stays 1
-  through this phase unless the user rules otherwise (it changes F2's plans, so every baseline would be redone).
+  through this phase (user, 2026-12-04: it changes F2's plans, so every baseline would be redone).
 - **Tasks 8-9:** the tracker clusters in the horizontal plane (radius about 0.25-0.30 m, z 0.10-2.0 m); a single
   visible face is pushed back along the sensor ray to a worker-sized footprint (0.5 x 0.5 m, at least 1.8 m high) so
   face switches do not inject velocity spikes; only worker-sized clusters are held out of the layer as candidates, and a
