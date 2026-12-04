@@ -161,6 +161,9 @@ struct MediumConfig
   std::vector<std::string> seeds = {"previous", "vertical_carry", "vertical_carry_right", "fold", "fold_back",
                                     "level_extension"};
   std::string qp_backend = "daqp";  // Task 9 stage A
+  // Review plan item 2 (yaml parallel_seeds): the seeds of a cycle solved side by side on this many workers (1: one
+  // after another, today's loop); above 1 with qp_backend daqp only
+  int parallel_seeds = 1;
   // Phase 5B Task 14 (yaml pan_limit_rad): F2's own range of the shoulder pan, +- this (rad; 0: the URDF's range)
   double pan_limit_rad = 0.0;
   double qp_tolerance = 1e-6;

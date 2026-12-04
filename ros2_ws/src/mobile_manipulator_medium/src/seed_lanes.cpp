@@ -1,0 +1,24 @@
+#include "mobile_manipulator_medium/seed_lanes.hpp"
+
+#include <algorithm>
+#include <stdexcept>
+
+namespace mobile_manipulator_medium
+{
+SeedLanes::SeedLanes(int workers, int budget) : budget_(budget)
+{
+  if (workers < 1) throw std::invalid_argument("SeedLanes: at least one worker");
+  if (budget < 1) throw std::invalid_argument("SeedLanes: a budget of at least one iteration");
+  clock_.assign(static_cast<size_t>(workers), 0);
+}
+
+void SeedLanes::begin_round() { std::fill(clock_.begin(), clock_.end(), elapsed()); }
+
+int SeedLanes::lane(int index_in_round) const { return index_in_round % static_cast<int>(clock_.size()); }
+
+int SeedLanes::left(int lane) const { return std::max(0, budget_ - clock_.at(static_cast<size_t>(lane))); }
+
+void SeedLanes::spend(int lane, int iterations) { clock_.at(static_cast<size_t>(lane)) += iterations; }
+
+int SeedLanes::elapsed() const { return *std::max_element(clock_.begin(), clock_.end()); }
+}  // namespace mobile_manipulator_medium

@@ -153,6 +153,25 @@ TEST(MediumConfig, PlanExtraArmLoadsOffByDefaultAndRefusesANegativeValue)
   EXPECT_THROW(mmd::load_medium_config(bad.string()), std::runtime_error);
 }
 
+TEST(MediumConfig, ParallelSeedsLoadsAndRefusesBadValues)
+{
+  // Review plan item 2: parallel_seeds (1: today's loop), at least 1, above 1 with DAQP only (the OSQP backend keeps its
+  // scaling between same-shaped solves)
+  EXPECT_EQ(mmd::MediumConfig{}.parallel_seeds, 1);
+  EXPECT_EQ(mmd::load_medium_config(share("mobile_manipulator_medium") + "/config/medium.yaml").parallel_seeds, 1);
+  const auto dir = std::filesystem::temp_directory_path();
+  auto load = [&](const std::string & name, const std::string & text) {
+    const auto path = dir / (name + "_" + std::to_string(::getpid()) + ".yaml");
+    std::ofstream(path) << text;
+    return mmd::load_medium_config(path.string());
+  };
+  EXPECT_EQ(load("medium_parallel_4", "parallel_seeds: 4\n").parallel_seeds, 4);
+  EXPECT_THROW(load("medium_parallel_0", "parallel_seeds: 0\n"), std::runtime_error);
+  EXPECT_THROW(load("medium_parallel_osqp", "parallel_seeds: 4\nqp_backend: osqp\n"), std::runtime_error);
+  EXPECT_THROW(load("medium_parallel_hpipm", "parallel_seeds: 2\nqp_backend: hpipm\n"), std::runtime_error);
+  EXPECT_EQ(load("medium_serial_osqp", "parallel_seeds: 1\nqp_backend: osqp\n").parallel_seeds, 1);
+}
+
 TEST(MediumConfig, UnknownKeyThrows)
 {
   const auto path = std::filesystem::temp_directory_path() / ("medium_unknown_key_" + std::to_string(::getpid()) + ".yaml");

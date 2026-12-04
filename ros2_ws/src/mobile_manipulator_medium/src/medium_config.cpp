@@ -68,7 +68,7 @@ MediumConfig load_medium_config(const std::string & yaml_path)
   if (root.is_null()) return c;
   only(root, {"rate_hz", "bezier", "arm_joints", "collision_dt", "torque_dt", "margins", "contact_points",
               "contact_band_m", "clearance_target_m", "speed_fraction", "tight_speed_scale", "weights", "scp", "slack_feasible_m", "homotopy_hysteresis", "side_hysteresis", "solve_cap_s",
-              "full_multistart_period_s", "seeds_per_cycle", "sample_ds", "sample_dyaw", "sample_dt", "torque_limits_nm", "seeds", "qp_backend",
+              "full_multistart_period_s", "seeds_per_cycle", "parallel_seeds", "sample_ds", "sample_dyaw", "sample_dt", "torque_limits_nm", "seeds", "qp_backend",
               "qp_tolerance", "passage", "goal_taper", "goal_taper_decel_share", "pan_limit_rad"},
        where);
   c.rate_hz = number(root, "rate_hz", c.rate_hz, where);
@@ -143,6 +143,8 @@ MediumConfig load_medium_config(const std::string & yaml_path)
   c.full_multistart_period_s = number(root, "full_multistart_period_s", c.full_multistart_period_s, where);
   c.seeds_per_cycle = integer(root, "seeds_per_cycle", c.seeds_per_cycle, where);
   if (c.seeds_per_cycle < 0) throw std::runtime_error(where + ": seeds_per_cycle must not be negative");
+  c.parallel_seeds = integer(root, "parallel_seeds", c.parallel_seeds, where);
+  if (c.parallel_seeds < 1) throw std::runtime_error(where + ": parallel_seeds must be at least 1");
   c.sample_ds = number(root, "sample_ds", c.sample_ds, where);
   c.sample_dyaw = number(root, "sample_dyaw", c.sample_dyaw, where);
   c.sample_dt = number(root, "sample_dt", c.sample_dt, where);
@@ -230,6 +232,9 @@ MediumConfig load_medium_config(const std::string & yaml_path)
     if (!(v >= 0.0) || !std::isfinite(v)) throw std::runtime_error(where + ": weights must be finite and >= 0");
   if (c.qp_backend != "hpipm" && c.qp_backend != "osqp" && c.qp_backend != "daqp")
     throw std::runtime_error(where + ": qp_backend must be hpipm, osqp or daqp, not " + c.qp_backend);
+  // review plan item 2: a worker's solver must not carry one seed's solve into another's (OSQP keeps its scaling)
+  if (c.parallel_seeds > 1 && c.qp_backend != "daqp")
+    throw std::runtime_error(where + ": parallel_seeds above 1 needs qp_backend daqp, not " + c.qp_backend);
   return c;
 }
 }  // namespace mobile_manipulator_medium
