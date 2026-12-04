@@ -193,6 +193,32 @@ not shown. F2's change of arm side does not separate the runs (2 of the 4 stuck 
 2. The door's remaining failures: why B5 leaves F2's plan in the mouth (from the logs and forks first).
 3. The speed: 0.6 is the only setting without a door failure, but 59 against 57 is no result, and it costs 8 s to R4.
 
+### Where B5 leaves F2's plan in the mouth (2026-12-04, row traces)
+
+Ruling 2 (user, 2026-12-04): from the logs first. 14 runs again with B5's row trace (the 7 door failures, 7 successes of the same
+seeds; experiment_runs/review_fixes/trace), then 10 with the trace at every stage of B5's 2 s horizon (f686bd29, `--row-trace-all`;
+the 7 failures and 3 successes; trace_all). Every rerun is the original run, pose for pose.
+
+- **Not a tracking error.** One stage ahead (0.1 s) B5's solved state is F2's plan's within 0.01 m and 0.016 rad in all 14.
+- **It starts at the far end of B5's plan.** In the failures B5's state 2 s ahead (stage 20) turns off F2's, then a front wheel's row
+  against the door frame's post binds there first (stage 20, 0.2 to 1.1 s before stage 10 is 0.1 rad off), the gap jumps in that
+  cycle, and the binding row moves back stage by stage (20 to 13) as the robot comes on, the gap with it. Before the post's row binds,
+  the far end is already 0.14 to 0.27 rad off in 6 of 7 (0.09 in the seventh), and 2 to 6 cm behind F2 in 6 of 7 (median over
+  the 2 s before; successes: within 1 cm).
+- **F2's plan leaves no room at the post.** F2's own check calls its plans feasible with zero slack until the onset, the same wheel
+  against the same post at its margin; once the base is crooked they are infeasible on that pair by 5 to 17 mm. In the two traced
+  successes at 0.8 the wheel's rows bind too, with B5 on F2's pose (within 3 cm and 0.05 rad) and F2's pose at the margin (within
+  5 mm): B5 follows a plan along its own 0.12 m margin.
+- **Reading:** with the wheel on the margin, a small far-end difference between B5's solution and F2's puts it inside, and B5's
+  linearized step takes it out by turning and slowing (the base cannot slide), which grows. What makes the far end differ first is
+  not shown (B5's heading weight 2 against its contour, lag and progress weights of 20; F2 checks its plan at 0.16 s samples).
+- **Ruled out:** the online tracking model (the same in both groups); a base still turning as it enters (all 240 runs: the successes
+  turn as much); B5's pull towards the router's route (F2's plan within 0.06 m of it in the failures, successes up to 0.16 m);
+  rows only B5 has (mid-stage and hull-point rows are off in both).
+
+Not yet tested (forks from 2 s before the drift, each needing a fork key like `medium_arm_margin`): F2 planning the base a few cm
+beyond B5's margin, and B5's heading weight raised.
+
 ## Problems and resolutions
 
 Found by: the design spike, the tests, the reviews of each task (a second agent), or the offline sets. Commits on
@@ -223,5 +249,7 @@ Found by: the design spike, the tests, the reviews of each task (a second agent)
 | 21 | The base does not follow the straight route in: 0.10-0.12 m outside at the approach pose | F2 plans it: its progress term outweighs the contour term on the arc (probe_f2.md, Task 6 review); not the clearance hinge, not the yaw-rate limit as such | Open (checkpoint 1) | Task 6 |
 | 22 | The record blamed the yaw-rate limit, and said the failed runs came in wide | Read off one run and one number each; the per-cell and per-run tables were not made first | Both corrected from the tables (Task 6 review) | Task 6 |
 | 23 | The set's report called script success "reached R4" | One flag for two questions | Both counts, `--gate-r4`; the time to R4 over the runs that reached it | Task 6 |
-| 24 | An aligned base turns away in the door's mouth and wedges (contour probe C1 seed 12, lower speed west seed 11) | B5 turns it against F2's plan, as in every door failure of the four sets; why is not shown | Open | Task 6 |
+| 24 | An aligned base turns away in the door's mouth and wedges (contour probe C1 seed 12, lower speed west seed 11) | B5 turns it against F2's plan, as in every door failure of the four sets: its plan's far end leaves F2's, then a front wheel's row against the door post binds there (F2 plans the wheel on B5's 0.12 m margin) and B5 turns out of it | Open: what moves the far end first; forks proposed | Task 6, row traces |
 | 25 | The premise (the door failures are the route's, 6 of 60) did not hold | Three of the six were goal 1's; the aligned-start test was slow as well as aligned; the gate asked more than 60 runs can show | The control: off at 0.6 reaches R4 in 59 of 60 | Task 6 |
+| 26 | The row trace could not show where the departure starts | It covered stages 1, 2, 5, 10; the first binding row is at stage 20 | `--row-trace-all`: every stage, on request | f686bd29 |
+| 27 | A first-order estimate put F2's pose 0.08-0.24 m inside B5's margin | The row's gradient extrapolated over 0.3 rad of yaw | F2's exact check: at the margin, not inside; estimates kept to poses within 3 cm and 0.05 rad | row traces |
