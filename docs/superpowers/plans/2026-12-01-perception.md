@@ -26,8 +26,8 @@ container; Python 3 + pytest for tools; the MuJoCo plant's `plant_campaign`; run
 leaves the given runs as they were (reference logs EQUAL after every task), so Anti-goal 1 holds. Records:
 [review-fixes/results.md](../../experiments/review-fixes/results.md), the roadmap's entries of 2026-12-03 and 2026-12-04.
 
-- **Landed, off by default:** the second collision loop only on request (F2 about 6.6 % faster, the same rows); the
-  passage approach in the router (`--route-approach`, slice 1, stopped: it adds nothing to the door count); the row trace
+- **Landed and active:** the collision pass counts the pairs beyond the budget only on request (F2 about 6.6 % faster,
+  the same rows; F2 never requests it). **Landed, off by default:** the passage approach in the router (`--route-approach`, slice 1, stopped: it adds nothing to the door count); the row trace
   at every stage (`--row-trace-all`) and the fork keys `medium_plan_extra`, `b5_medium_feasibility`,
   `b5_heading_weight` (diagnostics); F2's seeds side by side (`parallel_seeds` in medium.yaml, default 1): 4 workers make
   the plans of an unlimited budget (gap 160/160, door 57/60, beam 20/20) with F2's cycle p99 188 -> 82 ms one run at a
@@ -48,6 +48,62 @@ leaves the given runs as they were (reference logs EQUAL after every task), so A
   item 2 as their own slice (they change plans).
 - The `review-checks` worktree (off c1090a8, uncommitted, the env-gated review counters `MM_REVIEW_*` the pair-budget
   and clamp re-checks above use): the user has not decided what to keep.
+
+## Amendment 1 (2026-12-04, PROPOSED): before Task 7, and what Tasks 7-10 take from the reviews
+
+The perception review and the plant review of 2026-12-02 were checked against the code and the run logs (2026-12-03/04).
+What holds goes in here; what did not hold is left out (the coarsening as the stalls' cause: 17 of 18 door-then-beam
+runs at the box cap reached the goal and seed 9 never neared it; `lever_m` 2.0: the farthest panel corner is 1.65 m from
+the yaw axis and 1.58 m from the shoulder joints; the box-name churn: B5's depth guard is off).
+
+### Task 6b: before Task 7 (new)
+
+1. **The route-layer fixes** (uncommitted since 2026-12-02, carried across the merge): rebuild on the merged tree
+   (`--executor sequential`), the campaign's perception, generated-session and goal-manager tests, reference logs EQUAL
+   x3, a review of the diff, commit.
+2. **The stop check's sign rule:** an axis whose command opposes its executed velocity is never swept today. Sweep from
+   the executed velocities and from the commanded ones on the opposing axes; pass only if both pass. Test first: executed
+   +0.02, command -0.5 on one axis, an obstacle on the commanded side (passes today, must fail). B5's own rate clamp
+   keeps the real gap near a centimetre, but the check must not lean on B5.
+3. **Contacts the plant cannot see** (they make every "0 contact runs" so far blind to them):
+   - the campaign counts the physics substeps with a robot contact (`Plant::substep_contacts`) in each run's summary,
+     and `perception_stats`' contact gate uses them;
+   - the generated robot model pairs the panel with B5's four `self_links` and the distal arm links with the base's
+     geoms (today robot geoms collide only through the panel-base pairs); a self-clearance in the ground truth beside
+     the world one; checked contact-free in the qualified poses; reference logs must stay EQUAL (pairs that never touch
+     change nothing), else the given baselines are redone;
+   - the run-log writer checks the stream after every write, flush and close, and `plant_campaign` writes
+     `summary.json` only after a clean close (a full disk must not leave a truncated log beside a passing summary).
+4. **The audit's oversized boxes** (Task 4-5 review I2): `overreach_max_m`, `excess_m3_max`, `excess_share_max` per run.
+5. **Records corrected:** the arm qualification's tolerance is 2 mrad (about 3 mm at the panel corner), not 2 mm; the
+   envelope's top speed is 0.3 m/s (F2 drives at 0.8 of it), so the 0.26 m/s braking qualification covers the cruise;
+   173 of 260 runs with an unknown obstacle reached the box cap, not every run; B5's depth guard (the per-name state) is
+   off by default.
+6. **The arm qualification widened:** from the fastest joint speeds the shipped stack produces (measured from the given
+   ensembles' logs first), and one combined base, yaw and arm braking case.
+
+### Changes to Tasks 7-10
+
+- **Task 7:** the late-box test places the box by the stopping budget (detection 2.1 s at 0.26 m/s plus the stopping
+  distance from the robot's front), one case with room (hold, no contact) and one without (incident); a re-plan is
+  requested only after a refusal lasting 1 s AND when the blocking obstacle is a static box reaching into the route
+  band (not a track, not overhead); the given condition with the check on counts refusal episodes, and if the tight
+  cells show false holds the check's arm stop follows `safe_arm_hold`'s faster stops (measure first). The given
+  baselines are redone with the substep contact count (the runs themselves are unchanged). `parallel_seeds` stays 1
+  through this phase unless the user rules otherwise (it changes F2's plans, so every baseline would be redone).
+- **Tasks 8-9:** the tracker clusters in the horizontal plane (radius about 0.25-0.30 m, z 0.10-2.0 m); a single
+  visible face is pushed back along the sensor ray to a worker-sized footprint (0.5 x 0.5 m, at least 1.8 m high) so
+  face switches do not inject velocity spikes; only worker-sized clusters are held out of the layer as candidates, and a
+  candidate that turns out static keeps its accumulated confirmation; a velocity dead band after a few near-still scans;
+  coasting decays after 0.5 s; track points leave `occupied` but keep their rays in `clearing`. For movers the stop
+  check accepts a command no worse than holding (per obstacle). The mover-time fixes in F2 (ledger, 2026-12-03) come
+  first, with their design decision. One worker cell runs with a non-yielding worker (a plant option) as a stress case.
+- **Task 10:** the occlusion count reports both "any corner shadowed" and "every corner and the centre shadowed".
+- **Deferred to the plant's own backlog** (not this phase): lidar realism stress profile (mixed pixels, dropout,
+  extrinsic tilt), the base-acceleration feedforward ablation, roll/pitch and wheel-contact logging, the BVH ray bound
+  speedup.
+- **Held** (user 2026-12-03): a fast confirmation tier near the robot waits for the tracker (a walking worker dwells
+  about 0.6 s in a voxel, so a short confirmation would leave walls behind it).
 
 ## Global Constraints
 
