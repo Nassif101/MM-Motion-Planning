@@ -1821,6 +1821,30 @@ Keep old variant as baseline? the representation and backend options remain in `
 Follow-up: Task 12 (closed loop): motion quality for both arm masks; Phase 6: tilted openings, contact points.
 References: [phase5a.md](experiments/medium-horizon/phase5a.md) "Open-loop bench, solver and seeds".
 
+## 2026-12-04 - F2's seeds side by side (review plan item 2): the same plans in a third of the time
+
+Phase: review plan item 2 (branch `review-fixes`)
+Component: `mobile_manipulator_medium` (`SeedLanes`, `SeedPool`, `MediumPlanner::plan` rounds, medium.yaml
+`parallel_seeds`), `mobile_manipulator_campaign` (Plans `lanes`, summary `medium_round_wall_s`, `--iteration-budget 0`)
+Problem / hypothesis: F2 gains on the gaps with more SCP iterations per cycle (budget 120: gap 160 of 160 against 155, B5's
+infeasible fallbacks 1,526 to 0, the smallest clearance doubled, door and beam unchanged), but serially those iterations
+take its p99 to 284 ms, past the 0.28 s cap: they sit in the 3-5 % of cycles that solve all six seeds.
+Variants considered: (A) the seeds a cycle already solves, side by side (chosen by the user); (B) every seed every cycle
+side by side (not built); five seeds in today's 30 iterations (lost the door, 44 of 60).
+Decision: (user, 2026-12-04) design A approved; built behind `parallel_seeds` (default 1, today's F2). The default is the
+user's to change.
+Reason: with 4 workers F2 makes exactly today's plans without a budget (tests; 12 recorded budget-120 runs bit for bit),
+so the budget-120 outcomes hold (gap 160/160, door 57/60 as today, beam 20/20), and its cycle p99 falls from 188 to 82 ms
+one run at a time and from 244 to 131 ms four at once, with no cycle cut by the cap.
+Benchmark scenario(s): E3's eight gap cells, `corpus_door.json`, `v2_low_beam_123_nav`; the real-clock timing set.
+Metrics before / after: see Reason; ThreadSanitizer clean.
+Trade-offs / regressions: four cores busy briefly in the six-seed cycles; live under ROS beside B5 and Unity not measured.
+Keep old variant as baseline? Yes: `parallel_seeds` 1 is today's F2 (reference logs EQUAL).
+Follow-up: the user's decision on the default (and on a live check); the consistency items (F2's yaw-acceleration row,
+DAQP's `primal_init`) as their own slice.
+References: [review-fixes/results.md](experiments/review-fixes/results.md) ("Review plan item 2"),
+[design](superpowers/specs/2026-12-04-parallel-seed-bank-design.md), [plan](superpowers/plans/2026-12-04-parallel-seed-bank.md).
+
 ## 2026-12-04 - Why B5 leaves F2's plan in the door's mouth: a knife-edge at the post; closed without a fix
 
 Phase: review plan, after item 1 (branch `review-fixes`)

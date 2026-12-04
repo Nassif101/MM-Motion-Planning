@@ -320,6 +320,42 @@ escalations: the incumbent and a seed, then four more; the design review). That 
 parallel bank's case, now measured: the seeds of a cycle on separate threads with a deterministic merge, to give F2 the
 iterations within the cap.
 
+## Review plan item 2: F2's seeds side by side, built (2026-12-04)
+
+Design docs/superpowers/specs/2026-12-04-parallel-seed-bank-design.md (approach A: the seeds a cycle already solves, on
+parallel workers), plan docs/superpowers/plans/2026-12-04-parallel-seed-bank.md, executed continuously with a subagent
+review per task (user, 2026-12-04). `parallel_seeds` in medium.yaml, default 1: today's F2, the reference logs EQUAL after
+every task. Commits 6527a290..e6dd1474 and the review fixes.
+
+**The same plans, in parallel.** With 4 workers F2 publishes exactly the plans of today's F2 without a binding budget:
+- tests: the angled door and the low beam (4 workers against 1, no budget), door B on the shipped medium.yaml (4 workers
+  at 30 against 1 at 120: 132 plans, an escalation, 24 seeds merged into the incumbent's slot), bit for bit;
+- the campaign check: the 12 recorded budget-120 runs with the most escalations (6 gap `straight_4`, 4 door, up to 230
+  escalations; 2 also with 6 workers) rerun with 4 workers at the campaigns' budget 30: every frame after the Hello the
+  same (about 66,000 frames, 3,410 plans). The budget-120 sets therefore stand for the outcome gate: gap 160 of 160
+  (`straight_4` 20), door R4 57 of 60 (today 57), beam 20 of 20, no contact.
+
+**The clock** (the real clock: `--iteration-budget 0`, the 0.28 s cap only; the door's 3 cells x 3 seeds and the gap's 8
+cells x 1 seed per arm; experiment_runs/review_fixes/seed_gate/timing):
+
+| F2 cycle (ms) | 1 worker | 4 workers | 6 workers |
+|---|---|---|---|
+| One run at a time: p50 / p99 / max | 37 / 188 / 248 | 27 / **82** / 105 | 27 / **80** / 104 |
+| Four runs at once: p50 / p99 / max | 49 / 244 / 284 | 37 / **131** / 202 | 36 / **134** / 168 |
+| Cycles over 210 ms (one / four at once) | 0.26 % / 1.79 % | 0 / 0 | 0 / 0 |
+| Cycles cut by the cap (one / four at once) | 0 / 9 | 0 / 0 | 0 / 0 |
+
+Every arm reached its goals in 17 of 17 runs. Heat: within each arm the first and last thirds agree (p90 within 4 ms), and
+the 1-worker arm rerun at the very end (after the hottest stretch) matched the first (p50 37, p90 71, p99 157 against 188).
+**The gate is met** for 4 and 6 workers: p99 under 210 ms (75 % of the cap) and no cycle cut, one run at a time and also
+four at once. Six workers add nothing over four (the escalation's round 2 has at most 4 seeds). Not measured: live under
+ROS beside B5 and Unity, where F2 shares the performance cores (the session plans while the plant waits, so these are a
+lower bound); the default stays 1 until the user decides.
+
+**Thread safety:** a ThreadSanitizer build of the vendored DAQP, B5's library and F2 ran the pool's, the planner's and the
+rounds' tests (2 and 4 workers, door B on the shipped config) with no warning; the system FCL and libccd, not instrumented,
+hold no mutable global state on the path (a function-local lookup table, a solver per call, a read-only origin).
+
 ## Problems and resolutions
 
 Found by: the design spike, the tests, the reviews of each task (a second agent), or the offline sets. Commits on
@@ -355,3 +391,9 @@ Found by: the design spike, the tests, the reviews of each task (a second agent)
 | 26 | The row trace could not show where the departure starts | It covered stages 1, 2, 5, 10; the first binding row is at stage 20 | `--row-trace-all`: every stage, on request | f686bd29 |
 | 27 | A first-order estimate put F2's pose 0.08-0.24 m inside B5's margin | The row's gradient extrapolated over 0.3 rad of yaw | F2's exact check: at the margin, not inside; estimates kept to poses within 3 cm and 0.05 rad | row traces |
 | 28 | The record said the far end turns before any row binds, the wheel first, and B5 pulled towards the router's route | The first-row search looked at base rows only; the route claim was not checked against `MediumSwitch` | The panel's row binds first in 4 of 7; B5 follows F2's own path (review) | row traces |
+| 29 | Five seeds in today's 30 iterations lost the door (44 of 60) | Fresh seeds with about 5 iterations won 45 % of the cycles; the door's mouth takes such plans badly | Not built; the gain needs the iterations (the bank had no door loss) | seed controls |
+| 30 | A larger iteration budget alone passed every set but took F2's p99 to 284 ms | All of it in the 3-5 % of cycles that solve six seeds one after another | The seeds of a cycle side by side (`parallel_seeds`): p99 82 ms with 4 workers | seed controls, item 2 |
+| 31 | The design claimed 2 workers never cut a seed and that `capped` keeps its meaning | It overlooked the escalation's four round-2 seeds and lanes ending at exactly 0 | Equivalence from 4 workers; `capped` only for a seed not started or interrupted (design review) | design |
+| 32 | A cycle that reused the last plan would have published that plan's round trace | The stale path copied this cycle's seeds but not its rounds | Copied; Planner.AStaleCycleTracesItsOwnRounds (fails without the fix) | 663cc1df |
+| 33 | The rethrow test could not tell the lowest index from the first in time | Both throwing jobs ran on one worker | RethrowsByIndexNotByTime: the higher index throws first | cd2880e2 |
+| 34 | The timing arms ran one after another, so heat could favour the first | The driver ran the arms in sequence | The 1-worker arm rerun at the end: the same (Task 4 review) | seed gate |
