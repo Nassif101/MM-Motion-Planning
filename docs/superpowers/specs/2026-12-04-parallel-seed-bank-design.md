@@ -1,6 +1,6 @@
 # F2's seeds side by side (review plan item 2, approach A)
 
-Status: draft for the user's approval (2026-12-04). Branch `review-fixes`. Evidence:
+Status: approved by the user (2026-12-04), after the user's agent's review (taken in 078ae5de). Branch `review-fixes`. Evidence:
 [results.md, "Review plan item 2"](../../experiments/review-fixes/results.md).
 
 ## Why
