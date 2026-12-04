@@ -1907,7 +1907,9 @@ The control (user's word, approach off at `speed_fraction` 0.6): R4 in 59 of 60,
 the count; every door failure of the four sets (6 of 238 crossings) is a base that leaves F2's plan in the mouth by 0.21 rad or
 more, every success by 0.145 or less.
 Rulings (user, 2026-12-03): the door is judged on the R4 goal, 58 of 60 with no cell under 19.
-Follow-up (proposed, open): stop the approach at slice 1 (off by default); find why B5 leaves F2's plan in the mouth.
+Decision (user, 2026-12-04): the passage approach stops at slice 1, off by default and kept; no slice 2. Next: why B5 leaves F2's
+plan in the door's mouth (from the logs first), then the parallel seed bank (plan item 2), its control runs agreed before any
+design.
 References: [review-fixes/results.md](experiments/review-fixes/results.md).
 
 ## 2026-12-01 - F1 (dense) and F3 (MINCO) do not replace F2
