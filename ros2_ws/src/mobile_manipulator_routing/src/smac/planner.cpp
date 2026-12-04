@@ -23,7 +23,7 @@ const char * to_string(SmacPlannerLattice::Outcome outcome)
 }
 
 SmacPlannerLattice::SmacPlannerLattice(const LatticeSettings & settings, double costmap_resolution)
-: settings_(settings), collision_checker_(nullptr, 72u)
+: settings_(settings), collision_checker_(nullptr, 72u)  // 72: the campaign's lattice_test_heading repeats this count
 {
   tolerance_ = settings.tolerance;
   int max_on_approach_iterations = settings.max_on_approach_iterations;

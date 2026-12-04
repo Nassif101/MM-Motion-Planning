@@ -164,10 +164,19 @@ std::vector<std::size_t> search_start_cells(const mobile_manipulator_routing::Gr
                                             const mobile_manipulator_routing::Point2 & cell_centre,
                                             double max_point_step_m);
 
-// Route-layer review I-B, route-layer-2 review m1 and m2: how often a goal whose adoption connector is blocked is
-// planned again. A search from the same pose on the same map gives the same plan and the same blocked connector, so a
-// robot at rest is not re-planned without bound (a re-plan every tick until the deadline), and one that keeps moving a
-// little is not either.
+// Route-layer-3 review I-1: how many of `route`'s leading poses are its start part for `cells` (ascending: the cells a
+// search's start cleared): the poses before the first motion from one pose to the next whose sweep, as the swept
+// validation samples it with `footprint`, touches none of the cells. Every pose of a route that never leaves the
+// cells; none without cells.
+std::size_t route_start_part(const mobile_manipulator_routing::GridSnapshot & grid,
+                             const mobile_manipulator_routing::FootprintChecker & footprint,
+                             const std::vector<mobile_manipulator_routing::Pose2> & route,
+                             const std::vector<std::size_t> & cells, double max_point_step_m);
+
+// Route-layer review I-B, route-layer-2 review m1 and m2, route-layer-3 review m2: how often and how long a goal whose
+// adoption connector is blocked is planned again. A search from the same pose on the same map gives the same plan and
+// the same blocked connector, so a robot at rest is not re-planned without bound (a re-plan every tick until the
+// deadline), and one that keeps moving a little is not either.
 class BlockedConnectors
 {
 public:
@@ -176,21 +185,28 @@ public:
   // them a start pose gives the same cells but for rounding).
   static constexpr int kPerPlace = 3;
   static constexpr double kPlaceM = 1e-3, kPlaceRad = 1e-3;
-  // Of one goal since its last adopted route, wherever the robot was. A robot that brakes while it is re-planned moves
-  // on between its blocked checks (a search that spans ticks ends some centimetres behind it, and the connector's turn
-  // back towards the search's start is blocked wherever something stands within the base's circumscribed radius: in
-  // a doorway), so this is above what a brake can take: about 0.5 to 1 s, a blocked check every second tick at most.
-  static constexpr int kPerGoal = 50;
-  // The adoption check of `goal` from `pose` found the connector blocked. True: the goal is planned again (counted);
-  // false: a cap is reached and the goal fails with reason().
-  bool replan(std::uint64_t goal, const mobile_manipulator_routing::Pose2 & pose);
+  // Of one goal, wherever the robot was: the simulated time since its first blocked check after its last adopted
+  // route. A robot that brakes while it is re-planned moves on between its blocked checks (the connector's turn back
+  // towards the search's start is blocked wherever something stands within the base's circumscribed radius: in a
+  // doorway), and a blocked check can come every tick (a search and its adoption check can end in the tick they
+  // start in), so a count of checks bounds no brake. The bound is the longest brake and time to plan from rest after
+  // it: 0.46 m/s, the fastest the base was measured (perception Task 6b: the arm's swing pushes the wheeled base past
+  // its command), over the envelope's worst_case_linear_decel_mps2 of 0.25 (nav_operating_envelope.yaml) is 1.84 s;
+  // about 3 s more for the plant to settle and a search that spans ticks to end from the place of rest. A robot at
+  // rest sooner ends on the count per place.
+  static constexpr double kPerGoalS = 5.0;
+  // The adoption check of `goal` from `pose` at the simulated `time` found the connector blocked. True: the goal is
+  // planned again (counted); false: a bound is reached and the goal fails with reason().
+  bool replan(std::uint64_t goal, const mobile_manipulator_routing::Pose2 & pose, double time);
   std::string reason() const;  // after replan() returned false
   void clear();                // a route was adopted; a new run
 private:
   bool counting_ = false;
   std::uint64_t goal_ = 0;
   mobile_manipulator_routing::Pose2 place_;  // the robot's at the first blocked check of the place
-  int here_ = 0, total_ = 0;                 // re-plans from the place, of the goal
+  int here_ = 0;                             // re-plans from the place
+  double since_ = 0.0;                       // the time of the goal's first blocked check
+  bool late_ = false;                        // the last check came more than kPerGoalS after it
 };
 
 // E2 Task 9 (T7): one B5 cycle's timing sample for the summary: (QP solve, cycle) seconds. The cycle is
@@ -321,14 +337,20 @@ private:
   // itself stands on, so a search never starts inside an obstacle confirmed late. `route_layer_` is the layer as it
   // arrived (empty: none yet, the given condition always), `route_cleared_` its Occupied cells the current map leaves
   // Free, `clearing_footprint_` the polygon the planner tests at the start (see reset). Route-layer review I-A and
-  // route-layer-2 reviews I-1, I-2: for a search's start (`search_start`) the robot also stands on the cells its
-  // footprint sweeps in the turn to the headings the search starts from and is tested at; a layer clears the robot's
-  // own footprint only, unless the robot still stands where the tracked route's search started (apply_route_layer).
+  // route-layer-2 reviews I-1, I-2: for a search's start the robot also stands on the cells its footprint sweeps in
+  // the turn to the headings the search starts from and is tested at (search_start_band); a layer clears the robot's
+  // own footprint only. Route-layer-3 review I-1: except that the last search's cells (`search_cells_`, taken when it
+  // started; empty before the first layer) stay cleared for the route that search gave while the robot is on the
+  // route's start part: `tracked_route_`'s poses before `tracked_start_part_` (route_start_part; 0: none). That is
+  // keyed on the route, never on where the robot is: a new search (a new goal, a re-plan), an invalidated route and a
+  // new run end it, and a goal that is not tracking (failed, reached, planned) has no such part.
   std::vector<mobile_manipulator_routing::Cell> route_layer_;
   std::vector<std::size_t> route_cleared_;
   std::unique_ptr<mobile_manipulator_routing::FootprintChecker> clearing_footprint_;
-  std::vector<std::size_t> observed_under_robot(bool search_start) const;
-  std::optional<mobile_manipulator_routing::Pose2> search_start_;  // the robot's pose when the last search started
+  std::vector<std::size_t> search_start_band() const;
+  std::vector<std::size_t> observed(const std::vector<std::size_t> & cells) const;
+  std::vector<std::size_t> search_cells_;
+  std::size_t tracked_start_part_ = 0;
   void rebuild_route_map(std::vector<std::size_t> cleared);  // a new grid revision and its checker
   // before a search starts: the map cleared for where the robot is now, and (review I4) the Smac planner on that map
   void prepare_route_planner();

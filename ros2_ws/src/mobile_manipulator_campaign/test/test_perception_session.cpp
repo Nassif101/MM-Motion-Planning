@@ -4,9 +4,12 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <cmath>
 #include <fstream>
 #include <functional>
 #include <iostream>
+#include <memory>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <utility>
@@ -437,6 +440,61 @@ TEST(FootprintCells, OfATurnInPlaceAreBothEndsAndTheSweepBetween)
   EXPECT_TRUE(includes(swept(pose, -0.3, 600, step + 1e-9), further));
 }
 
+TEST(RouteStartPart, EndsAtTheFirstMotionClearOfTheSearchsCells)
+{
+  // route-layer-3 review I-1: how far along its route a robot keeps the cells its search cleared. 200 x 80 cells of
+  // 5 cm from (-2, -2); the base's rectangle. The robot at 0.2 rad; its search's cells are those of its turn to the
+  // heading 0. The route: that turn, then east at the heading 0, a pose every 5 cm for 3 m.
+  const int w = 200, h = 80;
+  const double r = 0.05, step = 0.0125;
+  const std::vector<mr::Cell> open(static_cast<std::size_t>(w) * h, mr::Cell::Free);
+  const auto grid = std::make_shared<const mr::GridSnapshot>(w, h, r, mr::Point2{-2.0, -2.0}, open);
+  mr::Polygon polygon{{-0.46, -0.385}, {0.46, -0.385}, {0.46, 0.385}, {-0.46, 0.385}};
+  const mr::FootprintChecker checker(grid, polygon);
+  const mr::Pose2 start{0.313, -0.207, 0.2};
+  const auto cells = mmc::footprint_cells(*grid, checker, start, {0.0}, step);
+  std::vector<mr::Pose2> route{start};
+  for (int i = 0; i <= 60; ++i) route.push_back({start.x + 0.05 * i, start.y, 0.0});
+  const std::size_t part = mmc::route_start_part(*grid, checker, route, cells, step);
+  // the oracle: the swept validation's own check of one motion on a map whose only obstacles are those cells
+  auto marked = open;
+  for (const std::size_t index : cells) marked[index] = mr::Cell::Occupied;
+  const mr::FootprintChecker oracle(std::make_shared<const mr::GridSnapshot>(w, h, r, mr::Point2{-2.0, -2.0}, marked), polygon);
+  const auto touches = [&](const mr::Pose2 & a, const mr::Pose2 & b) {
+    auto check = oracle.motion({a, b}, step);
+    auto status = mr::CheckStatus::Pending;
+    while (status == mr::CheckStatus::Pending) {
+      std::size_t budget = 1u << 20;
+      status = check.advance(budget);
+    }
+    return status == mr::CheckStatus::Blocked;
+  };
+  // every motion before the part's end touches the cells and the one from its end does not: the robot has driven its
+  // own length (0.92 m), the turn's reach ahead of it (8 cm) and the cells' rounding. Mutants: no start part (0); the
+  // whole route (62)
+  ASSERT_LT(part + 1, route.size());
+  for (std::size_t i = 0; i < part; ++i) EXPECT_TRUE(touches(route[i], route[i + 1])) << i;
+  EXPECT_FALSE(touches(route[part], route[part + 1]));
+  EXPECT_GT(route[part].x - start.x, 0.92);
+  EXPECT_LT(route[part].x - start.x, 1.15);
+  // a route that comes back through the cells (on to 3 m, then backwards on the same line): the part ends at the
+  // first motion clear of them. What the route does there later is checked on the map as it is. Mutant: the part up
+  // to the last motion that touches the cells (the whole route here)
+  auto back = route;
+  for (int i = 59; i >= 0; --i) back.push_back({start.x + 0.05 * i, start.y, 0.0});
+  ASSERT_TRUE(touches(back[back.size() - 2], back.back()));
+  EXPECT_EQ(mmc::route_start_part(*grid, checker, back, cells, step), part);
+  // the sweep between two poses counts: from 1.3 m west of the cells to 1.7 m east of them in one motion. Mutant:
+  // the poses alone (0)
+  const std::vector<mr::Pose2> across{{start.x - 1.3, start.y, 0.0}, {start.x + 1.7, start.y, 0.0}, {start.x + 2.0, start.y, 0.0}};
+  ASSERT_FALSE(touches(across[0], across[0]));
+  ASSERT_FALSE(touches(across[1], across[1]));
+  EXPECT_EQ(mmc::route_start_part(*grid, checker, across, cells, step), 1u);
+  // a route that never leaves the cells is its start part to the end; without cells there is none
+  EXPECT_EQ(mmc::route_start_part(*grid, checker, {start, {start.x, start.y, 0.0}}, cells, step), 2u);
+  EXPECT_EQ(mmc::route_start_part(*grid, checker, route, {}, step), 0u);
+}
+
 TEST(StartHeading, IsTheLatticeHeadingTheSmacPortStartsFrom)
 {
   // review I-A: the 16 headings of diff_5cm.json (0, atan(1/2), pi/4, atan(2) in each quarter: not evenly spaced)
@@ -537,41 +595,62 @@ TEST(SearchStartCells, ReachTheHeadingSmacTestsAtTheRobotsPlaceAndAtItsCellsCent
   EXPECT_TRUE(includes(both(swept(pose, tested - pose.yaw, 400, step + 1e-9), swept(centred, tested - pose.yaw, 400, step + 1e-9)), cells));
 }
 
-TEST(BlockedConnectors, AreReplannedSoOftenFromOnePlaceAndSoOftenForOneGoal)
+TEST(BlockedConnectors, AreReplannedSoOftenFromOnePlaceAndSoLongForOneGoal)
 {
-  // route-layer review I-B, route-layer-2 review m1 and m2
+  // route-layer review I-B, route-layer-2 review m1 and m2, route-layer-3 review m2 (simulated times)
   using mmc::BlockedConnectors;
-  const auto replans = [](BlockedConnectors & count, std::uint64_t goal, const std::function<mr::Pose2(int)> & pose) {
+  // the re-plans of a goal whose connector is blocked at every check, one check every `period_s` from `t0`
+  const auto replans = [](BlockedConnectors & count, std::uint64_t goal, double t0, double period_s,
+                          const std::function<mr::Pose2(int)> & pose) {
     int n = 0;
-    while (n < 1000 && count.replan(goal, pose(n))) ++n;
+    while (n < 100000 && count.replan(goal, pose(n), t0 + n * period_s)) ++n;
     return n;
   };
-  // a robot at rest (within 1 mm and 1 mrad of the first blocked pose): three re-plans, then the goal fails
+  // the checks within kPerGoalS of the first one (the periods below do not divide it: no check at the bound itself)
+  const auto within = [](double period_s) { return static_cast<int>(std::floor(BlockedConnectors::kPerGoalS / period_s)) + 1; };
+  const auto still = [](int) { return mr::Pose2{2.0, 3.0, 0.5}; };
+  const auto moving = [](int i) { return mr::Pose2{2.0 + 2e-3 * i, 3.0, 0.5}; };  // 2 mm between two checks
+  const double tick = 0.02, busy = 0.03, slow = 0.7;
+  // a robot at rest (within 1 mm and 1 mrad of the first blocked pose): three re-plans, then the goal fails, whether a
+  // check comes every tick or a search takes 0.7 s
   BlockedConnectors rest;
-  EXPECT_EQ(replans(rest, 1, [](int i) { return mr::Pose2{2.0 + 3e-4 * i, 3.0, 0.5 - 3e-4 * i}; }), BlockedConnectors::kPerPlace);
+  EXPECT_EQ(replans(rest, 1, 0.0, tick, [](int i) { return mr::Pose2{2.0 + 3e-4 * i, 3.0, 0.5 - 3e-4 * i}; }), BlockedConnectors::kPerPlace);
   EXPECT_EQ(rest.reason().rfind("connector_blocked", 0), 0u);
-  // a robot that moves 2 mm between its blocked checks is at a new place every time, and stops at the goal's total.
-  // Mutants: the count per goal only, without the place (3 here: a robot braking would fail); no total (1000)
-  BlockedConnectors moving;
-  EXPECT_EQ(replans(moving, 1, [](int i) { return mr::Pose2{2.0 + 2e-3 * i, 3.0, 0.5}; }), BlockedConnectors::kPerGoal);
-  EXPECT_EQ(moving.reason().rfind("connector_blocked", 0), 0u);
-  EXPECT_NE(moving.reason(), rest.reason());
-  BlockedConnectors turning;  // 2 mrad on the spot is a move as well. Mutant: the yaw left out of the place
-  EXPECT_EQ(replans(turning, 1, [](int i) { return mr::Pose2{2.0, 3.0, 0.5 + 2e-3 * i}; }), BlockedConnectors::kPerGoal);
+  BlockedConnectors resting;
+  EXPECT_EQ(replans(resting, 1, 0.0, slow, still), BlockedConnectors::kPerPlace);
+  // a robot that moves between its blocked checks is at a new place every time: it is re-planned until more than
+  // kPerGoalS of simulated time have passed since its first blocked check, however many checks that takes. Mutants: a
+  // total by count (round 2's 50: a brake with a check every tick or two fails the goal, 50 instead of 167 here; a
+  // robot that creeps with a check every 0.7 s is re-planned for 35 s, 50 instead of 8); the count per goal only,
+  // without the place (3); no bound (100000)
+  ASSERT_GT(within(busy), 50);
+  ASSERT_LT(within(slow), 50);
+  ASSERT_GT(within(slow), BlockedConnectors::kPerPlace);
+  BlockedConnectors braking;
+  EXPECT_EQ(replans(braking, 1, 0.0, busy, moving), within(busy));
+  EXPECT_EQ(braking.reason().rfind("connector_blocked", 0), 0u);
+  EXPECT_NE(braking.reason(), rest.reason());
+  BlockedConnectors creeping;
+  EXPECT_EQ(replans(creeping, 1, 0.0, slow, moving), within(slow));
+  // the time runs from the first blocked check, not from the run's start. Mutant: the time of the check itself (0)
+  BlockedConnectors late;
+  EXPECT_EQ(replans(late, 1, 100.0, slow, moving), within(slow));
+  BlockedConnectors turning;  // 2 mrad on the spot is a move as well. Mutant: the yaw left out of the place (3)
+  EXPECT_EQ(replans(turning, 1, 0.0, slow, [](int i) { return mr::Pose2{2.0, 3.0, 0.5 + 2e-3 * i}; }), within(slow));
   // a drift of 0.6 mm a check: the place is where its first blocked check was, so the third check is at a new place
-  // (review m2: the total bounds this). Mutant: the place following the last pose (3: the robot never leaves it)
+  // (review m2: the time bounds this). Mutant: the place following the last pose (3: the robot never leaves it)
   BlockedConnectors drifting;
-  EXPECT_EQ(replans(drifting, 1, [](int i) { return mr::Pose2{2.0 + 6e-4 * i, 3.0, 0.5}; }), BlockedConnectors::kPerGoal);
-  // another goal has its own counts. Mutant: the total kept across goals (0)
-  EXPECT_EQ(replans(moving, 2, [](int i) { return mr::Pose2{2.0 + 2e-3 * i, 3.0, 0.5}; }), BlockedConnectors::kPerGoal);
-  EXPECT_EQ(replans(rest, 2, [](int) { return mr::Pose2{2.0, 3.0, 0.5}; }), BlockedConnectors::kPerPlace);
-  // an adopted route starts both again. Mutant: clear() keeping the total
+  EXPECT_EQ(replans(drifting, 1, 0.0, slow, [](int i) { return mr::Pose2{2.0 + 6e-4 * i, 3.0, 0.5}; }), within(slow));
+  // another goal has its own counts and its own time. Mutant: the first check's time kept across goals (0)
+  EXPECT_EQ(replans(creeping, 2, 50.0, slow, moving), within(slow));
+  EXPECT_EQ(replans(rest, 2, 50.0, tick, still), BlockedConnectors::kPerPlace);
+  // an adopted route starts both again. Mutant: clear() keeping the first check's time (1: only the check at the bound)
   BlockedConnectors adopted;
-  for (int i = 0; i < BlockedConnectors::kPerGoal - 1; ++i) ASSERT_TRUE(adopted.replan(1, {2.0 + 2e-3 * i, 3.0, 0.5}));
+  for (int i = 0; i < within(slow); ++i) ASSERT_TRUE(adopted.replan(1, moving(i), i * slow));
   adopted.clear();
-  EXPECT_EQ(replans(adopted, 1, [](int i) { return mr::Pose2{2.0 + 2e-3 * i, 3.0, 0.5}; }), BlockedConnectors::kPerGoal);
+  EXPECT_EQ(replans(adopted, 1, (within(slow) - 1) * slow, slow, moving), within(slow));
   adopted.clear();
-  EXPECT_EQ(replans(adopted, 1, [](int) { return mr::Pose2{2.0, 3.0, 0.5}; }), BlockedConnectors::kPerPlace);
+  EXPECT_EQ(replans(adopted, 1, 200.0, tick, still), BlockedConnectors::kPerPlace);
 }
 
 namespace
@@ -590,6 +669,40 @@ std::unique_ptr<mmc::Session> yard_session(double yaw = 0.0, const Eigen::Vector
 mmc::GoalSubmission east_goal(const mmc::Session & s, double x)
 {
   return {s.goal_manager().epoch(), "test", 1, {x, -5.5, 0.0}, 120.0};
+}
+
+// The Occupied cells of `layer` (the perception's route cells on `grid`) in a robot's turn in place from `pose` to
+// `heading` (the short way) and not under the robot. The polygon is what a layer clears under the robot: the
+// footprint grown by 1.77 cm (a rectangle: each vertex outward). The cells are those it touches at some heading of
+// the turn (sampled every 0.2 degrees) and not at the pose. A search's start clears these and some more (the heading
+// Smac tests at, the cell's centre, the sampling's dilation).
+std::vector<mr::CellIndex> cells_in_the_turn(const mr::GridSnapshot & grid, const std::vector<mr::Cell> & layer,
+                                             const std::vector<Eigen::Vector2d> & footprint, const Eigen::Vector3d & pose,
+                                             double heading)
+{
+  auto grown = footprint;
+  for (auto & p : grown) p += 0.0177 * Eigen::Vector2d(p.x() < 0 ? -1.0 : 1.0, p.y() < 0 ? -1.0 : 1.0);
+  const double turn = std::remainder(heading - pose.z(), 2.0 * M_PI);
+  const int samples = std::max(1, static_cast<int>(std::ceil(std::abs(turn) / 0.0035)));
+  std::vector<mr::CellIndex> cells;
+  for (int y = 0; y < grid.height(); ++y)
+    for (int x = 0; x < grid.width(); ++x) {
+      if (layer[static_cast<std::size_t>(y) * grid.width() + x] != mr::Cell::Occupied) continue;
+      const Eigen::Vector2d lo(grid.origin().x + x * grid.resolution(), grid.origin().y + y * grid.resolution());
+      const Eigen::Vector2d hi = lo + Eigen::Vector2d::Constant(grid.resolution());
+      if (footprint_touches(grown, pose, lo, hi)) continue;
+      bool touched = false;
+      for (int k = 1; k <= samples && !touched; ++k)
+        touched = footprint_touches(grown, {pose.x(), pose.y(), pose.z() + turn * k / samples}, lo, hi);
+      if (touched) cells.push_back({x, y});
+    }
+  return cells;
+}
+
+long occupied_in(const mr::GridSnapshot & grid, const std::vector<mr::CellIndex> & cells)
+{
+  return std::count_if(cells.begin(), cells.end(), [&](const mr::CellIndex & cell) {
+    return grid.occupancy(cell.x, cell.y) == mr::Cell::Occupied; });
 }
 }  // namespace
 
@@ -748,90 +861,293 @@ TEST(Session, AnObstacleConfirmedBesideARobotBetweenTwoLatticeHeadingsDoesNotFai
   EXPECT_EQ(s.summary().value("plant_contacts", -1), 0);
 }
 
-TEST(Session, ALayerWhileTheRobotDrivesItsRouteClearsItsOwnFootprintOnly)
+namespace
 {
-  // route-layer-2 review I-2: the turn to the lattice heading is cleared where a search starts, not under a robot on
-  // its way. The robot at 0.15 rad; a body stands 8 cm off its left rear corner (x -6.0 to -5.4, y from -5.115):
-  // beyond the robot's own footprint, inside the turn to the lattice heading 0. B5 does not hold the robot there. A
-  // goal 4 m along the robot's heading is planned with the turn's cells cleared (Smac needs that) and its route starts
-  // with that turn; the robot drives off. The next layer finds it away from the search's start: it clears the robot's
-  // own footprint only, so the body's cells beside the corner are in the map again and block the route's first poses.
-  // (While the robot stands where its search started the turn stays cleared: the test of the held robot above.)
-  // Layers arrive every 0.5 s when the perception's cells have changed: a second body, 3 m off the route, is moved
-  // to and fro (1 m, every 0.5 s), and the goal is given 0.2 s after a layer, so the next one finds the robot just
-  // under way.
-  auto session = yard_session(0.14);
-  mmc::Session & s = *session;
-  s.move_body("reserved/0", {-5.7, -4.815, 0.0}, 0.0);
+// The robot at 0.14 rad in the yard; a body stands 8 cm off its left rear corner (x -6.0 to -5.4, y from -5.115):
+// beyond the robot's own footprint, inside its turn to the lattice heading 0. B5 does not hold the robot there.
+// Layers arrive every 0.5 s when the perception's cells have changed: a second body, 3 m off the way east, is moved
+// to and fro (1 m, every 0.5 s). drive_off(): a goal 4 m east, given 0.2 s after a layer so that the next one finds
+// the robot just under way; it is planned with the turn's cells cleared (Smac needs that), and its route starts with
+// that turn and runs through those cells.
+struct RobotBesideABody
+{
+  std::unique_ptr<mmc::Session> session = yard_session(0.14);
+  std::vector<json> events;
+  int ticks = 0;
+  Eigen::Vector3d start = Eigen::Vector3d::Zero();  // the robot's pose when the goal is given
+  std::vector<mr::CellIndex> beside;                // the body's cells in the turn to the lattice heading 0 there
+
+  // one tick with the second body's move; its events (kept in `events` as well)
+  std::vector<json> tick()
+  {
+    if (++ticks % 25 == 0) session->move_body("reserved/1", {ticks % 50 == 0 ? -3.0 : -2.0, -2.5, 0.9}, 0.0);
+    session->advance();
+    auto now = session->take_events();
+    events.insert(events.end(), now.begin(), now.end());
+    return now;
+  }
+  static bool has(const std::vector<json> & some, const char * name)
+  {
+    return std::any_of(some.begin(), some.end(), [&](const json & e) { return e.at("event") == name; });
+  }
+  long count(const char * name) const
+  {
+    return std::count_if(events.begin(), events.end(), [&](const json & e) { return e.at("event") == name; });
+  }
+  double away() const { return (session->plant().state().head<2>() - start.head<2>()).norm(); }
+  long beside_in_map() const { return occupied_in(*session->routing_grid(), beside); }
+  void drive_off()
+  {
+    mmc::Session & s = *session;
+    s.move_body("reserved/0", {-5.7, -4.815, 0.0}, 0.0);
+    s.move_body("reserved/1", {-3.0, -2.5, 0.9}, 0.0);
+    while (s.time() < 3.0) tick();
+    bool layer = false;
+    while (s.time() < 6.0 && !layer) layer = has(tick(), "route_layer");
+    ASSERT_TRUE(layer) << "no layer from the second body";
+    for (int i = 0; i < 10; ++i) tick();
+    start = s.plant().state().head<3>();
+    beside = cells_in_the_turn(*s.routing_grid(), mobile_manipulator_perception::route_cells(s.perception()->layer(), *s.routing_grid()),
+                               footprint_of(s), start, 0.0);
+    ASSERT_FALSE(beside.empty()) << "no observed cell in the turn to the lattice heading: nothing is tested";
+    ASSERT_EQ(s.submit_goal(east_goal(s, -1.0)).action, mmc::GoalAction::Accepted);
+    for (int i = 0; i < 50 && count("route_accepted") == 0; ++i) tick();
+    ASSERT_EQ(count("route_accepted"), 1);
+  }
+};
+}  // namespace
+
+TEST(Session, ARouteKeepsTheCellsItsSearchClearedUntilItIsPastThem)
+{
+  // route-layer-3 review I-1 (after -2 review I-2): the turn to the lattice heading is cleared where a search starts
+  // and stays cleared for that search's route while the robot is on the route's start part, wherever the robot is
+  // then. The robot drives off beside the body (RobotBesideABody). The layers that find it under way keep the cells
+  // cleared, so the route is kept; once the route is past them (the robot's own length on) they are in the map again.
+  RobotBesideABody run;
+  ASSERT_NO_FATAL_FAILURE(run.drive_off());
+  mmc::Session & s = *run.session;
+  // to the goal: at every layer, how far the robot is from where its search started, whether the layer blocked the
+  // route, and how many of the cells beside the start corner the map has
+  struct Layer
+  {
+    double away;
+    bool blocked;
+    long in_map;
+  };
+  std::vector<Layer> seen;
+  bool ended = false;
+  while (s.time() < 80.0 && !ended)
+    for (const auto & e : run.tick()) {
+      const std::string name = e.at("event");
+      ended |= name == "goal_reached" || name == "failed" || name == "timeout";
+      if (name == "route_layer") seen.push_back({run.away(), e.at("route_blocked").get<bool>(), run.beside_in_map()});
+    }
+  // under way on the start part (2 mm to 0.5 m from the start: the robot's footprint is still over the start's)
+  int under_way = 0, past = 0;
+  for (const auto & layer : seen) {
+    if (layer.away > 2e-3 && layer.away < 0.5) {
+      ++under_way;
+      // Mutant: the clearing kept only while the robot stands where its search started (round 2: within 1 mm). The
+      // first layer after that has the cells in the map, they block the route's first poses, and the route is
+      // re-planned (2 routes, 1 invalidation here)
+      EXPECT_EQ(layer.in_map, 0) << layer.away;
+      EXPECT_FALSE(layer.blocked) << layer.away;
+    } else if (layer.away > 1.5) {
+      ++past;
+      // Mutant: the search's cells kept cleared for the whole route (the body beside the start never reaches the map)
+      EXPECT_GT(layer.in_map, 0) << layer.away;
+    }
+  }
+  ASSERT_GT(under_way, 0) << "no layer while the robot was on its route's start part: nothing is tested";
+  ASSERT_GT(past, 0) << "no layer once the robot was past its route's start part: nothing is tested";
+  EXPECT_EQ(run.count("route_invalidated"), 0);
+  EXPECT_EQ(run.count("route_accepted"), 1);
+  EXPECT_EQ(run.events.back().at("event"), "goal_reached");
+  EXPECT_EQ(s.summary().value("plant_contacts", -1), 0);
+}
+
+TEST(Session, AGoalThatEndsOnItsRoutesStartPartGivesTheSearchsCellsBack)
+{
+  // route-layer-3 review I-1: the search's cells are kept for the route that is tracked, not for the place. The run
+  // of the test above; the goal is canceled at the first layer that finds the robot under way. The next layer clears
+  // the robot's own footprint only: the body's cells beside it are in the map again.
+  RobotBesideABody run;
+  ASSERT_NO_FATAL_FAILURE(run.drive_off());
+  mmc::Session & s = *run.session;
+  bool layer = false;
+  while (s.time() < 8.0 && !(layer && run.away() > 2e-3)) layer = RobotBesideABody::has(run.tick(), "route_layer");
+  ASSERT_TRUE(layer && run.away() > 2e-3) << "no layer while the robot was under way";
+  ASSERT_LT(run.away(), 0.5);
+  ASSERT_EQ(run.beside_in_map(), 0);
+  ASSERT_EQ(s.cancel_goal().action, mmc::GoalAction::Applied);
+  layer = false;
+  for (int i = 0; i < 100 && !layer; ++i) layer = RobotBesideABody::has(run.tick(), "route_layer");
+  ASSERT_TRUE(layer) << "no layer after the goal was canceled";
+  ASSERT_LT(run.away(), 0.5) << "the robot left its route's start part: nothing is tested";
+  // Mutant: the cells kept while the robot is where the route's start part was, whatever became of the goal
+  EXPECT_GT(run.beside_in_map(), 0);
+  EXPECT_EQ(run.count("route_invalidated"), 0);
+}
+
+TEST(Session, ALayerOnACurveBetweenTwoLatticeHeadingsClearsTheRobotsOwnFootprintOnly)
+{
+  // route-layer-2 review I-2 (the curve test), route-layer-3 review I-1: a robot on its way never makes the turn to
+  // the lattice heading that a search from its pose would start with, so a layer does not clear that turn's cells.
+  // RobotBesideABody's start without its second body (the robot at 0.14 rad, a body in its turn to the lattice heading
+  // 0 beside its left rear corner). The goal is 3 m east and 0.6 m north, at 0.35 rad: the route ends in a slow left curve, on which the
+  // robot's yaw stays near 0.2 rad (11.5 degrees: between the lattice headings 0 and 26.57 degrees, nearer to 0) for
+  // more than 2 s, about 2.6 m from its start and well past the route's start part. A second body is put 6 cm ahead of
+  // the base's left front corner there: beyond the robot's own footprint, in the turn to the heading 0 (which swings
+  // that corner 7 cm forward), and on the route.
+  // The perception confirms a body 2.2 s after it appears, so the body is put where the robot will be by then. A first
+  // run without the body gives that pose: the runs repeat exactly until the planners learn of the body, and they do
+  // with the layer in question (nothing else changes the perception's cells in the half second before it).
+  const double confirmed_after_s = 2.2;
+  struct Run
+  {
+    std::unique_ptr<mmc::Session> session;
+    Eigen::Vector3d start = Eigen::Vector3d::Zero();
+    std::vector<mr::CellIndex> beside_start;  // the first body's cells in the turn at the start
+  };
+  const auto begin = [](Run & run) {
+    run.session = yard_session(0.14);
+    mmc::Session & s = *run.session;
+    s.move_body("reserved/0", {-5.7, -4.815, 0.0}, 0.0);
+    while (s.time() < 4.0) s.advance();
+    run.start = s.plant().state().head<3>();
+    run.beside_start = cells_in_the_turn(*s.routing_grid(), mobile_manipulator_perception::route_cells(s.perception()->layer(), *s.routing_grid()),
+                                         footprint_of(s), run.start, 0.0);
+    ASSERT_FALSE(run.beside_start.empty()) << "no observed cell in the turn at the start: the search clears nothing";
+    ASSERT_EQ(s.submit_goal({s.goal_manager().epoch(), "test", 1, {-2.0, -4.9, 0.35}, 120.0}).action, mmc::GoalAction::Accepted);
+  };
+  // the first run: where the robot is when its yaw on the curve first reaches 0.195 rad, 1.5 m or more from the start
+  double arrival = -1.0;
+  Eigen::Vector3d there = Eigen::Vector3d::Zero();
+  {
+    Run scout;
+    ASSERT_NO_FATAL_FAILURE(begin(scout));
+    mmc::Session & s = *scout.session;
+    while (s.time() < 40.0 && arrival < 0.0) {
+      s.advance();
+      const Eigen::Vector3d pose = s.plant().state().head<3>();
+      if ((pose.head<2>() - scout.start.head<2>()).norm() > 1.5 && pose.z() >= 0.195) {
+        arrival = s.time();
+        there = pose;
+      }
+    }
+    ASSERT_GT(arrival, 4.0 + confirmed_after_s) << "the robot's yaw never reached 0.195 rad away from the start";
+  }
+  Run run;
+  ASSERT_NO_FATAL_FAILURE(begin(run));
+  mmc::Session & s = *run.session;
+  const auto footprint = footprint_of(s);
+  double front = 0.0;
+  for (const auto & p : footprint) front = std::max(front, p.x());
+  // the body (0.6 x 0.6 m) parallel to the robot there, its near face 4 cm ahead of the hull's front (6 cm ahead of
+  // the base: the hull is the base with the route planner's 2 cm of padding), from 5 cm right of the robot's middle to
+  // 17 cm beyond the hull's left side
+  const Eigen::Vector2d body = there.head<2>() + Eigen::Rotation2Dd(there.z()) * Eigen::Vector2d(front + 0.04 + 0.3, 0.25);
+  std::vector<json> events;
+  std::vector<std::vector<mr::Cell>> layers;  // the perception's route cells after each of the last ticks
+  double placed = -1.0;
+  std::optional<json> layer;
+  while (s.time() < arrival + 2.0 && !layer) {
+    if (placed < 0.0 && s.time() >= arrival - confirmed_after_s - 1e-9) {
+      s.move_body("reserved/1", {body.x(), body.y(), 0.0}, there.z());
+      placed = s.time();
+    }
+    s.advance();
+    for (auto & e : s.take_events()) {
+      if (placed >= 0.0 && s.time() > placed + 1.5 && e.at("event") == "route_layer" && !layer) layer = e;
+      events.push_back(std::move(e));
+    }
+    if (!layer && placed >= 0.0) {
+      layers.push_back(mobile_manipulator_perception::route_cells(s.perception()->layer(), *s.routing_grid()));
+      if (layers.size() > 2) layers.erase(layers.begin());
+    }
+  }
+  ASSERT_TRUE(layer.has_value()) << "no layer with the second body";
+  const auto names = names_of(events);
+  ASSERT_EQ(std::count(names.begin(), names.end(), "route_accepted"), 1) << "the route was re-planned before the layer";
+  // the layer that arrived is the perception's of two ticks before (its latency is 0.1 s; a scan every 0.1 s)
+  ASSERT_EQ(layers.size(), 2u);
+  const auto & arrived = layers.front();
+  ASSERT_EQ(std::count(arrived.begin(), arrived.end(), mr::Cell::Occupied), layer->at("occupied_cells").get<long>())
+    << "the perception's cells of two ticks before are not the layer that arrived";
+  const Eigen::Vector3d pose = s.plant().state().head<3>();
+  ASSERT_GT((pose.head<2>() - run.start.head<2>()).norm(), 1.5);
+  ASSERT_GT(pose.z(), 0.1) << "the robot's yaw is not between two lattice headings";
+  ASSERT_LT(pose.z(), 0.225) << "the robot's yaw is no longer nearest to the lattice heading 0";
+  const auto grid = s.routing_grid();
+  const auto beside = cells_in_the_turn(*grid, arrived, footprint, pose, 0.0);
+  ASSERT_FALSE(beside.empty()) << "no observed cell in the turn to the lattice heading: nothing is tested";
+  // Mutant: the turn to the lattice heading cleared at every layer (round 1: the body's cells ahead of the corner
+  // never reach the map this layer's check reads)
+  for (const auto & cell : beside) EXPECT_EQ(grid->occupancy(cell.x, cell.y), mr::Cell::Occupied) << cell.x << " " << cell.y;
+  EXPECT_TRUE(layer->at("route_blocked").get<bool>()) << layer->dump();
+  // Mutant: the search's cleared cells kept for the whole route (the body beside the start is still out of the map)
+  EXPECT_GT(occupied_in(*grid, run.beside_start), 0);
+}
+
+TEST(Session, ALayerWhileAGoalIsPlannedClearsWhatItsSearchWill)
+{
+  // route-layer-3 review m6: a layer that arrives while a goal is planned ends the search in flight, and the search
+  // that starts on the layer's map clears its start's cells (the turn to the lattice heading). The layer clears them
+  // itself, so that search builds no second map. The robot at 0.2 rad beside a body in its turn to the lattice heading
+  // 0 (the I-A test's), a search that spans ticks (4000 cell tests a tick), and a second body 3 m away that is moved
+  // every 0.5 s until a layer has arrived during the search.
+  auto c = perceived(true);
+  c.auto_goal = false;
+  c.routing_budget.cell_tests = 4000;
+  mmc::Session s(c);
+  s.reset("v2_open_yard_nav", "", mmp::Pose2{-5.0, -5.5, 0.2}, 1);
+  s.move_body("reserved/0", {-5.4, -4.815, 0.0}, 0.0);
   s.move_body("reserved/1", {-3.0, -2.5, 0.9}, 0.0);
   std::vector<json> events;
-  const auto advance_until = [&](double limit_s, const std::function<bool()> & done) {  // `done` once before each tick
-    bool ok = done();
-    while (s.time() < limit_s && !ok) {
+  int ticks = 0;
+  bool stirring = true;
+  const auto advance_until = [&](double limit_s, const std::function<bool()> & done) {
+    while (s.time() < limit_s && !done()) {
+      if (stirring && ++ticks % 25 == 0) s.move_body("reserved/1", {ticks % 50 == 0 ? -3.0 : -2.0, -2.5, 0.9}, 0.0);
       s.advance();
       for (auto & e : s.take_events()) events.push_back(std::move(e));
-      ok = done();
     }
-    return ok;
+    return done();
   };
   const auto count = [&](const char * name) {
     return std::count_if(events.begin(), events.end(), [&](const json & e) { return e.at("event") == name; });
   };
-  int ticks = 0;
-  const auto stir = [&] {
-    if (++ticks % 25 == 0) s.move_body("reserved/1", {ticks % 50 == 0 ? -3.0 : -2.0, -2.5, 0.9}, 0.0);
-  };
-  advance_until(1.0, [] { return false; });
-  advance_until(3.0, [&] { stir(); return false; });
-  long layers = 0;
-  const auto layer_now = [&] {  // whether the last tick brought a layer
-    const long before = std::exchange(layers, count("route_layer"));
-    stir();
-    return layers > before;
-  };
-  layer_now();
-  ASSERT_TRUE(advance_until(6.0, layer_now)) << "no layer from the second body";
-  advance_until(s.time() + 0.2 - 1e-9, [&] { stir(); return false; });
-  const auto footprint = footprint_of(s);
-  auto grown = footprint;  // what the session clears at the robot's own yaw: 1.77 cm more (see the tests above)
-  for (auto & p : grown) p += 0.0177 * Eigen::Vector2d(p.x() < 0 ? -1.0 : 1.0, p.y() < 0 ? -1.0 : 1.0);
-  // the perception's Occupied cells the footprint touches at the lattice heading 0 and not, grown, at the robot's yaw
-  const auto beside = [&](const Eigen::Vector3d & pose) {
-    const auto grid = s.routing_grid();
-    const auto layer = mobile_manipulator_perception::route_cells(s.perception()->layer(), *grid);
-    std::vector<mr::CellIndex> cells;
-    for (int y = 0; y < grid->height(); ++y)
-      for (int x = 0; x < grid->width(); ++x) {
-        if (layer[static_cast<std::size_t>(y) * grid->width() + x] != mr::Cell::Occupied) continue;
-        const Eigen::Vector2d lo(grid->origin().x + x * grid->resolution(), grid->origin().y + y * grid->resolution());
-        const Eigen::Vector2d hi = lo + Eigen::Vector2d::Constant(grid->resolution());
-        if (footprint_touches(footprint, {pose.x(), pose.y(), 0.0}, lo, hi) && !footprint_touches(grown, pose, lo, hi))
-          cells.push_back({x, y});
-      }
-    return cells;
-  };
-  const Eigen::Vector3d start = s.plant().state().head<3>();
-  ASSERT_FALSE(beside(start).empty()) << "no observed cell in the turn to the lattice heading: nothing is tested";
+  advance_until(4.0, [] { return false; });
+  // the goal 0.44 s after a layer: the next one comes three ticks into the search
+  long layers = count("route_layer");
+  ASSERT_TRUE(advance_until(8.0, [&] { return count("route_layer") > layers; })) << "no layer from the second body";
+  advance_until(s.time() + 0.44 - 1e-9, [] { return false; });
+  const auto beside = cells_in_the_turn(*s.routing_grid(), mobile_manipulator_perception::route_cells(s.perception()->layer(), *s.routing_grid()),
+                                        footprint_of(s), s.plant().state().head<3>(), 0.0);
+  ASSERT_FALSE(beside.empty()) << "no observed cell in the turn to the lattice heading: nothing is tested";
   ASSERT_EQ(s.submit_goal(east_goal(s, -1.0)).action, mmc::GoalAction::Accepted);
-  ASSERT_TRUE(advance_until(s.time() + 1.0, [&] { stir(); return count("route_accepted") == 1; }));
-  // the first layer that arrives once the robot has left the place its search started from (more than 2 mm)
+  const std::size_t submitted = events.size();
   layers = count("route_layer");
-  const auto away = [&] {  // whether the last tick brought a layer, with the robot away from the start
-    return layer_now() && (s.plant().state().head<2>() - start.head<2>()).norm() > 2e-3;
-  };
-  ASSERT_TRUE(advance_until(s.time() + 3.0, away)) << "no layer while the robot drove off";
-  const auto layer = std::find_if(events.rbegin(), events.rend(), [](const json & e) { return e.at("event") == "route_layer"; });
-  const Eigen::Vector3d pose = s.plant().state().head<3>();
-  ASSERT_LT(pose.z(), 0.225) << "the robot's yaw is no longer nearest to the lattice heading 0";
-  const auto cells = beside(pose);
-  ASSERT_FALSE(cells.empty()) << "no observed cell in the turn to the lattice heading now: nothing is tested";
-  // Mutant: the turn to the lattice heading cleared at every layer (the body's cells beside the corner never reach the
-  // map, and the route through them is kept)
-  EXPECT_TRUE(layer->at("route_blocked").get<bool>()) << layer->dump();
-  // the map of that layer (the next search has not started): the cells beside the corner are in it
-  const auto grid = s.routing_grid();
-  for (const auto & cell : cells) EXPECT_EQ(grid->occupancy(cell.x, cell.y), mr::Cell::Occupied) << cell.x << " " << cell.y;
-  EXPECT_EQ(s.summary().value("plant_contacts", -1), 0);
+  ASSERT_TRUE(advance_until(s.time() + 1.0, [&] { return count("route_layer") > layers; })) << "no layer after the goal";
+  ASSERT_EQ(count("route_accepted"), 0) << "the search ended before the layer: nothing is tested";
+  stirring = false;
+  std::size_t layer = events.size();
+  for (std::size_t i = submitted; i < events.size(); ++i)
+    if (events[i].at("event") == "route_layer") layer = i;
+  ASSERT_LT(layer, events.size());
+  // the layer's map has the turn's cells cleared already
+  EXPECT_EQ(occupied_in(*s.routing_grid(), beside), 0);
+  ASSERT_TRUE(advance_until(s.time() + 5.0, [&] { return count("route_accepted") == 1; })) << json(names_of(events)).dump();
+  // Mutant: a layer that clears the robot's own footprint whatever the goal's state (round 2): the search that
+  // follows clears the turn's cells in a second map, one revision on
+  for (std::size_t i = layer + 1; i < events.size(); ++i) EXPECT_NE(events[i].at("event"), "route_footprint") << events[i].dump();
+  // (the second body's last move brings more layers; each ends the search again)
+  std::uint64_t last = 0, accepted = 0;
+  for (const auto & e : events) {
+    if (e.at("event") == "route_layer" && accepted == 0) last = e.at("map_revision").get<std::uint64_t>();
+    if (e.at("event") == "route_accepted") accepted = e.at("map_revision").get<std::uint64_t>();
+  }
+  EXPECT_EQ(accepted, last);
 }
 
 TEST(Session, AnObstacleBesideARobotThatSmacTestsAtItsCellsCentreDoesNotFailTheGoal)
@@ -869,11 +1185,15 @@ TEST(Session, AnObstacleBesideARobotThatSmacTestsAtItsCellsCentreDoesNotFailTheG
   // every pose probed (the cell's centre covers it): SearchStartCells pins the tested heading.
   for (const auto & e : events) ASSERT_NE(e.at("event"), "failed") << e.dump();
   auto names = names_of(events);
-  EXPECT_GE(std::count(names.begin(), names.end(), "route_accepted"), 1);  // (B5 does not hold the robot at 9 cm)
+  // B5 does not hold the robot at 9 cm: it drives off along the body, and its route keeps the cells its search
+  // cleared (route-layer-3 review I-1 and m3: one route, at the goal as well)
+  EXPECT_EQ(std::count(names.begin(), names.end(), "route_accepted"), 1);
   s.move_body("reserved/0", {1000.0, 1000.0, 0.9}, 0.0);  // parked: off the map
   for (auto & e : run_to_goal(s, 80.0)) events.push_back(std::move(e));
   names = names_of(events);
   EXPECT_EQ(names.back(), "goal_reached");
+  EXPECT_EQ(std::count(names.begin(), names.end(), "route_accepted"), 1);
+  EXPECT_EQ(std::count(names.begin(), names.end(), "route_invalidated"), 0);
   EXPECT_EQ(s.summary().value("plant_contacts", -1), 0);
 }
 

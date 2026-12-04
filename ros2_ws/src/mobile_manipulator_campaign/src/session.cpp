@@ -447,8 +447,15 @@ void Session::reset(const std::string & scenario, const std::string & bag, std::
       // a pose there. A search does not test its start there (route-layer reviews I-A, I-1): the validation's first
       // pose and the connector have the lattice heading, and Smac tests at its collision checker's heading with the
       // footprint at the cell's centre; for a search's start the polygon is turned through those (search_start_cells).
-      // That covers the poses at the start; Smac's tests of a primitive's further poses (5 cm on, at their own cells'
-      // centres) are not covered by construction.
+      // That covers the start pose's own tests. By design it does not cover (route-layer-3 review m4) the turning
+      // primitives' first poses at their own bins (the tested heading +- 5 degrees) when they stay in the start cell,
+      // nor the rotation primitives' end poses at the cell's centre at the neighbours' bins: an obstacle there costs
+      // the search those primitives, not its start. Nor does it cover what a plan's first primitive sweeps beyond that
+      // turn (review m3). Smac tests a pose by the footprint's outline at the cell's centre and a 5-degree bin, the
+      // swept validation by the exact footprint at the plan's poses, so beside a body Smac can accept a first arc that
+      // the validation refuses at a cell 10 to 14 cm beyond the hull. The refusal's re-plan marks that cell and its
+      // neighbours, which reach under the start, and ends start_occupied: the goal fails as rejected (18 of 120
+      // probed poses beside a body; 23, and 13 with an occupied start, when the turn stops at the lattice heading).
       const double grown = std::max(routing_inputs->costmap.footprint_padding,
                                     std::sqrt(2.0) * search_configuration.max_point_step_m);
       mobile_manipulator_geometry::Polygon hull;
@@ -522,7 +529,8 @@ void Session::reset(const std::string & scenario, const std::string & bag, std::
   tracked_route_.clear();
   tracked_index_ = 0;
   adoption_blocked_.clear();
-  search_start_.reset();
+  tracked_start_part_ = 0;
+  search_cells_.clear();
   route_layer_.clear();
   route_cleared_.clear();
   route_layer_ms_.clear();
@@ -917,29 +925,57 @@ std::vector<std::size_t> search_start_cells(const routing::GridSnapshot & grid,
   return cells;
 }
 
-bool BlockedConnectors::replan(std::uint64_t goal, const routing::Pose2 & pose)
+std::size_t route_start_part(const routing::GridSnapshot & grid, const routing::FootprintChecker & footprint,
+                             const std::vector<routing::Pose2> & route, const std::vector<std::size_t> & cells,
+                             double max_point_step_m)
+{
+  if (cells.empty()) return 0;
+  for (std::size_t i = 0; i + 1 < route.size(); ++i) {
+    // the checker's own sweep of this motion (a check of the route from pose i sweeps these and the later motions')
+    std::vector<std::size_t> swept;
+    if (const auto start = grid.world_to_cell({route[i].x, route[i].y})) {
+      const auto centre = grid.cell_center(start->x, start->y);
+      swept = mask_cells(grid, footprint.swept_mask({{route[i].x - centre.x, route[i].y - centre.y, route[i].yaw},
+        {route[i + 1].x - centre.x, route[i + 1].y - centre.y, route[i + 1].yaw}}, max_point_step_m), *start);
+    }
+    bool touches = false;  // both ascending
+    auto b = cells.begin();
+    for (auto a = swept.cbegin(); a != swept.cend() && b != cells.end() && !touches;) {
+      if (*a < *b) ++a;
+      else if (*b < *a) ++b;
+      else touches = true;
+    }
+    if (!touches) return i;
+  }
+  return route.size();
+}
+
+bool BlockedConnectors::replan(std::uint64_t goal, const routing::Pose2 & pose, double time)
 {
   if (!counting_ || goal != goal_) {
     counting_ = true;
     goal_ = goal;
     place_ = pose;
-    here_ = total_ = 0;
+    here_ = 0;
+    since_ = time;
   } else if (std::hypot(pose.x - place_.x, pose.y - place_.y) > kPlaceM ||
              std::abs(routing::wrap_angle(pose.yaw - place_.yaw)) > kPlaceRad) {
-    place_ = pose;  // the robot has moved: a new place, the goal's total goes on
+    place_ = pose;  // the robot has moved: a new place, the goal's time goes on
     here_ = 0;
   }
-  if (here_ >= kPerPlace || total_ >= kPerGoal) return false;
+  late_ = time - since_ > kPerGoalS;
+  if (here_ >= kPerPlace || late_) return false;
   ++here_;
-  ++total_;
   return true;
 }
 
 std::string BlockedConnectors::reason() const
 {
-  const std::string blocked = "connector_blocked: the connector from the robot to the route stayed blocked over ";
-  return here_ >= kPerPlace ? blocked + std::to_string(kPerPlace) + " re-plans from one place"
-                            : blocked + std::to_string(kPerGoal) + " re-plans of the goal";
+  const std::string blocked = "connector_blocked: the connector from the robot to the route stayed blocked ";
+  if (here_ >= kPerPlace) return blocked + "over " + std::to_string(kPerPlace) + " re-plans from one place";
+  std::ostringstream seconds;
+  seconds << kPerGoalS;
+  return blocked + "for more than " + seconds.str() + " s of re-plans of the goal";
 }
 
 void BlockedConnectors::clear() { *this = BlockedConnectors(); }
@@ -1414,16 +1450,16 @@ void Session::advance_search()
   if (checked == routing::CheckStatus::Pending) return;
   if (checked != routing::CheckStatus::Clear) {
     // Route-layer review I-B: a blocked connector is not re-planned without bound (BlockedConnectors: so many times
-    // from one place, so many of the goal since its last route). The counts do not start again with a new map
-    // revision: route layers arrive at the lidar's rate, so a count per revision would bound nothing in the perceived
-    // condition (and a connector blocked there is blocked by a known cell: the observed ones under it are cleared).
+    // from one place, so long for the goal since its last route). Neither starts again with a new map revision: route
+    // layers arrive at the lidar's rate, so a bound per revision would bound nothing in the perceived condition (and a
+    // connector blocked there is blocked by a known cell: the observed ones under it are cleared).
     // (unreachable while the goal journal is drained every tick: an acknowledgement other than Applied)
     const auto applied = [](const GoalAcknowledgement & acknowledgement, const char * what) {
       if (acknowledgement.action != GoalAction::Applied)
         throw std::logic_error(std::string("Session: ") + what + " after a blocked connector was not applied: " +
                                acknowledgement.reason);
     };
-    if (adoption_blocked_.replan(token->goal, adoption_start_)) {
+    if (adoption_blocked_.replan(token->goal, adoption_start_, time())) {
       applied(goal_manager_->request_replan(), "the re-plan");
     } else {
       applied(goal_manager_->fail_search(*token, adoption_blocked_.reason()), "the failure");
@@ -1446,6 +1482,10 @@ void Session::advance_search()
   // as it was checked here: without the connector's turn towards a point within rounding (see above)
   if (adoption_direct_) tracked_route_.erase(tracked_route_.begin() + 1, tracked_route_.begin() + 3);
   tracked_index_ = 0;
+  // route-layer-3 review I-1: how far this route runs through the cells its search cleared (none in the given
+  // condition: nothing was cleared)
+  tracked_start_part_ = route_start_part(*routing_inputs_->grid, *routing_checker_, tracked_route_, search_cells_,
+                                         config_.routing_search.max_point_step_m);
   const auto & accepted = *goal_manager_->current();
   bool new_goal = executing_goal_id_ != token->goal;
   drive_leg_.reset();
@@ -1519,31 +1559,30 @@ bool Session::advance()
   return stepped;
 }
 
-// Review I1: the Occupied cells of the perception's layer under the robot now (the clearing footprint, see reset).
-// Route-layer review I-A, for a search's start: Smac does not start at the robot's yaw. Its search starts from the
-// lattice's nearest heading (up to 13.3 degrees away with diff_5cm.json's 16 headings: about 10 cm at a corner of the
-// base), the plan's first pose has that heading, and the adoption connector turns the robot onto it; Smac tests it at
-// its collision checker's heading, at the cell's centre (route-layer-2 review I-1). So the cells are those the
-// footprint sweeps in that turn in place (search_start_cells). Elsewhere (review I-2) they are the footprint's at the
-// robot's pose.
-std::vector<std::size_t> Session::observed_under_robot(bool search_start) const
+// Route-layer review I-A: the cells a search that starts at the robot's pose now tests there (the clearing footprint,
+// see reset). Smac does not start at the robot's yaw. Its search starts from the lattice's nearest heading (up to
+// 13.3 degrees away with diff_5cm.json's 16 headings), the plan's first pose has that heading, and the adoption
+// connector turns the robot onto it; Smac tests it at its collision checker's heading (up to 3.4 degrees further), at
+// the cell's centre (up to 3.5 cm off; route-layer-2 review I-1). So the cells are those the footprint sweeps in that
+// turn in place (search_start_cells): up to about 16.7 cm beyond the hull at the robot's yaw, about 22 cm counting
+// whole cells, against B5's 0.12 m base margin (route-layer-3 review m1).
+std::vector<std::size_t> Session::search_start_band() const
 {
   const auto pose = routing_pose();
-  const routing::GridSnapshot & grid = *routing_inputs_->grid;
-  std::vector<std::size_t> cells;
-  if (!search_start) {
-    cells = footprint_cells(grid, *clearing_footprint_, pose);
-  } else {
-    // the centre of the robot's cell as Smac's collision checker takes it (GridCollisionChecker::inCollision:
-    // mapToWorld of the truncated map coordinates; the port's own conversion, on the planner's costmap)
-    const routing::smac::Costmap & map = routing_planner_->costmap->costmap;
-    routing::Point2 centre{pose.x, pose.y};
-    float mx = 0.0f, my = 0.0f;
-    if (map.worldToMapContinuous(pose.x, pose.y, mx, my))
-      map.mapToWorld(static_cast<unsigned int>(mx), static_cast<unsigned int>(my), centre.x, centre.y);
-    cells = search_start_cells(grid, *clearing_footprint_, routing_planner_->smac->metadata(), pose, centre,
-                               config_.routing_search.max_point_step_m);
-  }
+  // the centre of the robot's cell as Smac's collision checker takes it (GridCollisionChecker::inCollision:
+  // mapToWorld of the truncated map coordinates; the port's own conversion, on the planner's costmap)
+  const routing::smac::Costmap & map = routing_planner_->costmap->costmap;
+  routing::Point2 centre{pose.x, pose.y};
+  float mx = 0.0f, my = 0.0f;
+  if (map.worldToMapContinuous(pose.x, pose.y, mx, my))
+    map.mapToWorld(static_cast<unsigned int>(mx), static_cast<unsigned int>(my), centre.x, centre.y);
+  return search_start_cells(*routing_inputs_->grid, *clearing_footprint_, routing_planner_->smac->metadata(), pose,
+                            centre, config_.routing_search.max_point_step_m);
+}
+
+// Review I1: those of `cells` (ascending) that the perception's layer has Occupied: what the route map leaves out.
+std::vector<std::size_t> Session::observed(const std::vector<std::size_t> & cells) const
+{
   std::vector<std::size_t> under;
   for (const std::size_t index : cells)
     if (route_layer_[index] == routing::Cell::Occupied) under.push_back(index);
@@ -1574,9 +1613,12 @@ void Session::prepare_route_planner()
   // Review I1: the robot may have moved since the map was built (a layer arrives while it drives, or brakes for the
   // re-plan). The cells it has left count again and the ones it stands on now do not: a new revision, which the
   // planning goal's search token follows. Route-layer-2 review I-2: a layer clears the robot's own footprint; the
-  // search's start also takes the turn onto the headings it starts from (observed_under_robot).
-  search_start_ = routing_pose();
-  auto under = observed_under_robot(true);
+  // search's start also takes the turn onto the headings it starts from (search_start_band). Route-layer-3 review
+  // I-1: those cells are kept for the route this search gives (apply_route_layer); the route tracked until now, if
+  // any, is being replaced.
+  search_cells_ = search_start_band();
+  tracked_start_part_ = 0;
+  auto under = observed(search_cells_);
   if (under != route_cleared_) {
     const std::size_t cells = under.size();
     rebuild_route_map(std::move(under));
@@ -1606,17 +1648,31 @@ void Session::apply_route_layer(std::vector<routing::Cell> cells)
   const long occupied = std::count(cells.begin(), cells.end(), routing::Cell::Occupied);
   route_layer_ = std::move(cells);
   const auto & goal = goal_manager_->current();
-  // Route-layer-2 review I-2: the turn onto the search's headings is cleared for a search's start, not for a robot on
-  // its way (between lattice headings on any curve, it never makes that turn; the turn's cells reach 12 cm beyond a
-  // corner of the hull, past B5's margin). One case keeps it: a tracked route whose search started where the robot
-  // still stands. That route begins with the turn, so a layer that counted the turn's cells again would block it, and
-  // the search that follows would clear them and plan the same route: a re-plan with every layer (4 in 4 s for a
-  // robot that B5 held beside a body).
-  const auto here = routing_pose();
-  const bool at_search_start = goal && goal->state == GoalState::Tracking && search_start_ &&
-    std::hypot(here.x - search_start_->x, here.y - search_start_->y) <= BlockedConnectors::kPlaceM &&
-    std::abs(routing::wrap_angle(here.yaw - search_start_->yaw)) <= BlockedConnectors::kPlaceRad;
-  auto under = observed_under_robot(at_search_start);
+  // Route-layer-2 review I-2: the turn onto a search's headings is cleared for the search's start, not for a robot on
+  // its way (between lattice headings on any curve, it never makes that turn; the turn's cells reach about 16.7 cm
+  // beyond the hull, past B5's margin): a layer clears the robot's own footprint at its yaw. Route-layer-3 review I-1,
+  // two cases besides:
+  // - A tracked route still on its start part (route_start_part) keeps the cells its own search cleared, wherever the
+  //   robot is on that part. The route begins with the turn and runs through those cells, so a layer that counted
+  //   them again would block it, and the search that followed would clear them and plan the same kind of route: a
+  //   re-plan with every layer, for a robot B5 holds beside a body and for one that drives off along it. The part
+  //   ends at the first motion of the route that is clear of those cells; from there the cells count again, also for
+  //   a route that comes back through them later (the search never saw what stands there).
+  // - While the goal is planned, the layer clears what the search that starts on it will (prepare_route_planner, at
+  //   the next tick: this layer ends the search in flight), so that search finds its cells cleared and builds no
+  //   second map for a robot at rest.
+  std::vector<std::size_t> own;
+  if (goal && goal->state == GoalState::Planning) {
+    own = search_start_band();
+  } else {
+    own = footprint_cells(*routing_inputs_->grid, *clearing_footprint_, routing_pose());
+    if (goal && goal->state == GoalState::Tracking && tracked_index_ < tracked_start_part_) {
+      std::vector<std::size_t> both;
+      std::set_union(own.begin(), own.end(), search_cells_.begin(), search_cells_.end(), std::back_inserter(both));
+      own = std::move(both);
+    }
+  }
+  auto under = observed(own);
   const std::size_t footprint = under.size();
   rebuild_route_map(std::move(under));
   const auto revision = routing_inputs_->grid->revision();
@@ -1642,7 +1698,7 @@ void Session::apply_route_layer(std::vector<routing::Cell> cells)
   if (blocked) {
     ++routes_invalidated_;
     tracked_route_.clear();
-    tracked_index_ = 0;
+    tracked_index_ = tracked_start_part_ = 0;
     event("route_invalidated", {{"map_revision", revision}});
   }
   publish_goal_events();
