@@ -153,12 +153,21 @@ StopCheckResult StopCheck::check(const State & x, const Control & command, const
     result.reason = "invalid";
     return result;
   }
-  Control start;
+  // per axis the larger of the two in magnitude; where they oppose, the motion the robot has (it must stop first) and,
+  // in a second sweep, the commanded one (the robot follows it once the first has stopped): both must pass
+  Control start, reversed;
+  bool opposes = false;
   for (int i = 0; i < kNu; ++i) {
     const bool opposite = command(i) * executed(i) < 0.0;
+    opposes |= opposite;
     start(i) = opposite || std::abs(executed(i)) > std::abs(command(i)) ? executed(i) : command(i);
+    reversed(i) = opposite ? command(i) : start(i);
   }
-  const Verdict proposed = sweep(x, start, world, now);
+  Verdict proposed = sweep(x, start, world, now);
+  if (opposes && proposed.clear) {
+    const Verdict other = sweep(x, reversed, world, now);
+    if (!other.clear || other.min_distance < proposed.min_distance) proposed = other;
+  }
   result.ok = proposed.clear;
   result.link = proposed.link;
   result.obstacle = proposed.obstacle;

@@ -55,8 +55,8 @@ class StopCheck
 public:
   StopCheck(const CollisionModel & collision, StopCheckConfig config);
   // `x`: the measured state; `command`: the proposed command; `executed`: the velocities the robot has now. Per axis
-  // the sweep starts from the larger of the two in magnitude, and from the executed one when they point opposite
-  // ways (the motion the robot has is what must stop). Every obstacle is judged on its own distance: the sweep must
+  // the sweep starts from the larger of the two in magnitude; on an axis where they point opposite ways both are swept
+  // (the executed motion, which must stop first, and the commanded one) and both must pass. Every obstacle is judged on its own distance: the sweep must
   // keep margin_m to it; to an obstacle already inside the margin it must never come closer than it is now and, if
   // it moves at all, end at least retreat_m farther away (standing still and retreating stay possible, sliding along
   // it does not). A value that is not finite fails the check.

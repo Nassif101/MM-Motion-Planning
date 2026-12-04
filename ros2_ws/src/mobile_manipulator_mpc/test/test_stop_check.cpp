@@ -331,6 +331,27 @@ TEST(StopCheck, OppositeSignsSweepTheMotionTheRobotHas)
   EXPECT_EQ(result.obstacle, "wall");
 }
 
+TEST(StopCheck, ACommandOpposingTheMotionIsSweptToo)
+{
+  // Task 6b (the perception review's Critical): creeping forward at 0.02 m/s, commanded back at 0.3 m/s towards a wall
+  // behind the robot inside the reverse stopping distance. Sweeping only the motion the robot has (forward) passes it;
+  // the command must be swept too. Mutant caught: the opposing axis takes the executed velocity alone.
+  const StopCheck check(model(), bounds());
+  const World probe = world_of({mmn::Box{"probe", Vector3d(-10.5, 0.0, 1.25), Vector3d(1.0, 6.0, 2.5), 0.0}});
+  const double rear = 10.0 - model().nearest(kStart, probe.at(0.0, 0.0))->distance;  // the robot's rearmost reach
+  const World behind = world_of({mmn::Box{"wall", Vector3d(-(rear + travel(0.3) - 0.04) - 0.5, 0.0, 1.25),
+                                          Vector3d(1.0, 6.0, 2.5), 0.0}});
+  const auto result = check.check(kStart, drive(-0.3), drive(0.02), behind, 0.0);
+  EXPECT_FALSE(result.ok);
+  EXPECT_EQ(result.obstacle, "wall");
+  EXPECT_EQ(result.reason, "would_collide");  // refusing it is enough: the forward creep stops clear
+  // with the wall out of reach the same command passes, and so does the creep alone
+  const World far = world_of({mmn::Box{"wall", Vector3d(-(rear + travel(0.3) + 0.05) - 0.5, 0.0, 1.25),
+                                       Vector3d(1.0, 6.0, 2.5), 0.0}});
+  EXPECT_TRUE(check.check(kStart, drive(-0.3), drive(0.02), far, 0.0).ok);
+  EXPECT_TRUE(check.check(kStart, drive(0.02), drive(0.02), behind, 0.0).ok);
+}
+
 TEST(StopCheck, TheYawBrakesAtItsOwnLimit)
 {
   // a turn in place at 1 rad/s stops in the delay plus 1 / yaw_decel
