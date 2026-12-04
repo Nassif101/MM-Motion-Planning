@@ -1821,7 +1821,7 @@ Keep old variant as baseline? the representation and backend options remain in `
 Follow-up: Task 12 (closed loop): motion quality for both arm masks; Phase 6: tilted openings, contact points.
 References: [phase5a.md](experiments/medium-horizon/phase5a.md) "Open-loop bench, solver and seeds".
 
-## 2026-12-04 - F2's seeds side by side (review plan item 2): the same plans in a third of the time
+## 2026-12-04 - F2's seeds side by side (review plan item 2): the same plans, the slowest cycles about twice as fast
 
 Phase: review plan item 2 (branch `review-fixes`)
 Component: `mobile_manipulator_medium` (`SeedLanes`, `SeedPool`, `MediumPlanner::plan` rounds, medium.yaml
@@ -1835,7 +1835,8 @@ Decision: (user, 2026-12-04) design A approved; built behind `parallel_seeds` (d
 user's to change.
 Reason: with 4 workers F2 makes exactly today's plans without a budget (tests; 12 recorded budget-120 runs bit for bit),
 so the budget-120 outcomes hold (gap 160/160, door 57/60 as today, beam 20/20), and its cycle p99 falls from 188 to 82 ms
-one run at a time and from 244 to 131 ms four at once, with no cycle cut by the cap.
+one run at a time and from 244 to 131 ms four at once, with no cycle cut by the cap. One run at a time 1 worker also
+stays under the 210 ms gate (188 ms): the four-at-once set is what separates them (final review).
 Benchmark scenario(s): E3's eight gap cells, `corpus_door.json`, `v2_low_beam_123_nav`; the real-clock timing set.
 Metrics before / after: see Reason; ThreadSanitizer clean.
 Trade-offs / regressions: four cores busy briefly in the six-seed cycles; live under ROS beside B5 and Unity not measured.

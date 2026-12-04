@@ -89,7 +89,10 @@ struct PlanOutput
   bool full_multistart = false, capped = false;
   bool homotopy_switched = false;  // the swing side flipped (left <-> right) against the last published plan
   bool waiting = false;  // the planner's waiting state after this cycle: its plan does not get anywhere (widens the next)
-  bool deadline_cut = false;  // the wall-clock cap (not the iteration budget) cut this cycle (medium diagnosis Task 4)
+  // the wall-clock cap (not the iteration budget) cut this cycle (medium diagnosis Task 4). With parallel_seeds above 1,
+  // `capped` and `deadline_cut` mean a seed not started or interrupted (review plan item 2), not the serial loop's shared
+  // budget or deadline reached after a seed: not comparable between the two.
+  bool deadline_cut = false;
   // Phase 5B slice 2: the published solution is feasible at B5's margins (feasible_for_b5; with plan_extra_arm_m 0 the
   // same as status ok); false for a cycle the cap cut before any solve, a stale_reused plan keeps the last's.
   bool feasible_b5 = false;

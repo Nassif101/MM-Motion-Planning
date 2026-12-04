@@ -332,7 +332,7 @@ every task. Commits 6527a290..e6dd1474 and the review fixes.
   at 30 against 1 at 120: 132 plans, an escalation, 24 seeds merged into the incumbent's slot), bit for bit;
 - the campaign check: the 12 recorded budget-120 runs with the most escalations (6 gap `straight_4`, 4 door, up to 230
   escalations; 2 also with 6 workers) rerun with 4 workers at the campaigns' budget 30: every frame after the Hello the
-  same (about 66,000 frames, 3,410 plans). The budget-120 sets therefore stand for the outcome gate: gap 160 of 160
+  same (86,393 frames, 3,449 plans). The budget-120 sets therefore stand for the outcome gate: gap 160 of 160
   (`straight_4` 20), door R4 57 of 60 (today 57), beam 20 of 20, no contact.
 
 **The clock** (the real clock: `--iteration-budget 0`, the 0.28 s cap only; the door's 3 cells x 3 seeds and the gap's 8
@@ -348,9 +348,14 @@ cells x 1 seed per arm; experiment_runs/review_fixes/seed_gate/timing):
 Every arm reached its goals in 17 of 17 runs. Heat: within each arm the first and last thirds agree (p90 within 4 ms), and
 the 1-worker arm rerun at the very end (after the hottest stretch) matched the first (p50 37, p90 71, p99 157 against 188).
 **The gate is met** for 4 and 6 workers: p99 under 210 ms (75 % of the cap) and no cycle cut, one run at a time and also
-four at once. Six workers add nothing over four (the escalation's round 2 has at most 4 seeds). Not measured: live under
+four at once. One run at a time, 1 worker passes it too (p99 188 ms, no cycle cut): that half of the gate could not fail
+(final review I1). The case for 4 workers is the four-at-once set (1 worker: p99 244 ms, 1.8 % of cycles over 210 ms, 9
+cut; 4 workers: 131 ms, none) and the margin one run at a time (82 against 188 ms). Six workers add nothing over four (the escalation's round 2 has at most 4 seeds). Not measured: live under
 ROS beside B5 and Unity, where F2 shares the performance cores (the session plans while the plant waits, so these are a
-lower bound); the default stays 1 until the user decides.
+lower bound): a live check would record B5's cycle times and missed deadlines too, since in the session B5 waits while F2
+plans (final review). Open for the default: in the campaigns the 30-iteration stand-in binds in 3-5 % of cycles, while
+serial F2 on the real clock one run at a time cut none, so the stand-in may understate serial F2 on an idle host. The
+default stays 1 until the user decides.
 
 **Thread safety:** a ThreadSanitizer build of the vendored DAQP, B5's library and F2 ran the pool's, the planner's and the
 rounds' tests (2 and 4 workers, door B on the shipped config) with no warning; the system FCL and libccd, not instrumented,
