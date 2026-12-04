@@ -219,8 +219,27 @@ the 7 failures and 3 successes; trace_all). Every rerun is the original run, pos
   turn as much); a pull towards the router's route (B5 follows F2's own path while it follows F2: `MediumSwitch` replaces its route
   with the plan's); rows only B5 has (mid-stage and hull-point rows are off in both).
 
-Next (user, 2026-12-04: "go ahead with the two fork settings and the 14 runs"): the 7 failures forked 2 s before the drift, (a) F2
-planning every collision row a few cm beyond B5's margins, judged for B5 at B5's margins, and (b) B5's heading weight raised.
+### Forks at the mouth (2026-12-04)
+
+The user's word: "go ahead with the two fork settings and the 14 runs". Fork settings e7f98646. The 7 failures forked 3 s
+before the drift (stage 10 0.1 rad off for 0.8 s; the panel's row binds up to 1.5 s before, so 2 s was too late), applied at
+the next F2 cycle (2.6 to 3.0 s before). Each fork is its original run up to then, pose for pose. (a) `medium_plan_extra 0.03`
+with `b5_medium_feasibility b5`: F2 plans every collision row (arm, panel, base) 3 cm beyond B5's margins, B5 judges F2's plans
+at its own margins (else plans infeasible at the wider margin only trip B5's 2 s limit). (b) `b5_heading_weight 10` (from 2).
+experiment_runs/review_fixes/mouth_forks.
+
+| | Reached R4 | Contacts | Mouth yaw departure, max | Door-post rows binding at stages 11-20 (2 s before the drift) | B5's room at the post, min | Far-end yaw gap, max |
+|---|---|---|---|---|---|---|
+| Originals | 0 of 7 | 0 | 0.21-0.38 rad | all 7 | 0 m | 0.37-0.61 rad |
+| (a) extra 0.03 m | **7 of 7** | 0 | 0.03-0.11 rad | 1 of 7 (the panel, 3 cycles) | +0.002 to +0.069 m (mostly ~0.02) | 0.06-0.25 rad |
+| (b) heading 10 | **7 of 7** | 0 | 0.03-0.10 rad | 4 of 7 | -0.002 to +0.029 m | 0.03-0.40 rad (6 of 7 within 0.16) |
+
+Both rescue every failure, each by its own mechanism: (a) takes away the binding (B5's plan keeps about 2 cm from the post),
+(b) keeps the far end on F2's heading while the rows still bind (B5 slows instead of turning). Not shown: that the settings
+rather than any change rescue them. The loop is chaotic and these failures are rare (3 to 5 %); a fork that changes anything
+3 s before the drift may pass at that rate. A control fork (a change too small to matter, the same 7 points) separates the two.
+Neither setting has run as a default: (a) touches F2's room everywhere (narrow doors, the gap, the beam), (b) B5's heading
+everywhere (B5 is the frozen baseline; its changes go to the comparability log).
 
 ## Problems and resolutions
 
@@ -252,7 +271,7 @@ Found by: the design spike, the tests, the reviews of each task (a second agent)
 | 21 | The base does not follow the straight route in: 0.10-0.12 m outside at the approach pose | F2 plans it: its progress term outweighs the contour term on the arc (probe_f2.md, Task 6 review); not the clearance hinge, not the yaw-rate limit as such | Open (checkpoint 1) | Task 6 |
 | 22 | The record blamed the yaw-rate limit, and said the failed runs came in wide | Read off one run and one number each; the per-cell and per-run tables were not made first | Both corrected from the tables (Task 6 review) | Task 6 |
 | 23 | The set's report called script success "reached R4" | One flag for two questions | Both counts, `--gate-r4`; the time to R4 over the runs that reached it | Task 6 |
-| 24 | An aligned base turns away in the door's mouth and wedges (contour probe C1 seed 12, lower speed west seed 11) | B5 turns it against F2's plan, as in every door failure of the four sets: a row against the door post binds at its plan's far end (the panel's in 4 of 7, a front wheel's in 3; F2 plans them on B5's margins) and B5 turns out of it | Open: what moves the far end first; forks proposed | Task 6, row traces |
+| 24 | An aligned base turns away in the door's mouth and wedges (contour probe C1 seed 12, lower speed west seed 11) | B5 turns it against F2's plan, as in every door failure of the four sets: a row against the door post binds at its plan's far end (the panel's in 4 of 7, a front wheel's in 3; F2 plans them on B5's margins) and B5 turns out of it | Forks: F2 planning 3 cm beyond B5's margins, or B5's heading weight 10, rescue 7 of 7 each; not yet against a control fork or as a default | Task 6, row traces, forks |
 | 25 | The premise (the door failures are the route's, 6 of 60) did not hold | Three of the six were goal 1's; the aligned-start test was slow as well as aligned; the gate asked more than 60 runs can show | The control: off at 0.6 reaches R4 in 59 of 60 | Task 6 |
 | 26 | The row trace could not show where the departure starts | It covered stages 1, 2, 5, 10; the first binding row is at stage 20 | `--row-trace-all`: every stage, on request | f686bd29 |
 | 27 | A first-order estimate put F2's pose 0.08-0.24 m inside B5's margin | The row's gradient extrapolated over 0.3 rad of yaw | F2's exact check: at the margin, not inside; estimates kept to poses within 3 cm and 0.05 rad | row traces |
