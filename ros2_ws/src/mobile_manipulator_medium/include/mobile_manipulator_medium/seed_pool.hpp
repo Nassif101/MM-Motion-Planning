@@ -1,0 +1,51 @@
+#pragma once
+// The worker pool for F2's seeds side by side (review plan item 2; design
+// docs/superpowers/specs/2026-12-04-parallel-seed-bank-design.md, "Workers"): a fixed set of threads, each owning a dense
+// QP solver, started with the pool and idle between runs. A seed's SCP is independent of its worker's history (its first
+// QP is cold), so which worker solves it does not change its result. Not copyable or movable: the planner holds it by
+// pointer, so the planner stays movable.
+#include <condition_variable>
+#include <cstdint>
+#include <exception>
+#include <functional>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "mobile_manipulator_medium/dense_qp.hpp"
+
+namespace mobile_manipulator_medium
+{
+class SeedPool
+{
+public:
+  using Job = std::function<void(DenseQpSolver & solver, int worker)>;
+
+  // Worker 0 owns `first`, the others a make_dense_solver(backend, options) each. std::invalid_argument for workers < 1 or
+  // a null `first`. Calls Eigen::initParallel().
+  SeedPool(int workers, std::unique_ptr<DenseQpSolver> first, const std::string & backend, DenseQpOptions options);
+  ~SeedPool();  // stops and joins the threads
+  SeedPool(const SeedPool &) = delete;
+  SeedPool & operator=(const SeedPool &) = delete;
+
+  int workers() const { return static_cast<int>(solvers_.size()); }
+  // Runs jobs[i] on worker i % workers(), each worker's jobs in index order, on the pool's threads; returns when all are
+  // done; rethrows the exception of the lowest-index job that threw (the other jobs still run). One run at a time.
+  void run(const std::vector<Job> & jobs);
+
+private:
+  void loop(int worker);
+
+  std::vector<std::unique_ptr<DenseQpSolver>> solvers_;
+  std::vector<std::thread> threads_;
+  std::mutex mutex_;
+  std::condition_variable start_, done_;
+  const std::vector<Job> * jobs_ = nullptr;
+  std::vector<std::exception_ptr> errors_;  // per job; each written only by the job's worker
+  std::uint64_t generation_ = 0;
+  int pending_ = 0;
+  bool stop_ = false;
+};
+}  // namespace mobile_manipulator_medium

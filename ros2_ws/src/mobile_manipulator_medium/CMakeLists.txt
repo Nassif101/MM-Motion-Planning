@@ -11,12 +11,13 @@ find_package(mobile_manipulator_mpc REQUIRED)  # B5's model, collision, route, l
 # The medium layer without ROS (Phase 5A spec Sections 3 and 6): basis, problem, QP backends, SCP, planner.
 add_library(medium STATIC src/bezier.cpp src/dense_qp_factory.cpp src/dense_qp_hpipm.cpp src/dense_qp_osqp.cpp
   src/dense_qp_daqp.cpp src/medium_config.cpp src/problem.cpp src/scp.cpp src/planner.cpp src/closed_loop.cpp
-  src/passage_room.cpp src/seed_lanes.cpp)
+  src/passage_room.cpp src/seed_lanes.cpp src/seed_pool.cpp)
 target_compile_features(medium PUBLIC cxx_std_17)
 target_compile_options(medium PRIVATE -Wall -Wextra -Wpedantic -O2)
 set_target_properties(medium PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories(medium PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include> $<INSTALL_INTERFACE:include>)
-target_link_libraries(medium PUBLIC Eigen3::Eigen mobile_manipulator_mpc::mpc
+find_package(Threads REQUIRED)  # review plan item 2: the seed pool
+target_link_libraries(medium PUBLIC Eigen3::Eigen mobile_manipulator_mpc::mpc Threads::Threads
   PRIVATE hpipm_vendor::hpipm osqp::osqp daqp_vendor::daqp)
 
 # The open-loop bench (plan Task 9): the planner on recorded B5 states.
@@ -51,7 +52,7 @@ install(TARGETS medium bench_setup EXPORT export_${PROJECT_NAME} ARCHIVE DESTINA
 install(DIRECTORY include/ DESTINATION include)
 install(DIRECTORY config DESTINATION share/${PROJECT_NAME})
 ament_export_targets(export_${PROJECT_NAME} HAS_LIBRARY_TARGET)
-ament_export_dependencies(Eigen3 hpipm_vendor osqp daqp_vendor mobile_manipulator_mpc ament_index_cpp)
+ament_export_dependencies(Eigen3 Threads hpipm_vendor osqp daqp_vendor mobile_manipulator_mpc ament_index_cpp)
 
 if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
@@ -59,6 +60,8 @@ if(BUILD_TESTING)
   target_link_libraries(test_bezier medium)
   ament_add_gtest(test_seed_lanes test/test_seed_lanes.cpp)
   target_link_libraries(test_seed_lanes medium)
+  ament_add_gtest(test_seed_pool test/test_seed_pool.cpp)
+  target_link_libraries(test_seed_pool medium)
   ament_add_gtest(test_dense_qp test/test_dense_qp.cpp TIMEOUT 300)
   target_link_libraries(test_dense_qp medium)
   ament_add_gtest(test_problem test/test_problem.cpp TIMEOUT 300)
