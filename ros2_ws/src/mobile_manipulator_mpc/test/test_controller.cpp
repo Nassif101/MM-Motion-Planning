@@ -3779,7 +3779,8 @@ TEST(RowTrace, AllStagesRecordsEveryStageOfTheSolvedPlan)
     EXPECT_LE(r.stage, n);
     stages.insert(r.stage);
   }
-  EXPECT_TRUE(stages.count(3) && stages.count(15) && stages.count(n)) << "stages between and beyond 1, 2, 5, 10";
+  // the floor and self rows exist at every stage: each stage 1..N is traced (review: a dropped stage went unnoticed)
+  EXPECT_EQ(stages.size(), static_cast<size_t>(n));
 }
 
 TEST(RowTrace, AllStagesChangesNothing)
@@ -4013,9 +4014,11 @@ TEST(RowTrace, ARejectedSecondIterateKeepsThePreparationsWorld)
 
 TEST(RowTrace, RefusesAHorizonShorterThanItsStages)
 {
-  // Review I3: the trace's layout (stages 1, 2, 5, 10; controls 0..9) needs a horizon of at least 10 stages
+  // Review I3: the trace's layout (stages 1, 2, 5, 10; controls 0..9) needs a horizon of at least 10 stages; the
+  // trace at every stage has no fixed layout and takes any horizon
   EXPECT_THROW(traced_controller(true, false, 5), std::invalid_argument);
   EXPECT_NO_THROW(traced_controller(false, false, 5));
+  EXPECT_NO_THROW(traced_controller(true, false, 5, 1, true));
 }
 
 // --- Medium diagnosis Task 4: the fork's B5 setters ---

@@ -114,7 +114,7 @@ std::vector<int> row_trace_stages(bool all_stages, int horizon)
   return stages;
 }
 
-int row_trace_controls(bool all_stages, int horizon) { return all_stages ? horizon : kRowTraceControls; }
+int row_trace_controls(bool all_stages, int horizon) { return all_stages ? std::max(horizon, 0) : kRowTraceControls; }
 
 ControllerOptions controller_options(const MpcConfig & config, double period_s)
 {
@@ -152,8 +152,10 @@ Controller::Controller(Formulation formulation, CollisionModel collision, std::u
   if (formulation_.rows_per_stage() != row_budget(collision_.config()))
     throw std::invalid_argument("Controller: formulation and collision model use different row budgets");
   if (fallback_cycles_ < 0) throw std::invalid_argument("Controller: negative fallback cycle count");
-  if (options_.row_trace && (formulation_.horizon() < kRowTraceControls || !(options_.row_trace_period_s > 0.0)))
-    throw std::invalid_argument("Controller: the row trace needs a horizon of at least 10 stages and a positive period");
+  if (options_.row_trace && !(options_.row_trace_period_s > 0.0))
+    throw std::invalid_argument("Controller: the row trace needs a positive period");
+  if (options_.row_trace && !options_.row_trace_all_stages && formulation_.horizon() < kRowTraceControls)
+    throw std::invalid_argument("Controller: the row trace needs a horizon of at least 10 stages");
   if (options_.deadline_cap && options_.period_s > 0.0 && !(options_.publish_margin_s < options_.period_s))
     throw std::invalid_argument("Controller: the deadline cap needs a publish margin below the period");
   if (!(goal_xy_m_ > 0.0) || !(goal_yaw_rad_ > 0.0)) throw std::invalid_argument("Controller: bad goal tolerance");

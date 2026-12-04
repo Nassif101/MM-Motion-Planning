@@ -133,7 +133,7 @@ Errors come back as `{"event": "error", "reason": "..."}`.
   distance at the plan's stage state with movers predicted to that stage's time (a row without a finite one, such as a
   mover stale by then, is left out), `g` the row's gradient with respect to the state at the nominal (9). `rows_x`:
   the solved plan's states at stages 1, 2, 5, 10 (4 x 9, flat); `rows_u`: its controls at stages 0..9 (10 x 8, flat).
-  The layout is fixed (B5 refuses the trace with a horizon under 10 stages). With `--row-trace-all` (review-fixes mouth
+  This default layout is fixed (B5 refuses it with a horizon under 10 stages). With `--row-trace-all` (review-fixes mouth
   investigation, 2026-12-04) the rows of every stage 1..N of B5's horizon (N = 20), `rows_x` their N states and
   `rows_u` the N controls 0..N-1; the Hello's `row_trace_stages` names the stages. A held plan is traced too: it is not
   executed, which the frame's `status` says (`gate`'s `unsafe` alone does not: a resume dwell or an external hold

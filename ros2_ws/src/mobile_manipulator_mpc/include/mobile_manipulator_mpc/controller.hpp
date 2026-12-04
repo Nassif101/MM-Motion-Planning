@@ -280,7 +280,8 @@ struct ControllerOptions
   bool diagnostics = false;
   // E3 Task 1: the row trace (CycleOutput::row_trace) on the first solved cycle of each row_trace_period_s of the
   // step's clock (floor(now / period): at 50 Hz and 0.1 s the cycles at t = 0, 0.1, ...; a cycle without a solve does
-  // not use the period up, review I2). Needs a horizon of at least kRowTraceControls stages (review I3). Never
+  // not use the period up, review I2). Needs a horizon of at least kRowTraceControls stages (review I3; not with
+  // row_trace_all_stages). Never
   // changes a cycle's outcome; its time goes to timing.diagnostics_s.
   bool row_trace = false;
   double row_trace_period_s = 0.1;

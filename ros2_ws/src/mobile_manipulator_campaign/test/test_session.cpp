@@ -1167,7 +1167,7 @@ TEST(Session, RowTraceAtEveryStageLeavesOtherFramesIdentical)
   std::vector<int> every(20);
   std::iota(every.begin(), every.end(), 1);
   const std::set<int> seen = expect_trace_only(true, every, 20);
-  EXPECT_TRUE(seen.count(3) && seen.count(15) && seen.count(20)) << "no row between or beyond 1, 2, 5, 10";
+  EXPECT_EQ(seen.size(), 20u) << "a stage without a traced row (the floor and self rows exist at every stage)";
 }
 
 // E3 Task 3: the tightness cells' routes (their obstacles: test_scenario_setup.cpp E3Cells)
