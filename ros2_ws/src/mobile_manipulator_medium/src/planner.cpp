@@ -103,7 +103,8 @@ MediumPlanner::MediumPlanner(MediumProblem problem, std::unique_ptr<DenseQpSolve
 {
   if (!solver_) throw std::invalid_argument("MediumPlanner: no QP solver");
   // review plan item 2: the seeds side by side, each worker with its own solver (DAQP only: its result does not depend
-  // on what its worker solved before; Task 1 review M4: a config built in code skips the loader's check)
+  // on what its worker solved before; Task 1 review M4: a config built in code skips the loader's check). The check reads
+  // the config's backend: every caller makes the injected solver from it (make_dense_solver(qp_backend, ...)).
   const MediumConfig & config = problem_.config();
   if (config.parallel_seeds < 1) throw std::invalid_argument("MediumPlanner: parallel_seeds must be at least 1");
   if (config.parallel_seeds > 1) {
@@ -889,6 +890,8 @@ const PlanOutput & MediumPlanner::plan(double now, const mmm::State & measured, 
       out_.solve_s = since(t0);
       out_.waiting = waiting_;
       out_.passage = out.passage;  // Task 6 review: this cycle's passage and start, with this cycle's seeds
+      out_.round_lanes = out.round_lanes;  // Task 3 review I1: this cycle's rounds, not the reused plan's
+      out_.round_wall_s = out.round_wall_s;
       out_.s0 = out.s0;
       out_.display.clear();  // spec 4B-2 Task 1 review M1: its times count from the old planned_at
       return out_;

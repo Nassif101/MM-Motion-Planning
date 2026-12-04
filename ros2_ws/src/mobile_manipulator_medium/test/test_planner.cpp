@@ -235,6 +235,32 @@ TEST(Planner, MovedPlannerPlansInParallel)
   for (size_t c = 0; c < a.size(); ++c) expect_same_plan(a[c], b[c], "cycle " + std::to_string(c));
 }
 
+TEST(Planner, AStaleCycleTracesItsOwnRounds)
+{
+  // Task 3 review I1: a cycle that reuses the last plan (its incumbent cut) publishes its own rounds, not the last
+  // plan's: a first cycle without a budget (lanes up to 15), then cycles at a budget of 1 until one is stale
+  auto pl = planner(parallel_config(2));
+  const mmm::World world = world_of({wall(1.5, 1.7, 0.45, 2.0)});
+  pl.set_route(straight_route(0.0, 4.0), {4.0, 0.0, 0.0}, 1);
+  Loop loop{pl, state(0, 0, 0, pose("carry"))};
+  const auto first = loop.step(world);
+  ASSERT_EQ(first.status, "ok");
+  ASSERT_GT(*std::max_element(first.round_lanes[0].begin(), first.round_lanes[0].end()), 1);
+  pl.set_iteration_budget(1);
+  bool stale = false;
+  for (int k = 0; k < 10 && !stale; ++k) {
+    const auto & out = pl.plan(loop.now, loop.x, loop.rate, world);
+    loop.now += 0.2;
+    if (out.status != "stale_reused") continue;
+    stale = true;
+    ASSERT_FALSE(out.round_lanes.empty());
+    EXPECT_EQ(out.round_wall_s.size(), out.round_lanes.size());
+    for (const auto & round : out.round_lanes)
+      for (const int spent : round) EXPECT_LE(spent, 1) << "a round of this cycle spends at most its budget";
+  }
+  EXPECT_TRUE(stale) << "no stale cycle at a budget of 1: the case tests nothing";
+}
+
 TEST(Planner, ParallelSeedsNeedTheDaqpSolver)
 {
   // Task 1 review M4: a config built in code skips the loader's check; the planner refuses the pairing itself

@@ -2,6 +2,7 @@
 // following the medium planner at 5 Hz, on the scripted integration cells.
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
 #include <cstdio>
 #include <memory>
@@ -193,11 +194,12 @@ struct PlanRecord
   double cost = 0.0;
   bool capped = false;
   std::vector<std::array<double, 10>> display;
+  std::vector<std::array<double, 12>> samples;  // s, x, y, yaw, speed, t, q (Task 3 review M5: display is empty when stale)
   std::vector<std::tuple<std::string, int, double, bool>> seeds;  // name, iterations, merit, merged
   bool operator==(const PlanRecord & o) const
   {
     return seed == o.seed && status == o.status && cost == o.cost && capped == o.capped && display == o.display &&
-           seeds == o.seeds;
+           samples == o.samples && seeds == o.seeds;
   }
 };
 
@@ -209,23 +211,32 @@ struct RecordedRun
   int multi_seed_cycles = 0, swapped_slot0 = 0, two_round_cycles = 0;
 };
 
-enum class Scene { AngledDoor, LowBeam };
+enum class Scene { AngledDoor, LowBeam, DoorB };
 
 // The angled door or the low beam run with `parallel` workers, an iteration budget (0: none), the cap lifted, the plan
 // latency fixed (deterministic)
 RecordedRun recorded(Scene scene, int parallel, int budget)
 {
-  mmd::MediumConfig c;
+  // door B (Task 3 review I2): the shipped medium.yaml (passage commitment, the blocked incumbent) on the site scene
+  mmd::MediumConfig c = scene == Scene::DoorB
+                          ? mmd::load_medium_config(share("mobile_manipulator_medium") + "/config/medium.yaml")
+                          : mmd::MediumConfig{};
   c.parallel_seeds = parallel;
   Rig rig(c);
+  if (scene == Scene::DoorB) {
+    rig.b5_config.medium_stale_s = 1.0 / rig.medium_config.rate_hz + rig.medium_config.solve_cap_s + 0.16;
+    rig.b5 = mmm::build_controller(rig.b5_config, limits(), medium_test::urdf(), payload(), 50.0, false);
+  }
   if (budget > 0) rig.medium->set_iteration_budget(budget);
   rig.medium->set_solve_cap_s(10.0);
   RecordedRun out;
   mmd::ClosedLoopOptions o;
-  o.timeout_s = 90.0;
-  o.fixed_latency_s = 0.14;
+  o.timeout_s = scene == Scene::DoorB ? 150.0 : 90.0;
+  o.fixed_latency_s = scene == Scene::DoorB ? rig.medium_config.solve_cap_s : 0.14;
   o.on_plan = [&](double, const mmm::State &, const mmd::PlanOutput & p) {
-    PlanRecord r{p.seed, p.status, p.cost, p.capped, p.display, {}};
+    PlanRecord r{p.seed, p.status, p.cost, p.capped, p.display, {}, {}};
+    for (const auto & x : p.samples)
+      r.samples.push_back({x.s, x.x, x.y, x.yaw, x.speed, x.t, x.q(0), x.q(1), x.q(2), x.q(3), x.q(4), x.q(5)});
     for (const auto & s : p.seeds) r.seeds.emplace_back(s.name, s.iterations, s.merit, s.merged);
     out.plans.push_back(std::move(r));
     out.lanes.push_back(p.round_lanes);
@@ -238,6 +249,17 @@ RecordedRun recorded(Scene scene, int parallel, int budget)
     out.result = mmd::run_closed_loop(*rig.b5, *rig.medium, rig.b5_config, rig.posture, route, {3.0, 5.0, M_PI / 2},
                                       state(2.8, 0.0, 0.0, pose("carry")),
                                       world_of({wall(0.5, 2.475, 1.1, 1.3), wall(3.525, 5.5, 1.1, 1.3)}), primitives(), o);
+  } else if (scene == Scene::DoorB) {
+    const mmm::Scene site = mmm::load_scene(share("mobile_manipulator_navigation"), "", "v2_door_105_nav", "");
+    mmm::World world;
+    world.set_static(site.boxes);
+    const mmm::Route route({{12.000, 0.000}, {12.053, 0.003}, {12.106, 0.011}, {12.158, 0.026}, {13.550, 0.700},
+                            {14.899, 1.375}, {15.140, 1.504}, {15.228, 1.560}, {15.309, 1.623}, {16.021, 2.326},
+                            {16.088, 2.403}, {16.119, 2.442}, {16.146, 2.483}, {16.171, 2.525}, {16.191, 2.568},
+                            {16.208, 2.613}, {16.222, 2.659}, {16.232, 2.706}, {16.239, 2.754}, {16.250, 4.300},
+                            {16.250, 5.800}, {16.256, 7.346}, {16.269, 8.854}, {16.275, 9.500}});
+    out.result = mmd::run_closed_loop(*rig.b5, *rig.medium, rig.b5_config, rig.posture, route, {16.275, 9.5, M_PI / 2},
+                                      state(12.0, 0.0, 0.0, pose("carry")), world, primitives(), o);
   } else {
     out.result = mmd::run_closed_loop(*rig.b5, *rig.medium, rig.b5_config, rig.posture, straight_route(0.0, 6.0),
                                       {6.0, 0.0, 0.0}, state(0.0, 0.0, 0.0, pose("carry")),
@@ -280,10 +302,30 @@ TEST(ClosedLoop, FourWorkersAtBudget30EqualSerialAtBudget120)
   // with a budget it never reaches (the recorded budget-120 sets)
   const RecordedRun serial = recorded(Scene::AngledDoor, 1, 120), parallel = recorded(Scene::AngledDoor, 4, 30);
   expect_same_run(serial, parallel, "angled door");
+  int full_lane = 0;
   for (size_t i = 0; i < parallel.plans.size(); ++i) {
     EXPECT_FALSE(parallel.plans[i].capped) << "plan " << i;
-    EXPECT_FALSE(parallel.lanes[i].empty()) << "plan " << i;
+    ASSERT_FALSE(parallel.lanes[i].empty()) << "plan " << i;
+    // Task 3 review M2: a lane that ends at exactly 30 (a full multi-start's two seeds, or round 1 then round 2)
+    const auto & rounds = parallel.lanes[i];
+    const int first = *std::max_element(rounds[0].begin(), rounds[0].end());
+    for (const int spent : rounds[0]) full_lane += spent == 30;
+    if (rounds.size() == 2)
+      for (const int spent : rounds[1]) full_lane += first + spent == 30;
   }
+  EXPECT_GT(full_lane, 0) << "no lane reached the budget exactly: the case is not shown to leave capped unset";
+}
+
+TEST(ClosedLoop, ShippedConfigDoorBFourWorkersAt30EqualSerialAt120)
+{
+  // Task 3 review I2: the shipped medium.yaml (passage commitment and its blocked incumbent) at door B
+  const RecordedRun serial = recorded(Scene::DoorB, 1, 120), parallel = recorded(Scene::DoorB, 4, 30);
+  expect_same_run(serial, parallel, "door B");
+  EXPECT_GT(parallel.two_round_cycles, 0) << "no escalation at door B";
+  EXPECT_GT(parallel.swapped_slot0, 0) << "no seed merged into the incumbent's slot";
+  for (const auto & plan : parallel.plans) EXPECT_FALSE(plan.capped);
+  std::printf("door B: %zu plans, %d with two rounds, %d with another seed in slot 0\n", parallel.plans.size(),
+              parallel.two_round_cycles, parallel.swapped_slot0);
 }
 
 TEST(ClosedLoop, TwoWorkersCutTheEscalationsSecondRoundAndSayCapped)
@@ -291,14 +333,22 @@ TEST(ClosedLoop, TwoWorkersCutTheEscalationsSecondRoundAndSayCapped)
   // below the equivalence floor: a full multi-start or an escalation puts a third seed into a lane of 30 iterations;
   // the cut seed is dropped and the cycle says capped; the run goes on
   const RecordedRun r = recorded(Scene::AngledDoor, 2, 30);
-  int capped = 0;
+  int capped = 0, capped_two_rounds = 0;
   for (size_t i = 0; i < r.plans.size(); ++i) {
     capped += r.plans[i].capped;
     ASSERT_FALSE(r.lanes[i].empty()) << "plan " << i;
-    for (const auto & round : r.lanes[i])
+    const auto & rounds = r.lanes[i];
+    for (const auto & round : rounds)
       for (const int spent : round) EXPECT_LE(spent, 30) << "plan " << i;
+    if (rounds.size() == 2) {
+      // Task 3 review M1: round 2 starts every lane where round 1's longest lane ended
+      const int first = *std::max_element(rounds[0].begin(), rounds[0].end());
+      for (const int spent : rounds[1]) EXPECT_LE(first + spent, 30) << "plan " << i;
+      capped_two_rounds += r.plans[i].capped;
+    }
   }
   EXPECT_GT(capped, 0);
+  EXPECT_GT(capped_two_rounds, 0) << "no escalation cut short: round 2's lanes untested";
   EXPECT_GT(r.plans.size(), 10u);
 }
 
