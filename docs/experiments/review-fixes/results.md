@@ -253,6 +253,38 @@ s2a widened to the base (F2 at B5's margin + 0.02 m for the arm cost the gap 129
 2026-11-27), and the door's whole stake is about 3 failures in 60 at `speed_fraction` 0.8, none at the door at 0.6. Next: the
 parallel seed bank (review plan item 2), its control runs agreed before any design.
 
+## Review plan item 2: the seed bank's control runs (2026-12-04)
+
+The review response found every pose seed in every cycle (`seeds_per_cycle` 5) with a fixed budget of 120 SCP iterations
+per cycle (against 1 and 30) at 160 of 160 on the gap set (control 155) and asked for the two changes apart before any
+design (user, 2026-12-04: "Go ahead"). All arms at fixed iteration budgets (reproducible); the control and the bank are the
+recorded review-checks sets (c1090a8): 10 of their runs rerun on this branch with their own arguments are the same, field
+for field. experiment_runs/review_fixes/seed_controls; `probe_bank.yaml` (= the recorded bank's config).
+
+| Gap set, 160 runs | Control 1 x 30 | Budget only 1 x 120 | Seeds only 5 x 30 | Bank 5 x 120 |
+|---|---|---|---|---|
+| Reached | 155 | **160** | **159** | 160 |
+| `straight_4` | 16 | 20 | 19 | 20 |
+| Medium cycles cut by the budget | 49 % | 0 % | 92 % | 0 % |
+| SCP iterations per cycle, median | 20 | 23 | 30 | - |
+| B5 cycles fallen back on an infeasible plan | 1,526 | 0 | 0 | 0 |
+| Runs that executed slack | 7 | 1 | 3 | 3 |
+| Side switches per run | 1.63 | 0.82 | 0.01 | 0.74 |
+| Smallest clearance (plant) | 20 mm | 43 mm | 46 mm | 41 mm |
+| Time to goal, median | 41.5 s | 41.3 s | 41.3 s | 41.5 s |
+| F2 cycle p99 (4 jobs at once) | 145 ms | 211 ms | 96 ms | 449 ms |
+
+Beam, 20 runs: 20 of 20 in every arm; the smallest clearance 39-46 mm, the bank's 118 mm. The control's and the bank's cycle
+times are from the older commit and another day (not comparable); the two new arms ran back to back. The holds before the
+first plan (14 per run) are the same in every arm.
+
+**Either change alone gives about the whole gain.** The control's failures are solves cut short: half its cycles end at the
+budget, its plans turn infeasible and B5 falls back. A larger budget lets the incumbent and the one rotating seed finish (23
+iterations at the median: few cycles need more; their peaks set the p99 at the limit of 75 % of the 0.28 s cap). Five seeds in
+today's 30 iterations try 3 to 6 seeds briefly in every cycle; a fresh seed wins 45 % of cycles (25 % with one), and the swing
+side no longer switches. At today's compute: F2's p99 96 ms. Neither needs parallel threads. Not run: the door set with either
+(the bank had it 53 against 54); the real clock (a time cap in place of the iteration budget).
+
 ## Problems and resolutions
 
 Found by: the design spike, the tests, the reviews of each task (a second agent), or the offline sets. Commits on
