@@ -11,11 +11,23 @@ SeedPool::SeedPool(int workers, std::unique_ptr<DenseQpSolver> first, const std:
 {
   if (workers < 1) throw std::invalid_argument("SeedPool: at least one worker");
   if (!first) throw std::invalid_argument("SeedPool: no solver for worker 0");
+  // Task 2 review M5: a seed's result is independent of its worker's history with DAQP only (its first QP is cold)
+  if (workers > 1 && backend != "daqp") throw std::invalid_argument("SeedPool: several workers need the daqp backend");
   Eigen::initParallel();
   solvers_.push_back(std::move(first));
   for (int w = 1; w < workers; ++w) solvers_.push_back(make_dense_solver(backend, options));
   threads_.reserve(static_cast<size_t>(workers));
-  for (int w = 0; w < workers; ++w) threads_.emplace_back([this, w] { loop(w); });
+  try {
+    for (int w = 0; w < workers; ++w) threads_.emplace_back([this, w] { loop(w); });
+  } catch (...) {  // Task 2 review M1: a thread that does not start; the started ones are stopped and joined
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      stop_ = true;
+    }
+    start_.notify_all();
+    for (auto & t : threads_) t.join();
+    throw;
+  }
 }
 
 SeedPool::~SeedPool()

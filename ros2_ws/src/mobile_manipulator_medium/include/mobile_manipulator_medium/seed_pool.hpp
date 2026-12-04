@@ -23,8 +23,8 @@ class SeedPool
 public:
   using Job = std::function<void(DenseQpSolver & solver, int worker)>;
 
-  // Worker 0 owns `first`, the others a make_dense_solver(backend, options) each. std::invalid_argument for workers < 1 or
-  // a null `first`. Calls Eigen::initParallel().
+  // Worker 0 owns `first`, the others a make_dense_solver(backend, options) each. std::invalid_argument for workers < 1, a
+  // null `first`, or several workers with a backend other than daqp. Calls Eigen::initParallel().
   SeedPool(int workers, std::unique_ptr<DenseQpSolver> first, const std::string & backend, DenseQpOptions options);
   ~SeedPool();  // stops and joins the threads
   SeedPool(const SeedPool &) = delete;
@@ -32,7 +32,8 @@ public:
 
   int workers() const { return static_cast<int>(solvers_.size()); }
   // Runs jobs[i] on worker i % workers(), each worker's jobs in index order, on the pool's threads; returns when all are
-  // done; rethrows the exception of the lowest-index job that threw (the other jobs still run). One run at a time.
+  // done; rethrows the exception of the lowest-index job that threw (the other jobs still run). One run at a time. A job
+  // that blocks blocks the run (and the destructor, which waits for a run's end).
   void run(const std::vector<Job> & jobs);
 
 private:
