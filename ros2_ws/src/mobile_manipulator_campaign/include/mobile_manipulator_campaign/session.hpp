@@ -121,6 +121,19 @@ struct SessionConfig
   mobile_manipulator_routing::WorkBudget routing_budget;
 };
 
+// Perception Task 4 review M1: the index of the tracked route's pose nearest to `here` (xy), searched forward from
+// `from` over `window_m` of route length (the next pose is always looked at). The index never moves back, and a later
+// pass of a route that comes near itself (out and back through a door, a U-turn) is beyond the window, so the part of
+// the route between the robot and that pass stays in the check.
+std::size_t route_index_ahead(const std::vector<mobile_manipulator_routing::Pose2> & route, std::size_t from,
+                              const mobile_manipulator_routing::Pose2 & here, double window_m);
+// Perception Task 4 review I1: the cells of `grid` that `footprint`'s polygon touches at `pose` (closed contact, as the
+// swept validation tests a pose), row-major indices in ascending order; none for a pose outside the map. `footprint`
+// is a checker on a grid of the same geometry.
+std::vector<std::size_t> footprint_cells(const mobile_manipulator_routing::GridSnapshot & grid,
+                                         const mobile_manipulator_routing::FootprintChecker & footprint,
+                                         const mobile_manipulator_routing::Pose2 & pose);
+
 // E2 Task 9 (T7): one B5 cycle's timing sample for the summary: (QP solve, cycle) seconds. The cycle is
 // CycleTiming::total_s, which already leaves the diagnostics out (Task 9 review I3).
 std::pair<double, double> b5_timing_sample(const mobile_manipulator_mpc::CycleTiming & tm);
@@ -236,11 +249,26 @@ private:
   std::unique_ptr<PerceptionAudit> audit_;
   std::uint64_t audit_applied_ = 0;
   std::vector<double> perception_ms_;             // update() wall time per scan: the summary only, never a frame
+  // review I4: wall time of each route layer (the map, the tracked route's check) and of each rebuild of the Smac
+  // planner (at a search's start): the summary only, never a frame
+  std::vector<double> route_layer_ms_, route_planner_ms_;
   long perception_boxes_max_ = 0, perception_unexplained_ = 0, route_layers_ = 0, routes_invalidated_ = 0;
   // the route map follows the perception's route layer; the tracked route is re-planned when the new map blocks it
   void apply_route_layer(std::vector<mobile_manipulator_routing::Cell> cells);
+  // Review I1 (Nav2's footprint_clearing_enabled): the route map is the perception's layer without the cells the robot
+  // itself stands on, so a search never starts inside an obstacle confirmed late. `route_layer_` is the layer as it
+  // arrived (empty: none yet, the given condition always), `route_cleared_` its Occupied cells the current map leaves
+  // Free, `clearing_footprint_` the polygon the planner tests at the start (see reset).
+  std::vector<mobile_manipulator_routing::Cell> route_layer_;
+  std::vector<std::size_t> route_cleared_;
+  std::unique_ptr<mobile_manipulator_routing::FootprintChecker> clearing_footprint_;
+  std::vector<std::size_t> observed_under_robot() const;
+  void rebuild_route_map(std::vector<std::size_t> cleared);  // a new grid revision and its checker
+  // before a search starts: the map cleared for where the robot is now, and (review I4) the Smac planner on that map
+  void prepare_route_planner();
   std::optional<mobile_manipulator_routing::SearchConfiguration> routing_configuration_;  // the run's, to rebuild the planner
   std::vector<mobile_manipulator_routing::Pose2> tracked_route_;  // the adopted route's poses
+  std::size_t tracked_index_ = 0;  // review M1: the pose of it the robot has reached (route_index_ahead, each tick)
   std::string profile_path_, site_mjcf_, scenario_, bag_;
   uint64_t seed_ = 0;
   double timeout_s_ = 120.0;  // resolved at reset
@@ -285,6 +313,7 @@ private:
   std::optional<mobile_manipulator_routing::MotionCheck> adoption_check_;
   mobile_manipulator_routing::Pose2 adoption_start_;
   std::vector<mobile_manipulator_routing::Pose2> adoption_poses_;
+  bool adoption_direct_ = false;  // perceived: the connector checked as one segment (advance_search)
   // A route whose first direction of travel is more than kTurnFirstRad from the base's heading runs as two legs: a
   // stationary turn onto that direction, then this drive leg (the Nav2 baselines' rotate-to-heading, 0.785 rad).
   struct DriveLeg

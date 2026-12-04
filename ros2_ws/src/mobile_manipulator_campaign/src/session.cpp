@@ -23,6 +23,7 @@
 #include "mobile_manipulator_campaign/scenario_setup.hpp"
 #include "mobile_manipulator_campaign/routing_inputs.hpp"
 #include "mobile_manipulator_geometry/footprint_projection.hpp"
+#include "mobile_manipulator_geometry/polygon_ops.hpp"
 #include "mobile_manipulator_medium/bench_setup.hpp"
 #include "mobile_manipulator_mpc/tracking_model.hpp"
 #include "mobile_manipulator_mpc/replay.hpp"
@@ -102,6 +103,12 @@ constexpr double kTurnFirstRad = 0.785;
 constexpr double kPerturbation = 1e-3;  // the seed's start-pose perturbation: +-1 mm, +-1 mrad (CP1)
 
 double now_s() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+// Perception Task 4 review M1: how far along the tracked route its index may move in one tick (the robot covers about
+// 5 mm of it; 0.25 m lets the index catch up after a corner cut and stays within the robot's own length)
+constexpr double kRouteIndexWindowM = 0.25;
+// the adoption connector shorter than this is not a leg of its own (the first direction of travel is taken from the
+// route's first point further than this as well, see advance_search)
+constexpr double kConnectorDirectM = 1e-3;
 
 std::vector<float> floats(const Eigen::VectorXd & v) { return std::vector<float>(v.data(), v.data() + v.size()); }
 
@@ -407,7 +414,7 @@ void Session::reset(const std::string & scenario, const std::string & bag, std::
                                    : profile.model_path;
 
   std::unique_ptr<RoutingInputs> routing_inputs;
-  std::unique_ptr<routing::FootprintChecker> routing_checker;
+  std::unique_ptr<routing::FootprintChecker> routing_checker, clearing_footprint;
   std::shared_ptr<routing::RoutePlanner> routing_planner;
   std::unique_ptr<mmd::ClosedLoopStepper> idle_stepper;
   double routing_setup_s = 0.0;
@@ -430,6 +437,19 @@ void Session::reset(const std::string & scenario, const std::string & bag, std::
       routing_inputs->footprint, search_configuration);
     routing_setup_s = now_s() - setup0;
     routing_configuration = search_configuration;
+    if (perceived) {
+      // Review I1: the cells cleared under the robot are those the planner's own tests of the start pose touch: the
+      // validation footprint grown by the costmap's footprint padding (Smac's pose check) or by the swept check's
+      // dilation of a motion's first sample (at most the sampling step along each axis: sqrt(2) of it along a normal)
+      const double grown = std::max(routing_inputs->costmap.footprint_padding,
+                                    std::sqrt(2.0) * search_configuration.max_point_step_m);
+      mobile_manipulator_geometry::Polygon hull;
+      for (const auto & p : routing_inputs->footprint) hull.push_back({p.x, p.y});
+      routing::Polygon polygon;
+      for (const auto & p : mobile_manipulator_geometry::offset_outward(mobile_manipulator_geometry::convex_hull(hull), grown))
+        polygon.push_back({p[0], p[1]});
+      clearing_footprint = std::make_unique<routing::FootprintChecker>(routing_inputs->grid, std::move(polygon));
+    }
     mmd::ClosedLoopOptions options = loop_options();
     options.timeout_s = timeout;
     options.start_time_s = 0.0;
@@ -492,6 +512,12 @@ void Session::reset(const std::string & scenario, const std::string & bag, std::
   routing_setup_s_ = routing_setup_s;
   routing_configuration_ = std::move(routing_configuration);
   tracked_route_.clear();
+  tracked_index_ = 0;
+  route_layer_.clear();
+  route_cleared_.clear();
+  route_layer_ms_.clear();
+  route_planner_ms_.clear();
+  clearing_footprint_ = std::move(clearing_footprint);
   perception_note_.reset();
   perception_ms_.clear();
   perception_boxes_max_ = perception_unexplained_ = route_layers_ = routes_invalidated_ = 0;
@@ -774,6 +800,41 @@ mmd::ClosedLoopOptions Session::loop_options()
 }
 
 std::pair<double, double> b5_timing_sample(const mmm::CycleTiming & tm) { return {tm.solve_s, tm.total_s}; }
+
+std::size_t route_index_ahead(const std::vector<routing::Pose2> & route, std::size_t from, const routing::Pose2 & here,
+                              double window_m)
+{
+  if (route.empty()) return 0;
+  const auto distance = [&](std::size_t i) { return std::hypot(route[i].x - here.x, route[i].y - here.y); };
+  std::size_t best = std::min(from, route.size() - 1);
+  double best_d = distance(best), length = 0.0;
+  for (std::size_t i = best + 1; i < route.size() && length < window_m; ++i) {
+    length += std::hypot(route[i].x - route[i - 1].x, route[i].y - route[i - 1].y);
+    const double d = distance(i);
+    if (d < best_d) {  // a tie keeps the earlier pose: more of the route stays in the check
+      best_d = d;
+      best = i;
+    }
+  }
+  return best;
+}
+
+std::vector<std::size_t> footprint_cells(const routing::GridSnapshot & grid, const routing::FootprintChecker & footprint,
+                                         const routing::Pose2 & pose)
+{
+  const auto start = grid.world_to_cell({pose.x, pose.y});
+  if (!start) return {};
+  // the checker's own enumeration of a pose's cells, relative to the cell the robot's origin is in
+  const auto centre = grid.cell_center(start->x, start->y);
+  const auto mask = footprint.swept_mask({{pose.x - centre.x, pose.y - centre.y, pose.yaw}});
+  std::vector<std::size_t> cells;
+  cells.reserve(mask.offsets.size());
+  for (const auto & offset : mask.offsets) {  // sorted by (y, x): ascending indices
+    const int x = start->x + offset.x, y = start->y + offset.y;
+    if (grid.contains(x, y)) cells.push_back(static_cast<std::size_t>(y) * grid.width() + x);
+  }
+  return cells;
+}
 
 bool Session::step_cycle()
 {
@@ -1155,7 +1216,7 @@ json Session::routing_fingerprint() const
 
 void Session::advance_search()
 {
-  const auto token = goal_manager_->pending_search();
+  auto token = goal_manager_->pending_search();
   if (!token) return;
   // spec 2 Task 14: this tick's search work counts in wall_s (the real-time factor) and, with profile_timing, per tick
   const double wall0 = now_s();
@@ -1172,6 +1233,11 @@ void Session::advance_search()
     }
   } timed{*this, wall0};
   if (!search_) {
+    if (!route_layer_.empty()) {  // the perceived condition, once a route layer has arrived
+      prepare_route_planner();
+      token = goal_manager_->pending_search();  // the map's revision may have moved on
+      if (!token) return;
+    }
     search_ = std::make_unique<routing::Search>(routing_planner_,
       routing::SearchRequest{routing_pose(), goal_manager_->current()->submission.target, *token});
   }
@@ -1217,6 +1283,15 @@ void Session::advance_search()
     // The lattice path was already checked. Only the newly introduced prefix needs revalidation here.
     std::vector<routing::Pose2> prefix(adoption_poses_.begin(),
       adoption_poses_.begin() + (separation > 1e-12 ? 4 : 2));
+    // Perception Task 4 review I1: a held robot is within rounding of the search's start (the plan's poses come from
+    // 32-bit map coordinates, about 1e-6 m off), and the connector's turn towards a point that close has an arbitrary
+    // heading: its sweep is up to half a turn in place, which an obstacle within the base's circumscribed radius
+    // blocks, and the re-plan that follows ends the same way. Once the perception has sent a route layer (a search
+    // beside an obstacle the lidar has just confirmed: the perceived condition only) a connector below the turn-first
+    // rule's 1 mm is checked as it is driven: from the robot's pose straight to the plan's first one. The adopted
+    // poses and the route keep the connector as before.
+    adoption_direct_ = !route_layer_.empty() && separation > 1e-12 && separation <= kConnectorDirectM;
+    if (adoption_direct_) prefix = {current, from};
     adoption_check_.emplace(routing_checker_->motion(std::move(prefix), config_.routing_search.max_point_step_m));
   }
   auto cell_budget = config_.routing_budget.cell_tests;
@@ -1237,6 +1312,9 @@ void Session::advance_search()
   const auto acknowledgement = goal_manager_->accept_route(*token);
   if (acknowledgement.action != GoalAction::Applied) return;
   tracked_route_ = adoption_poses_;  // perception plan Task 4: checked again when the route map changes
+  // as it was checked here: without the connector's turn towards a point within rounding (see above)
+  if (adoption_direct_) tracked_route_.erase(tracked_route_.begin() + 1, tracked_route_.begin() + 3);
+  tracked_index_ = 0;
   const auto & accepted = *goal_manager_->current();
   bool new_goal = executing_goal_id_ != token->goal;
   drive_leg_.reset();
@@ -1300,50 +1378,89 @@ bool Session::advance()
   // false only on the tick the executor ends the goal (execute_cycle records it; the plant did not step)
   const bool stepped = execute_cycle(!tracking);
   if (feed_) {
+    // review M1: where the robot is on the tracked route, followed tick by tick so that the index moves on in small
+    // steps and never jumps to another pass of the route
+    if (tracking && tracked_route_.size() > 1)
+      tracked_index_ = route_index_ahead(tracked_route_, tracked_index_, routing_pose(), kRouteIndexWindowM);
     if (auto cells = feed_->take_route()) apply_route_layer(std::move(*cells));
   }
   synchronize_goals();
   return stepped;
 }
 
+// Review I1: the Occupied cells of the perception's layer under the robot now (the clearing footprint, see reset)
+std::vector<std::size_t> Session::observed_under_robot() const
+{
+  std::vector<std::size_t> under;
+  for (const std::size_t index : footprint_cells(*routing_inputs_->grid, *clearing_footprint_, routing_pose()))
+    if (route_layer_[index] == routing::Cell::Occupied) under.push_back(index);
+  return under;
+}
+
+// The route map of the perception's layer without the cells in `cleared` (those under the robot). Nothing reads a
+// grid's inflation costs on the route path (Smac inflates its own costmap from the occupancy, the checkers test the
+// occupancy), so the rebuilt grid carries none: the distance transform was most of a grid's cost (review I4).
+void Session::rebuild_route_map(std::vector<std::size_t> cleared)
+{
+  const routing::GridSnapshot & old = *routing_inputs_->grid;
+  auto observed = route_layer_;
+  for (const std::size_t index : cleared) observed[index] = routing::Cell::Free;
+  route_cleared_ = std::move(cleared);
+  auto grid = std::make_shared<const routing::GridSnapshot>(old.width(), old.height(), old.resolution(), old.origin(),
+    old.known(), std::move(observed), routing::InflationParameters{0.0, 0.0}, old.revision() + 1);
+  routing_inputs_->grid = grid;
+  routing_checker_ = std::make_unique<routing::FootprintChecker>(grid, routing_inputs_->footprint);
+  search_.reset();  // a search in flight starts again on the new map (its token goes stale with the environment)
+  adoption_check_.reset();
+  adoption_poses_.clear();
+}
+
+// Before a search starts on a route map with an observed layer (never in the given condition).
+void Session::prepare_route_planner()
+{
+  // Review I1: the robot may have moved since the map was built (a layer arrives while it drives, or brakes for the
+  // re-plan). The cells it has left count again and the ones it stands on now do not: a new revision, which the
+  // planning goal's search token follows.
+  auto under = observed_under_robot();
+  if (under != route_cleared_) {
+    const std::size_t cells = under.size();
+    rebuild_route_map(std::move(under));
+    const auto revision = routing_inputs_->grid->revision();
+    goal_manager_->update_environment({revision, 1, 1}, false);
+    event("route_footprint", {{"map_revision", revision}, {"footprint_cells", cells}});
+    publish_goal_events();
+  }
+  // Review I4: the Smac planner (its costmap with the inflation, the validation grid) is built for a search only; the
+  // layers that arrive while a route is tracked swap the grid and the checker and leave the planner behind
+  if (routing_planner_->grid != routing_inputs_->grid) {
+    const double wall0 = now_s();
+    routing::smac::Footprint costmap_footprint;
+    for (const auto & p : routing_inputs_->costmap_footprint) costmap_footprint.push_back({p.x, p.y});
+    routing_planner_ = std::make_shared<routing::RoutePlanner>(routing_inputs_->grid, costmap_footprint,
+                                                               routing_inputs_->footprint, *routing_configuration_);
+    route_planner_ms_.push_back(1e3 * (now_s() - wall0));
+  }
+}
+
 // Perception plan Task 4: the route planner's map takes the perception's observed layer. A route being tracked that
 // the new map blocks is re-planned (the robot holds meanwhile, as for any re-plan); one that stays clear is kept.
 void Session::apply_route_layer(std::vector<routing::Cell> cells)
 {
-  const routing::GridSnapshot & old = *routing_inputs_->grid;
-  if (cells == old.observed()) return;
+  if (route_layer_.empty() ? cells == routing_inputs_->grid->observed() : cells == route_layer_) return;
   const double wall0 = now_s();
   const long occupied = std::count(cells.begin(), cells.end(), routing::Cell::Occupied);
-  const routing::InflationParameters inflation{routing_inputs_->costmap.inflation_radius,
-                                               routing_inputs_->costmap.cost_scaling_factor};
-  auto grid = std::make_shared<const routing::GridSnapshot>(old.width(), old.height(), old.resolution(), old.origin(),
-                                                            old.known(), std::move(cells), inflation, old.revision() + 1);
-  routing_inputs_->grid = grid;
-  routing_checker_ = std::make_unique<routing::FootprintChecker>(grid, routing_inputs_->footprint);
-  routing::smac::Footprint costmap_footprint;
-  for (const auto & p : routing_inputs_->costmap_footprint) costmap_footprint.push_back({p.x, p.y});
-  routing_planner_ = std::make_shared<routing::RoutePlanner>(grid, costmap_footprint, routing_inputs_->footprint,
-                                                             *routing_configuration_);
-  search_.reset();  // a search in flight starts again on the new map (its token goes stale below)
-  adoption_check_.reset();
-  adoption_poses_.clear();
+  route_layer_ = std::move(cells);
+  auto under = observed_under_robot();
+  const std::size_t footprint = under.size();
+  rebuild_route_map(std::move(under));
+  const auto revision = routing_inputs_->grid->revision();
   ++route_layers_;
 
-  // is the route being tracked still clear, from where the robot is?
+  // is the route being tracked still clear, from where the robot is on it?
   bool blocked = false;
   const auto & goal = goal_manager_->current();
   if (goal && goal->state == GoalState::Tracking && tracked_route_.size() > 1) {
-    const routing::Pose2 here = routing_pose();
-    std::size_t nearest = 0;
-    double best = std::numeric_limits<double>::infinity();
-    for (std::size_t i = 0; i < tracked_route_.size(); ++i) {
-      const double d = std::hypot(tracked_route_[i].x - here.x, tracked_route_[i].y - here.y);
-      if (d < best) {
-        best = d;
-        nearest = i;
-      }
-    }
-    std::vector<routing::Pose2> remaining(tracked_route_.begin() + static_cast<std::ptrdiff_t>(nearest), tracked_route_.end());
+    std::vector<routing::Pose2> remaining(tracked_route_.begin() + static_cast<std::ptrdiff_t>(tracked_index_), tracked_route_.end());
     if (remaining.size() > 1) {
       auto check = routing_checker_->motion(std::move(remaining), config_.routing_search.max_point_step_m);
       routing::CheckStatus status = routing::CheckStatus::Pending;
@@ -1354,17 +1471,20 @@ void Session::apply_route_layer(std::vector<routing::Cell> cells)
       blocked = status != routing::CheckStatus::Clear;
     }
   }
-  goal_manager_->update_environment({grid->revision(), 1, 1}, blocked);
-  event("route_layer", {{"map_revision", grid->revision()}, {"occupied_cells", occupied}, {"route_blocked", blocked}});
+  goal_manager_->update_environment({revision, 1, 1}, blocked);
+  event("route_layer", {{"map_revision", revision}, {"occupied_cells", occupied}, {"footprint_cells", footprint},
+                        {"route_blocked", blocked}});
   if (blocked) {
     ++routes_invalidated_;
     tracked_route_.clear();
-    event("route_invalidated", {{"map_revision", grid->revision()}});
+    tracked_index_ = 0;
+    event("route_invalidated", {{"map_revision", revision}});
   }
   publish_goal_events();
   const double dt = now_s() - wall0;
   wall_s_ += dt;
   search_wall_s_ += dt;
+  route_layer_ms_.push_back(1e3 * dt);
 }
 
 json Session::mover_xy() const
@@ -1570,6 +1690,15 @@ json Session::summary() const
                              {"ms_max", ms.empty() ? 0.0 : ms.back()}, {"boxes_max", perception_boxes_max_},
                              {"unexplained_points", perception_unexplained_}, {"applied", feed_->applied()},
                              {"route_layers", route_layers_}, {"routes_invalidated", routes_invalidated_}};
+    // review I4: the route layers' own wall time (not in ms_*, which is Perception::update's): per layer the map and
+    // the tracked route's check; per search that follows a layer the Smac planner's rebuild
+    ms = route_layer_ms_;
+    std::sort(ms.begin(), ms.end());
+    s["perception_stats"]["route_layer_ms_p50"] = quantile(0.50);
+    s["perception_stats"]["route_layer_ms_max"] = ms.empty() ? 0.0 : ms.back();
+    s["perception_stats"]["route_planner_rebuilds"] = route_planner_ms_.size();
+    s["perception_stats"]["route_planner_ms_max"] =
+      route_planner_ms_.empty() ? 0.0 : *std::max_element(route_planner_ms_.begin(), route_planner_ms_.end());
     s["perception_audit"] = audit_->summary();
   }
   if (!config_.map_error.empty()) s["map_error"] = map_error_json(config_.map_error);
