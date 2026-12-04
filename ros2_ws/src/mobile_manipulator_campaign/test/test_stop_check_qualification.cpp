@@ -11,6 +11,7 @@
 #include <fstream>
 #include <sstream>
 #include <string>
+#include <vector>
 
 #include <ament_index_cpp/get_package_share_directory.hpp>
 
@@ -65,6 +66,13 @@ mmc::SessionConfig realistic()
   c.auto_goal = false;
   return c;
 }
+// A cell run as the given ensembles run it (plant_campaign --routes lattice): its own destination, submitted at reset.
+mmc::SessionConfig realistic_cell()
+{
+  mmc::SessionConfig c = realistic();
+  c.auto_goal = true;
+  return c;
+}
 mmc::GoalSubmission goal(const mmc::Session & s, double ahead_m, double lateral_m, double yaw_offset)
 {
   const auto & x = s.start_state();
@@ -89,6 +97,22 @@ std::pair<mmp::PlantState, mmp::PlantState> hold_from(mmc::Session & s, double l
   }
   EXPECT_EQ(still, 25) << "the plant did not come to rest within 10 s";
   return {before, s.plant().plant().true_state()};
+}
+// Each joint's rest position against its reference at the hold, within the hold's stop from the reference's velocity
+// then (assumed_joint) plus 2 mrad: the joint's position tracking at rest (about 3 mm at the panel corner, 1.6 m out).
+// Returns the most any joint travelled beyond the check's sweep (negative: every joint stopped inside it); `what` names
+// the case in a failure.
+double arm_excess(const mmp::PlantState & before, const mmp::PlantState & rest, const Eigen::Matrix<double, 6, 1> & reference_v,
+                  const std::string & what)
+{
+  double worst = -1e9;
+  for (int i = 0; i < 6; ++i) {
+    const double travelled = std::abs(rest.q(i) - before.q_ref(i));
+    const double allowed = assumed_joint(reference_v, i);
+    worst = std::max(worst, travelled - allowed);
+    EXPECT_LE(travelled, allowed + 2e-3) << what << ": joint " << i << " from " << reference_v(i) << " rad/s";
+  }
+  return worst;
 }
 }  // namespace
 
@@ -150,7 +174,7 @@ TEST(StopCheckQualification, ArmBraking)
   // joint's reference first moves faster than 0.1 rad/s. The check sweeps B5's state, whose arm part is the arm's
   // REFERENCE (the measured joints lag it and arrive where it stops): each joint's rest position against its
   // reference at the hold, and the reference's velocity then.
-  double worst_margin = 1e9, fastest = 0.0, largest_lag = 0.0;
+  double worst_excess = -1e9, fastest = 0.0, largest_lag = 0.0;
   for (uint64_t seed = 1; seed <= 10; ++seed) {
     mmc::Session s(realistic());
     s.reset("v2_gate_right_swing_nav", "", std::nullopt, seed);
@@ -160,15 +184,79 @@ TEST(StopCheckQualification, ArmBraking)
       reference_v = s.plant().executed().tail<6>();  // the arm reference's velocity (B5's executed arm part)
       return reference_v.cwiseAbs().maxCoeff() >= 0.1;
     });
+    worst_excess = std::max(worst_excess, arm_excess(before, rest, reference_v, "seed " + std::to_string(seed)));
     for (int i = 0; i < 6; ++i) {
-      const double travelled = std::abs(rest.q(i) - before.q_ref(i));
-      const double allowed = assumed_joint(reference_v, i);
-      worst_margin = std::min(worst_margin, allowed - travelled);
       fastest = std::max(fastest, std::abs(reference_v(i)));
       largest_lag = std::max(largest_lag, std::abs(before.q_ref(i) - before.q(i)));
-      EXPECT_LE(travelled, allowed + 2e-3) << "joint " << i << " from " << reference_v(i) << " rad/s, seed " << seed;
     }
   }
-  std::printf("arm braking: the check's sweep is longer than the reference's stop by at least %.4f rad (fastest joint %.2f rad/s; "
-              "the measured joints lagged their reference by up to %.4f rad)\n", worst_margin, fastest, largest_lag);
+  std::printf("arm braking: the joints stopped at most %.4f rad beyond the check's sweep (tolerance 0.002; fastest joint %.2f rad/s; "
+              "the measured joints lagged their reference by up to %.4f rad)\n", worst_excess, fastest, largest_lag);
+}
+
+TEST(StopCheckQualification, ArmBrakingFromTheFastestSwings)
+{
+  // Task 6b step 6: the joint speeds the shipped stack produces. In the given ensembles (540 runs) every joint's
+  // reference reaches its 0.6 rad/s limit at some time. Door then beam (the panel on edge through the gate, then
+  // lowered under the beam) swings the arm at 0.3 rad/s in every seed within 26 s, and at 0.5 rad/s in seeds 4, 6, 8,
+  // 14 and 19 within 27 s, and at the 0.6 rad/s limit in seed 14 (27.3 s). The hold from the first moment a joint's
+  // reference is that fast.
+  struct Case
+  {
+    uint64_t seed;
+    double speed;
+  };
+  std::vector<Case> cases;
+  for (uint64_t seed = 1; seed <= 10; ++seed) cases.push_back({seed, 0.3});
+  for (const uint64_t seed : {4, 6, 8, 14, 19}) cases.push_back({seed, 0.5});
+  cases.push_back({14, 0.595});  // the limit: 0.6 rad/s
+  double worst_excess = -1e9, fastest = 0.0;
+  for (const auto & c : cases) {
+    mmc::Session s(realistic_cell());
+    s.reset("v2_door_then_beam_nav", "", std::nullopt, c.seed);
+    Eigen::Matrix<double, 6, 1> reference_v = Eigen::Matrix<double, 6, 1>::Zero();
+    const auto [before, rest] = hold_from(s, 40.0, [&](const mmp::PlantState &) {
+      reference_v = s.plant().executed().tail<6>();
+      return reference_v.cwiseAbs().maxCoeff() >= c.speed;
+    });
+    worst_excess = std::max(worst_excess, arm_excess(before, rest, reference_v,
+                                                     "seed " + std::to_string(c.seed) + " at " + std::to_string(c.speed)));
+    fastest = std::max(fastest, reference_v.cwiseAbs().maxCoeff());
+    EXPECT_EQ(s.plant().plant().substep_contacts(), 0) << "seed " << c.seed;
+  }
+  std::printf("arm braking from the fastest swings: the joints stopped at most %.4f rad beyond the check's sweep (tolerance 0.002; "
+              "fastest joint %.2f rad/s)\n", worst_excess, fastest);
+}
+
+TEST(StopCheckQualification, CombinedBrakingWhileTheArmPushesTheBase)
+{
+  // Task 6b step 6: the base driving and turning while the arm swings fast enough to push the wheeled base past its
+  // command. B5 never commands more than the envelope's 0.3 m/s, yet the given ensembles measure up to 0.46 m/s; door
+  // then beam seeds 1, 6, 7 and 17 measure above 0.30 m/s with a joint at 0.4 rad/s or more (commands 0.19-0.24 m/s).
+  // The check sweeps from the executed (measured) speed where it exceeds the command: base, yaw and arm against it.
+  double base_margin = 1e9, yaw_margin = 1e9, arm_worst = -1e9, fastest_v = 0.0;
+  for (const uint64_t seed : {1, 6, 7, 17}) {
+    mmc::Session s(realistic_cell());
+    s.reset("v2_door_then_beam_nav", "", std::nullopt, seed);
+    Eigen::Matrix<double, 6, 1> reference_v = Eigen::Matrix<double, 6, 1>::Zero();
+    const auto [before, rest] = hold_from(s, 50.0, [&](const mmp::PlantState & x) {
+      reference_v = s.plant().executed().tail<6>();
+      return reference_v.cwiseAbs().maxCoeff() >= 0.4 && std::abs(x.v) > 0.30;
+    });
+    const std::string what = "seed " + std::to_string(seed);
+    const double travelled = std::hypot(rest.base.x - before.base.x, rest.base.y - before.base.y);
+    const double turned = std::abs(std::remainder(rest.base.yaw - before.base.yaw, 2.0 * M_PI));
+    const double allowed_base = assumed(std::abs(before.v), bounds().base_decel);
+    const double allowed_yaw = assumed(std::abs(before.omega), bounds().yaw_decel);
+    EXPECT_LE(travelled, allowed_base) << what << " from " << before.v << " m/s";
+    EXPECT_LE(turned, allowed_yaw) << what << " from " << before.omega << " rad/s";
+    base_margin = std::min(base_margin, allowed_base - travelled);
+    yaw_margin = std::min(yaw_margin, allowed_yaw - turned);
+    arm_worst = std::max(arm_worst, arm_excess(before, rest, reference_v, what));
+    fastest_v = std::max(fastest_v, std::abs(before.v));
+    EXPECT_EQ(s.plant().plant().substep_contacts(), 0) << what;
+  }
+  std::printf("combined braking: margins base %.3f m (from up to %.2f m/s), yaw %.3f rad; the joints stopped at most %.4f rad "
+              "beyond the check's sweep\n", base_margin,
+              fastest_v, yaw_margin, arm_worst);
 }
