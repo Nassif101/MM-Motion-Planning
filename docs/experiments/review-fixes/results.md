@@ -315,7 +315,8 @@ misses the clock:
 The ROS node has no iteration budget: F2 is capped by time (0.28 s); the campaigns' 30 iterations are the reproducible stand-in
 for what the hot host does within the cap. So budget only is not a setting but a measure: F2 with more compute per cycle. Where
 it goes: 3 to 5 % of the cycles exceed 30 iterations, and those are the cycles that solve all six seeds (median 80, at most 90
-iterations), each seed at most 15 (`scp.max_iter`). Solved side by side, such a cycle takes about one seed's time. That is the
+iterations), each seed at most 15 (`scp.max_iter`). Solved side by side, such a cycle takes about two seeds' time (most are
+escalations: the incumbent and a seed, then four more; the design review). That is the
 parallel bank's case, now measured: the seeds of a cycle on separate threads with a deterministic merge, to give F2 the
 iterations within the cap.
 
