@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -565,4 +566,119 @@ TEST(GeneratedSession, ApproachOnWithoutAPassageRecordsAnEmptyList)
   const auto routes = route_headers(s);
   ASSERT_EQ(routes.size(), 1u);
   EXPECT_EQ(routes[0].at("approach"), json::array());
+}
+
+namespace
+{
+// the route planner's footprint polygon (the summary's routing fingerprint) on the session's route map
+mobile_manipulator_routing::FootprintChecker footprint_checker(const mmc::Session & s)
+{
+  mobile_manipulator_routing::Polygon polygon;
+  const json summary = s.summary();
+  for (const auto & p : summary.at("routing").at("costmap_footprint")) polygon.push_back({p[0].get<double>(), p[1].get<double>()});
+  return mobile_manipulator_routing::FootprintChecker(s.routing_grid(), std::move(polygon));
+}
+}  // namespace
+
+TEST(GeneratedSession, ARobotAtRestBesideAnObstacleAdoptsItsRouteWithoutReplanning)
+{
+  // Perception Task 6b, route-layer review I-B (the given condition). The robot at rest 15.5 cm beside the pallet (its
+  // right side; the route map knows the pallet), a goal 3 m straight ahead. The search starts where the robot is, so
+  // the plan's first pose is within rounding of it (32-bit map coordinates: about 1e-6 m). The connector between the
+  // two is checked as it is driven, straight; a turn in place towards a point that close has an arbitrary heading, and
+  // beside the pallet most turns are blocked.
+  mmc::Session s(generated());
+  s.reset("v2_unknown_pallet_nav", "", mmp::Pose2{0.0, -4.58, 0.0}, 1);
+  const auto x = s.start_state();
+  const auto checker = footprint_checker(s);
+  ASSERT_TRUE(checker.pose_clear({x(0), x(1), x(2)}));
+  ASSERT_EQ(s.submit_goal(request(s, 1, ahead(s, 3.0))).action, mmc::GoalAction::Accepted);
+  std::vector<json> events;
+  while (s.time() < 2.0) {
+    s.advance();
+    for (auto & e : s.take_events()) events.push_back(std::move(e));
+  }
+  const auto names = event_names(events);
+  // Mutant: the connector's turn towards the plan's first pose swept in the adoption check (blocked: a re-plan from the
+  // same pose every tick, 100 here, and no route until the deadline)
+  EXPECT_LE(std::count(names.begin(), names.end(), "replan_requested"), 1) << json(names).dump();
+  ASSERT_EQ(std::count(names.begin(), names.end(), "route_accepted"), 1);
+  EXPECT_EQ(state_of(s), mmc::GoalState::Tracking);
+  // route-layer-2 review m3: the fixture pins that mutant. The adopted path keeps the connector as its first four
+  // poses (the robot, the turn towards the plan's first pose, that pose reached, its heading), and their motion is
+  // blocked on this map: what the mutant checks.
+  const auto accepted = std::find_if(events.begin(), events.end(), [](const json & e) { return e.at("event") == "route_accepted"; });
+  const json & path = accepted->at("path");
+  ASSERT_GE(path.size(), 5u);
+  std::vector<mobile_manipulator_routing::Pose2> connector;
+  for (std::size_t i = 0; i < 4; ++i) connector.push_back({path[i][0].get<double>(), path[i][1].get<double>(), path[i][2].get<double>()});
+  const double separation = std::hypot(connector[3].x - connector[0].x, connector[3].y - connector[0].y);
+  ASSERT_GT(separation, 1e-12) << "the plan starts at the robot's pose exactly: no connector, nothing is tested";
+  ASSERT_LT(separation, 1e-3);
+  ASSERT_EQ(connector[1].x, connector[0].x);
+  ASSERT_EQ(connector[2].yaw, connector[1].yaw);
+  auto turn = checker.motion(connector);
+  auto status = mobile_manipulator_routing::CheckStatus::Pending;
+  while (status == mobile_manipulator_routing::CheckStatus::Pending) {
+    std::size_t budget = 1u << 20;
+    status = turn.advance(budget);
+  }
+  ASSERT_EQ(status, mobile_manipulator_routing::CheckStatus::Blocked) << "the connector's turn is not blocked: nothing is tested";
+}
+
+TEST(GeneratedSession, AConnectorBlockedFromARobotAtRestFailsTheGoalAfterThreeReplans)
+{
+  // Route-layer review I-B: a blocked adoption connector is not re-planned without bound. The robot at rest at
+  // 0.2 rad with the padded footprint's right rear corner in a cell of the pallet (the base itself is 1.4 cm clear).
+  // The search starts from the lattice heading 0, where the footprint is clear, and finds a route; the connector from
+  // the robot's own pose is blocked at its first sample, whatever is planned. A re-plan from the same pose on the same
+  // map ends the same way: after three the goal fails.
+  mmc::Session s(generated());
+  s.reset("v2_unknown_pallet_nav", "", mmp::Pose2{0.0, -4.64, 0.2}, 1);
+  const auto x = s.start_state();
+  const auto checker = footprint_checker(s);
+  ASSERT_FALSE(checker.pose_clear({x(0), x(1), x(2)})) << "the robot's footprint is clear: nothing is tested";
+  ASSERT_TRUE(checker.pose_clear({x(0), x(1), 0.0}));
+  ASSERT_EQ(s.submit_goal(request(s, 1, {x(0) + 3.0, x(1), 0.0})).action, mmc::GoalAction::Accepted);
+  std::vector<json> events;
+  while (s.time() < 2.0 && state_of(s) != mmc::GoalState::Failed) {
+    s.advance();
+    for (auto & e : s.take_events()) events.push_back(std::move(e));
+  }
+  const auto names = event_names(events);
+  // Mutant: no cap (a re-plan from the same pose every tick until the deadline: 100 in these 2 s, and no failure)
+  ASSERT_EQ(state_of(s), mmc::GoalState::Failed) << json(names).dump();
+  EXPECT_EQ(std::count(names.begin(), names.end(), "replan_requested"), 3);
+  EXPECT_EQ(std::count(names.begin(), names.end(), "route_accepted"), 0);
+  ASSERT_EQ(names.back(), "failed");
+  EXPECT_EQ(events.back().at("reason").get<std::string>().rfind("connector_blocked", 0), 0u) << events.back().dump();
+}
+
+TEST(GeneratedSession, AnotherGoalStartsTheBlockedConnectorsCountAgain)
+{
+  // The fixture above. After two re-plans of the first goal a second one replaces it, from the same pose: it gets its
+  // own three re-plans before it fails.
+  mmc::Session s(generated());
+  s.reset("v2_unknown_pallet_nav", "", mmp::Pose2{0.0, -4.64, 0.2}, 1);
+  const auto x = s.start_state();
+  ASSERT_EQ(s.submit_goal(request(s, 1, {x(0) + 3.0, x(1), 0.0})).action, mmc::GoalAction::Accepted);
+  std::vector<json> events;
+  const auto replans = [&] {
+    return std::count_if(events.begin(), events.end(), [](const json & e) { return e.at("event") == "replan_requested"; });
+  };
+  const auto advance_while = [&](const std::function<bool()> & more) {
+    while (s.time() < 2.0 && more()) {
+      s.advance();
+      for (auto & e : s.take_events()) events.push_back(std::move(e));
+    }
+  };
+  advance_while([&] { return replans() < 2; });
+  ASSERT_EQ(replans(), 2);
+  ASSERT_EQ(state_of(s), mmc::GoalState::Planning);
+  ASSERT_EQ(s.submit_goal(request(s, 2, {x(0) + 3.5, x(1), 0.0})).action, mmc::GoalAction::Accepted);
+  advance_while([&] { return state_of(s) != mmc::GoalState::Failed; });
+  // Mutant: the count kept across goals (the second goal fails after one re-plan: 3 in all)
+  ASSERT_EQ(state_of(s), mmc::GoalState::Failed) << json(event_names(events)).dump();
+  EXPECT_EQ(s.goal_manager().current()->submission.client_request, 2u);
+  EXPECT_EQ(replans(), 5);
 }

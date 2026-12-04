@@ -28,6 +28,7 @@
 #include "mobile_manipulator_plant/frames.hpp"
 #include "mobile_manipulator_plant/run_log.hpp"
 #include "mobile_manipulator_routing/search.hpp"
+#include "mobile_manipulator_routing/smac/node_lattice.hpp"
 
 namespace mobile_manipulator_campaign
 {
@@ -133,6 +134,64 @@ std::size_t route_index_ahead(const std::vector<mobile_manipulator_routing::Pose
 std::vector<std::size_t> footprint_cells(const mobile_manipulator_routing::GridSnapshot & grid,
                                          const mobile_manipulator_routing::FootprintChecker & footprint,
                                          const mobile_manipulator_routing::Pose2 & pose);
+// Route-layer review I-A: the same for the polygon turning in place from `pose` to each heading of `turn` in order,
+// each the short way: every end and the sweeps between, sampled and dilated as the swept validation samples a motion
+// (a sample every `max_point_step_m` of the outermost point's travel at most). A turn of nothing gives the pose's own
+// cells.
+std::vector<std::size_t> footprint_cells(const mobile_manipulator_routing::GridSnapshot & grid,
+                                         const mobile_manipulator_routing::FootprintChecker & footprint,
+                                         const mobile_manipulator_routing::Pose2 & pose,
+                                         const std::vector<double> & turn, double max_point_step_m);
+// Route-layer review I-A: the heading the Smac port starts a search from for a robot at `yaw`, as the plan's first pose
+// then carries it (in (-pi, pi]): the lattice's nearest heading by the port's own rule (SmacPlannerLattice::begin and
+// LatticeMotionTable::getClosestAngularBin), not the robot's. The lattice's headings are not evenly spaced.
+double lattice_start_heading(const mobile_manipulator_routing::smac::LatticeMetadata & lattice, double yaw);
+// Route-layer-2 review I-1: the heading at which the Smac port tests a pose of that start heading for collision, in
+// [0, 2 pi): the port's collision checker keeps the footprint at 72 headings of 5 degrees and takes the one whose
+// index is the lattice heading's, truncated (NodeLattice::isNodeValid, GridCollisionChecker::inCollision). With
+// diff_5cm.json that is 25 degrees for 26.57 and 60 for 63.43 (and their images in the other quarters); the other
+// eight headings are tested as they are.
+double lattice_test_heading(const mobile_manipulator_routing::smac::LatticeMetadata & lattice, double yaw);
+// Route-layer review I-A, route-layer-2 review I-1: the cells a search that starts at `pose` tests there, which the
+// robot itself stands on: those of `footprint`'s polygon turning in place from the robot's yaw over the lattice heading
+// the search starts from (the validation's first pose, the adoption connector) to the heading Smac tests that at, once
+// at the robot's place and once at `cell_centre`, the centre of the robot's cell, where Smac's collision checker puts
+// the footprint (the caller takes it from the port's costmap). Row-major indices in ascending order.
+std::vector<std::size_t> search_start_cells(const mobile_manipulator_routing::GridSnapshot & grid,
+                                            const mobile_manipulator_routing::FootprintChecker & footprint,
+                                            const mobile_manipulator_routing::smac::LatticeMetadata & lattice,
+                                            const mobile_manipulator_routing::Pose2 & pose,
+                                            const mobile_manipulator_routing::Point2 & cell_centre,
+                                            double max_point_step_m);
+
+// Route-layer review I-B, route-layer-2 review m1 and m2: how often a goal whose adoption connector is blocked is
+// planned again. A search from the same pose on the same map gives the same plan and the same blocked connector, so a
+// robot at rest is not re-planned without bound (a re-plan every tick until the deadline), and one that keeps moving a
+// little is not either.
+class BlockedConnectors
+{
+public:
+  // From one place (the poses within kPlaceM and kPlaceRad of the first blocked one there): one re-plan would do for a
+  // robot at rest on an unchanged map; three leave room for the held plant settling within the place's bounds (below
+  // them a start pose gives the same cells but for rounding).
+  static constexpr int kPerPlace = 3;
+  static constexpr double kPlaceM = 1e-3, kPlaceRad = 1e-3;
+  // Of one goal since its last adopted route, wherever the robot was. A robot that brakes while it is re-planned moves
+  // on between its blocked checks (a search that spans ticks ends some centimetres behind it, and the connector's turn
+  // back towards the search's start is blocked wherever something stands within the base's circumscribed radius: in
+  // a doorway), so this is above what a brake can take: about 0.5 to 1 s, a blocked check every second tick at most.
+  static constexpr int kPerGoal = 50;
+  // The adoption check of `goal` from `pose` found the connector blocked. True: the goal is planned again (counted);
+  // false: a cap is reached and the goal fails with reason().
+  bool replan(std::uint64_t goal, const mobile_manipulator_routing::Pose2 & pose);
+  std::string reason() const;  // after replan() returned false
+  void clear();                // a route was adopted; a new run
+private:
+  bool counting_ = false;
+  std::uint64_t goal_ = 0;
+  mobile_manipulator_routing::Pose2 place_;  // the robot's at the first blocked check of the place
+  int here_ = 0, total_ = 0;                 // re-plans from the place, of the goal
+};
 
 // E2 Task 9 (T7): one B5 cycle's timing sample for the summary: (QP solve, cycle) seconds. The cycle is
 // CycleTiming::total_s, which already leaves the diagnostics out (Task 9 review I3).
@@ -258,11 +317,15 @@ private:
   // Review I1 (Nav2's footprint_clearing_enabled): the route map is the perception's layer without the cells the robot
   // itself stands on, so a search never starts inside an obstacle confirmed late. `route_layer_` is the layer as it
   // arrived (empty: none yet, the given condition always), `route_cleared_` its Occupied cells the current map leaves
-  // Free, `clearing_footprint_` the polygon the planner tests at the start (see reset).
+  // Free, `clearing_footprint_` the polygon the planner tests at the start (see reset). Route-layer review I-A and
+  // route-layer-2 reviews I-1, I-2: for a search's start (`search_start`) the robot also stands on the cells its
+  // footprint sweeps in the turn to the headings the search starts from and is tested at; a layer clears the robot's
+  // own footprint only, unless the robot still stands where the tracked route's search started (apply_route_layer).
   std::vector<mobile_manipulator_routing::Cell> route_layer_;
   std::vector<std::size_t> route_cleared_;
   std::unique_ptr<mobile_manipulator_routing::FootprintChecker> clearing_footprint_;
-  std::vector<std::size_t> observed_under_robot() const;
+  std::vector<std::size_t> observed_under_robot(bool search_start) const;
+  std::optional<mobile_manipulator_routing::Pose2> search_start_;  // the robot's pose when the last search started
   void rebuild_route_map(std::vector<std::size_t> cleared);  // a new grid revision and its checker
   // before a search starts: the map cleared for where the robot is now, and (review I4) the Smac planner on that map
   void prepare_route_planner();
@@ -313,7 +376,8 @@ private:
   std::optional<mobile_manipulator_routing::MotionCheck> adoption_check_;
   mobile_manipulator_routing::Pose2 adoption_start_;
   std::vector<mobile_manipulator_routing::Pose2> adoption_poses_;
-  bool adoption_direct_ = false;  // perceived: the connector checked as one segment (advance_search)
+  bool adoption_direct_ = false;  // the connector checked as one segment (advance_search)
+  BlockedConnectors adoption_blocked_;  // the cap on the re-plans of a blocked adoption connector (advance_search)
   // A route whose first direction of travel is more than kTurnFirstRad from the base's heading runs as two legs: a
   // stationary turn onto that direction, then this drive leg (the Nav2 baselines' rotate-to-heading, 0.785 rad).
   struct DriveLeg
