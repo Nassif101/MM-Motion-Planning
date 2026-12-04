@@ -285,6 +285,22 @@ today's 30 iterations try 3 to 6 seeds briefly in every cycle; a fresh seed wins
 side no longer switches. At today's compute: F2's p99 96 ms. Neither needs parallel threads. Not run: the door set with either
 (the bank had it 53 against 54); the real clock (a time cap in place of the iteration budget).
 
+**Seeds only fails at the door** (user, 2026-12-04: "Go ahead with the door set"; the door set, 60 runs, against the same set
+with today's F2, base_given/door):
+
+| R4 reached | Today's F2 | Seeds only 5 x 30 |
+|---|---|---|
+| C1 | 20 of 20 | **12 of 20** (Fisher 0.003) |
+| East | 17 | 17 |
+| West | 20 | 15 (4 of them stuck on goal 1 in the hallway; 0.047) |
+| All | 57 | **44** (0.002) |
+
+The C1 failures are the mouth's wedge (the base turned 0.3 to 0.9 rad at y 13.2-13.4, F2 infeasible for 1,500-2,100 B5 cycles),
+in 8 runs against none; no contact. Seeds only is out as a default: a fresh seed that had about 5 iterations wins 45 % of the
+cycles, which the gaps take and the door's mouth does not. The bank (every seed with 120 iterations) had no door loss (53 against
+54), so the gain needs the iterations, not the rotation alone. Budget only (1 x 120) is not yet run at the door; it is more compute
+in the peaks (p99 211 ms at 4 jobs, at the limit of 75 % of the 0.28 s cap), which the hot host does not have within the cap.
+
 ## Problems and resolutions
 
 Found by: the design spike, the tests, the reviews of each task (a second agent), or the offline sets. Commits on
