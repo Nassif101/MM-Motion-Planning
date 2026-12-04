@@ -2,8 +2,12 @@
 // following the medium planner at 5 Hz, on the scripted integration cells.
 #include <gtest/gtest.h>
 
+#include <array>
+#include <cstdio>
 #include <memory>
 #include <string>
+#include <tuple>
+#include <vector>
 
 #include "medium_support.hpp"
 #include "mobile_manipulator_medium/closed_loop.hpp"
@@ -177,6 +181,125 @@ TEST(ClosedLoop, StationaryRotationBlockedByMarginsDoesNotExecuteThroughWalls)
   const auto r = rig.run(route, {0.0, 0.0, M_PI / 2}, state(0.0, 0.0, 0.0, pose("carry")), world, 6.0);
   EXPECT_FALSE(r.reached);
   EXPECT_GE(r.min_clearance_m, 0.045);
+}
+
+// ---- Review plan item 2: F2's seeds side by side (design docs/superpowers/specs/2026-12-04-parallel-seed-bank-design.md) ----
+namespace
+{
+// What a published plan is, for comparing runs: everything but timings and the round trace
+struct PlanRecord
+{
+  std::string seed, status;
+  double cost = 0.0;
+  bool capped = false;
+  std::vector<std::array<double, 10>> display;
+  std::vector<std::tuple<std::string, int, double, bool>> seeds;  // name, iterations, merit, merged
+  bool operator==(const PlanRecord & o) const
+  {
+    return seed == o.seed && status == o.status && cost == o.cost && capped == o.capped && display == o.display &&
+           seeds == o.seeds;
+  }
+};
+
+struct RecordedRun
+{
+  mmd::ClosedLoopResult result;
+  std::vector<PlanRecord> plans;
+  std::vector<std::vector<std::vector<int>>> lanes;  // per plan: round_lanes
+  int multi_seed_cycles = 0, swapped_slot0 = 0, two_round_cycles = 0;
+};
+
+enum class Scene { AngledDoor, LowBeam };
+
+// The angled door or the low beam run with `parallel` workers, an iteration budget (0: none), the cap lifted, the plan
+// latency fixed (deterministic)
+RecordedRun recorded(Scene scene, int parallel, int budget)
+{
+  mmd::MediumConfig c;
+  c.parallel_seeds = parallel;
+  Rig rig(c);
+  if (budget > 0) rig.medium->set_iteration_budget(budget);
+  rig.medium->set_solve_cap_s(10.0);
+  RecordedRun out;
+  mmd::ClosedLoopOptions o;
+  o.timeout_s = 90.0;
+  o.fixed_latency_s = 0.14;
+  o.on_plan = [&](double, const mmm::State &, const mmd::PlanOutput & p) {
+    PlanRecord r{p.seed, p.status, p.cost, p.capped, p.display, {}};
+    for (const auto & s : p.seeds) r.seeds.emplace_back(s.name, s.iterations, s.merit, s.merged);
+    out.plans.push_back(std::move(r));
+    out.lanes.push_back(p.round_lanes);
+    out.multi_seed_cycles += p.seeds.size() > 2;
+    out.two_round_cycles += p.round_lanes.size() == 2;
+    out.swapped_slot0 += !p.seeds.empty() && p.seeds[0].name != "previous" && p.seeds[0].name != "hold";
+  };
+  if (scene == Scene::AngledDoor) {
+    const mmm::Route route({Eigen::Vector2d(2.8, 0.0), Eigen::Vector2d(3.0, 0.0), Eigen::Vector2d(3.0, 5.0)});
+    out.result = mmd::run_closed_loop(*rig.b5, *rig.medium, rig.b5_config, rig.posture, route, {3.0, 5.0, M_PI / 2},
+                                      state(2.8, 0.0, 0.0, pose("carry")),
+                                      world_of({wall(0.5, 2.475, 1.1, 1.3), wall(3.525, 5.5, 1.1, 1.3)}), primitives(), o);
+  } else {
+    out.result = mmd::run_closed_loop(*rig.b5, *rig.medium, rig.b5_config, rig.posture, straight_route(0.0, 6.0),
+                                      {6.0, 0.0, 0.0}, state(0.0, 0.0, 0.0, pose("carry")),
+                                      world_of({wall(2.4, 2.6, -2.0, 2.0, 1.23, 1.43)}), primitives(), o);
+  }
+  return out;
+}
+
+void expect_same_run(const RecordedRun & a, const RecordedRun & b, const std::string & what)
+{
+  EXPECT_EQ(a.result.time_s, b.result.time_s) << what;
+  EXPECT_EQ(a.result.reached, b.result.reached) << what;
+  EXPECT_EQ(a.result.b5_cycles, b.result.b5_cycles) << what;
+  EXPECT_TRUE(a.result.final_state == b.result.final_state) << what;
+  ASSERT_EQ(a.plans.size(), b.plans.size()) << what;
+  for (size_t i = 0; i < a.plans.size(); ++i) EXPECT_TRUE(a.plans[i] == b.plans[i]) << what << ": plan " << i;
+}
+}  // namespace
+
+TEST(ClosedLoop, ParallelSeedsMakeTheSamePlansAsSerialWithoutABudget)
+{
+  for (const Scene scene : {Scene::AngledDoor, Scene::LowBeam}) {
+    const std::string what = scene == Scene::AngledDoor ? "angled door" : "low beam";
+    const RecordedRun serial = recorded(scene, 1, 0), parallel = recorded(scene, 4, 0);
+    expect_same_run(serial, parallel, what);
+    EXPECT_GT(parallel.multi_seed_cycles, 0) << what << ": no cycle solved more than two seeds";
+    EXPECT_GT(parallel.two_round_cycles, 0) << what << ": no escalation (round 2 untested)";
+    for (size_t i = 0; i < parallel.lanes.size(); ++i) {
+      EXPECT_FALSE(parallel.lanes[i].empty()) << what << ": plan " << i << " has no round trace";
+      EXPECT_TRUE(serial.lanes[i].empty()) << what << ": the serial loop traces no rounds";
+    }
+    std::printf("%s: %d cycles with more than two seeds, %d with two rounds, %d with another seed in slot 0\n",
+                what.c_str(), parallel.multi_seed_cycles, parallel.two_round_cycles, parallel.swapped_slot0);
+  }
+}
+
+TEST(ClosedLoop, FourWorkersAtBudget30EqualSerialAtBudget120)
+{
+  // the campaigns' stand-in: with 4 workers no seed of 30 iterations' lanes is cut, so the plans are the serial loop's
+  // with a budget it never reaches (the recorded budget-120 sets)
+  const RecordedRun serial = recorded(Scene::AngledDoor, 1, 120), parallel = recorded(Scene::AngledDoor, 4, 30);
+  expect_same_run(serial, parallel, "angled door");
+  for (size_t i = 0; i < parallel.plans.size(); ++i) {
+    EXPECT_FALSE(parallel.plans[i].capped) << "plan " << i;
+    EXPECT_FALSE(parallel.lanes[i].empty()) << "plan " << i;
+  }
+}
+
+TEST(ClosedLoop, TwoWorkersCutTheEscalationsSecondRoundAndSayCapped)
+{
+  // below the equivalence floor: a full multi-start or an escalation puts a third seed into a lane of 30 iterations;
+  // the cut seed is dropped and the cycle says capped; the run goes on
+  const RecordedRun r = recorded(Scene::AngledDoor, 2, 30);
+  int capped = 0;
+  for (size_t i = 0; i < r.plans.size(); ++i) {
+    capped += r.plans[i].capped;
+    ASSERT_FALSE(r.lanes[i].empty()) << "plan " << i;
+    for (const auto & round : r.lanes[i])
+      for (const int spent : round) EXPECT_LE(spent, 30) << "plan " << i;
+  }
+  EXPECT_GT(capped, 0);
+  EXPECT_GT(r.plans.size(), 10u);
 }
 
 TEST(ClosedLoop, LowBeamReachesGoal)

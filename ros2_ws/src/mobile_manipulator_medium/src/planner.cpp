@@ -8,6 +8,7 @@
 #include <Eigen/Cholesky>
 #include <Eigen/Geometry>
 
+#include "mobile_manipulator_medium/seed_lanes.hpp"
 #include "mobile_manipulator_mpc/model.hpp"
 
 namespace mobile_manipulator_medium
@@ -101,6 +102,16 @@ MediumPlanner::MediumPlanner(MediumProblem problem, std::unique_ptr<DenseQpSolve
   commitment_rule_(problem_.config().passage_commitment)
 {
   if (!solver_) throw std::invalid_argument("MediumPlanner: no QP solver");
+  // review plan item 2: the seeds side by side, each worker with its own solver (DAQP only: its result does not depend
+  // on what its worker solved before; Task 1 review M4: a config built in code skips the loader's check)
+  const MediumConfig & config = problem_.config();
+  if (config.parallel_seeds < 1) throw std::invalid_argument("MediumPlanner: parallel_seeds must be at least 1");
+  if (config.parallel_seeds > 1) {
+    if (config.qp_backend != "daqp")
+      throw std::invalid_argument("MediumPlanner: parallel_seeds above 1 needs qp_backend daqp, not " + config.qp_backend);
+    pool_ = std::make_unique<SeedPool>(config.parallel_seeds, std::move(solver_), config.qp_backend,
+                                       DenseQpOptions{config.qp_tolerance});
+  }
   for (const auto & name : problem_.config().seeds)
     if (name != "previous") seed_pose(name);  // throws for a seed that is not a known pose (or one offset)
   mmm::State comfort = mmm::State::Zero();
@@ -682,26 +693,8 @@ const PlanOutput & MediumPlanner::plan(double now, const mmm::State & measured, 
   std::vector<ScpResult> results;
   std::vector<int> kept;  // indices into results of the distinct solutions
   std::set<std::string> completed;  // the seeds whose SCP the cap did not cut
-  for (size_t index = 0; index < seeds.size(); ++index) {
-    const std::string name = seeds[index].first;
-    Trajectory seed = std::move(seeds[index].second);
-    if (!results.empty() && expired()) {  // the incumbent is always attempted
-      out.capped = true;
-      out.deadline_cut = out.deadline_cut || Clock::now() >= deadline;
-      break;
-    }
-    ScpResult r;
-    if (index == 0 && (waiting_ || blocked_)) {  // Phase 5B slice 3b: a blocked incumbent too (Task 7 review I3)
-      // the incumbent goes on from a plan that does not get anywhere: a few iterations, the rest to the pose seeds; cut
-      // by this share it is a solution as at max_iter, not one the cap interrupted
-      int share = budget ? std::min(*budget, waiting_iterations_) : waiting_iterations_;
-      const int given = share;
-      r = solve_scp(problem_, *solver_, std::move(seed), task, world, now, deadline, &share);
-      if (budget) *budget -= given - share;
-      if (r.interrupted && share <= 0 && Clock::now() < deadline && (!budget || *budget > 0)) r.interrupted = false;
-    } else {
-      r = solve_scp(problem_, *solver_, std::move(seed), task, world, now, deadline, budget);
-    }
+  // One solved seed's bookkeeping, in seed order (both loops): resume, timings, statistics, the merge.
+  auto take = [&](const std::string & name, size_t index, ScpResult r) {
     if (index > 0) {
       resume_.erase(name);
       if (r.interrupted) resume_[name] = {r.traj, now};
@@ -763,17 +756,16 @@ const PlanOutput & MediumPlanner::plan(double now, const mmm::State & measured, 
     if (!st.merged && usable) kept.push_back(static_cast<int>(results.size()));
     results.push_back(std::move(r));
     out.seeds.push_back(st);
-    if (expired()) {
-      out.capped = true;
-      out.deadline_cut = out.deadline_cut || Clock::now() >= deadline;
-    }
-    // An incumbent that turns infeasible on a cycle of seeds in turn (the last plan was ok), or a published plan that
-    // waits: every other pose seed too (one seed in turn may be the wrong side at a gate; one seed a cycle never
-    // finished in front of the gates and doors live), in turn order within the cap; while an incumbent stays
-    // infeasible the seeds go on in turn (a start inside a margin: every cycle would be a full multi-start).
-    // Phase 5B slice 3b: an incumbent that ends committed with a blocked posture too (with the commitment rule).
-    const bool incumbent_blocked = commitment_rule_ && index == 0 && out.seeds.back().passable && !*out.seeds.back().passable;
-    if (index == 0 && !full && ((last_ok && !results[0].feasible) || waiting_ || incumbent_blocked)) {
+  };
+  // An incumbent that turns infeasible on a cycle of seeds in turn (the last plan was ok), or a published plan that
+  // waits: every other pose seed too (one seed in turn may be the wrong side at a gate; one seed a cycle never
+  // finished in front of the gates and doors live), in turn order within the cap; while an incumbent stays
+  // infeasible the seeds go on in turn (a start inside a margin: every cycle would be a full multi-start).
+  // Phase 5B slice 3b: an incumbent that ends committed with a blocked posture too (with the commitment rule).
+  // Called right after the incumbent's take, before any later seed can merge into its slot (design review I2).
+  auto escalate_after_incumbent = [&] {
+    const bool incumbent_blocked = commitment_rule_ && out.seeds.back().passable && !*out.seeds.back().passable;
+    if (!full && ((last_ok && !results[0].feasible) || waiting_ || incumbent_blocked)) {
       for (size_t i = 0; i < poses.size(); ++i) {
         const std::string & other = poses[(rotation_ + i) % poses.size()];
         if (std::none_of(seeds.begin(), seeds.end(), [&](const auto & s) { return s.first == other; }))
@@ -782,6 +774,102 @@ const PlanOutput & MediumPlanner::plan(double now, const mmm::State & measured, 
           seeds.emplace_back(other, pose_seed_named(other, holding_first()));
       }
     }
+  };
+  if (!pool_) {
+    // today's loop: the seeds one after another, sharing the cycle's budget
+    for (size_t index = 0; index < seeds.size(); ++index) {
+      const std::string name = seeds[index].first;
+      Trajectory seed = std::move(seeds[index].second);
+      if (!results.empty() && expired()) {  // the incumbent is always attempted
+        out.capped = true;
+        out.deadline_cut = out.deadline_cut || Clock::now() >= deadline;
+        break;
+      }
+      ScpResult r;
+      if (index == 0 && (waiting_ || blocked_)) {  // Phase 5B slice 3b: a blocked incumbent too (Task 7 review I3)
+        // the incumbent goes on from a plan that does not get anywhere: a few iterations, the rest to the pose seeds; cut
+        // by this share it is a solution as at max_iter, not one the cap interrupted
+        int share = budget ? std::min(*budget, waiting_iterations_) : waiting_iterations_;
+        const int given = share;
+        r = solve_scp(problem_, *solver_, std::move(seed), task, world, now, deadline, &share);
+        if (budget) *budget -= given - share;
+        if (r.interrupted && share <= 0 && Clock::now() < deadline && (!budget || *budget > 0)) r.interrupted = false;
+      } else {
+        r = solve_scp(problem_, *solver_, std::move(seed), task, world, now, deadline, budget);
+      }
+      take(name, index, std::move(r));
+      if (expired()) {
+        out.capped = true;
+        out.deadline_cut = out.deadline_cut || Clock::now() >= deadline;
+      }
+      if (index == 0) escalate_after_incumbent();
+    }
+  } else {
+    // Review plan item 2 (design "Rounds"): the seeds known now side by side (round 1), the incumbent's escalation, its
+    // seeds side by side (round 2); the bookkeeping on this thread in seed order. Each worker has a lane of the cycle's
+    // budget (SeedLanes: the campaigns' stand-in for the clock; without a budget the lanes only trace). A seed whose
+    // lane is spent, or whose turn comes after the deadline, is not started; `capped` is a seed not started or
+    // interrupted, never a lane that finished at exactly 0 (design review I1).
+    SeedLanes lanes(pool_->workers(), budget ? iteration_budget_ : 0);
+    auto run_round = [&](size_t first, size_t last) {
+      const size_t n = last - first;
+      lanes.begin_round();
+      std::vector<ScpResult> round(n);
+      std::vector<char> started(n, 0);
+      std::vector<SeedPool::Job> jobs;
+      jobs.reserve(n);
+      for (size_t j = 0; j < n; ++j)
+        jobs.push_back([&, j](DenseQpSolver & solver, int lane) {  // job j runs on worker j % N, lanes.lane(j)
+          const size_t index = first + j;
+          if (index > 0 && (Clock::now() >= deadline || (lanes.bounded() && lanes.left(lane) <= 0))) return;
+          started[j] = 1;
+          Trajectory seed = std::move(seeds[index].second);
+          ScpResult & r = round[j];
+          if (index == 0 && (waiting_ || blocked_)) {  // the waiting incumbent's share, as today, from its lane
+            int share = lanes.bounded() ? std::min(lanes.left(lane), waiting_iterations_) : waiting_iterations_;
+            const int given = share;
+            r = solve_scp(problem_, solver, std::move(seed), task, world, now, deadline, &share);
+            lanes.spend(lane, given - share);
+            if (r.interrupted && share <= 0 && Clock::now() < deadline && (!lanes.bounded() || lanes.left(lane) > 0))
+              r.interrupted = false;
+          } else if (lanes.bounded()) {
+            int share = lanes.left(lane);
+            const int given = share;
+            r = solve_scp(problem_, solver, std::move(seed), task, world, now, deadline, &share);
+            lanes.spend(lane, given - share);
+          } else {
+            r = solve_scp(problem_, solver, std::move(seed), task, world, now, deadline, nullptr);
+            lanes.spend(lane, r.iterations);  // the trace only
+          }
+        });
+      const auto round_t0 = Clock::now();
+      pool_->run(jobs);
+      out.round_wall_s.push_back(since(round_t0));
+      std::vector<int> spent(static_cast<size_t>(pool_->workers()));
+      for (int l = 0; l < pool_->workers(); ++l) spent[static_cast<size_t>(l)] = lanes.spent(l);
+      out.round_lanes.push_back(std::move(spent));
+      return std::make_pair(std::move(round), std::move(started));
+    };
+    auto take_round = [&](size_t first, std::vector<ScpResult> & round, const std::vector<char> & started) {
+      for (size_t j = 0; j < round.size(); ++j) {
+        const size_t index = first + j;
+        if (!started[j]) {
+          out.capped = true;
+          continue;
+        }
+        if (round[j].interrupted) out.capped = true;
+        take(seeds[index].first, index, std::move(round[j]));
+        if (index == 0) escalate_after_incumbent();
+      }
+    };
+    const size_t round1 = seeds.size();
+    auto [first_round, first_started] = run_round(0, round1);
+    take_round(0, first_round, first_started);
+    if (seeds.size() > round1) {
+      auto [second_round, second_started] = run_round(round1, seeds.size());
+      take_round(round1, second_round, second_started);
+    }
+    if (out.capped) out.deadline_cut = out.deadline_cut || Clock::now() >= deadline;
   }
   // A cycle whose incumbent the cap cut short: the last valid plan again, with its own planning time; with none, the
   // incumbent seed as it is.

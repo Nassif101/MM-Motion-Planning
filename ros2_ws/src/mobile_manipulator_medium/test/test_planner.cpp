@@ -160,6 +160,91 @@ TEST(Planner, SampleTimesAreWhenTheBaseLeavesTheSample)
     EXPECT_LT((base_at(out, smp.t) - Eigen::Vector2d(smp.x, smp.y)).norm(), 3e-3) << "the base is at the sample then";
 }
 
+// ---- Review plan item 2: F2's seeds side by side ----
+namespace
+{
+mmd::MediumConfig parallel_config(int workers)
+{
+  mmd::MediumConfig c = test_config();
+  c.parallel_seeds = workers;
+  return c;
+}
+
+// The first two cycles (a full multi-start, then the incumbent and a seed) along a route past a wall
+std::vector<mmd::PlanOutput> two_cycles(mmd::MediumPlanner & pl)
+{
+  const mmm::World world = world_of({wall(1.5, 1.7, 0.45, 2.0)});
+  pl.set_route(straight_route(0.0, 4.0), {4.0, 0.0, 0.0}, 1);
+  Loop loop{pl, state(0, 0, 0, pose("carry"))};
+  std::vector<mmd::PlanOutput> out;
+  out.push_back(loop.step(world));
+  out.push_back(loop.step(world));
+  return out;
+}
+
+void expect_same_plan(const mmd::PlanOutput & a, const mmd::PlanOutput & b, const std::string & what)
+{
+  EXPECT_EQ(a.seed, b.seed) << what;
+  EXPECT_EQ(a.status, b.status) << what;
+  EXPECT_EQ(a.cost, b.cost) << what;
+  EXPECT_EQ(a.display, b.display) << what;
+  ASSERT_EQ(a.seeds.size(), b.seeds.size()) << what;
+  for (size_t i = 0; i < a.seeds.size(); ++i) {
+    EXPECT_EQ(a.seeds[i].name, b.seeds[i].name) << what << " seed " << i;
+    EXPECT_EQ(a.seeds[i].iterations, b.seeds[i].iterations) << what << " seed " << i;
+    EXPECT_EQ(a.seeds[i].merit, b.seeds[i].merit) << what << " seed " << i;
+  }
+  EXPECT_EQ(a.round_lanes, b.round_lanes) << what;
+}
+}  // namespace
+
+TEST(Planner, OneWorkerLeavesTheRoundTraceEmpty)
+{
+  auto serial = planner();
+  for (const auto & out : two_cycles(serial)) {
+    EXPECT_TRUE(out.round_lanes.empty());
+    EXPECT_TRUE(out.round_wall_s.empty());
+  }
+  auto par = planner(parallel_config(4));
+  for (const auto & out : two_cycles(par)) {
+    ASSERT_FALSE(out.round_lanes.empty());
+    EXPECT_EQ(out.round_wall_s.size(), out.round_lanes.size());
+    for (const auto & round : out.round_lanes) EXPECT_EQ(round.size(), 4u);
+  }
+}
+
+TEST(Planner, RepeatedParallelPlanningIsIdentical)
+{
+  // a full multi-start (six seeds on four workers) and the next cycle, by 20 fresh planners
+  auto first = planner(parallel_config(4));
+  const auto reference = two_cycles(first);
+  ASSERT_GT(reference.front().seeds.size(), 4u) << "the first cycle is a full multi-start";
+  for (int k = 0; k < 20; ++k) {
+    auto pl = planner(parallel_config(4));
+    const auto again = two_cycles(pl);
+    for (size_t c = 0; c < again.size(); ++c) expect_same_plan(reference[c], again[c], "run " + std::to_string(k));
+  }
+}
+
+TEST(Planner, MovedPlannerPlansInParallel)
+{
+  auto unmoved = planner(parallel_config(4));
+  auto source = planner(parallel_config(4));
+  mmd::MediumPlanner moved(std::move(source));
+  const auto a = two_cycles(unmoved), b = two_cycles(moved);
+  for (size_t c = 0; c < a.size(); ++c) expect_same_plan(a[c], b[c], "cycle " + std::to_string(c));
+}
+
+TEST(Planner, ParallelSeedsNeedTheDaqpSolver)
+{
+  // Task 1 review M4: a config built in code skips the loader's check; the planner refuses the pairing itself
+  mmd::MediumConfig c = parallel_config(4);
+  c.qp_backend = "osqp";
+  EXPECT_THROW(planner(c), std::invalid_argument);
+  c.parallel_seeds = 1;
+  EXPECT_NO_THROW(planner(c));
+}
+
 TEST(Planner, TurnInPlaceKeepsYawSamples)
 {
   auto pl = planner();

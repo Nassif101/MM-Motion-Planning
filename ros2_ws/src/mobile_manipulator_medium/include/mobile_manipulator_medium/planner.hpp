@@ -15,6 +15,7 @@
 #include "mobile_manipulator_medium/dense_qp.hpp"
 #include "mobile_manipulator_medium/problem.hpp"
 #include "mobile_manipulator_medium/scp.hpp"
+#include "mobile_manipulator_medium/seed_pool.hpp"
 #include "mobile_manipulator_navigation/scenario_spec.hpp"
 
 namespace mobile_manipulator_medium
@@ -100,6 +101,10 @@ struct PlanOutput
   // Spec 4B-2: the plan every kDisplayStepS from 0 to the horizon, [t, x, y, yaw, q0..q5], for display only (B5 reads
   // samples); filled after the solve, empty for a reused plan
   std::vector<std::array<double, 10>> display;
+  // Review plan item 2, with parallel_seeds above 1 only (empty with 1): per round, the SCP iterations each lane (worker)
+  // spent (deterministic: the Plans trace), and per round its wall time (the summary only: no wall clock in run logs).
+  std::vector<std::vector<int>> round_lanes;
+  std::vector<double> round_wall_s;
 };
 
 // The homotopy of a plan: "left" / "right" when shoulder_pan leaves +-kPanSideRad, "lowered" when the panel top drops
@@ -245,7 +250,10 @@ private:
   std::optional<bool> passes(const Trajectory & t, const RouteTask & task, const mmm::World & world, double now);
 
   MediumProblem problem_;
-  std::unique_ptr<DenseQpSolver> solver_;
+  std::unique_ptr<DenseQpSolver> solver_;  // the serial loop's (parallel_seeds 1); null once the pool owns it
+  // Review plan item 2: the workers solving a cycle's seeds side by side (parallel_seeds above 1), worker 0 with the
+  // injected solver; null with 1. By pointer, so the planner stays movable.
+  std::unique_ptr<SeedPool> pool_;
   std::map<std::string, Joints> seed_poses_;
   Eigen::Vector3d panel_half_;
   double comfort_top_;
