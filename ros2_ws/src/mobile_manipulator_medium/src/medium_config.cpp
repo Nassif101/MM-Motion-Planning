@@ -232,7 +232,8 @@ MediumConfig load_medium_config(const std::string & yaml_path)
     if (!(v >= 0.0) || !std::isfinite(v)) throw std::runtime_error(where + ": weights must be finite and >= 0");
   if (c.qp_backend != "hpipm" && c.qp_backend != "osqp" && c.qp_backend != "daqp")
     throw std::runtime_error(where + ": qp_backend must be hpipm, osqp or daqp, not " + c.qp_backend);
-  // review plan item 2: a worker's solver must not carry one seed's solve into another's (OSQP keeps its scaling)
+  // review plan item 2: side-by-side solves are checked with DAQP only (its result does not depend on what its worker
+  // solved before; OSQP keeps its scaling between same-shaped solves; HPIPM is not checked)
   if (c.parallel_seeds > 1 && c.qp_backend != "daqp")
     throw std::runtime_error(where + ": parallel_seeds above 1 needs qp_backend daqp, not " + c.qp_backend);
   return c;

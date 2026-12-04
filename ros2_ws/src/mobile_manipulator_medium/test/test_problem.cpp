@@ -5,6 +5,8 @@
 
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
+#include <sstream>
 #include <random>
 #include <tuple>
 
@@ -158,7 +160,13 @@ TEST(MediumConfig, ParallelSeedsLoadsAndRefusesBadValues)
   // Review plan item 2: parallel_seeds (1: today's loop), at least 1, above 1 with DAQP only (the OSQP backend keeps its
   // scaling between same-shaped solves)
   EXPECT_EQ(mmd::MediumConfig{}.parallel_seeds, 1);
-  EXPECT_EQ(mmd::load_medium_config(share("mobile_manipulator_medium") + "/config/medium.yaml").parallel_seeds, 1);
+  for (const char * name : {"medium.yaml", "medium_5hz.yaml", "medium_4joint.yaml"}) {
+    const std::string path = share("mobile_manipulator_medium") + "/config/" + name;
+    EXPECT_EQ(mmd::load_medium_config(path).parallel_seeds, 1) << name;
+    std::stringstream text;
+    text << std::ifstream(path).rdbuf();
+    EXPECT_NE(text.str().find("\nparallel_seeds: 1"), std::string::npos) << name << " names the key (Task 1 review M5)";
+  }
   const auto dir = std::filesystem::temp_directory_path();
   auto load = [&](const std::string & name, const std::string & text) {
     const auto path = dir / (name + "_" + std::to_string(::getpid()) + ".yaml");
