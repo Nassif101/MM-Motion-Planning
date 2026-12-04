@@ -183,7 +183,10 @@ int main(int argc, char ** argv)
         summary = session.summary();
       }
       summary["routes"] = routes;
-    }  // the run log is closed before the summary marks the run done
+      // perception plan Task 6b (the plant review's F5): the run's last frames reach the disk only at the close, and a
+      // refused close fails the run here (the session's destructor would swallow it), before a summary marks it done
+      session.close_log();
+    }
     summary["args"] = args;  // what tools/plant/plant_campaign.py's resume compares
     const std::string done = out + "/summary.json", partial = done + ".partial";
     {

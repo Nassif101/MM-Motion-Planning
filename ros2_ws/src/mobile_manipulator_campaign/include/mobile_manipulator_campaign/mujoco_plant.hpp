@@ -3,9 +3,9 @@
 // as joint velocities, B5 sees the plant's state. Realistic mode (after configure_arm_path): the node's arm command path
 // (ArmCommandPath: B5 sees the arm reference, the arm gets streams and holds, the JTC starting each on receipt, after the
 // plant's command delay); B5 sees the plant's state after its state delay.
-#include <string>
-
+#include <limits>
 #include <memory>
+#include <string>
 
 #include "mobile_manipulator_campaign/arm_command_path.hpp"
 #include "mobile_manipulator_campaign/perception_feed.hpp"
@@ -49,6 +49,9 @@ public:
 
   mobile_manipulator_plant::Plant & plant() { return plant_; }
   const mobile_manipulator_plant::GroundTruth & truth() const { return truth_; }
+  // Perception plan Task 6b: the smallest distance between the robot's own collision pairs (the panel against B5's
+  // self links, the distal arm against the base) over the run's samples since reset; +inf beyond the plant's reach.
+  double run_min_self_clearance_m() const { return run_min_self_clearance_m_; }
 
 private:
   void refresh();
@@ -66,5 +69,6 @@ private:
   mobile_manipulator_mpc::State x_ = mobile_manipulator_mpc::State::Zero();
   mobile_manipulator_mpc::Control executed_ = mobile_manipulator_mpc::Control::Zero();
   mobile_manipulator_plant::GroundTruth truth_;
+  double run_min_self_clearance_m_ = std::numeric_limits<double>::infinity();
 };
 }  // namespace mobile_manipulator_campaign

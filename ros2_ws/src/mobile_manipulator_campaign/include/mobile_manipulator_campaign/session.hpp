@@ -219,6 +219,9 @@ public:
   // Spec 4C: writes the run log's frames so far to disk (the demo server, at a pause, a stop, a disconnect and every
   // few seconds); nothing without a log
   void flush_log();
+  // Perception plan Task 6b (the plant review's F5): closes the run log and throws when the disk refused it (a run's
+  // last frames reach the file only here); the log takes no frame after it. Without a log, nothing.
+  void close_log();
   // Generated mode: one simulation tick, including while idle, planning, or after a terminal goal.
   bool advance();
   GoalAcknowledgement submit_goal(GoalSubmission goal);

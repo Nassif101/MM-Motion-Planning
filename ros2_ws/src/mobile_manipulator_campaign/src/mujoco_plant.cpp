@@ -2,6 +2,8 @@
 
 #include "mobile_manipulator_campaign/adapters.hpp"
 
+#include <algorithm>
+#include <limits>
 #include <stdexcept>
 
 namespace mobile_manipulator_campaign
@@ -28,6 +30,7 @@ void MujocoPlant::reset(const mmp::ScenarioSetup & scenario, const mmm::State & 
   last_arm_ = mmp::ArmReference{};
   reanchors_ = 0;
   world_ = nullptr;
+  run_min_self_clearance_m_ = std::numeric_limits<double>::infinity();
   refresh();
 }
 
@@ -76,5 +79,6 @@ void MujocoPlant::refresh()
     x_ = measured_;
   }
   truth_ = plant_.ground_truth();
+  run_min_self_clearance_m_ = std::min(run_min_self_clearance_m_, truth_.min_self_clearance_m);
 }
 }  // namespace mobile_manipulator_campaign

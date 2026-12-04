@@ -5,11 +5,13 @@ import perception_stats as pst
 
 
 def write(root, name, cell, reached, contacts=0, stalled=False, timed_out=False, time_s=40.0, stats=None, audit=None,
-          script_success=None):
+          script_success=None, substep_contacts=0):
     d = root / name
     d.mkdir(parents=True)
     summary = {"cell": cell, "reached": reached, "plant_contacts": contacts, "stalled": stalled, "timed_out": timed_out,
                "time_s": time_s, "plant_min_clearance_m": 0.05}
+    if substep_contacts is not None:  # None: a run from before the substep count (perception plan Task 6b)
+        summary["plant_substep_contacts"] = substep_contacts
     if script_success is not None:
         summary["script_success"] = script_success
     if stats:
@@ -117,3 +119,28 @@ def test_a_given_contact_run_is_reported(tmp_path):
     write(given, "a-s1", "a", True, contacts=2)
     write(perceived, "a-s1", "a", True)
     assert any("given" in p and "contact" in p for p in pst.gate(pst.rows(given, perceived)))
+
+
+# Perception plan Task 6b step 3b: a contact between two 50 Hz samples (the plant's substep count) is a contact run, and
+# a run that did not record the substep count cannot pass the gate (its "no contact" is blind between the samples).
+def test_a_contact_between_the_samples_is_a_contact_run(tmp_path):
+    # mutant caught: the contact columns reading plant_contacts only
+    given, perceived = tmp_path / "given", tmp_path / "perceived"
+    write(given, "a-s1", "a", True, substep_contacts=2)
+    write(perceived, "a-s1", "a", True, substep_contacts=5)
+    row = pst.rows(given, perceived)[0]
+    assert (row["contact_runs"], row["given_contact_runs"]) == (1, 1)
+    problems = pst.gate([row])
+    assert "a: 1 contact run(s) in the perceived condition" in problems
+    assert "a: 1 contact run(s) in the given condition" in problems
+
+
+def test_a_run_without_the_substep_count_fails_the_gate(tmp_path):
+    # mutant caught: a missing count read as zero (the gate passing runs whose substeps were never looked at)
+    given, perceived = tmp_path / "given", tmp_path / "perceived"
+    for seed in (1, 2):
+        write(given, f"a-s{seed}", "a", True, substep_contacts=None)
+        write(perceived, f"a-s{seed}", "a", True, substep_contacts=None if seed == 1 else 0)
+    problems = pst.gate(pst.rows(given, perceived))
+    assert "a: 2 run(s) without the substep contact count (given)" in problems
+    assert "a: 1 run(s) without the substep contact count (perceived)" in problems

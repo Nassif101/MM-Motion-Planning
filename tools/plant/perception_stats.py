@@ -10,7 +10,8 @@ condition reaches less often, the perceived runs with a contact, why runs did no
 summaries the perception's counts: the worst run's time per scan (p99, ms; the budget is 30), the most boxes exported,
 routes found blocked, and the validation audit's phantom boxes and detection delay where the run recorded them.
 --gate prints what fails the phase's anti-goals (a contact run; a significant loss, p < 0.05; a phantom box) and exits
-1 when anything does.
+1 when anything does. A contact run has a robot contact at a 50 Hz sample (plant_contacts) or at a physics substep
+between them (plant_substep_contacts, Task 6b); a run that did not record the substep count fails the gate.
 """
 import argparse
 import json
@@ -52,6 +53,11 @@ def ok(summary):
     return summary is not None and plant_campaign.succeeded(summary)
 
 
+def contact(summary):
+    """A robot contact at a 50 Hz sample or at any physics substep between them (perception plan Task 6b)."""
+    return (summary.get("plant_contacts") or 0) > 0 or (summary.get("plant_substep_contacts") or 0) > 0
+
+
 def why(summary):
     if summary is None:
         return "no summary"
@@ -77,9 +83,10 @@ def rows(given_dir, perceived_dir):
         out.append({
             "cell": cell, "given": (g_ok, len(g)), "perceived": (p_ok, len(p)),
             "p": compare_variants.fisher_greater(g_ok, len(g), p_ok, len(p)) if g and p else None,
-            "contact_runs": sum((r.get("plant_contacts") or 0) > 0 for r in p_read),
-            "given_contact_runs": sum((r.get("plant_contacts") or 0) > 0 for r in g_read),
+            "contact_runs": sum(contact(r) for r in p_read),
+            "given_contact_runs": sum(contact(r) for r in g_read),
             "no_summary": (len(g) - len(g_read), len(p) - len(p_read)),
+            "no_substep_count": tuple(sum("plant_substep_contacts" not in r for r in side) for side in (g_read, p_read)),
             "not_reached": dict(Counter(why(r) for r in p if not ok(r))),
             "time_given": statistics.median(r["time_s"] for r in g_read if ok(r)) if g_ok else None,
             "time_perceived": statistics.median(r["time_s"] for r in p_read if ok(r)) if p_ok else None,
@@ -96,8 +103,8 @@ def rows(given_dir, perceived_dir):
 
 def gate(table):
     """What fails the anti-goals: a perceived contact run, a significant loss against given, a phantom box; and what
-    makes the comparison unsound (review I3): runs without a summary, unequal run counts, a cell on one side only, a
-    contact run in the given condition (the baseline itself is broken)."""
+    makes the comparison unsound (review I3): runs without a summary or without the substep contact count, unequal run
+    counts, a cell on one side only, a contact run in the given condition (the baseline itself is broken)."""
     problems = []
     for r in table:
         if r["given"][1] == 0 or r["perceived"][1] == 0:
@@ -108,6 +115,9 @@ def gate(table):
         for side, missing in zip(("given", "perceived"), r["no_summary"]):
             if missing:
                 problems.append(f"{r['cell']}: {missing} run(s) without a summary ({side})")
+        for side, missing in zip(("given", "perceived"), r["no_substep_count"]):
+            if missing:  # Task 6b: its "no contact" is blind between the 50 Hz samples
+                problems.append(f"{r['cell']}: {missing} run(s) without the substep contact count ({side})")
         if r["given_contact_runs"]:
             problems.append(f"{r['cell']}: {r['given_contact_runs']} contact run(s) in the given condition")
         if r["contact_runs"]:

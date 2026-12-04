@@ -1157,6 +1157,13 @@ void Session::flush_log()
   if (log_) log_->flush();
 }
 
+void Session::close_log()
+{
+  if (!log_) return;
+  const auto log = std::move(log_);  // once: after a refused close the run takes no frame into it
+  log->close();
+}
+
 bool Session::active() const
 {
   if (fork_done_) return false;
@@ -1820,6 +1827,12 @@ json Session::summary() const
     s["min_clearance_m"] = finite_or_null(safety.min_clearance_m);
     s["safety_ticks"] = safety.ticks;
     s["safety_scope"] = "every_tick";
+  }
+  if (plant_) {
+    // perception plan Task 6b (the plant review's F4): the physics substeps with a robot contact (a contact between two
+    // 50 Hz samples counts here) and the robot's smallest clearance to itself over the run's samples
+    s["plant_substep_contacts"] = plant_->plant().substep_contacts();
+    s["plant_min_self_clearance_m"] = finite_or_null(plant_->run_min_self_clearance_m());
   }
   s["time_s"] = goals.empty() ? time() : goals.back().at("time_s").get<double>();  // as the goal's record (medium_bench)
   s["wall_s"] = wall_s_;  // the run's wall time: execution plus search work
