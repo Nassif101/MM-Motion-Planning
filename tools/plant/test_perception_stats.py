@@ -144,3 +144,8 @@ def test_a_run_without_the_substep_count_fails_the_gate(tmp_path):
     problems = pst.gate(pst.rows(given, perceived))
     assert "a: 2 run(s) without the substep contact count (given)" in problems
     assert "a: 1 run(s) without the substep contact count (perceived)" in problems
+    # run-evidence review M-1: the table does not show such a cell as free of contacts
+    text = pst.markdown(pst.rows(given, perceived))
+    columns = lambda line: [c.strip() for c in line.split("|")]
+    row = next(line for line in text.splitlines() if line.startswith("| a |"))
+    assert columns(row)[5] == "n/a" and columns(text.splitlines()[-1])[5] == "n/a"  # the contact runs: the cell's and all

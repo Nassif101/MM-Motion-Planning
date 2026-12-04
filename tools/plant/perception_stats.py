@@ -53,9 +53,7 @@ def ok(summary):
     return summary is not None and plant_campaign.succeeded(summary)
 
 
-def contact(summary):
-    """A robot contact at a 50 Hz sample or at any physics substep between them (perception plan Task 6b)."""
-    return (summary.get("plant_contacts") or 0) > 0 or (summary.get("plant_substep_contacts") or 0) > 0
+contact = plant_campaign.contact  # a contact at a 50 Hz sample or at a physics substep (perception plan Task 6b)
 
 
 def why(summary):
@@ -142,16 +140,18 @@ def markdown(table):
     lines = ["| Cell | Given | Perceived | p | Contact runs | Not reached | Time given / perceived (s) | Min clearance (m) | "
              "Boxes | Routes blocked | Phantoms | Detection (s) | Perception p99 (ms) |",
              "|---|---:|---:|---:|---:|---|---:|---:|---:|---:|---:|---:|---:|"]
+    # Task 6b (run-evidence review M-1): a side without the substep count cannot show a contact between the samples
+    contacts = lambda r: "n/a" if any(r["no_substep_count"]) else str(r["contact_runs"])
     for r in table:
         reasons = ", ".join(f"{k} {v}" for k, v in sorted(r["not_reached"].items()))
         count = lambda x: "-" if x is None else str(x)
         lines.append(f"| {r['cell']} | {r['given'][0]}/{r['given'][1]} | {r['perceived'][0]}/{r['perceived'][1]} | "
-                     f"{fmt(r['p'], 3)} | {r['contact_runs']} | {reasons} | {fmt(r['time_given'])} / {fmt(r['time_perceived'])} | "
+                     f"{fmt(r['p'], 3)} | {contacts(r)} | {reasons} | {fmt(r['time_given'])} / {fmt(r['time_perceived'])} | "
                      f"{fmt(r['min_clearance'], 3)} | {count(r['boxes_max'])} | {count(r['routes_invalidated'])} | "
                      f"{count(r['phantom_boxes'])} | {fmt(r['detection_delay_s'], 2)} | {fmt(r['ms_p99'], 2)} |")
     g = (sum(r["given"][0] for r in table), sum(r["given"][1] for r in table))
     p = (sum(r["perceived"][0] for r in table), sum(r["perceived"][1] for r in table))
-    lines.append(f"| **all** | {g[0]}/{g[1]} | {p[0]}/{p[1]} | | {sum(r['contact_runs'] for r in table)} | | | | | | | | |")
+    lines.append(f"| **all** | {g[0]}/{g[1]} | {p[0]}/{p[1]} | | {"n/a" if any(any(r["no_substep_count"]) for r in table) else sum(r['contact_runs'] for r in table)} | | | | | | | | |")
     return "\n".join(lines)
 
 

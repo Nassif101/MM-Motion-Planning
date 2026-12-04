@@ -164,6 +164,11 @@ int main(int argc, char ** argv)
     }
     config.provenance = mmc::git_provenance();
     std::filesystem::create_directories(out);
+    // perception plan Task 6b (the run-evidence review's I-4): a rerun into an earlier run's directory removes that run's
+    // summary first, so a rerun that fails (a refused log, a throw) leaves no summary beside its own, short log
+    const std::string done = out + "/summary.json", partial = done + ".partial";
+    std::filesystem::remove(done);
+    std::filesystem::remove(partial);
     config.log_path = out + "/run.mmlog";
     nlohmann::json summary;
     {
@@ -188,7 +193,6 @@ int main(int argc, char ** argv)
       session.close_log();
     }
     summary["args"] = args;  // what tools/plant/plant_campaign.py's resume compares
-    const std::string done = out + "/summary.json", partial = done + ".partial";
     {
       std::ofstream file(partial);
       file << summary.dump(1) << "\n";

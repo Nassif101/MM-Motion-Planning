@@ -22,6 +22,7 @@ import statistics
 import sys
 from pathlib import Path
 
+import plant_campaign as pc
 import plant_stream as ps
 
 RUN_NAME = re.compile(r"^(?P<cell>[^-]+)-(?P<kind>f2|b5)-(?P<mode>ideal|realistic)(?:-(?P<tag>[^-]+))?-s(?P<seed>\d+)$")
@@ -68,8 +69,8 @@ def regressions(baseline_dir, variant_dir, baseline_tag=None, variant_tag=None, 
     for key in sorted(set(base) & set(var)):
         b, v = base[key], var[key]
         kb, kv = sum(1 for s in b if s.get("reached")), sum(1 for s in v if s.get("reached"))
-        cb = sum(1 for s in b if s.get("plant_contacts", 0) > 0)
-        cvn = sum(1 for s in v if s.get("plant_contacts", 0) > 0)
+        cb = sum(1 for s in b if pc.contact(s))  # samples or substeps (Task 6b)
+        cvn = sum(1 for s in v if pc.contact(s))
         mb, mv = _median_clearance(b), _median_clearance(v)
         p = fisher_greater(kb, len(b), kv, len(v))
         drop = (mv - mb) if mb is not None and mv is not None else None

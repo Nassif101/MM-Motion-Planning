@@ -85,19 +85,21 @@ def check_pair(a, b):
 
 
 def outcome(log_path):
-    """reached / end_status / plant_contacts from the summary beside a log; None when the run did not finish."""
+    """reached / end_status / plant_contacts / plant_substep_contacts from the summary beside a log; None when the run did
+    not finish."""
     try:
         s = json.loads((Path(log_path).parent / "summary.json").read_text())
     except (OSError, ValueError):
         return None
-    return {"reached": s.get("reached"), "end_status": s.get("end_status"), "plant_contacts": s.get("plant_contacts", 0)}
+    return {"reached": s.get("reached"), "end_status": s.get("end_status"), "plant_contacts": s.get("plant_contacts", 0),
+            "plant_substep_contacts": s.get("plant_substep_contacts", 0)}
 
 
 def flipped(a, b):
     """The outcomes differ: one reached and the other did not, or one touched and the other did not."""
     if a is None or b is None:
         return False
-    return bool(a.get("reached")) != bool(b.get("reached")) or (a.get("plant_contacts", 0) > 0) != (b.get("plant_contacts", 0) > 0)
+    return bool(a.get("reached")) != bool(b.get("reached")) or pc.contact(a) != pc.contact(b)
 
 
 def distance(ra, rb, cycle=None):

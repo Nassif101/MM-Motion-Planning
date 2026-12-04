@@ -6,11 +6,17 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <limits>
+#include <optional>
+#include <sstream>
+#include <stdexcept>
 #include <string>
+#include <system_error>
 
 #include "mobile_manipulator_campaign/session.hpp"
 
@@ -35,7 +41,8 @@ TEST(RunEvidence, TheSummaryCarriesTheSubstepContactsAndTheSmallestSelfClearance
   // smallest over every sample is compared, and the arm moves during the run, so the two differ)
   mmc::Session s(realistic());
   s.reset("v2_door_then_beam_nav", "", std::nullopt, 1);  // the panel on edge for the gate, then lowered for the beam
-  double smallest = std::numeric_limits<double>::infinity(), last = smallest;
+  // the reset's sample counts too (the run-evidence review's M-5)
+  double smallest = s.plant().truth().min_self_clearance_m, last = smallest;
   while (s.time() < 60.0 && s.advance()) {
     last = s.plant().truth().min_self_clearance_m;
     smallest = std::min(smallest, last);
@@ -61,19 +68,47 @@ TEST(RunEvidence, ALogTheDiskRefusesFailsTheSessionsClose)
   EXPECT_THROW(s.close_log(), std::runtime_error);
 }
 
+TEST(RunEvidence, AResetReportsThePreviousRunsRefusedLog)
+{
+  // mutant caught: reset() dropping the previous run's writer, whose destructor swallows a refused close, so a demo
+  // server's take (number_logs) ends short and nobody hears of it (the run-evidence review's M-6)
+  auto c = realistic();
+  c.log_path = "/dev/full";  // opens, then refuses every write
+  mmc::Session s(c);
+  s.reset("v2_open_yard_nav", "", std::nullopt, 1);
+  EXPECT_FALSE(s.take_previous_log_error().has_value()) << "the first run has no previous log";
+  for (int k = 0; k < 10; ++k) s.advance();
+  s.reset("v2_open_yard_nav", "", std::nullopt, 1);  // the next run starts: reset's throw would mean nothing changed
+  const auto refused = s.take_previous_log_error();
+  ASSERT_TRUE(refused.has_value());
+  EXPECT_NE(refused->find("run log:"), std::string::npos) << *refused;
+  EXPECT_FALSE(s.take_previous_log_error().has_value()) << "taking it clears it";
+  EXPECT_TRUE(s.advance()) << "the new run goes on";
+}
+
 TEST(RunEvidence, PlantCampaignWritesNoSummaryAfterARefusedLog)
 {
-  // mutant caught: plant_campaign leaving the close to the session's destructor (which swallows the error) and writing
-  // summary.json for a run whose log is short. A short run's frames stay in the writer's buffer until the close.
+  // mutants caught: plant_campaign leaving the close to the session's destructor (which swallows the error) and writing
+  // summary.json for a run whose log is short (a short run's frames stay in the writer's buffer until the close); a
+  // rerun into an earlier run's directory keeping that run's summary beside the new, short log (the run-evidence
+  // review's I-4). The run must fail for the refused log, not for any other reason (I-5).
   const fs::path out = fs::temp_directory_path() / ("run_evidence_" + std::to_string(::getpid()));
+  struct Cleanup {
+    fs::path path;
+    ~Cleanup() { std::error_code ignored; fs::remove_all(path, ignored); }
+  } cleanup{out};
   fs::remove_all(out);
   fs::create_directories(out);
+  std::ofstream(out / "summary.json") << "{\"reached\": true}\n";  // an earlier run's, done
   fs::create_symlink("/dev/full", out / "run.mmlog");
+  const fs::path errors = out / "stderr.txt";
   const std::string command = std::string(PLANT_CAMPAIGN_BIN) + " --scenario v2_open_yard_nav --mode realistic --routes lattice " +
-                              "--sim-time-limit 0.5 --seed 1 --out " + out.string() + " > /dev/null 2>&1";
+                              "--sim-time-limit 0.5 --seed 1 --out " + out.string() + " > /dev/null 2> " + errors.string();
   const int status = std::system(command.c_str());
   ASSERT_TRUE(WIFEXITED(status));
   EXPECT_NE(WEXITSTATUS(status), 0) << "a run whose log the disk refused must fail";
+  std::stringstream text;
+  text << std::ifstream(errors).rdbuf();
+  EXPECT_NE(text.str().find("run log: the file refused a write"), std::string::npos) << "failed for another reason: " << text.str();
   EXPECT_FALSE(fs::exists(out / "summary.json")) << "a summary marks the run done; its log is short";
-  fs::remove_all(out);
 }

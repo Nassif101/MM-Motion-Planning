@@ -18,6 +18,8 @@ import statistics
 import sys
 from pathlib import Path
 
+import plant_campaign as pc
+
 ROOT = Path(__file__).resolve().parents[2]
 PHASE5A = ROOT / "docs/experiments/medium-horizon/phase5a"
 RATE_GAP = 0.25
@@ -77,7 +79,7 @@ def plant_records(out_dir):
                     "timed_out": bool(s.get("timed_out")), "time_s": s.get("time_s"),
                     # none within the ground truth's reach: at least the cut-off (not unknown)
                     "clearance_m": CLEARANCE_CUT_OFF_M if s.get("plant_min_clearance_m") is None else s["plant_min_clearance_m"],
-                    "contact": (s.get("plant_contacts") or 0) > 0,
+                    "contact": pc.contact(s),  # samples or substeps (Task 6b)
                     "cm_actions": []})
     return out
 

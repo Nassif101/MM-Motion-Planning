@@ -3,6 +3,7 @@
 #include <chrono>
 #include <cmath>
 #include <fstream>
+#include <iostream>
 #include <iterator>
 #include <regex>
 
@@ -67,7 +68,15 @@ void DemoServer::iterate(int timeout_ms)
     if (!server_.connected()) return;
   }
   if (!server_.connected()) {
-    if (running_ || log_dirty_) session_.flush_log();  // spec 4C: a take's log is complete when its client leaves
+    if (running_ || log_dirty_) {  // spec 4C: a take's log is complete when its client leaves
+      try {
+        session_.flush_log();
+      } catch (const std::exception & e) {
+        // perception plan Task 6b (the run-evidence review's M-6): a refused log ends the take's file, not the server;
+        // there is no client to tell
+        std::cerr << "plant_demo_server: " << e.what() << "\n";
+      }
+    }
     log_dirty_ = false;
     running_ = false;
     return;
@@ -112,7 +121,17 @@ void DemoServer::iterate(int timeout_ms)
   // spec 4C (Task 1 review I1): the log on disk at a stop and every few seconds while running
   if (running_) log_dirty_ = true;
   if (log_dirty_ && (!running_ || now_s() - log_flushed_at_ >= kLogFlushS)) {
-    session_.flush_log();
+    try {
+      session_.flush_log();
+    } catch (const std::exception & e) {
+      // perception plan Task 6b (the run-evidence review's M-6): a refused log stops the take (its file is short), not
+      // the server
+      error(std::string("the run stopped: ") + e.what());
+      if (running_) {
+        running_ = false;
+        run_stopped("error");
+      }
+    }
     log_flushed_at_ = now_s();
     log_dirty_ = false;
   }
@@ -168,6 +187,8 @@ void DemoServer::handle(const json & c)
     running_ = false;
     has_run_ = true;
     log_dirty_ = true;  // spec 4C: the new session's log, its Hello first, reaches the disk at once
+    // perception plan Task 6b (the run-evidence review's M-6): the previous take's file is short; the new run has started
+    if (const auto refused = session_.take_previous_log_error()) error("the previous run's log is short: " + *refused);
   } else if (cmd == "submit_goal" || cmd == "schedule_goal") {  // Task 8: through the session's goal manager
     if (!generated()) throw std::invalid_argument(cmd + " needs a generated-route server (--routes lattice)");
     const auto & g = c.at("target");

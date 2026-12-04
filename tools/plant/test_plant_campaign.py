@@ -16,7 +16,8 @@ def corpus(tmp_path):
 
 # the effective B5 a summary records since the final review (C1): the installed config and the default model, as a
 # stand-in container install tree reports them
-EFFECTIVE = {"b5_config_sha256": "cfg", "tracking_model": pc.INSTALLED_TRACKING_MODEL, "tracking_model_sha256": "model"}
+EFFECTIVE = {"b5_config_sha256": "cfg", "tracking_model": pc.INSTALLED_TRACKING_MODEL, "tracking_model_sha256": "model",
+             "plant_substep_contacts": 0}
 
 
 @pytest.fixture
@@ -97,6 +98,25 @@ def test_finished_runs_are_skipped(tmp_path, installed):
     (tmp_path / "out" / runs[1]["name"]).mkdir()  # started, no summary: runs again
     left = pc.pending(runs, tmp_path / "out")
     assert [r["name"] for r in left] == [r["name"] for r in runs[1:]]
+
+
+def test_resume_redoes_a_run_without_the_substep_contact_count(tmp_path, installed):
+    # perception plan Task 6b (run-evidence review M-1): a summary from before the substep count cannot show a contact
+    # between the 50 Hz samples, so a resume redoes the run (perception_stats' gate fails such a corpus)
+    runs = pc.runs_of(pc.load_corpus(corpus(tmp_path)), seeds=1, mode="ideal", kinds=("f2",))
+    old = {k: v for k, v in EFFECTIVE.items() if k != "plant_substep_contacts"}
+    for r, summary in zip(runs, (old, EFFECTIVE)):
+        d = tmp_path / "out" / r["name"]
+        d.mkdir(parents=True)
+        (d / "summary.json").write_text(json.dumps({"args": r["args"], **summary}))
+    assert [r["name"] for r in pc.pending(runs, tmp_path / "out")] == [runs[0]["name"]]
+
+
+def test_contact_counts_the_samples_and_the_substeps():
+    assert not pc.contact({"plant_contacts": 0, "plant_substep_contacts": 0})
+    assert pc.contact({"plant_contacts": 0, "plant_substep_contacts": 3})  # between two samples
+    assert pc.contact({"plant_contacts": 2})  # a summary from before the substep count
+    assert not pc.contact({})
 
 
 def test_table_names_a_stall():
@@ -299,7 +319,7 @@ def test_runs_take_a_tracking_model_and_its_adaptation(tmp_path, installed):
         for r in runs:
             d = tmp_path / "out" / r["name"]
             d.mkdir(parents=True)
-            (d / "summary.json").write_text(json.dumps({"args": r["args"], "b5_config_sha256": "cfg",
+            (d / "summary.json").write_text(json.dumps({"args": r["args"], "b5_config_sha256": "cfg", "plant_substep_contacts": 0,
                                                         "tracking_model": rel, "tracking_model_sha256": sha}))
         assert pc.pending(runs, tmp_path / "out") == []
         model.write_text("sideslip: 0.2\n")
@@ -332,7 +352,7 @@ def test_resume_follows_the_tracking_model_the_run_loaded(tmp_path):
         for r, path in zip(runs, recorded * len(runs)):
             d = tmp_path / "out" / r["name"]
             d.mkdir(parents=True)
-            (d / "summary.json").write_text(json.dumps({"args": r["args"], "b5_config_sha256": cfg_sha,
+            (d / "summary.json").write_text(json.dumps({"args": r["args"], "b5_config_sha256": cfg_sha, "plant_substep_contacts": 0,
                                                         "tracking_model": path, "tracking_model_sha256": sha}))
         assert pc.pending(runs, tmp_path / "out") == []
         model.write_text("sideslip: 0.2\n")
@@ -355,7 +375,7 @@ def test_runs_take_profile_timing(tmp_path):
 def summary_for(tmp_path, run, **fields):
     d = tmp_path / "out" / run["name"]
     d.mkdir(parents=True, exist_ok=True)
-    (d / "summary.json").write_text(json.dumps({"args": run["args"], **fields}))
+    (d / "summary.json").write_text(json.dumps({"args": run["args"], "plant_substep_contacts": 0, **fields}))
 
 
 def fake_installed(monkeypatch, files):

@@ -132,7 +132,8 @@ def closed_loop_followups(results):
 
 def reproduces(original, forked):
     """A closed-loop control fork reproduces its original run: the same outcome, time, clearance and contacts."""
-    return all(original.get(k) == forked.get(k) for k in ("reached", "time_s", "min_clearance_m", "plant_contacts"))
+    return all(original.get(k) == forked.get(k) for k in ("reached", "time_s", "min_clearance_m", "plant_contacts",
+                                                               "plant_substep_contacts"))
 
 
 def closed_loop_results(points, tags, root, runs_root):
@@ -151,6 +152,7 @@ def closed_loop_results(points, tags, root, runs_root):
             out.append({**r, "excluded": "deadline_cut" if fork.get("deadline_cut_cycles", 0) else None,
                         "reached": pc.succeeded(s), "stalled": s.get("stalled"), "time_s": s.get("time_s"),
                         "min_clearance_m": s.get("min_clearance_m"), "plant_contacts": s.get("plant_contacts"),
+                        "plant_substep_contacts": s.get("plant_substep_contacts"),
                         "wall_median_s": statistics.median(walls) if walls else None,
                         "reproduces": reproduces(original, s) if tag == "control" and original else None})
     return out
@@ -180,7 +182,7 @@ def report(one, closed):
         cl = [r["min_clearance_m"] for r in rs if r.get("min_clearance_m") is not None]
         wl = [r["wall_median_s"] for r in rs if r.get("wall_median_s") is not None]
         lines.append(f"| {tag} | {len(rs)} | {sum(bool(r['reached']) for r in rs)} | {sum(bool(r['stalled']) for r in rs)} | "
-                     f"{sum(1 for r in rs if (r['plant_contacts'] or 0) > 0)} | "
+                     f"{sum(1 for r in rs if pc.contact(r))} | "
                      f"{statistics.median(cl):.3f} |" if cl else f"| {tag} | {len(rs)} | - | - | - | - |")
         if wl:
             lines[-1] += f" {statistics.median(wl):.3f} |"
@@ -219,7 +221,7 @@ def speed_results(points, root, settings=SPEED):
             moved = moved_within(md.frames_of(d / "run.mmlog"), applied, MOVING_WINDOW_S)
             out.append({**r, "reached": pc.succeeded(s), "stalled": s.get("stalled"), "time_s": s.get("time_s"),
                         "plant_contacts": s.get("plant_contacts"), "min_clearance_m": s.get("min_clearance_m"),
-                        "moved_m": moved, "moving": moved is not None and moved > MOVING_M})
+                        "plant_substep_contacts": s.get("plant_substep_contacts"), "moved_m": moved, "moving": moved is not None and moved > MOVING_M})
     return out
 
 
@@ -231,7 +233,7 @@ def speed_report(results, settings=SPEED):
     for tag, _ in settings:
         rs = [r for r in results if r["tag"] == tag and not r["excluded"]]
         lines.append(f"| {tag} | {len(rs)} | {sum(r['moving'] for r in rs)} | {sum(bool(r['reached']) for r in rs)} | "
-                     f"{sum(1 for r in rs if (r['plant_contacts'] or 0) > 0)} |")
+                     f"{sum(1 for r in rs if pc.contact(r))} |")
     lines += ["", "| Run | Setting | Moved in 5 s (m) | Reached | Time (s) | Contacts | Min clearance (m) |",
               "|---|---|---:|---|---:|---:|---:|"]
     for r in results:

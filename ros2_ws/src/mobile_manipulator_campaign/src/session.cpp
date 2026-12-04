@@ -512,7 +512,14 @@ void Session::reset(const std::string & scenario, const std::string & bag, std::
 
   // commit: nothing below throws before the run starts (the stepper goes first: it refers to b5_, medium_, plant_)
   stepper_.reset();
-  log_.reset();
+  // perception plan Task 6b (the run-evidence review's M-6): the previous run's log is closed here, not dropped (the
+  // writer's destructor swallows a refused close), and a refusal is kept for the caller
+  previous_log_error_.reset();
+  try {
+    close_log();
+  } catch (const std::exception & e) {
+    previous_log_error_ = e.what();
+  }
   frames_.clear();
   events_.clear();
   records_.clear();
@@ -1191,6 +1198,13 @@ void Session::finish_goal(bool stalled)
 void Session::flush_log()
 {
   if (log_) log_->flush();
+}
+
+std::optional<std::string> Session::take_previous_log_error()
+{
+  auto error = std::move(previous_log_error_);
+  previous_log_error_.reset();
+  return error;
 }
 
 void Session::close_log()

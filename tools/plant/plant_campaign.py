@@ -270,6 +270,8 @@ def pending(runs, out_dir, container=CONTAINER):
             return False
         if summary.get("args") != r["args"]:
             return False
+        if "plant_substep_contacts" not in summary:  # perception plan Task 6b: blind between the 50 Hz samples, redo it
+            return False
         config = (ROOT / r["b5_config"]).as_posix() if r.get("b5_config") else INSTALLED_B5_CONFIG
         if summary.get("b5_config_sha256") != (file_sha256(config) if r.get("b5_config") else sha(config)):
             return False
@@ -338,6 +340,12 @@ def stop_command(out_dir, container=CONTAINER):
     return ["docker", "exec", container, "pkill", "-INT", "-f", f"[p]lant_campaign .*--out {container_path(out_dir)}/"]
 
 
+def contact(summary):
+    """A robot contact at a 50 Hz sample (`plant_contacts`) or at any physics substep between them
+    (`plant_substep_contacts`, perception plan Task 6b); summaries written before the substep count have the samples only."""
+    return (summary.get("plant_contacts") or 0) > 0 or (summary.get("plant_substep_contacts") or 0) > 0
+
+
 def succeeded(record):
     """A run's success: a scripted lattice run's is its script's (`script_success`, Task 8 review I4: every goal reached
     or superseded and the last reached); otherwise the summary's `reached`."""
@@ -358,7 +366,7 @@ def table(records):
         following = r.get("following_cycles", 0) / max(r.get("b5_cycles", 1), 1)
         lines.append(f"| {r['cell']} | {r.get('kind', '-')} | {routes_of(r)} | {r.get('seed', '-')} | {r.get('plant_profile', '-')} | "
                      f"{'yes' if succeeded(r) else 'no (' + ('script' if 'script_success' in r and r['reached'] else 'stalled' if r.get('stalled') else 'timeout' if r.get('timed_out') else r.get('end_status', '?')) + ')'} | {r['time_s']:.1f} | "
-                     f"{fmt(r.get('min_clearance_m'))} | {fmt(r.get('plant_min_clearance_m'))} | {r.get('plant_contacts', '-')} | "
+                     f"{fmt(r.get('min_clearance_m'))} | {fmt(r.get('plant_min_clearance_m'))} | {r.get('plant_contacts', '-')}/{r.get('plant_substep_contacts', '-')} | "
                      f"{following:.0%} | {r.get('real_time_factor', 0.0):.1f} |")
     return "\n".join(lines)
 

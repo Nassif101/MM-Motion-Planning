@@ -238,6 +238,10 @@ public:
   // Perception plan Task 6b (the plant review's F5): closes the run log and throws when the disk refused it (a run's
   // last frames reach the file only here); the log takes no frame after it. Without a log, nothing.
   void close_log();
+  // Perception plan Task 6b (the run-evidence review's M-6): reset() closes the previous run's log; when the disk refused
+  // it (that run's file is short), the error, else nothing. Taking it clears it. reset() itself does not throw for it:
+  // a throwing reset() changes nothing, and this one has started the next run.
+  std::optional<std::string> take_previous_log_error();
   // Generated mode: one simulation tick, including while idle, planning, or after a terminal goal.
   bool advance();
   GoalAcknowledgement submit_goal(GoalSubmission goal);
@@ -374,6 +378,7 @@ private:
   std::string b5_config_sha256_;  // of the B5 config file the run loaded
   std::string medium_config_sha256_;  // of an explicit medium config at reset ("" for the installed one)
   std::unique_ptr<mobile_manipulator_plant::RunLogWriter> log_;
+  std::optional<std::string> previous_log_error_;  // take_previous_log_error()
   std::vector<std::string> frames_;
   std::vector<nlohmann::json> events_;
   std::vector<nlohmann::json> records_;

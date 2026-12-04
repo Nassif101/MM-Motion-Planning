@@ -28,6 +28,7 @@ import sys
 from pathlib import Path
 
 import compare_variants as cv
+import plant_campaign as pc
 import margin_analysis as ma
 
 SAFE_CLEARANCE_M = 0.02
@@ -59,7 +60,7 @@ def sweep_table(directory):
             rows.append({"cell": cell, "mode": mode, "tag": tag, "margin": int(TAG.match(tag).group("mm")) / 1000.0,
                          "n": len(summaries), "missing": missing.get(key, 0), "unmeasured": len(summaries) - len(measured),
                          "reached": sum(1 for s in summaries if s.get("reached")),
-                         "contacts": sum(1 for s in measured if s["plant_contacts"]),
+                         "contacts": sum(1 for s in measured if pc.contact(s)),  # samples or substeps (Task 6b)
                          "min_clearance": min(clearances) if clearances else None,
                          "unsafe_runs": len(unsafe), "unsafe_reached": sum(1 for s in unsafe if s.get("reached")),
                          "safe_reached": sum(1 for s in measured if s.get("reached") and not _unsafe(s)),
@@ -76,7 +77,7 @@ def _measured(summary):
 
 
 def _unsafe(summary):
-    return summary["plant_contacts"] > 0 or summary["plant_min_clearance_m"] < SAFE_CLEARANCE_M - 1e-12
+    return pc.contact(summary) or summary["plant_min_clearance_m"] < SAFE_CLEARANCE_M - 1e-12
 
 
 def best_fixed(table, cells=None, seeds=None):
