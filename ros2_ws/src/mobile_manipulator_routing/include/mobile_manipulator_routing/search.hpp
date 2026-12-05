@@ -25,7 +25,9 @@ struct SearchConfiguration
   int connector_radius_cells = 2;      // the owner's adoption connector (Session)
   std::size_t max_path_poses = 100000;
   // Route refusal retry (2026-11-25): a route the validation refuses is planned again this many times, Smac's costmap
-  // copied with the blocking cells' free 8-neighbours made lethal (cumulative); 0: the refusal stands at once.
+  // copied with the blocking cells' free 8-neighbours made lethal (cumulative), except those that would leave Smac no
+  // valid first motion from the start (2026-12-05: beside the start that re-plan ended start_occupied); 0: the refusal
+  // stands at once.
   int refusal_retries = 3;
   // Passage approach (2026-12-03): with `approach.enabled`, a found route that crosses narrow passages is planned again
   // through an approach and an exit pose on each passage's axis; off, every result is as without it.
@@ -38,6 +40,9 @@ struct SearchStatistics
   std::size_t generated = 0;    // graph nodes
   std::size_t peak_queue = 0;
   std::size_t refusal_retries = 0;  // the re-plans around refused segments this search ran
+  // the marks of its refusals left out so that the start keeps a valid first motion, also at a refusal that then stood
+  // (route-layer-5b review n2)
+  std::size_t start_marks_spared = 0;
   // Passage approach: the totals above are the first pass and the legs together, and `expansions` counts every re-plan's
   // iterations then (the first pass alone reports its last search's, as without the approach)
   std::size_t first_pass_expansions = 0, first_pass_cell_tests = 0;

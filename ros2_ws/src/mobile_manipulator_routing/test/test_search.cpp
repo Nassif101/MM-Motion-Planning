@@ -230,6 +230,29 @@ TEST(Search, ARouteFailingTheSweptValidationIsRejected)
   EXPECT_EQ(r.status, mr::SearchStatus::Rejected) << r.reason;
 }
 
+TEST(Search, ARefusalBesideTheStartIsPlannedAgainWithoutLosingTheStart)
+{
+  // Perception plan Task 6b (route-layer-4 review I-2): Smac tests the start's first motions at its cell's centre and
+  // its collision checker's bins, the swept validation at the plan's own poses. The robot at 0.3 rad on a cell
+  // corner, an axis-aligned 0.4 m box beside its left side, 0.25 m back: its nearest corner lies 1 cm inside the line
+  // of the robot's left side, and its cells on the 5 cm map are 0.2 mm clear of the footprint. The first plan is
+  // refused near the start; the re-plan raised the blocking cell's free neighbours to lethal, some of them cells Smac
+  // tests the start's first motions on, and it ended start_occupied. The marks that leave the start no valid first
+  // motion are not made: the re-plan finds a route. Mutant: every mark made (Rejected, "the re-plan ended:
+  // start_occupied")
+  const double yaw = 0.3, c = std::cos(yaw), s = std::sin(yaw), along = -0.25, lateral = 0.25 + 0.04 + 0.2;
+  const mr::Pose2 start{3.0, 3.0, yaw};
+  const double bx = start.x + c * along - s * lateral, by = start.y + s * along + c * lateral;
+  const auto grid = room(6.0, 6.0, {{bx - 0.2, by - 0.2, bx + 0.2, by + 0.2}});
+  const double heading = -mr::kPi / 8.0;
+  const mr::Pose2 goal{start.x + 2.0 * std::cos(heading), start.y + 2.0 * std::sin(heading), heading};
+  const auto r = plan(grid, configuration(), start, goal);
+  ASSERT_EQ(r.status, mr::SearchStatus::Found) << r.reason;
+  // the case still tests the exemption: a refusal, and marks left out for the start (route-layer-5b review n2)
+  EXPECT_GE(r.statistics.refusal_retries, 1u);
+  EXPECT_GE(r.statistics.start_marks_spared, 1u);
+}
+
 TEST(Search, RejectsMalformedConfiguration)
 {
   auto c = configuration();

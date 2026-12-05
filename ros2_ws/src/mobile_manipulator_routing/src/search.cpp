@@ -205,7 +205,12 @@ private:
     auto marked = std::make_shared<smac::LayeredCostmap>(*costmap_);
     auto & cm = marked->costmap;
     const auto & grid = *planner_->grid;
-    std::size_t changed = 0;
+    struct Mark
+    {
+      unsigned int x, y;
+      unsigned char cost;  // before the mark
+    };
+    std::vector<Mark> marks;
     // the blocking cell and its 8-neighbours, each below lethal raised to lethal (occupied and no-information cells
     // are left as they are); Smac's obstacle heuristic stays the unmarked costmap's (cached, as upstream)
     for (const auto & cell : blocking_)
@@ -216,11 +221,32 @@ private:
           unsigned int mx = 0, my = 0;
           if (!cm.worldToMap(centre.x, centre.y, mx, my)) continue;
           if (cm.getCost(mx, my) < smac::kLethalObstacle) {
+            marks.push_back({mx, my, cm.getCost(mx, my)});
             cm.setCost(mx, my, smac::kLethalObstacle);
-            ++changed;
           }
         }
-    if (changed == 0) return false;  // review M2: nothing new to avoid, so a re-plan would repeat the last attempt
+    // Perception plan Task 6b (route-layer-4 review I-2): a mark that leaves Smac no valid first motion from the start
+    // is not made. A cell refused beside the start has neighbours that Smac tests the start's first motions on (at its
+    // cell's centre and its collision checker's bins, not at the robot's pose), and the re-plan would end
+    // start_occupied, though the robot is clear there. Smac decides it (its first iteration from the start): when the
+    // start keeps no valid first motion with all the marks, they are made again one by one, each kept while the start
+    // keeps one. That order is the scan's (per blocking cell its 3 x 3 block, row by row), not by relevance: a kept
+    // mark can block another first motion while the one left out leaves Smac the refused arc; the next refusal then
+    // finds that mark alone, leaves it out again, and the leg ends Rejected after one more search (route-layer-5
+    // review m3). The probes run outside the work budget: per refusal one begin() and first iteration with all the
+    // marks and, only when that fails, one per mark (at most 9 per blocking cell).
+    if (!marks.empty() && !start_expandable(marked)) {
+      for (const auto & m : marks) cm.setCost(m.x, m.y, m.cost);
+      std::vector<Mark> kept;
+      for (const auto & m : marks) {
+        cm.setCost(m.x, m.y, smac::kLethalObstacle);
+        if (start_expandable(marked)) kept.push_back(m);
+        else cm.setCost(m.x, m.y, m.cost);
+      }
+      statistics_.start_marks_spared += marks.size() - kept.size();
+      marks = std::move(kept);
+    }
+    if (marks.empty()) return false;  // review M2: nothing new to avoid, so a re-plan would repeat the last attempt
     if (!first_end_ && !poses_.empty()) first_end_ = poses_.back();
     costmap_ = std::move(marked);
     blocking_.clear();
@@ -231,6 +257,15 @@ private:
     smoothed_ = false;
     raw_fallback_ = false;
     return true;
+  }
+
+  // Smac's first iteration from the start on `costmap`: false when it ends start_occupied (no valid first motion).
+  // It leaves the port begun on `costmap`; the next search begins it again.
+  bool start_expandable(const std::shared_ptr<const smac::LayeredCostmap> & costmap)
+  {
+    auto outcome = planner_->smac->begin(costmap, start_.x, start_.y, start_.yaw, goal_.x, goal_.y, goal_.yaw);
+    if (outcome == Outcome::Pending) outcome = planner_->smac->advance(1);
+    return outcome != Outcome::StartOccupied;
   }
 
   void refuse(std::string reason)
@@ -347,6 +382,7 @@ public:
     total.generated += work_.generated;
     total.peak_queue = std::max(total.peak_queue, work_.peak_queue);
     total.refusal_retries += work_.refusal_retries;
+    total.start_marks_spared += work_.start_marks_spared;
     total.legs += work_.legs;
     if (leg_) add(*leg_, total);
   }
@@ -370,6 +406,7 @@ private:
     total.expansions += leg.iterations();
     total.cell_tests += leg.statistics().cell_tests;
     total.refusal_retries += leg.statistics().refusal_retries;
+    total.start_marks_spared += leg.statistics().start_marks_spared;
     if (leg.iterations() == 0) return;  // the port's other counters are the search's before
     total.generated += leg.statistics().generated;
     total.peak_queue = std::max(total.peak_queue, leg.statistics().peak_queue);
