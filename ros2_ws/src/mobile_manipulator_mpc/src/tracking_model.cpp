@@ -12,6 +12,29 @@ namespace mobile_manipulator_mpc
 {
 namespace mmn = mobile_manipulator_navigation;
 
+double turn_rate(const TrackingModel & model, double omega)
+{
+  if (model.turn_delta_inf == 0.0 && model.turn_delta_zero == 0.0) return omega;
+  const double g_inf = 1.0 + model.turn_delta_inf, g_0 = 1.0 + model.turn_delta_zero, c = model.turn_scale;
+  return g_inf * omega - (g_inf - g_0) * c * std::tanh(omega / c);
+}
+
+double turn_command(const TrackingModel & model, double yaw_rate)
+{
+  if (model.turn_delta_inf == 0.0 && model.turn_delta_zero == 0.0) return yaw_rate;
+  if (yaw_rate < 0.0) return -turn_command(model, -yaw_rate);  // the map is odd
+  // the map rises at least as steeply as its smaller slope, so the command lies in [0, yaw_rate / that slope]
+  const double slope = std::min(1.0 + model.turn_delta_inf, 1.0 + model.turn_delta_zero);
+  if (!(slope > 0.0)) throw std::invalid_argument("turn_command: the turn map must rise (g_0 and g_inf > 0)");
+  double lo = 0.0, hi = yaw_rate / slope;
+  for (int i = 0; i < 200 && hi - lo > 0.0; ++i) {
+    const double mid = 0.5 * (lo + hi);
+    if (mid <= lo || mid >= hi) break;
+    (turn_rate(model, mid) < yaw_rate ? lo : hi) = mid;
+  }
+  return std::abs(turn_rate(model, lo) - yaw_rate) <= std::abs(turn_rate(model, hi) - yaw_rate) ? lo : hi;
+}
+
 bool TrackingModel::map_identity() const
 {
   return turn_delta_inf == 0.0 && turn_delta_zero == 0.0 && speed_turn == 0.0 && sideslip == 0.0 &&

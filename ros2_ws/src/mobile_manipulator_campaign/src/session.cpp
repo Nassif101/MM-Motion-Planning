@@ -528,6 +528,7 @@ void Session::reset(const std::string & scenario, const std::string & bag, std::
   records_.clear();
   scans_ = 0;
   observations_.reset();
+  command_delay_s_ = std::max(profile.base_command_delay_s, profile.arm_command_delay_s);
   step_wall_s_.clear();
   medium_round_wall_s_.clear();
   b5_solve_s_.clear();
@@ -1240,6 +1241,12 @@ void Session::close_log()
   if (!log_) return;
   const auto log = std::move(log_);  // once: after a refused close the run takes no frame into it
   log->close();
+}
+
+mmm::StopCheckConfig Session::stop_check_config() const
+{
+  if (!plant_ || !case_.bench) throw std::logic_error("Session: stop_check_config before reset");
+  return mmm::stop_check_config(case_.b5_config, case_.bench->limits(), kCycleS, command_delay_s_);
 }
 
 bool Session::active() const

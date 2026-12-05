@@ -58,6 +58,18 @@ Control drive(double v)
   u(0) = v;
   return u;
 }
+// The plant sessions' map (tracking_model_mujoco.yaml): a slope of 0.025 at zero, 0.98 beyond the 0.0225 rad/s scale
+TrackingModel mujoco_map()
+{
+  TrackingModel m;
+  m.turn_delta_inf = -0.0183124;
+  m.turn_delta_zero = -0.974567;
+  m.turn_scale = 0.0225;
+  m.sideslip = -0.0225645;
+  m.turn_offset = 0.0102769;
+  m.turn_offset_com = -2.14624;
+  return m;
+}
 // The distance the base travels from speed v under `bounds()`: the delay at v, then braking.
 double travel(double v) { return v * 0.05 + v * v / (2.0 * 0.5); }
 }  // namespace
@@ -372,6 +384,228 @@ TEST(StopCheck, TheYawBrakesAtItsOwnLimit)
   EXPECT_EQ((turning.ok ? away : turning).obstacle, "post");
 }
 
+TEST(StopCheck, AnExecutedTurnIsTheRobotsMotionNotACommand)
+{
+  // perception Task 6b (the run-evidence review's I-1): the sweep runs the base through B5's tracking map, which takes
+  // a command to the motion it gives; a measured (executed) velocity is that motion already. With the plant sessions'
+  // map, 0.235 rad/s pushed through it again turned at 0.209, and the yaw sweep fell 6.6 mrad short of the braking it
+  // stands for. The sweep starts from the command that gives the measured rate
+  StopCheckConfig c = bounds();  // delay 0.05 s, yaw_decel 1.0
+  c.step_s = 0.005;
+  c.tracking = mujoco_map();
+  const StopCheck check(model(), c);
+  Control executed = Control::Zero();
+  executed(1) = 0.235;
+  const auto path = hold_path(c, kStart, executed);
+  ASSERT_GE(path.size(), 2u);
+  // the first step turns at the measured rate. Mutant: the map applied to the executed rate (0.209)
+  EXPECT_NEAR(path[1](2) - path[0](2), 0.235 * 0.005, 1e-7);
+  // and the sweep turns at least as far as that rate braked at the limit after the delay
+  EXPECT_GE(path.back()(2) - path.front()(2), 0.235 * 0.05 + 0.235 * 0.235 / (2.0 * 1.0) - 1e-4);
+  // check() sweeps it so: its stop time is the delay and the braking of the command (0.261 rad/s at 1 rad/s^2)
+  EXPECT_NEAR(check.check(kStart, Control::Zero(), executed, World{}, 0.0).stop_time_s, 0.05 + turn_command(c.tracking, 0.235), 0.006);
+  // a command larger than the motion is still a command (the map's own turn)
+  Control command = Control::Zero();
+  command(1) = 0.5;
+  EXPECT_NEAR(check.check(kStart, command, executed, World{}, 0.0).stop_time_s, 0.05 + 0.5, 0.006);
+}
+
+TEST(StopCheck, TheSweepsStartInCommandSpace)
+{
+  // the stop-check-2 review's I-1: under the plant sessions' map a command turns slower than its value, so a measured
+  // rate compared with a command directly let a command between the two win (B5 eases a turn by at most 0.016 rad/s a
+  // cycle: every easing cycle of a steady turn) and be swept at the motion it gives, below the robot's own
+  StopCheckConfig c = bounds();
+  c.step_s = 0.005;
+  c.tracking = mujoco_map();
+  const double back = turn_command(c.tracking, 0.235);  // 0.261 rad/s gives 0.235
+  Control command = Control::Zero(), executed = Control::Zero();
+  command(1) = 0.24;
+  executed(1) = 0.235;
+  // Mutant: the measured rate itself compared (the command's 0.24 wins and turns at 0.214)
+  const auto easing = sweep_starts(c, command, executed);
+  EXPECT_NEAR(easing.start(1), back, 1e-12);
+  EXPECT_FALSE(easing.opposes);
+  const StopCheck check(model(), c);
+  EXPECT_NEAR(check.check(kStart, command, executed, World{}, 0.0).stop_time_s, 0.05 + back, 0.006);
+  // mixed: the base's speed from the command, its turn from the motion
+  Control mixed_command = command, mixed_executed = executed;
+  mixed_command(0) = 0.2;
+  mixed_command(1) = 0.1;
+  mixed_executed(0) = 0.1;
+  const auto mixed = sweep_starts(c, mixed_command, mixed_executed);
+  EXPECT_EQ(mixed.start(0), 0.2);
+  EXPECT_NEAR(mixed.start(1), back, 1e-12);
+  // opposing: the motion first, then the command as it is. Mutant: the opposing command taken back as motion (-0.3275)
+  Control opposing_command = mixed_command;
+  opposing_command(1) = -0.3;
+  const auto opposing = sweep_starts(c, opposing_command, mixed_executed);
+  EXPECT_TRUE(opposing.opposes);
+  EXPECT_NEAR(opposing.start(1), back, 1e-12);
+  EXPECT_EQ(opposing.reversed(1), -0.3);
+  EXPECT_EQ(opposing.reversed(0), 0.2);
+  // the unicycle: the plain values
+  const auto plain = sweep_starts(bounds(), command, executed);
+  EXPECT_EQ(plain.start(1), 0.24);
+}
+
+TEST(StopCheck, ATurnIsAlsoSweptAsIfItStoppedAtOnce)
+{
+  // the stop-check-2b review's I-1: the plant stops its turn much sooner than the check's yaw braking, for the distance
+  // it drives, so its stop runs straighter than the swept turn. The check also sweeps the turn stopped at once (the
+  // straight continuation). A post 5.5 cm ahead of the panel's left front (the carry pose's foremost part, 0.52 m
+  // ahead): at 0.2 m/s the straight continuation comes 5 mm from it, a left turn at 0.6 rad/s swings the panel back and
+  // keeps about 2.3 cm. The stops between are left out here (between_sweeps 0: the 1/4 one comes within the margin too
+  // and would refuse the turn alone; the stop-check-2d review's M-2), so the straight continuation decides
+  const World probe = world_of({mmn::Box{"probe", Vector3d(10.5, 1.575, 1.25), Vector3d(1.0, 2.85, 2.5), 0.0}});
+  const double left_front = 10.0 - model().nearest(kStart, probe.at(0.0, 0.0))->distance;  // of the robot left of 0.15 m
+  const World post = world_of({mmn::Box{"post", Vector3d(left_front + 0.055 + 0.1, 0.25, 1.25), Vector3d(0.2, 0.2, 2.5), 0.0}});
+  StopCheckConfig two = bounds();
+  two.between_sweeps = 0;
+  const StopCheck check(model(), two);
+  Control straight = Control::Zero(), turn = Control::Zero();
+  straight(0) = turn(0) = 0.2;
+  turn(1) = 0.6;
+  EXPECT_FALSE(check.check(kStart, straight, Control::Zero(), post, 0.0).ok);
+  // Mutant: the swept turn alone
+  const auto turning = check.check(kStart, turn, Control::Zero(), post, 0.0);
+  EXPECT_FALSE(turning.ok);
+  EXPECT_EQ(turning.obstacle, "post");
+  // a right turn swings the panel's left front into the post as well
+  turn(1) = -0.6;
+  EXPECT_FALSE(check.check(kStart, turn, Control::Zero(), post, 0.0).ok);
+  turn(1) = 0.6;
+  // the stop-check-2c review's M-2. The opposing command's straight continuation: creeping back (the executed motion)
+  // while commanded forward into a left turn; the reversed sweep is the command, and its straight continuation reaches
+  // the post. Mutant: the reversed sweep without its straight continuation
+  Control creeping = Control::Zero();
+  creeping(0) = -0.05;
+  EXPECT_FALSE(check.check(kStart, turn, creeping, post, 0.0).ok);
+  // the hold's straight continuation: the robot already turning so, the hold cannot keep clear either (an incident).
+  // Mutant: the room sweep without its straight continuation ("would_collide")
+  const auto held = check.check(kStart, turn, turn, post, 0.0);
+  EXPECT_FALSE(held.ok);
+  EXPECT_EQ(held.reason, "no_stopping_room");
+}
+
+TEST(StopCheck, NearAnObstacleTheStopsBetweenAreSweptToo)
+{
+  // the stop-check-2c review's I-1: a stop between the full turn and the turn stopped at once can lie outside both; on
+  // the plant its stops left the two by up to 8 mm. Near an obstacle the check sweeps three stops between (the turn's
+  // motion scaled to 1/4, 1/2, 3/4). A 4 cm post at (0.56, 0.68), beside the panel's left end: at 0.3 m/s turning left
+  // at 0.6 rad/s, both of the two keep 3.4 cm from it, a stop between reaches 7 mm into it. Mutant: the two only
+  StopCheckConfig two = bounds();
+  two.between_sweeps = 0;
+  const World post = world_of({mmn::Box{"post", Vector3d(0.56, 0.68, 1.25), Vector3d(0.04, 0.04, 2.5), 0.0}});
+  Control turn = Control::Zero();
+  turn(0) = 0.3;
+  turn(1) = 0.6;
+  const auto with_two = StopCheck(model(), two).check(kStart, turn, Control::Zero(), post, 0.0);
+  EXPECT_TRUE(with_two.ok);
+  EXPECT_NEAR(with_two.min_distance_m, 0.034, 0.002);
+  const auto with_five = StopCheck(model(), bounds()).check(kStart, turn, Control::Zero(), post, 0.0);
+  EXPECT_FALSE(with_five.ok);
+  EXPECT_EQ(with_five.obstacle, "post");
+  EXPECT_LT(with_five.min_distance_m, 0.0);
+  // how many are swept (the stop-check-2d review's M-2 to M-4). Far from every obstacle: the two. Mutant: the stops
+  // between always swept
+  const StopCheck five(model(), bounds());
+  // (within the check's reach, about 1 m from the swept panel: beyond the 0.18 m trigger. Mutant: the stops between
+  // swept whenever an obstacle is in reach)
+  const World far = world_of({mmn::Box{"post", Vector3d(1.5, 0.68, 1.25), Vector3d(0.04, 0.04, 2.5), 0.0}});
+  EXPECT_EQ(five.check(kStart, turn, Control::Zero(), far, 0.0).sweeps, 2);
+  // with no obstacle at all: the robot's own clearance and the floor's do not call the stops between (a turn does not
+  // bring them nearer). The panel level and extended, 0.41 m over the floor, and a fast turn (0.55 rad swept: a trigger
+  // of about 0.45 m). Mutant: the trigger taking every pair's distance (the floor's)
+  Control fast = turn;
+  fast(1) = 1.0;
+  EXPECT_EQ(five.check(state(0.0, 0.0, 0.0, joints("level_extension")), fast, Control::Zero(), World{}, 0.0).sweeps, 2);
+  // the same for the robot itself, on a model with B5's self links (wholebody_mpc.yaml): the panel at carry within
+  // 0.18 m of its own arm. Mutant: the trigger taking the robot's own clearance (the stop-check-2e review's m-3)
+  CollisionConfig with_self;
+  with_self.self_links = {"forearm_link", "shoulder_pan_link", "upper_arm_link", "wrist_1_link"};
+  const CollisionModel own(primitives(), with_self);
+  const auto self = own.nearest_self(kStart);
+  ASSERT_TRUE(self.has_value());
+  ASSERT_LT(self->distance, 0.01 + 1.6 * 0.21 / 2.0) << "the robot's own clearance would not call them: nothing is tested";
+  EXPECT_EQ(StopCheck(own, bounds()).check(kStart, turn, Control::Zero(), World{}, 0.0).sweeps, 2);
+  // a post the turn passes within the trigger and clears: all five, each passing. Mutant: the trigger left out
+  const World near = world_of({mmn::Box{"post", Vector3d(0.56, 0.80, 1.25), Vector3d(0.04, 0.04, 2.5), 0.0}});
+  const auto passing = five.check(kStart, turn, Control::Zero(), near, 0.0);
+  EXPECT_TRUE(passing.ok);
+  EXPECT_EQ(passing.sweeps, 5);
+  // between_sweeps sets how many: one between gives three. Mutant: the count fixed at three between
+  StopCheckConfig three = bounds();
+  three.between_sweeps = 1;
+  EXPECT_EQ(StopCheck(model(), three).check(kStart, turn, Control::Zero(), near, 0.0).sweeps, 3);
+  // the hold's room, when the command is refused, is swept as a start is (the stop-check-2e review's m-2 and m-3).
+  // Already turning so beside the post: the hold is the start itself, its verdict reused, and no room. Mutant: the
+  // room's two sweeps only ("would_collide")
+  const auto turning = five.check(kStart, turn, turn, post, 0.0);
+  EXPECT_EQ(turning.reason, "no_stopping_room");
+  EXPECT_EQ(turning.room_sweeps, 0);
+  // at rest: the hold stands, one sweep, and has room
+  const auto from_rest = five.check(kStart, turn, Control::Zero(), post, 0.0);
+  EXPECT_EQ(from_rest.reason, "would_collide");
+  EXPECT_EQ(from_rest.room_sweeps, 1);
+  // a turn in place: the turn and standing still, two
+  Control spin = Control::Zero();
+  spin(1) = 0.6;
+  EXPECT_EQ(five.check(kStart, spin, Control::Zero(), far, 0.0).sweeps, 2);
+  // a start that does not turn: one
+  EXPECT_EQ(five.check(kStart, Control::Zero(), Control::Zero(), far, 0.0).sweeps, 1);
+}
+
+TEST(StopCheck, TheForwardSpeedIsTakenBackAtTheStartsTurn)
+{
+  // the stop-check-2b review's M-3: with speed_turn the map scales a speed command by the yaw rate the base turns at, so
+  // an executed speed is taken back at the turn the sweep starts with, also when that turn is the command's
+  StopCheckConfig c = bounds();
+  c.tracking.speed_turn = 0.5;
+  Control command = Control::Zero(), executed = Control::Zero();
+  executed(0) = 0.3;
+  executed(1) = 0.2;
+  command(1) = 0.25;  // the command's turn wins
+  const auto starts = sweep_starts(c, command, executed);
+  EXPECT_EQ(starts.start(1), 0.25);
+  // forward speed = v (1 - speed_turn sabs(yaw rate)), sabs(x) = sqrt(x^2 + 1e-4) - 0.01: the measured 0.3 at 0.25 rad/s
+  const double scale = 1.0 - 0.5 * (std::sqrt(0.25 * 0.25 + 1e-4) - 0.01);
+  // Mutant: taken back at the executed turn (0.2 rad/s: 0.3315, which drives at 0.2917 < 0.3)
+  EXPECT_NEAR(starts.start(0), 0.3 / scale, 1e-12);
+  // the hold takes both back at the executed turn
+  const auto path = hold_path(c, kStart, executed);
+  ASSERT_GE(path.size(), 2u);
+  const double step = std::hypot(path[1](0) - path[0](0), path[1](1) - path[0](1));
+  EXPECT_NEAR(step / 0.02, 0.3, 1e-3);  // the first step (0.02 s) at the measured speed
+}
+
+TEST(StopCheck, TheForwardSpeedIsTakenBackAtTheStartsTurnUnderThePlantsMap)
+{
+  // the stop-check-2c review's M-1: the map's turn and its speed_turn together; the speed is taken back at the motion of
+  // the start's turn command, the map applied once. Mutant: the turn map applied twice (the command's rate taken as
+  // motion and mapped again)
+  StopCheckConfig c = bounds();
+  c.tracking = mujoco_map();
+  c.tracking.speed_turn = 0.5;
+  Control command = Control::Zero(), executed = Control::Zero();
+  executed(0) = 0.3;
+  executed(1) = 0.2;
+  command(1) = 0.25;  // the command's turn wins (0.2 rad/s is about 0.226 as a command)
+  const auto starts = sweep_starts(c, command, executed);
+  ASSERT_EQ(starts.start(1), 0.25);
+  const double yaw = turn_rate(c.tracking, 0.25);  // the motion the command gives
+  const double scale = 1.0 - 0.5 * (std::sqrt(yaw * yaw + 1e-4) - 0.01);
+  EXPECT_NEAR(starts.start(0), 0.3 / scale, 1e-12);
+}
+
+TEST(StopCheck, RefusesAMapThatDoesNotRise)
+{
+  // the stop-check-2 review's M-8 (c): the check takes executed velocities back through the map's inverse
+  StopCheckConfig c = bounds();
+  c.tracking.turn_delta_zero = -1.5;  // a slope of -0.5 at zero
+  EXPECT_THROW(StopCheck(model(), c), std::invalid_argument);
+}
+
 TEST(StopCheck, ThePrefilterReachesAsFarAsTheSweepTravels)
 {
   // an obstacle beyond the reach from where the robot stands, inside it from where it would stop
@@ -457,6 +691,21 @@ TEST(StopCheck, DISABLED_TimePerCall)
     ms.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
   }
   std::sort(ms.begin(), ms.end());
-  std::printf("stop check at R4's door: ok %d reason '%s' obstacle '%s' min %.3f m, sweep %.2f s; ms p50 %.3f p99 %.3f max %.3f\n",
-              last.ok, last.reason.c_str(), last.obstacle.c_str(), last.min_distance_m, last.stop_time_s, ms[100], ms[198], ms[199]);
+  std::printf("stop check at R4's door: ok %d reason '%s' obstacle '%s' min %.3f m, sweep %.2f s, sweeps %d+%d; ms p50 %.3f "
+              "p99 %.3f max %.3f\n", last.ok, last.reason.c_str(), last.obstacle.c_str(), last.min_distance_m, last.stop_time_s,
+              last.sweeps, last.room_sweeps, ms[100], ms[198], ms[199]);
+  // an opposing command (creeping back and turning right while commanded forward and left; the stop-check-2e review's
+  // m-2): both starts swept, and the hold's room when refused
+  Control back = Control::Zero();
+  back(0) = -0.05;
+  back(1) = -0.1;
+  ms.clear();
+  for (int k = 0; k < 200; ++k) {
+    const auto t0 = std::chrono::steady_clock::now();
+    last = check.check(at_door, u, back, world, 0.0);
+    ms.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+  }
+  std::sort(ms.begin(), ms.end());
+  std::printf("an opposing command there: ok %d reason '%s', sweeps %d+%d; ms p50 %.3f p99 %.3f max %.3f\n", last.ok,
+              last.reason.c_str(), last.sweeps, last.room_sweeps, ms[100], ms[198], ms[199]);
 }

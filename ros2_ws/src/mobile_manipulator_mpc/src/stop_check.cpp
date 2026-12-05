@@ -22,7 +22,99 @@ struct Trace
   bool at_present = false;  // it existed at the present state
   std::string link;
 };
+
+// A sweep's samples from `start` (the base's part as commands, through the tracking map): (time, state), the present
+// state first: the start acts for the delay, then every axis brakes to rest
+std::vector<std::pair<double, State>> sweep_path(const StopCheckConfig & config, const State & x, const Control & start)
+{
+  Eigen::Matrix<double, kNu, 1> decel;
+  decel << config.base_decel, config.yaw_decel, config.arm_decel;
+  // a time step short enough that no point of the robot travels more than max_sample_travel_m at velocities u
+  const auto step_for = [&](const Control & u) {
+    const double speed = std::abs(u(0)) + (std::abs(u(1)) + u.tail<6>().cwiseAbs().sum()) * config.lever_m;
+    return speed > 0.0 ? std::min(config.step_s, config.max_sample_travel_m / speed) : config.step_s;
+  };
+  std::vector<std::pair<double, State>> samples{{0.0, x}};
+  State at = x;
+  Control u = start;
+  double t = 0.0;
+  // the command acts for the delay
+  while (t < config.delay_s - 1e-12) {
+    const double dt = std::min(step_for(u), config.delay_s - t);
+    at = discrete_step(at, u, dt, config.tracking).x_next;
+    t += dt;
+    samples.emplace_back(t, at);
+  }
+  // then every axis brakes to rest: the base's axes at their limits, the arm's joints together as B5's hold stops them
+  // (each at the constant deceleration that stops it within the same T)
+  if (!u.tail<6>().isZero()) {
+    double hold = config.arm_hold_min_s;
+    for (int j = 0; j < 6; ++j) hold = std::max(hold, std::abs(u(2 + j)) / config.arm_decel(j));
+    for (int j = 0; j < 6; ++j) decel(2 + j) = std::max(std::abs(u(2 + j)) / hold, 1e-9);
+  }
+  while ((u.array() != 0.0).any()) {
+    const double dt = step_for(u);
+    Control mean;
+    for (int i = 0; i < kNu; ++i) {
+      const double speed = std::abs(u(i)), drop = decel(i) * dt;
+      // the axis's mean velocity over the step: it travels speed^2 / (2 a) when it comes to rest within it
+      const double travelled = speed > drop ? (speed - drop / 2.0) * dt : speed * speed / (2.0 * decel(i));
+      mean(i) = std::copysign(travelled / dt, u(i));
+      u(i) = speed > drop ? std::copysign(speed - drop, u(i)) : 0.0;
+    }
+    at = discrete_step(at, mean, dt, config.tracking).x_next;
+    t += dt;
+    samples.emplace_back(t, at);
+  }
+  return samples;
+}
+
+// `u` with its base axes that are the robot's motion (`v_executed`, `omega_executed`) taken back to the commands that
+// give that motion through the tracking map
+Control as_command(const StopCheckConfig & config, const Control & u, bool v_executed, bool omega_executed)
+{
+  const TrackingModel & map = config.tracking;
+  Control out = u;
+  if (omega_executed) out(1) = turn_command(map, u(1));
+  if (v_executed && map.speed_turn != 0.0) {
+    // forward speed = v (1 - speed_turn sabs(yaw rate)), sabs(x) = sqrt(x^2 + 1e-4) - 0.01 (TrackingModel); the factor
+    // reaches 0 only beyond yaw rates B5's limits allow (speed_turn <= 1), so a speed is left as it is there
+    const double yaw = turn_rate(map, out(1));
+    const double scale = 1.0 - map.speed_turn * (std::sqrt(yaw * yaw + 1e-4) - 0.01);
+    if (scale > 1e-6) out(0) = u(0) / scale;
+  }
+  return out;
+}
 }  // namespace
+
+SweepStarts sweep_starts(const StopCheckConfig & config, const Control & command, const Control & executed)
+{
+  // the executed velocities as the commands that give them (the map is odd and rising: signs are kept): the turn
+  // first, then the speed at the turn the start takes (the stop-check-2b review's M-3: with speed_turn the map scales a
+  // speed command by the yaw rate the base turns at, which may be the command's)
+  Control motion = executed;
+  motion(1) = as_command(config, executed, false, true)(1);
+  SweepStarts out;
+  const auto choose = [&](int i) {
+    const bool against = command(i) * motion(i) < 0.0;
+    out.opposes |= against;
+    out.start(i) = against || std::abs(motion(i)) > std::abs(command(i)) ? motion(i) : command(i);
+    out.reversed(i) = against ? command(i) : out.start(i);
+  };
+  for (int i = 1; i < kNu; ++i) choose(i);
+  Control at_turn = executed;
+  at_turn(1) = out.start(1);  // the start's turn command (as_command takes its motion; the stop-check-2c review's M-1)
+  motion(0) = as_command(config, at_turn, true, false)(0);
+  choose(0);
+  return out;
+}
+
+std::vector<State> hold_path(const StopCheckConfig & config, const State & x, const Control & executed)
+{
+  std::vector<State> states;
+  for (auto & sample : sweep_path(config, x, as_command(config, executed, true, true))) states.push_back(std::move(sample.second));
+  return states;
+}
 
 StopCheck::StopCheck(const CollisionModel & collision, StopCheckConfig config) : collision_(collision), config_(config)
 {
@@ -31,13 +123,14 @@ StopCheck::StopCheck(const CollisionModel & collision, StopCheckConfig config) :
       !(config_.reach_m > 0.0) || !(config_.max_sample_travel_m > 0.0) || !(config_.lever_m > 0.0) ||
       !(config_.retreat_m >= 0.0) || !(config_.arm_hold_min_s >= 0.0))
     throw std::invalid_argument("StopCheck: delay, margin, retreat, hold >= 0; decelerations, step, reach, travel, lever > 0");
+  // the stop-check-2 review's M-8 (c): executed velocities are taken back through the map's inverse
+  if (!(std::min(1.0 + config_.tracking.turn_delta_zero, 1.0 + config_.tracking.turn_delta_inf) > 0.0))
+    throw std::invalid_argument("StopCheck: the tracking model's turn map must rise (g_0 and g_inf > 0)");
+  if (config_.between_sweeps < 0) throw std::invalid_argument("StopCheck: between_sweeps >= 0");
 }
 
 StopCheck::Verdict StopCheck::sweep(const State & x, const Control & start, const World & world, double now) const
 {
-  Eigen::Matrix<double, kNu, 1> decel;
-  decel << config_.base_decel, config_.yaw_decel, config_.arm_decel;
-
   // the known and perceived boxes the sweep can reach: within the robot's reach plus the base's travel
   const double v = std::abs(start(0));
   const double radius = config_.reach_m + v * config_.delay_s + v * v / (2.0 * config_.base_decel);
@@ -72,51 +165,19 @@ StopCheck::Verdict StopCheck::sweep(const State & x, const Control & start, cons
     if (std::isfinite(floor)) note("floor", floor, "panel", present);
     if (const auto self = collision_.nearest_self(at)) note("self", self->distance, self->obstacle, present);
   };
-  // a time step short enough that no point of the robot travels more than max_sample_travel_m at velocities u
-  const auto step_for = [&](const Control & u) {
-    const double speed = std::abs(u(0)) + (std::abs(u(1)) + u.tail<6>().cwiseAbs().sum()) * config_.lever_m;
-    return speed > 0.0 ? std::min(config_.step_s, config_.max_sample_travel_m / speed) : config_.step_s;
-  };
-
-  State at = x;
-  Control u = start;
   const bool moves = (start.array() != 0.0).any();
-  double t = 0.0;
-  look(at, t, true);
-  // the command acts for the delay
-  while (t < config_.delay_s - 1e-12) {
-    const double dt = std::min(step_for(u), config_.delay_s - t);
-    at = discrete_step(at, u, dt, config_.tracking).x_next;
-    t += dt;
-    look(at, t, false);
-  }
-  // then every axis brakes to rest: the base's axes at their limits, the arm's joints together as B5's hold stops them
-  // (each at the constant deceleration that stops it within the same T)
-  if (!u.tail<6>().isZero()) {
-    double hold = config_.arm_hold_min_s;
-    for (int j = 0; j < 6; ++j) hold = std::max(hold, std::abs(u(2 + j)) / config_.arm_decel(j));
-    for (int j = 0; j < 6; ++j) decel(2 + j) = std::max(std::abs(u(2 + j)) / hold, 1e-9);
-  }
-  while ((u.array() != 0.0).any()) {
-    const double dt = step_for(u);
-    Control mean;
-    for (int i = 0; i < kNu; ++i) {
-      const double speed = std::abs(u(i)), drop = decel(i) * dt;
-      // the axis's mean velocity over the step: it travels speed^2 / (2 a) when it comes to rest within it
-      const double travelled = speed > drop ? (speed - drop / 2.0) * dt : speed * speed / (2.0 * decel(i));
-      mean(i) = std::copysign(travelled / dt, u(i));
-      u(i) = speed > drop ? std::copysign(speed - drop, u(i)) : 0.0;
-    }
-    at = discrete_step(at, mean, dt, config_.tracking).x_next;
-    t += dt;
-    look(at, t, false);
-  }
+  const auto samples = sweep_path(config_, x, start);
+  for (std::size_t k = 0; k < samples.size(); ++k) look(samples[k].second, samples[k].first, k == 0);
+  const double t = samples.back().first;
 
   Verdict verdict;
   verdict.duration = t;
+  verdict.yaw_travel = std::abs(std::remainder(samples.back().second(2) - x(2), 2.0 * M_PI));
   verdict.min_distance = kInf;
+  verdict.obstacle_distance = kInf;
   double worst = kInf;  // of the failing obstacles: the one deepest below what it must keep
   for (const auto & [name, trace] : traces) {
+    if (name != "floor" && name != "self") verdict.obstacle_distance = std::min(verdict.obstacle_distance, trace.smallest);
     if (trace.at_present && trace.present < 0.0) verdict.intrusion = true;
     bool passes;
     if (trace.smallest >= config_.margin_m) {
@@ -144,6 +205,34 @@ StopCheck::Verdict StopCheck::sweep(const State & x, const Control & start, cons
   return verdict;
 }
 
+// The stop-check-2c review's I-1: a stop between the full turn and the turn stopped at once can lie outside both (a
+// corner by about a b / (a + b) times the turn, (a, b) the corner from the turning point); measured on the plant, up to
+// 8 mm against the two, 2.9 mm against five. So when a world obstacle comes within the margin plus lever_m times half
+// the turn of either, the stops between are swept as well (the turn's motion scaled evenly).
+StopCheck::Verdict StopCheck::sweeps_of(const State & x, const Control & start, const World & world, double now,
+                                        int & count) const
+{
+  const auto scaled = [&](Control u, double share) {  // the turn's motion times `share`, as a command
+    u(1) = turn_command(config_.tracking, share * turn_rate(config_.tracking, u(1)));
+    return u;
+  };
+  const Verdict full = sweep(x, start, world, now);
+  ++count;
+  Verdict best = full;
+  const auto consider = [&](const Verdict & verdict) {
+    ++count;
+    if (best.clear && (!verdict.clear || verdict.min_distance < best.min_distance)) best = verdict;
+  };
+  if (start(1) == 0.0 || !best.clear) return best;
+  const Verdict straight = sweep(x, scaled(start, 0.0), world, now);
+  consider(straight);
+  const double nearest = std::min(full.obstacle_distance, straight.obstacle_distance);
+  if (!best.clear || nearest >= config_.margin_m + config_.lever_m * full.yaw_travel / 2.0) return best;
+  for (int k = 1; k <= config_.between_sweeps && best.clear; ++k)
+    consider(sweep(x, scaled(start, static_cast<double>(k) / (config_.between_sweeps + 1)), world, now));
+  return best;
+}
+
 StopCheckResult StopCheck::check(const State & x, const Control & command, const Control & executed, const World & world,
                                  double now) const
 {
@@ -153,21 +242,20 @@ StopCheckResult StopCheck::check(const State & x, const Control & command, const
     result.reason = "invalid";
     return result;
   }
-  // per axis the larger of the two in magnitude; where they oppose, the motion the robot has (it must stop first) and,
-  // in a second sweep, the commanded one (the robot follows it once the first has stopped): both must pass
-  Control start, reversed;
-  bool opposes = false;
-  for (int i = 0; i < kNu; ++i) {
-    const bool opposite = command(i) * executed(i) < 0.0;
-    opposes |= opposite;
-    start(i) = opposite || std::abs(executed(i)) > std::abs(command(i)) ? executed(i) : command(i);
-    reversed(i) = opposite ? command(i) : start(i);
-  }
-  Verdict proposed = sweep(x, start, world, now);
-  if (opposes && proposed.clear) {
-    const Verdict other = sweep(x, reversed, world, now);
+  // per axis the larger of the two in command space; where they oppose, the motion the robot has (it must stop first)
+  // and, in a second sweep, the commanded one (the robot follows it once the first has stopped): both must pass
+  const SweepStarts starts = sweep_starts(config_, command, executed);
+  // The stop-check-2b review's I-1: the base may stop its turn sooner than the yaw braking assumes (the plant does, for
+  // the distance it drives, and brakes its speed harder too), so a turning start is also swept with its turn stopped at
+  // once, and near an obstacle with stops between (sweeps_of)
+  int count = 0;
+  const Verdict first = sweeps_of(x, starts.start, world, now, count);
+  Verdict proposed = first;
+  if (starts.opposes && proposed.clear) {
+    const Verdict other = sweeps_of(x, starts.reversed, world, now, count);
     if (!other.clear || other.min_distance < proposed.min_distance) proposed = other;
   }
+  result.sweeps = count;
   result.ok = proposed.clear;
   result.link = proposed.link;
   result.obstacle = proposed.obstacle;
@@ -177,8 +265,11 @@ StopCheckResult StopCheck::check(const State & x, const Control & command, const
     result.incident = true;
     result.reason = "intrusion";
   } else if (!result.ok) {
-    // would refusing the command be enough? the hold brakes from the executed velocities, after the same delay
-    const bool room = sweep(x, executed, world, now).clear;
+    // would refusing the command be enough? the hold brakes from the executed velocities, after the same delay, swept
+    // as a start is (sweeps_of: its turn stopped at once and, near an obstacle, the stops between); when the hold is the
+    // start itself (braking already), the start's verdict is its room
+    const Control hold = as_command(config_, executed, true, true);
+    const bool room = hold == starts.start ? first.clear : sweeps_of(x, hold, world, now, result.room_sweeps).clear;
     result.incident = !room;
     result.reason = room ? "would_collide" : "no_stopping_room";
   }

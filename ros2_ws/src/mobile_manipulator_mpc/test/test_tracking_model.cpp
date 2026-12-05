@@ -382,3 +382,29 @@ TEST(Advance, CommandsSentLaterThanNowAreIgnored)
                                        1.0, m);
   EXPECT_NEAR(x(0), 0.3 * 0.02, 1e-12);
 }
+
+TEST(Map, TheTurnCommandInvertsTheTurnMap)
+{
+  // perception Task 6b (the run-evidence review's I-1): the stop check takes a measured yaw rate back to the turn
+  // command that gives it. The plant sessions' map (tracking_model_mujoco.yaml): a slope of 0.025 at zero, 0.98 beyond
+  // the 0.0225 rad/s turn scale
+  TrackingModel m;
+  m.turn_delta_inf = -0.0183124;
+  m.turn_delta_zero = -0.974567;
+  m.turn_scale = 0.0225;
+  m.sideslip = -0.0225645;
+  m.turn_offset = 0.0102769;
+  m.turn_offset_com = -2.14624;
+  for (const double w : {-0.6, -0.235, -0.03, -0.01, 0.0, 1e-4, 0.01, 0.03, 0.235, 0.6}) {
+    // turn_rate is the step's own map: a turn in place for 1 ms. Mutant: the identity (the stub)
+    Control u = Control::Zero();
+    u(1) = w;
+    const double dt = 1e-3;
+    EXPECT_NEAR(discrete_step(State::Zero(), u, dt, m).x_next(2) / dt, turn_rate(m, w), 1e-9) << w;
+    EXPECT_NEAR(turn_command(m, turn_rate(m, w)), w, 1e-12) << w;
+  }
+  EXPECT_NEAR(turn_rate(m, 0.2613), 0.235, 5e-4);  // the review's case: 0.235 rad/s needs a command of 0.261
+  const TrackingModel identity;
+  EXPECT_EQ(turn_rate(identity, 0.3), 0.3);
+  EXPECT_EQ(turn_command(identity, 0.3), 0.3);
+}

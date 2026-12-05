@@ -58,6 +58,13 @@ struct SentCommand
 State advance_to_actuation(const State & x, const std::vector<SentCommand> & sent, double now,
                            const TrackingModel & model);
 
+// The turn map alone: the yaw rate the turn command `omega` gives (see TrackingModel). Strictly increasing: its slope
+// is at least the smaller of g_0 and g_inf, both positive in a loaded model.
+double turn_rate(const TrackingModel & model, double omega);
+// Its inverse: the turn command that gives the yaw rate `yaw_rate` (perception Task 6b, the run-evidence review's I-1:
+// the stop check sweeps a measured motion from the command that gives it).
+double turn_command(const TrackingModel & model, double yaw_rate);
+
 // One RK4 step with the tracking model's map and its Jacobians; an identity map calls discrete_step(x, u, dt).
 Step discrete_step(const State & x, const Control & u, double dt, const TrackingModel & model);
 }  // namespace mobile_manipulator_mpc

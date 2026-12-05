@@ -9,6 +9,8 @@
 // predicted to the sample's time, the floor and the robot itself (the panel against its own links). It replaces a
 // base-only command guard and a separate 3D safety check.
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "mobile_manipulator_mpc/collision.hpp"
 #include "mobile_manipulator_mpc/formulation.hpp"
@@ -36,7 +38,17 @@ struct StopCheckConfig
   double lever_m = 1.6;        // the farthest point of the robot and the panel from the base frame's origin
   // Inside the margin a moving sweep must end at least this much farther from the obstacle than it began.
   double retreat_m = 0.001;
-  TrackingModel tracking;      // the base's map from command to motion (B5's own; identity: the unicycle)
+  // A turning start is swept with its turn and with its turn stopped at once; a stop between the two can lie outside
+  // both (up to about lever_m times half the turn). When a world obstacle (a box or a mover; not the floor or the robot
+  // itself, which a turn does not bring nearer) comes that close to either, this many stops between
+  // are swept too, the turn's motion scaled evenly between (3: 1/4, 1/2, 3/4; the plant's stops qualified against the
+  // five, perception Task 6b). 0: the two only.
+  int between_sweeps = 3;
+  // The base's map from command to motion (B5's own; identity: the unicycle). It must rise (g_0 and g_inf > 0): the
+  // check takes executed velocities back through its inverse. A session's check holds the model of the run's reset;
+  // B5 adapts its turn gain online (turn_delta_inf, within +-0.5), so a command start is swept through the reset map
+  // (an executed start round-trips exactly). Task 7 decides whether the check follows the adapted map.
+  TrackingModel tracking;
 };
 
 struct StopCheckResult
@@ -48,18 +60,27 @@ struct StopCheckResult
   std::string link, obstacle;   // the pair that fails the check, else the closest pair of the sweep
   double min_distance_m = 0.0;  // that pair's smallest distance over the sweep; +infinity without an obstacle in reach
   double stop_time_s = 0.0;     // the sweep's length
+  // the sweeps run for the command: 1 for a start that does not turn, 2 for one that does, 2 + between_sweeps near an
+  // obstacle (stopping at the first that fails); an opposing command adds its reversed start's
+  int sweeps = 0;
+  // the hold's sweeps when the command is refused (as a start's; 0 when the hold is the start itself, its verdict
+  // reused). A refused opposing command near an obstacle runs up to 15 in all (the stop-check-2e review's m-2)
+  int room_sweeps = 0;
 };
 
 class StopCheck
 {
 public:
   StopCheck(const CollisionModel & collision, StopCheckConfig config);
-  // `x`: the measured state; `command`: the proposed command; `executed`: the velocities the robot has now. Per axis
-  // the sweep starts from the larger of the two in magnitude; on an axis where they point opposite ways both are swept
-  // (the executed motion, which must stop first, and the commanded one) and both must pass. Every obstacle is judged on its own distance: the sweep must
-  // keep margin_m to it; to an obstacle already inside the margin it must never come closer than it is now and, if
-  // it moves at all, end at least retreat_m farther away (standing still and retreating stay possible, sliding along
-  // it does not). A value that is not finite fails the check.
+  // `x`: the measured state; `command`: the proposed command; `executed`: the velocities the robot has now. The sweeps
+  // start as sweep_starts gives them: per axis the larger of the two in command space; on an axis where they point
+  // opposite ways both are swept (the executed motion, which must stop first, and the commanded one) and both must
+  // pass. A turning start is also swept with its turn stopped at once (the base may stop turning sooner than the yaw
+  // braking assumes) and, near an obstacle, with between_sweeps stops between; every sweep must pass (a stop between two
+  // swept ones is not covered by construction; the plant's stops are qualified against the five). Every obstacle is
+  // judged on its own distance: the sweep must keep margin_m to it; to an obstacle already inside the margin it must
+  // never come closer than it is now and, if it moves at all, end at least retreat_m farther away (standing still and
+  // retreating stay possible, sliding along it does not). A value that is not finite fails the check.
   StopCheckResult check(const State & x, const Control & command, const Control & executed, const World & world,
                         double now) const;
   const StopCheckConfig & config() const { return config_; }
@@ -72,11 +93,37 @@ private:
     std::string link, obstacle;
     double min_distance = 0.0;
     double duration = 0.0;
+    double yaw_travel = 0.0;  // how far the sweep turns the base, in magnitude
+    // the smallest distance to a world obstacle (the boxes and movers; not the floor or the robot itself, which a turn
+    // does not bring nearer), clear or not
+    double obstacle_distance = 0.0;
   };
+  // A start's sweeps: the start, its turn stopped at once and, when a world obstacle comes within margin_m plus lever_m
+  // times half the turn of either, between_sweeps stops between; the first that fails, else the closest. Adds the
+  // sweeps run to `count`.
+  Verdict sweeps_of(const State & x, const Control & start, const World & world, double now, int & count) const;
   Verdict sweep(const State & x, const Control & start, const World & world, double now) const;
   CollisionModel collision_;
   StopCheckConfig config_;
 };
+
+// The sweeps' starts for a command and the velocities the robot has, in command space: the base's executed axes are
+// motion and are taken back through `config.tracking`'s inverse first (perception Task 6b, the stop-check-2 review's
+// I-1: a measured yaw rate compared with a command directly let a command between the two win and be swept below the
+// motion). Per axis the larger in magnitude; where command and execution oppose, `start` holds the executed one and
+// `reversed` the command (the second sweep), else both hold the same.
+struct SweepStarts
+{
+  Control start = Control::Zero(), reversed = Control::Zero();
+  bool opposes = false;
+};
+SweepStarts sweep_starts(const StopCheckConfig & config, const Control & command, const Control & executed);
+
+// The states a check with `config` sweeps for the hold (perception Task 6b, the run-evidence review's I-1: the allowed
+// travel the plant's qualification compares with): from `x`, the velocities the robot has (`executed`, its motion, the
+// base's taken back through the tracking map to the commands that give it) for the delay, then braked to rest, as
+// StopCheck::check sweeps them; the present state first.
+std::vector<State> hold_path(const StopCheckConfig & config, const State & x, const Control & executed);
 
 // The check's bounds from the active profile: the delay is the control period plus the command's transport delay
 // (the larger of the base's and the arm's in the plant profile); the decelerations are the operating envelope's;

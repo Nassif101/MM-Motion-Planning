@@ -24,6 +24,7 @@
 #include "mobile_manipulator_campaign/mujoco_plant.hpp"
 #include "mobile_manipulator_medium/closed_loop.hpp"
 #include "mobile_manipulator_mpc/replay.hpp"
+#include "mobile_manipulator_mpc/stop_check.hpp"
 #include "mobile_manipulator_perception/perception.hpp"
 #include "mobile_manipulator_plant/frames.hpp"
 #include "mobile_manipulator_plant/run_log.hpp"
@@ -251,6 +252,12 @@ public:
   // One B5 cycle; false when no goal is active (all reached, failed, timed out, or none set).
   bool step_cycle();
   bool active() const;
+  // Perception plan Task 6b (the run-evidence review's I-1): the stop check's bounds as this run's B5 has them: its
+  // configuration after the plant's tracking-model substitution (the map an executed velocity is taken back through),
+  // the bench's limits, B5's 0.02 s period and the plant profile's larger command delay (mmm::stop_check_config).
+  // Task 7 builds the session's check from these. An ideal-plant session gets the profile's delay too, though the
+  // ideal plant has no delay queues (conservative; the stop-check-2 review's M-8). std::logic_error before reset().
+  mobile_manipulator_mpc::StopCheckConfig stop_check_config() const;
   // Spec 4C: writes the run log's frames so far to disk (the demo server, at a pause, a stop, a disconnect and every
   // few seconds); nothing without a log
   void flush_log();
@@ -395,6 +402,7 @@ private:
   uint64_t seed_ = 0;
   double timeout_s_ = 120.0;  // resolved at reset
   ClosedLoopCase case_;
+  double command_delay_s_ = 0.0;  // the plant profile's larger command delay (stop_check_config)
   std::unique_ptr<MujocoPlant> plant_;
   std::unique_ptr<mobile_manipulator_mpc::Controller> b5_;
   std::unique_ptr<mobile_manipulator_medium::MediumPlanner> medium_;
