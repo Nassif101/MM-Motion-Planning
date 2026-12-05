@@ -6,6 +6,7 @@
 // of p with respect to the whole state (base pose and all six joints), so the escape
 // directions stay consistent along the chain. Distances come from FCL (exact boxes and
 // cylinders, GJK).
+#include <limits>
 #include <memory>
 #include <optional>
 #include <utility>
@@ -93,6 +94,7 @@ struct NearestPair
   double distance;       // signed: negative when penetrating
   std::string link;      // link of the robot primitive ("panel" for the payload box)
   std::string obstacle;  // obstacle name
+  bool exact = true;     // false: `distance` is a lower bound and `link` empty (nearest_each's exact_below)
 };
 
 // The one-sided slopes of a pair's distance with respect to the state (E2 Task 1, review F3): forward (d(x + h e_i) -
@@ -134,10 +136,13 @@ public:
   // and the floor plane are not obstacles. Empty without obstacles.
   std::optional<NearestPair> nearest(const State & x, const std::vector<ObstacleBox> & obstacles) const;
   // Perception plan Task 6 (the stop check): the same distance for EACH obstacle, index for index with `obstacles`
-  // (its closest robot primitive's link), the robot placed once. And the floor as B5's rows measure it: the lowest
-  // point of the primitives kept above the floor (the panel and the wrist links) above floor_top_m; +infinity
-  // without such a primitive.
-  std::vector<NearestPair> nearest_each(const State & x, const std::vector<ObstacleBox> & obstacles) const;
+  // (its closest robot primitive's link), the robot placed once. Task 7 (the check's cost with perceived boxes): an
+  // obstacle whose lower bound (the gap to the whole robot's bounding box, else the least over the primitives of their
+  // bounding boxes' gap and separating axes) exceeds `exact_below` is not measured: its entry holds that bound, an empty link and exact false; the others are as
+  // without it. And the floor as B5's rows measure it: the lowest point of the primitives kept above the floor (the
+  // panel and the wrist links) above floor_top_m; +infinity without such a primitive.
+  std::vector<NearestPair> nearest_each(const State & x, const std::vector<ObstacleBox> & obstacles,
+                                        double exact_below = std::numeric_limits<double>::infinity()) const;
   double floor_distance(const State & x) const;
 
   // The distance of `row`'s pair at state `x` with the obstacles where they are now

@@ -688,24 +688,45 @@ std::optional<NearestPair> CollisionModel::nearest(const State & x, const std::v
   return best;
 }
 
-std::vector<NearestPair> CollisionModel::nearest_each(const State & x, const std::vector<ObstacleBox> & obstacles) const
+std::vector<NearestPair> CollisionModel::nearest_each(const State & x, const std::vector<ObstacleBox> & obstacles,
+                                                      double exact_below) const
 {
   const Impl & m = *impl_;
   std::vector<NearestPair> out;
   if (obstacles.empty()) return out;
   std::vector<Placed> placed(m.bodies.size());
   for (size_t b = 0; b < m.bodies.size(); ++b) m.place(m.bodies[b], x, placed[b]);
+  Aabb robot = placed.front().box;  // the whole robot's bounding box
+  for (const Placed & p : placed) {
+    robot.lo = robot.lo.cwiseMin(p.box.lo);
+    robot.hi = robot.hi.cwiseMax(p.box.hi);
+  }
+  std::vector<double> apart(m.bodies.size()), bound(m.bodies.size());
   out.reserve(obstacles.size());
   for (const ObstacleBox & obstacle : obstacles) {
     const Solid solid{obstacle.pose, mmg::Shape::Box, obstacle.size / 2.0};
     const Aabb solid_box = aabb(solid);
+    // apart from the whole robot's bounding box (a positive gap bounds every primitive's distance), one test
+    if (const double whole = gap(robot, solid_box); whole > 0.0 && whole > exact_below) {
+      out.push_back(NearestPair{whole, "", obstacle.name, false});
+      continue;
+    }
+    // each primitive's lower bounds: the bounding boxes' gap (unsigned: it settles separated pairs only) and the
+    // separating axes' (signed); the obstacle's is the least over the primitives
+    double least = kInf;
+    for (size_t b = 0; b < m.bodies.size(); ++b) {
+      apart[b] = gap(placed[b].box, solid_box);
+      bound[b] = lower_bound(placed[b].solid, solid);
+      least = std::min(least, apart[b] > 0.0 ? std::max(apart[b], bound[b]) : bound[b]);
+    }
+    if (least > exact_below) {
+      out.push_back(NearestPair{least, "", obstacle.name, false});
+      continue;
+    }
     const fcl::Boxd shape(obstacle.size);
     std::optional<NearestPair> best;
     for (size_t b = 0; b < m.bodies.size(); ++b) {
-      if (best) {
-        const double apart = gap(placed[b].box, solid_box);  // unsigned: settles separated pairs only
-        if ((apart > 0.0 && apart >= best->distance) || lower_bound(placed[b].solid, solid) >= best->distance) continue;
-      }
+      if (best && ((apart[b] > 0.0 && apart[b] >= best->distance) || bound[b] >= best->distance)) continue;
       const double distance = exact(*m.bodies[b].geometry, placed[b].solid, shape, solid).distance;
       if (!best || distance < best->distance) best = NearestPair{distance, m.bodies[b].link_name, obstacle.name};
     }

@@ -129,7 +129,8 @@ StopCheck::StopCheck(const CollisionModel & collision, StopCheckConfig config) :
   if (config_.between_sweeps < 0) throw std::invalid_argument("StopCheck: between_sweeps >= 0");
 }
 
-StopCheck::Verdict StopCheck::sweep(const State & x, const Control & start, const World & world, double now) const
+StopCheck::Verdict StopCheck::sweep(const State & x, const Control & start, const World & world, double now,
+                                    double paired_yaw_travel) const
 {
   // the known and perceived boxes the sweep can reach: within the robot's reach plus the base's travel
   const double v = std::abs(start(0));
@@ -157,22 +158,47 @@ StopCheck::Verdict StopCheck::sweep(const State & x, const Control & start, cons
     }
     trace.last = distance;
   };
-  const auto look = [&](const State & at, double t, bool present) {
-    std::vector<ObstacleBox> obstacles = statics;
-    for (auto & mover : world.movers_at(t, now)) obstacles.push_back(std::move(mover));
-    for (const NearestPair & pair : collision_.nearest_each(at, obstacles)) note(pair.obstacle, pair.distance, pair.link, present);
-    const double floor = collision_.floor_distance(at);
-    if (std::isfinite(floor)) note("floor", floor, "panel", present);
-    if (const auto self = collision_.nearest_self(at)) note("self", self->distance, self->obstacle, present);
-  };
   const bool moves = (start.array() != 0.0).any();
   const auto samples = sweep_path(config_, x, start);
+  const double yaw_travel = std::abs(std::remainder(samples.back().second(2) - x(2), 2.0 * M_PI));
+  // The cull (Task 7): past the present state an obstacle is measured only when its lower bound is within a threshold
+  // above every value of it the result reads: the margin plus the retreat (whether it passes; a box inside the margin
+  // must retreat by retreat_m, so a bound above that settles its last), the between-sweeps trigger (sweeps_of compares
+  // the world obstacles' distance with it) and the smallest distance measured so far (the closest pair a clear sweep
+  // reports: a bound above it is never that pair). Beyond the threshold its bound is noted as its last value only.
+  const double keep = config_.cull ? std::max(config_.margin_m + config_.retreat_m,
+                                              config_.margin_m + config_.lever_m * std::max(yaw_travel, paired_yaw_travel) / 2.0)
+                                   : kInf;
+  double measured = kInf;  // the smallest distance measured so far
+  std::vector<ObstacleBox> obstacles = statics;
+  const auto look = [&](const State & at, double t, bool present) {
+    const double floor = collision_.floor_distance(at);
+    if (std::isfinite(floor)) {
+      note("floor", floor, "panel", present);
+      measured = std::min(measured, floor);
+    }
+    if (const auto self = collision_.nearest_self(at)) {
+      note("self", self->distance, self->obstacle, present);
+      measured = std::min(measured, self->distance);
+    }
+    obstacles.erase(obstacles.begin() + static_cast<std::ptrdiff_t>(statics.size()), obstacles.end());  // then the movers at t
+    for (auto & mover : world.movers_at(t, now)) obstacles.push_back(std::move(mover));
+    const double below = present ? kInf : std::max(keep, measured);
+    for (const NearestPair & pair : collision_.nearest_each(at, obstacles, below)) {
+      if (!pair.exact) {
+        traces[pair.obstacle].last = pair.distance;
+        continue;
+      }
+      note(pair.obstacle, pair.distance, pair.link, present);
+      measured = std::min(measured, pair.distance);
+    }
+  };
   for (std::size_t k = 0; k < samples.size(); ++k) look(samples[k].second, samples[k].first, k == 0);
   const double t = samples.back().first;
 
   Verdict verdict;
   verdict.duration = t;
-  verdict.yaw_travel = std::abs(std::remainder(samples.back().second(2) - x(2), 2.0 * M_PI));
+  verdict.yaw_travel = yaw_travel;
   verdict.min_distance = kInf;
   verdict.obstacle_distance = kInf;
   double worst = kInf;  // of the failing obstacles: the one deepest below what it must keep
@@ -224,12 +250,12 @@ StopCheck::Verdict StopCheck::sweeps_of(const State & x, const Control & start, 
     if (best.clear && (!verdict.clear || verdict.min_distance < best.min_distance)) best = verdict;
   };
   if (start(1) == 0.0 || !best.clear) return best;
-  const Verdict straight = sweep(x, scaled(start, 0.0), world, now);
+  const Verdict straight = sweep(x, scaled(start, 0.0), world, now, full.yaw_travel);
   consider(straight);
   const double nearest = std::min(full.obstacle_distance, straight.obstacle_distance);
   if (!best.clear || nearest >= config_.margin_m + config_.lever_m * full.yaw_travel / 2.0) return best;
   for (int k = 1; k <= config_.between_sweeps && best.clear; ++k)
-    consider(sweep(x, scaled(start, static_cast<double>(k) / (config_.between_sweeps + 1)), world, now));
+    consider(sweep(x, scaled(start, static_cast<double>(k) / (config_.between_sweeps + 1)), world, now, full.yaw_travel));
   return best;
 }
 

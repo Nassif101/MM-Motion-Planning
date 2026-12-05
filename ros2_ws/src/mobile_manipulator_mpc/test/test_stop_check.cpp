@@ -6,6 +6,8 @@
 #include <cmath>
 #include <cstdio>
 #include <limits>
+#include <random>
+#include <string>
 
 #include "mobile_manipulator_mpc/controller.hpp"
 #include "mobile_manipulator_mpc/stop_check.hpp"
@@ -673,6 +675,133 @@ TEST(StopCheck, NearestEachGivesEveryObstaclesOwnDistance)
   EXPECT_TRUE(model().nearest_each(kStart, {}).empty());
 }
 
+TEST(StopCheck, NearestEachMeasuresOnlyBelowItsThreshold)
+{
+  // Task 7 (the check's cost with perceived boxes): an obstacle whose lower bound is above exact_below is not measured:
+  // its entry holds the bound (no larger than its distance), an empty link and exact false; one below it is measured as
+  // without the threshold. A penetrating obstacle's bound is negative, never the bounding boxes' unsigned 0. Mutants:
+  // the bound taken as the unsigned gap whatever the overlap (a primitive's max(gap, separating axes), or the whole
+  // robot's box)
+  std::vector<ObstacleBox> two = wall_ahead(0.30).at(0.0, 0.0);
+  Eigen::Isometry3d pose = Eigen::Isometry3d::Identity();
+  pose.translation() = Vector3d(front() + 1.0 + 0.5, 0.0, 1.25);
+  two.push_back({"far", pose, Vector3d(1.0, 6.0, 2.5)});
+  const auto all = model().nearest_each(kStart, two);
+  const auto some = model().nearest_each(kStart, two, 0.5);
+  ASSERT_EQ(some.size(), 2u);
+  EXPECT_TRUE(some[0].exact);
+  EXPECT_EQ(some[0].distance, all[0].distance);
+  EXPECT_EQ(some[0].link, all[0].link);
+  EXPECT_FALSE(some[1].exact);
+  EXPECT_EQ(some[1].obstacle, "far");
+  EXPECT_TRUE(some[1].link.empty());
+  EXPECT_GT(some[1].distance, 0.5);
+  EXPECT_LE(some[1].distance, all[1].distance + 1e-12);
+  for (const auto & pair : model().nearest_each(kStart, two, 0.2)) EXPECT_FALSE(pair.exact) << pair.obstacle;
+  const auto inside = model().nearest_each(kStart, wall_ahead(-0.05).at(0.0, 0.0), -0.04);
+  ASSERT_EQ(inside.size(), 1u);
+  EXPECT_TRUE(inside[0].exact);
+  EXPECT_LT(inside[0].distance, -0.04);
+}
+
+namespace
+{
+// Random cases for the cull (Task 7): `boxes` boxes in the 5 x 5 m around the robot (those it is inside of now left out:
+// an intrusion settles the check at once; those within the margin kept) and two walking tracks; postures about the two
+// carries, commands with a turn of `turn_min` to 0.8 rad/s (either way) and executed velocities (some the command, some
+// opposing). Each case is checked culled and with every obstacle measured at every sample; the results must agree
+// field for field.
+struct CullCounts
+{
+  int refused = 0, clear = 0, between = 0, incidents = 0, inside_margin = 0;
+  double culled_ms = 0.0, every_ms = 0.0;
+};
+CullCounts compare_cull(const CollisionModel & collision, unsigned seed, int boxes_per_case, double turn_min)
+{
+  std::mt19937 rng(seed);
+  const auto uniform = [&](double lo, double hi) { return std::uniform_real_distribution<double>(lo, hi)(rng); };
+  StopCheckConfig culled = stop_check_config(config(), limits(), 0.02, 0.03), every = culled;
+  every.cull = false;
+  const StopCheck fast(collision, culled), reference(collision, every);
+  CullCounts counts;
+  const auto timed = [&](const StopCheck & check, const State & x, const Control & u, const Control & e, const World & w,
+                         double & ms) {
+    const auto t0 = std::chrono::steady_clock::now();
+    const StopCheckResult r = check.check(x, u, e, w, 0.0);
+    ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    return r;
+  };
+  for (int n = 0; n < 200; ++n) {
+    Joints q = joints(n % 2 ? "carry" : "vertical_carry");
+    for (int j = 0; j < 6; ++j) q(j) += uniform(-0.2, 0.2);
+    const State x = state(0.0, 0.0, uniform(-M_PI, M_PI), q);
+    std::vector<mmn::Box> boxes;
+    for (int b = 0; b < boxes_per_case; ++b)
+      boxes.push_back(mmn::Box{"box" + std::to_string(b), Vector3d(uniform(-2.5, 2.5), uniform(-2.5, 2.5), uniform(0.1, 2.0)),
+                               Vector3d(uniform(0.05, 0.6), uniform(0.05, 0.6), uniform(0.05, 0.6)), uniform(-M_PI, M_PI)});
+    const auto now = collision.nearest_each(x, world_of(boxes).at(0.0, 0.0));
+    std::vector<mmn::Box> kept;
+    for (std::size_t b = 0; b < boxes.size(); ++b) {
+      if (now[b].distance <= 0.0) continue;
+      counts.inside_margin += now[b].distance < culled.margin_m;
+      kept.push_back(boxes[b]);
+    }
+    World world = world_of(kept);
+    for (int k = 1; k <= 2; ++k)
+      world.update_track("track/" + std::to_string(k), Vector3d(uniform(-2.5, 2.5), uniform(-2.5, 2.5), 0.9), 0.0,
+                         Vector3d(0.5, 0.5, 1.8), Vector3d(uniform(-1.0, 1.0), uniform(-1.0, 1.0), 0.0), 0.0);
+    Control u, e = Control::Zero();
+    u << uniform(-0.3, 0.6), std::copysign(uniform(turn_min, 0.8), uniform(-1.0, 1.0)), uniform(-0.5, 0.5),
+      uniform(-0.5, 0.5), uniform(-0.5, 0.5), uniform(-0.5, 0.5), uniform(-0.5, 0.5), uniform(-0.5, 0.5);
+    if (n % 3 == 1) e = u;
+    if (n % 3 == 2) e << -0.5 * u(0), uniform(-0.8, 0.8), 0.0, 0.0, 0.0, 0.0, 0.0, 0.0;
+    const StopCheckResult a = timed(fast, x, u, e, world, counts.culled_ms), b = timed(reference, x, u, e, world, counts.every_ms);
+    EXPECT_EQ(a.ok, b.ok) << n;
+    EXPECT_EQ(a.incident, b.incident) << n;
+    EXPECT_EQ(a.reason, b.reason) << n;
+    EXPECT_EQ(a.link, b.link) << n;
+    EXPECT_EQ(a.obstacle, b.obstacle) << n;
+    EXPECT_EQ(a.min_distance_m, b.min_distance_m) << n;
+    EXPECT_EQ(a.stop_time_s, b.stop_time_s) << n;
+    EXPECT_EQ(a.sweeps, b.sweeps) << n;
+    EXPECT_EQ(a.room_sweeps, b.room_sweeps) << n;
+    counts.refused += !b.ok;
+    counts.clear += b.ok;
+    counts.between += b.sweeps > 2;
+    counts.incidents += b.incident;
+  }
+  std::printf("200 cases, %d boxes each: %d refused (%d incidents), %d clear, %d with stops between, %d boxes inside the "
+              "margin; ms culled %.0f, every obstacle %.0f\n", boxes_per_case, counts.refused, counts.incidents, counts.clear,
+              counts.between, counts.inside_margin, counts.culled_ms, counts.every_ms);
+  return counts;
+}
+}  // namespace
+
+TEST(StopCheck, TheCullLeavesEveryResultAsItIs)
+{
+  // Task 7 (the check's cost with perceived boxes): measuring an obstacle only where its distance can change the result
+  // gives the check's result field for field as measuring every obstacle at every sample (StopCheckConfig::cull false).
+  // Two sets of random cases (compare_cull). Among 60 boxes, many near: mutant caught, the threshold without the
+  // smallest distance measured so far (a clear sweep's closest pair changes)
+  const CullCounts dense = compare_cull(model(), 7, 60, 0.0);
+  EXPECT_GT(dense.refused, 20);
+  EXPECT_GT(dense.clear, 20);
+  EXPECT_GT(dense.between, 20);
+  EXPECT_GT(dense.inside_margin, 5);
+  // With B5's four self links (the panel about 0.16 m from its own arm, measured at every sample) among 10 boxes, turning
+  // fast: the between-sweeps trigger (about 0.27 m at 0.8 rad/s) then lies above the smallest distance measured, so a
+  // box beyond it now that the sweep brings within it is measured by the trigger's part of the threshold alone. Mutants
+  // caught: the threshold without the trigger; the turn stopped at once judged by its own (zero) turn, not its full's.
+  // Not pinned: the threshold's retreat term (a box inside the margin must retreat by retreat_m); it decides only where a
+  // lower bound falls within retreat_m (1 mm) above the margin, which no random case reaches
+  CollisionConfig with_self;
+  with_self.self_links = {"forearm_link", "shoulder_pan_link", "upper_arm_link", "wrist_1_link"};
+  const CullCounts sparse = compare_cull(CollisionModel(primitives(), with_self), 11, 10, 0.5);
+  EXPECT_GT(sparse.refused, 20);
+  EXPECT_GT(sparse.clear, 20);
+  EXPECT_GT(sparse.between, 20);
+}
+
 // A diagnostic, not a gate (run with --gtest_also_run_disabled_tests; review I7): the check's wall time per call in the
 // V2 site at R4's door (604 known boxes), driving and turning with the arm moving, against the 20 ms control period.
 TEST(StopCheck, DISABLED_TimePerCall)
@@ -708,4 +837,31 @@ TEST(StopCheck, DISABLED_TimePerCall)
   std::sort(ms.begin(), ms.end());
   std::printf("an opposing command there: ok %d reason '%s', sweeps %d+%d; ms p50 %.3f p99 %.3f max %.3f\n", last.ok,
               last.reason.c_str(), last.sweeps, last.room_sweeps, ms[100], ms[198], ms[199]);
+  // Task 7: among 64 perceived boxes (the voxel layer's cap) 0.4-2.5 m from the robot in the open, culled and not
+  std::mt19937 rng(3);
+  const auto uniform = [&](double lo, double hi) { return std::uniform_real_distribution<double>(lo, hi)(rng); };
+  const State open = state(0.0, 0.0, 0.0, joints("carry"));
+  std::vector<ObstacleBox> perceived;
+  while (perceived.size() < 64) {
+    const double r = uniform(0.4, 2.5) + front(), a = uniform(-M_PI, M_PI);
+    Eigen::Isometry3d pose = Eigen::Isometry3d::Identity();
+    pose.translation() = Vector3d(r * std::cos(a), r * std::sin(a), uniform(0.1, 2.0));
+    perceived.push_back({"perceived/" + std::to_string(perceived.size()), pose, Vector3d::Constant(0.3)});
+  }
+  World among;
+  among.set_perceived(perceived);
+  for (const bool cull : {true, false}) {
+    StopCheckConfig c = stop_check_config(config(), limits(), 0.02, 0.03);
+    c.cull = cull;
+    const StopCheck timed(model(), c);
+    ms.clear();
+    for (int k = 0; k < 200; ++k) {
+      const auto t0 = std::chrono::steady_clock::now();
+      last = timed.check(open, u, u, among, 0.0);
+      ms.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+    }
+    std::sort(ms.begin(), ms.end());
+    std::printf("64 perceived boxes, cull %d: ok %d, sweeps %d+%d; ms p50 %.3f p99 %.3f max %.3f\n", cull, last.ok,
+                last.sweeps, last.room_sweeps, ms[100], ms[198], ms[199]);
+  }
 }

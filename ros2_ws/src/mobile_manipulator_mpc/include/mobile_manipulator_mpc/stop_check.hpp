@@ -44,6 +44,11 @@ struct StopCheckConfig
   // are swept too, the turn's motion scaled evenly between (3: 1/4, 1/2, 3/4; the plant's stops qualified against the
   // five, perception Task 6b). 0: the two only.
   int between_sweeps = 3;
+  // Perception Task 7 (the check's cost with perceived boxes): an obstacle is measured exactly only where its distance
+  // can change the result, elsewhere its lower bound stands in (CollisionModel::nearest_each's exact_below; the
+  // threshold in sweep()). false: every obstacle measured at every sample, the reference the cull is tested against
+  // (the results are the same).
+  bool cull = true;
   // The base's map from command to motion (B5's own; identity: the unicycle). It must rise (g_0 and g_inf > 0): the
   // check takes executed velocities back through its inverse. A session's check holds the model of the run's reset;
   // B5 adapts its turn gain online (turn_delta_inf, within +-0.5), so a command start is swept through the reset map
@@ -102,7 +107,10 @@ private:
   // times half the turn of either, between_sweeps stops between; the first that fails, else the closest. Adds the
   // sweeps run to `count`.
   Verdict sweeps_of(const State & x, const Control & start, const World & world, double now, int & count) const;
-  Verdict sweep(const State & x, const Control & start, const World & world, double now) const;
+  // `paired_yaw_travel`: the yaw travel whose between-sweeps trigger this sweep's obstacle distance is compared with
+  // when larger than its own (the turn stopped at once is judged by its full turn's)
+  Verdict sweep(const State & x, const Control & start, const World & world, double now,
+                double paired_yaw_travel = 0.0) const;
   CollisionModel collision_;
   StopCheckConfig config_;
 };
