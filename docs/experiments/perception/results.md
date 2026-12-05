@@ -351,3 +351,102 @@ Recorded, not fixed (I-C's kind: B5 holds the robot and the goal stalls, no cont
 | The route was re-planned at every layer while the robot drove off beside a body | the clearing ended as soon as the robot moved | the cells are kept for the route on its start part (a485a155), then only the search's own obstacle and a voxel ring (cff3c27d) |
 | 17 of 120 goals beside a body failed after the start's clearing | the refusal re-plan marked cells Smac tests the start's first motions on | routing's re-plan spares those marks (cff3c27d) |
 | A coarsened box reaching far into free space was never a phantom (it lay within 0.15 m of an obstacle) | the audit judged boxes only by their distance to an obstacle | per run: the largest reach of a box corner beyond the nearest unknown obstacle, and the boxes' volume outside the obstacles grown by the tolerance (f7a1fed1) |
+
+## Task 7: the stop check on every command (checkpoint 2, 2026-12-05)
+
+With `plant_campaign --stop-check` every command B5 proposes, fallbacks included, goes through `mmm::StopCheck`
+(the session's command guard; step 1, d8cee982). A refusal holds the robot. Refusal episodes (refused cycles until 0.5 s
+without one) are events and summary counts. With generated routes, an episode that has lasted 1 s and is held by a
+static box reaching into the route band (0.02-0.60 m) requests one re-plan. Ensembles: `ensembles.sh given g_stop
+--stop-check` and `ensembles.sh perceived p_stop --stop-check` on statics, beams, gaps and door (480 runs each), against
+`base_given` (the given baselines, redone for the substep contact count: the runs themselves are unchanged).
+
+**Gate: passed.** 960 runs with the check on, **0 contact runs** (samples and substeps). Given, with the check against
+without: reached equal in every cell (statics 100/100, beams 160/160, gaps 155/160, door 54/60), the same median times
+(door then beam 52.5 s against 52.8 s); a check that blocked normal driving would show here. Perceived with the check
+against given with it: statics 99/100 (door then beam 19/20, one stall, p = 0.50), beams 160/160, gaps 155/160, door
+54/60; 0 phantom boxes; perception p99 at most 16.1 ms a scan. No episode requested a re-plan: the long ones are on the
+gap cells' recorded routes, where the check requests none.
+
+| Cell | Given: episodes / with an incident (runs) | Perceived: episodes / with an incident (runs) | Reached given / perceived |
+|---|---:|---:|---:|
+| v2_door_then_beam_nav | 2 / 2 (seeds 2, 14) | 5 / 4 (seeds 1, 7, 12, 17) | 20/20 / 19/20 |
+| e3_beam_straight_3 | 0 | 4 / 4 (seeds 1, 4, 13, 15) | 20/20 / 20/20 |
+| e3_gap_straight_4 | 3 / 3 (seeds 10, 14) | the same | 16/20 / 16/20 |
+| r4_from_east | 3 / 3 (seed 4) | the same | 14/20 / 14/20 |
+| r4_from_west | 1 / 1 (seed 10) | the same | 20/20 / 20/20 |
+| the other 19 cells | 0 | 0 | |
+
+The gap and door cells export no perceived box, and their perceived runs repeat the given ones, episodes included.
+
+### What the check refuses
+
+- **The panel near a frame while the arm moves (both conditions).** The panel passes a gate post, the R4 door frame, a
+  partition or a gap brace within the check's 1 cm, at 0.23-0.30 m/s or with the base nearly at rest (r4_from_east
+  seed 4, the gap cells). In every episode an arm joint moves at 0.30-0.60 rad/s, and every one becomes an incident
+  (no stopping room) within one to three cycles. The check sweeps the arm with the hold's slowest stop (constant
+  deceleration over at least 0.5 s); when that stop would come too close, the hold itself (`safe_arm_hold`) stops the
+  arm 2, 4 or 8 times faster, or with its 0.1 s emergency stop. These are false holds and incidents of the check's arm
+  model, not of the robot: no contact, the plant's smallest clearance in those cells 0.032-0.041 m, as without the
+  check. They cost nothing measured: door then beam's two and r4_from_west's one hold for 1-4 cycles and reach the goal;
+  the three long ones (r4_from_east seed 4: 5 refused cycles over 9 s; e3_gap_straight_4 seeds 10 and 14: 52 and 105)
+  are in runs that fail the same way without the check (stalled; holding at 120 s). Amendment 1 asked to measure this
+  first: the check following the hold's faster stops would remove most of these incidents, but needs the plant
+  qualification redone for those stops. Raised at the checkpoint.
+- **A perceived beam box overlapping the panel (perceived only).** On e3_beam_straight_3 the box the layer exports for
+  the beam already overlaps the panel by 1.1-4.0 cm at the present state (the boxes are conservative to the 5 cm voxel)
+  while the real beam is clear: an intrusion. The robot holds for 2-5 cycles (B5 plans against the same box and slows),
+  then drives on; all 20 runs reach the goal at the same median time.
+- **Door then beam, perceived:** seeds 1, 7 and 17 at the gate posts as above; seed 12 twice against perceived boxes
+  behind the gate (20 refused cycles). Seed 9 stalled without a refusal, the kind of checkpoint 1's two stalls.
+
+### The check's cost, and the cull
+
+Wall time per check, four runs at a time on the fanless laptop:
+
+| | Checks | Run p50, median | Worst run's p99 | Largest | Runs with a check over 20 ms |
+|---|---:|---:|---:|---:|---:|
+| Given | 1,238,432 | 0.67 ms | 10.2 ms | 36 ms | 19 of 480 |
+| Perceived | 1,245,851 | 1.73 ms | 61.8 ms | 193 ms | 242 of 480 |
+
+The cost followed the perceived boxes: the cells at the layer's 64-box cap had a median p99 of 12-35 ms, those without a
+box cost what the given runs did. The check measured every obstacle within 2.5 m exactly (FCL) at every sample of every
+sweep: with 64 boxes, about 30 samples and up to 15 sweeps, some 10,000 exact distances a call. B5's period is 20 ms.
+
+The cull (this step): an obstacle is measured only where its distance can change the result. A lower bound stands in
+elsewhere: the gap to the whole robot's bounding box, else each primitive's bounding boxes and separating axes
+(`CollisionModel::nearest_each`'s `exact_below`). The threshold lies above every value the result reads: the margin
+plus the retreat (an obstacle's pass or fail, a box inside the margin), the between-sweeps trigger (the full turn's,
+also for the turn stopped at once) and the smallest distance measured so far in the sweep (the closest pair a clear
+sweep reports). The present state is measured exactly. The result is the same, field for field: 400 random cases
+against every obstacle measured (`StopCheck.TheCullLeavesEveryResultAsItIs`), and five perceived runs rerun with it
+(e3_beam_turn_3 seeds 1-3, e3_beam_straight_3 seed 4, door then beam seed 12) have the same log fingerprints as before.
+
+| Case | Before | After |
+|---|---|---|
+| 64 perceived boxes in the open (unit timing) | p50 11.4, p99 20.6 ms | p50 1.2, p99 1.3 ms |
+| R4's door, 604 known boxes, five sweeps | p50 7.1 ms (Task 6b) | p50 2.8 ms |
+| An opposing command there, seven sweeps | p50 8.6 ms | p50 3.2 ms |
+| The five perceived reruns: p50 / p99 / largest | 2.1-8.2 / 26.7-44.8 / 45-193 ms | 0.48-1.18 / 4.8-9.2 / 10.7-28.2 ms |
+
+In the five reruns a run's p99 is at most 9.2 ms; single checks still pass 20 ms when the laptop is loaded with three
+runs (28 ms at most). Task 10 measures the cost over all perceived runs again.
+
+### Open at checkpoint 2
+
+| Item | What | Proposal |
+|---|---|---|
+| The check in the perceived condition | 0 contact runs, no reach lost, cost now below the period | keep it on from here on (Tasks 9-10) |
+| The arm's false holds | the check's arm stop is the hold's slowest; the hold stops faster near obstacles (above) | leave the check as qualified; no measured cost. Revisit if a later set shows reach lost |
+| Perceived beam boxes over the panel | voxel-conservative boxes intrude the panel for 2-5 cycles | none: B5 plans against the same boxes |
+| The overhead box in the panel's shadow | a box 0.7-2.5 m high placed ahead of the moving robot is struck: only a few corner voxels are seen behind the carried panel (step 1's test) | the accepted payload-occlusion limit; Task 10 counts it |
+| A late static obstacle inside B5's base margin | B5 holds the robot and the goal stalls (Task 6b's I-C kind) | recorded; no change |
+| Door then beam, perceived | 19/20, one stall without a refusal | as at checkpoint 1 |
+
+### Problems, causes, resolutions (Task 7)
+
+| Problem | Cause | Resolution |
+|---|---|---|
+| The summary's "incidents" counted refused cycles next to episodes (78 incidents in 2 episodes) | one counter per refused cycle | `incident_episodes` and `incident_cycles`; `perception_stats` shows episodes / with an incident and counts the incident episodes of older summaries from their logs' events |
+| Among perceived boxes the check took up to 193 ms a call (p99 up to 62 ms against the 20 ms period) | every obstacle in reach measured exactly at every sample of every sweep | the cull (above): the same results, 4-6 times faster in the reruns |
+| A late box on the route and the check (step 1's test) | the route layer invalidates the route in the tick the box is exported; B5 holds while it re-plans | nothing for the check to refuse: no contact with 0.25 and 0.02 m to spare |

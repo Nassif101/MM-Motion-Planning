@@ -745,8 +745,10 @@ thesis statistics, not as products. Campaign A showed the 3D clearance shortfall
    **irregular passages that need a tilted panel**: openings with roll or pitch, an inclined beam, a skewed gap, where
    the panel passes only pitched or rolled (wrist_1 / wrist_3, the 6-joint mask's wrist seeds). Builds on the tilted
    openings and richer V2 of Phase 6 "From Phase 5A" (obstacle boxes with roll and pitch through the scenario format,
-   the known world, B5's `World` and the Unity scene).
-8. **Phase 6** (what remains), then the final baseline run.
+   the known world, B5's `World` and the Unity scene). Since 2026-12-05 those are built here, before the freeze
+   (Phase 6 scope, decision log).
+8. **Phase 6** (what remains), then the final baseline run. A statistics and ablation phase on the finished pipeline,
+   with no new implementation (user decision 2026-12-05; scope in the Phase 6 section).
 - Also to place: the RViz click-to-goal demo (after step 1 or 3; on the plant through spec 3). The MuJoCo ROS 2
   bridge is required: MuJoCo carries the final thesis tables (user decision 2026-11-07).
 - **The plant's remaining specs (user decisions 2026-11-07, refined 2026-11-18), each before the step that needs it:**
@@ -913,6 +915,23 @@ Isaac Sim / Lab setup itself.
 
 ### Purpose
 The full planner already works. Phase 6 determines which optimizations actually matter and produces the computational evaluation chapter.
+
+### Scope (user decision 2026-12-05)
+Phase 6 runs statistics for the thesis on a pipeline that is finished by then (5C, spec 3 and the campaign revision
+before it); it adds no implementation and changes no part of the pipeline. The items below were sorted accordingly:
+- **Stays in Phase 6** (runs over switches that exist): F2 at 2.5 against 5 Hz; `parallel_seeds` 1 against more (the
+  parallel medium multistarts, built 2026-12-04); F1 and F3 against F2 (the f1-f3 results); six against four arm
+  joints; mid-stage and contact-point collision rows on and off; solver settings and the prediction grid where B5 has
+  the switch; timing and CPU for the computational chapter; the stop check on and off.
+- **Moves before the freeze:** the tilted openings, the richer V2 and the wrist seeds into the campaign revision (step
+  7); the approach/hold policy (deferred 2026-11-14) into 5C.
+- **Future work** (each a new implementation): acados SQP-RTI, the Bézier-parameterized local MPC, the asynchronous
+  medium planner, perception threads, real-time scheduling, friction feedforward (it would change every baseline; B5
+  models the breakaway since E2).
+- Not pipeline: the viewer's active-margins overlay and F2's losing candidates' paths are raised at 5C.
+- The remaining execution items below (motion feedforward, a simulation-time watchdog, a delay-aware MPC) are checked
+  against E1 and E2 when Phase 6 is planned; what is still open follows the same rule (a switch that exists: ablation;
+  a pipeline change: future work).
 
 ### Candidate ablations
 
@@ -1820,6 +1839,56 @@ Trade-offs / regressions: a same-goal route update no longer solves every seed a
 Keep old variant as baseline? the representation and backend options remain in `medium.yaml` and `medium_bench`.
 Follow-up: Task 12 (closed loop): motion quality for both arm masks; Phase 6: tilted openings, contact points.
 References: [phase5a.md](experiments/medium-horizon/phase5a.md) "Open-loop bench, solver and seeds".
+
+## 2026-12-05 - Perception checkpoint 2: the stop check on every command
+
+Phase: perception (plan Task 7)
+Component: `mobile_manipulator_campaign` (`Session::stop_check_guard`, `plant_campaign --stop-check`),
+`mobile_manipulator_mpc` (`StopCheck`, `CollisionModel::nearest_each`), `tools/plant/perception_stats.py`
+Problem / hypothesis: the single whole-body stop check (design option B) must hold every unsafe command without
+blocking normal driving, in the given and the perceived condition, within B5's 20 ms period.
+Variants considered: the check off (B5's rows alone); on, re-planning after a refusal of 1 s held by a static box in
+the route band (Amendment 1); the check's arm stop as the hold's slowest or following its faster stops (measured, not
+built).
+Decision: the check runs on every command with `--stop-check`; its cost cut by a result-preserving cull. Whether it stays
+on in the perceived condition is the user's at the checkpoint (recommended on).
+Reason: 960 runs with the check, 0 contact runs; given reached equal with and without it in every cell; perceived as at
+checkpoint 1. Its false holds come from its arm model (the hold's slowest stop; 9 given episodes, all with an arm joint at
+0.3-0.6 rad/s) and cost nothing measured. Among the perceived boxes it took up to 193 ms a call (p99 up to 62 ms); the
+cull measures an obstacle only where its distance can change the result, with the same results (400 random cases;
+five reruns with equal log fingerprints) and 4-6 times faster (reruns: p99 at most 9.2 ms).
+Benchmark scenario(s): `ensembles.sh` statics, beams, gaps, door: `g_stop`, `p_stop` against `base_given`.
+Metrics before / after: see Reason; results.md "Task 7".
+Trade-offs / regressions: false holds near frames while the arm moves (1-105 refused cycles; the long ones in runs that
+fail the same way without the check); the overhead box in the panel's lidar shadow is struck (the accepted
+payload-occlusion limit; Task 10 counts it).
+Keep old variant as baseline? yes: without `--stop-check` the runs are unchanged (reference logs).
+Follow-up: the checkpoint's rulings; Tasks 8-9 (workers) only on the user's word.
+References: [perception results](experiments/perception/results.md) "Task 7".
+
+## 2026-12-05 - Phase 6 is a statistics phase on the finished pipeline
+
+Phase: planning (raised during perception Task 7)
+Component: roadmap step 8 (Phase 6), step 7 (campaign revision), 5C
+Problem / hypothesis: since 2026-10 the Phase 6 section had grown into a backlog of implementation items (solvers,
+threads, feedforwards, the tilted openings) while its purpose is the computational evaluation chapter.
+Variants considered: Phase 6 as written (optimizations and new implementations, then the final baseline run); a
+statistics phase on a pipeline finished before it.
+Decision: (user, 2026-12-05) Phase 6 adds no implementation and changes no part of the pipeline, which is fully
+functional by then. Stays: the ablations over switches that exist (F2 2.5 against 5 Hz, `parallel_seeds`, F1/F3 against
+F2, six against four arm joints, mid-stage and contact-point rows, B5's solver settings and grid, timing and CPU, the
+stop check on and off). Moves before the freeze: the tilted openings, richer V2 and wrist seeds into the campaign
+revision; the approach/hold policy into 5C. Future work: acados SQP-RTI, the Bézier local MPC, the asynchronous medium
+planner, perception threads, real-time scheduling, friction feedforward. The viewer's two deferred overlays are raised at
+5C.
+Reason: the thesis needs the ablations over what the pipeline has; an implementation after the pipeline is finished
+would redo the baselines it is measured against.
+Trade-offs / regressions: acados SQP-RTI, the Bézier local MPC and the asynchronous medium planner are not measured in
+the thesis (recorded as future work).
+Keep old variant as baseline? n/a
+Follow-up: the campaign revision and 5C take the moved items; the remaining execution items (motion feedforward, a
+simulation-time watchdog, a delay-aware MPC) are checked against E1 and E2 when Phase 6 is planned.
+References: Phase 6 "Scope (user decision 2026-12-05)".
 
 ## 2026-12-04 - F2's seeds side by side (review plan item 2): the same plans, the slowest cycles about twice as fast
 
