@@ -74,6 +74,63 @@ TEST(RouteBand, AStaticBoxReachingIntoItIsOneAReplanCanAvoid)
   EXPECT_FALSE(mmc::blocks_the_route_band(world, "self"));
 }
 
+mmm::StopCheckResult verdict(bool ok, bool incident)
+{
+  mmm::StopCheckResult r;
+  r.ok = ok;
+  r.incident = incident;
+  r.reason = incident ? (ok ? "intrusion" : "no_stopping_room") : (ok ? "" : "would_collide");
+  return r;
+}
+
+TEST(StopCheckRecord, AnIncidentOnAnAllowedCycleIsRecorded)
+{
+  // Task 7 review I1: an intrusion at the present state is an incident also when the command passes (one that retreats)
+  // or when the goal manager holds; neither is a hold of the check. Mutant: the record skips allowed cycles
+  mmc::StopCheckRecord record;
+  EXPECT_FALSE(record.note(1.0, verdict(true, false), false));
+  EXPECT_TRUE(record.note(1.02, verdict(true, true), false));
+  EXPECT_EQ(record.episodes, 1);
+  EXPECT_EQ(record.incident_episodes, 1);
+  EXPECT_EQ(record.incident_cycles, 1);
+  EXPECT_EQ(record.holds, 0);
+  EXPECT_FALSE(record.note(1.04, verdict(false, true), true));  // the same episode, now refused
+  EXPECT_EQ(record.holds, 1);
+  EXPECT_EQ(record.incident_cycles, 2);
+}
+
+TEST(StopCheckRecord, AGapWithoutChecksEndsAnEpisode)
+{
+  // review M1: an episode ends 0.5 s after its last flagged cycle whether or not a check ran in between (a goal-manager
+  // hold, the time between goals); a refusal after the gap starts a new episode, whose re-plan waits its own 1 s.
+  // Mutant: an episode ended only by an unflagged check
+  mmc::StopCheckRecord record;
+  EXPECT_TRUE(record.note(1.0, verdict(false, false), true));
+  EXPECT_FALSE(record.note(1.4, verdict(false, false), true));  // within the gap: the same episode
+  EXPECT_TRUE(record.note(3.0, verdict(false, false), true));   // no check between 1.4 and 3.0: a new one
+  EXPECT_EQ(record.episodes, 2);
+  EXPECT_FALSE(record.replan(3.0, true));
+  EXPECT_TRUE(record.replan(4.0, true));
+}
+
+TEST(StopCheckRecord, OneReplanAnEpisodeAfterASecondForABoxInTheBand)
+{
+  // Amendment 1: a refused cycle requests the episode's one re-plan once the episode has lasted 1 s, and only for a
+  // static box reaching into the route band. Mutants: a re-plan at every refused cycle; one before 1 s
+  mmc::StopCheckRecord record;
+  int requests = 0;
+  for (int k = 0; k <= 75; ++k) {
+    const double t = 2.0 + 0.02 * k;
+    record.note(t, verdict(false, false), true);
+    if (record.replan(t, k < 60 ? false : true)) {
+      ++requests;
+      EXPECT_GE(t - 2.0, 1.0 - 1e-9);
+    }
+  }
+  EXPECT_EQ(requests, 1);
+  EXPECT_TRUE(record.replan_pending);
+}
+
 TEST(Session, StopCheckOffLeavesTheRunUnchanged)
 {
   // without the flag: no guard, no event, no summary block (the reference logs check that the frames are identical).
@@ -161,9 +218,9 @@ TEST(Session, ALateBoxOnTheRouteIsHeldBeforeTheCheckActs)
 {
   // perceived, the robot at its cruise: a box (0.6 x 0.6 x 1.8 m) placed on its heading where it is confirmed (about
   // 2.2 s later) with the stopping distance and 0.25 m to spare, and with 0.02 m. On the tick of its export the route
-  // layer invalidates the route and the robot holds while it re-plans; the check then has nothing to refuse. No
-  // contact in either. (A box the route layer cannot see, overhead in the panel's shadow, is a perception limit: Task
-  // 10 counts it.)
+  // layer invalidates the route and the robot holds while it re-plans; the check, which also checks those holds (review
+  // I2), finds room in each: no incident, no contact. (A box the route layer cannot see, overhead in the panel's shadow,
+  // is a perception limit: Task 10 counts it.)
   for (const double spare : {0.25, 0.02}) {
     mmc::Session s(cell(true, true));
     s.reset("v2_open_yard_nav", "", std::nullopt, 1);
@@ -179,7 +236,41 @@ TEST(Session, ALateBoxOnTheRouteIsHeldBeforeTheCheckActs)
     const double placed = s.time();
     const auto events = run(s, placed + 10.0);
     EXPECT_GE(count(events, "route_invalidated"), 1) << spare;
+    const json stats = s.summary().at("stop_check");
+    EXPECT_EQ(stats.at("incident_episodes").get<long>(), 0) << spare;
+    // every cycle is checked: B5's commands by the guard, the goal manager's holds while it re-plans by the hold
+    // observer (review I2). Mutant: holds not checked
+    EXPECT_EQ(stats.at("checks").get<long>(), std::lround(s.time() / 0.02)) << spare;
     EXPECT_EQ(s.summary().value("plant_contacts", -1), 0) << spare;
     EXPECT_EQ(s.plant().plant().substep_contacts(), 0) << spare;
   }
+}
+
+TEST(Session, ALateBoxWithoutStoppingRoomIsAnIncident)
+{
+  // review I1, I2 and Amendment 1's case without room: the same box placed 0.12 m inside the stopping distance at its
+  // confirmation. On the tick of its export the check refuses B5's command (no stopping room); the robot cannot stop
+  // short of it and strikes it, and while it is held against the box the check records the intrusion on the cycles it
+  // does not refuse (the goal manager's hold, B5's idle commands) as incident cycles. Mutant: the record skips the
+  // cycles the check allows (incident cycles = holds). (Placed closer, the box is struck before it is confirmed, and
+  // the self-filter's 0.10 m around the robot keeps the part it touches out of the layer: recorded at checkpoint 2.)
+  mmc::Session s(cell(true, true));
+  s.reset("v2_open_yard_nav", "", std::nullopt, 1);
+  while (s.time() < 8.0) {
+    s.advance();
+    s.take_events();
+  }
+  const auto & p = s.plant().plant().true_state();
+  const double d = p.v * 2.2 + 0.08 - 0.12, front = 0.55;
+  const Eigen::Vector2d centre = Eigen::Vector2d(p.base.x, p.base.y) +
+    Eigen::Rotation2Dd(p.base.yaw) * Eigen::Vector2d(front + d + 0.3, 0.0);
+  s.move_body("reserved/0", {centre.x(), centre.y(), 0.9}, p.base.yaw);
+  for (const double until = s.time() + 4.0; s.time() < until;) {  // past the goal's end: the robot is still braking
+    s.advance();
+    s.take_events();
+  }
+  const json stats = s.summary().at("stop_check");
+  EXPECT_GE(stats.at("incident_episodes").get<long>(), 1) << stats.dump();
+  EXPECT_GT(stats.at("incident_cycles").get<long>(), stats.at("holds").get<long>()) << stats.dump();
+  EXPECT_EQ(stats.at("checks").get<long>(), std::lround(s.time() / 0.02)) << "every cycle is checked";
 }

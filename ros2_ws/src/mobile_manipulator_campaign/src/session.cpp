@@ -786,8 +786,10 @@ mmd::ClosedLoopOptions Session::loop_options()
 {
   mmd::ClosedLoopOptions co;
   co.timeout_s = timeout_s_;
-  if (config_.stop_check)  // perception plan Task 7 (the idle stepper is built before reset's commit: the check later)
+  if (config_.stop_check) {  // perception plan Task 7 (the idle stepper is built before reset's commit: the check later)
     co.command_guard = [this](double t, const mmm::State & x, const mmm::CycleOutput & out) { return stop_check_guard(t, x, out); };
+    co.hold_observer = [this](double t, const mmm::State & x) { stop_check_hold(t, x); };
+  }
   co.medium = config_.medium;
   co.start_time_s = std::round(time() / kCycleS) * kCycleS;  // the plant's clock: its commands are stamped with it
   if (config_.fork.active()) {
@@ -1255,47 +1257,81 @@ void Session::close_log()
   log->close();
 }
 
+bool StopCheckRecord::note(double t, const mmm::StopCheckResult & r, bool refused)
+{
+  if (in_episode && t - last_flagged >= kGapS - 1e-9) in_episode = false;  // also after a gap without checks (M1)
+  if (!refused && !r.incident) return false;
+  last_flagged = t;
+  holds += refused;
+  incident_cycles += r.incident;
+  if (!in_episode) {
+    in_episode = true;
+    ++episodes;
+    episode_start = t;
+    replan_done = false;
+    incident_in_episode = r.incident;
+    incident_episodes += r.incident;
+    return true;
+  }
+  if (r.incident && !incident_in_episode) {  // the episode becomes an incident
+    incident_in_episode = true;
+    ++incident_episodes;
+    return true;
+  }
+  return false;
+}
+
+bool StopCheckRecord::replan(double t, bool blocks)
+{
+  if (replan_done || !in_episode || t - episode_start < kReplanS - 1e-9 || !blocks) return false;
+  replan_done = true;
+  replan_pending = true;
+  return true;
+}
+
+void Session::note_stop_check(double t, const mmm::StopCheckResult & r, bool refused, double wall0)
+{
+  stop_record_.ms.push_back(1e3 * (now_s() - wall0));
+  ++stop_record_.checks;
+  if (stop_record_.note(t, r, refused))
+    event("stop_check", {{"reason", r.reason}, {"link", r.link}, {"obstacle", r.obstacle},
+                         {"min_distance_m", finite_or_null(r.min_distance_m)}, {"incident", r.incident},
+                         {"refused", refused}});
+}
+
 // Perception plan Task 7: one proposed command through the stop check. False holds (ClosedLoopStepper::command_guard).
 bool Session::stop_check_guard(double t, const mmm::State & x, const mmm::CycleOutput & out)
 {
-  if (!stop_check_ || !stepper_ || !plant_) return true;
+  if (!stop_check_ || !stepper_ || !plant_) return false;  // review M2: a session configured with the check holds
   const double wall0 = now_s();
-  const mmm::StopCheckResult r = stop_check_->check(x, out.command, plant_->executed(), stepper_->world(), t);
-  StopCheckRecord & s = stop_record_;
-  s.ms.push_back(1e3 * (now_s() - wall0));
-  ++s.checks;
-  if (r.ok) {
-    if (s.in_episode && t - s.last_refusal >= kStopEpisodeGapS - 1e-9) s.in_episode = false;
-    return true;
+  mmm::StopCheckResult r;
+  try {
+    r = stop_check_->check(x, out.command, plant_->executed(), stepper_->world(), t);
+  } catch (const std::exception & e) {  // review M2: the stepper would hold it too; here it is counted and recorded
+    ++stop_record_.errors;
+    r.ok = false;
+    r.reason = std::string("error: ") + e.what();
   }
-  ++s.holds;
-  s.last_refusal = t;
-  if (r.incident) ++s.incident_cycles;
-  const auto record = [&] {
-    event("stop_check", {{"reason", r.reason}, {"link", r.link}, {"obstacle", r.obstacle},
-                         {"min_distance_m", finite_or_null(r.min_distance_m)}, {"incident", r.incident}});
-  };
-  if (!s.in_episode) {  // a new episode
-    s.in_episode = true;
-    ++s.episodes;
-    s.episode_start = t;
-    s.replan_done = false;
-    s.incident_in_episode = r.incident;
-    if (r.incident) ++s.incident_episodes;
-    record();
-  } else if (r.incident && !s.incident_in_episode) {  // the episode becomes an incident
-    s.incident_in_episode = true;
-    ++s.incident_episodes;
-    record();
+  note_stop_check(t, r, !r.ok, wall0);
+  // Amendment 1: requested after the cycle (advance), not inside the stepper's
+  if (!r.ok && config_.generated_routes) stop_record_.replan(t, blocks_the_route_band(stepper_->world(), r.obstacle));
+  return r.ok;
+}
+
+// Task 7 review I2: a cycle the goal manager holds proposes no command, so nothing reaches the guard; its hold is
+// checked for the record (an intrusion, or no stopping room), with no effect on the run.
+void Session::stop_check_hold(double t, const mmm::State & x)
+{
+  if (!stop_check_ || !stepper_ || !plant_) return;
+  const double wall0 = now_s();
+  mmm::StopCheckResult r;
+  try {
+    r = stop_check_->hold(x, plant_->executed(), stepper_->world(), t);
+  } catch (const std::exception & e) {
+    ++stop_record_.errors;
+    return;
   }
-  // Amendment 1: a re-plan only after a refusal lasting kStopReplanS, and only for a static box reaching into the route
-  // band; once an episode. Requested after the cycle (advance), not inside the stepper's
-  if (config_.generated_routes && !s.replan_done && t - s.episode_start >= kStopReplanS - 1e-9 &&
-      blocks_the_route_band(stepper_->world(), r.obstacle)) {
-    s.replan_done = true;
-    s.replan_pending = true;
-  }
-  return false;
+  note_stop_check(t, r, false, wall0);
 }
 
 bool blocks_the_route_band(const mmm::World & w, const std::string & obstacle)
@@ -2109,7 +2145,8 @@ json Session::summary() const
     const auto at = [&](double q) { return ms.empty() ? 0.0 : ms[std::min(ms.size() - 1, static_cast<std::size_t>(q * ms.size()))]; };
     s["stop_check"] = {{"checks", stop_record_.checks}, {"holds", stop_record_.holds}, {"episodes", stop_record_.episodes},
                        {"incident_episodes", stop_record_.incident_episodes},
-                       {"incident_cycles", stop_record_.incident_cycles}, {"replans", stop_record_.replans}, {"ms_p50", at(0.50)},
+                       {"incident_cycles", stop_record_.incident_cycles}, {"replans", stop_record_.replans},
+                       {"errors", stop_record_.errors}, {"ms_p50", at(0.50)},
                        {"ms_p99", at(0.99)}, {"ms_max", ms.empty() ? 0.0 : ms.back()}};
   }
   if (!config_.map_error.empty()) s["map_error"] = map_error_json(config_.map_error);

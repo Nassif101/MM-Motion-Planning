@@ -295,6 +295,7 @@ bool ClosedLoopStepper::step_holding()
     previous.tail<6>() = *v;
     b5_.reset_command(previous);
   }
+  if (o_.hold_observer) o_.hold_observer(t, plant_.state());
   const mmm::CycleOutput held = holding_output(mmm::CycleStatus::Holding, last_model_);
   last_status_ = held.status;
   last_command_ = held.command;

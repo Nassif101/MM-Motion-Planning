@@ -675,6 +675,25 @@ TEST(StopCheck, NearestEachGivesEveryObstaclesOwnDistance)
   EXPECT_TRUE(model().nearest_each(kStart, {}).empty());
 }
 
+TEST(StopCheck, AHoldIsCheckedForItsRoom)
+{
+  // Task 7 review I2: hold() is the room check() gives a refused command, for a cycle that holds anyway (the goal
+  // manager's): clear at rest in the open; braking from 0.5 m/s towards a wall inside its stopping distance, no stopping
+  // room, as check()'s own room says; inside a wall, an intrusion
+  const StopCheck check(model(), bounds());
+  EXPECT_TRUE(check.hold(kStart, Control::Zero(), World{}, 0.0).ok);
+  const World short_room = wall_ahead(travel(0.5) - 0.05);
+  const auto held = check.hold(kStart, drive(0.5), short_room, 0.0);
+  EXPECT_FALSE(held.ok);
+  EXPECT_TRUE(held.incident);
+  EXPECT_EQ(held.reason, "no_stopping_room");
+  EXPECT_EQ(held.obstacle, "wall");
+  EXPECT_EQ(check.check(kStart, drive(0.5), drive(0.5), short_room, 0.0).reason, "no_stopping_room");
+  const auto inside = check.hold(kStart, Control::Zero(), wall_ahead(-0.02), 0.0);
+  EXPECT_TRUE(inside.incident);
+  EXPECT_EQ(inside.reason, "intrusion");
+}
+
 TEST(StopCheck, NearestEachMeasuresOnlyBelowItsThreshold)
 {
   // Task 7 (the check's cost with perceived boxes): an obstacle whose lower bound is above exact_below is not measured:

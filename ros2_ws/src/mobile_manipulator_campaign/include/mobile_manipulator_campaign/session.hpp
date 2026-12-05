@@ -195,6 +195,28 @@ int voxel_ring_cells(double voxel_m, double resolution);
 // around it. A mover, a track, an overhead box, the floor and the robot itself are not.
 bool blocks_the_route_band(const mobile_manipulator_mpc::World & world, const std::string & obstacle);
 
+// Perception plan Task 7: the stop check's record over a run. A cycle is flagged when its command is refused or the
+// check finds an incident on it (an intrusion at the present state, or no stopping room; also on a command it allows
+// and on a cycle the goal manager holds: the Task 7 review's I1, I2). An episode is a run of flagged cycles, ended by
+// kGapS without one, whether or not a check ran in between (review M1).
+struct StopCheckRecord
+{
+  static constexpr double kGapS = 0.5;     // B5 retries: refused and allowed cycles alternate at a door
+  static constexpr double kReplanS = 1.0;  // Amendment 1: a refused cycle this long into its episode may re-plan
+  long checks = 0, holds = 0, episodes = 0, replans = 0, errors = 0;  // holds: the refused commands
+  long incident_cycles = 0;    // the checked cycles with an incident (refused, allowed or held)
+  long incident_episodes = 0;  // the episodes with at least one incident
+  bool in_episode = false, incident_in_episode = false, replan_done = false, replan_pending = false;
+  double episode_start = 0.0, last_flagged = 0.0;
+  std::vector<double> ms;  // wall time per check (the summary only)
+  // One check's verdict at `t`; `refused`: its command was held for it. True when the cycle starts an episode or makes
+  // one an incident: the caller records an event.
+  bool note(double t, const mobile_manipulator_mpc::StopCheckResult & r, bool refused);
+  // Amendment 1, for a refused cycle at `t` with generated routes: true (and replan_pending) once an episode, when it has
+  // lasted kReplanS and its obstacle is a static box reaching into the route band (`blocks`).
+  bool replan(double t, bool blocks);
+};
+
 // Route-layer review I-B, route-layer-2 review m1 and m2, route-layer-3 review m2: how often and how long a goal whose
 // adoption connector is blocked is planned again. A search from the same pose on the same map gives the same plan and
 // the same blocked connector, so a robot at rest is not re-planned without bound (a re-plan every tick until the
@@ -410,25 +432,18 @@ private:
   uint64_t seed_ = 0;
   double timeout_s_ = 120.0;  // resolved at reset
   ClosedLoopCase case_;
-  double command_delay_s_ = 0.0;
+  double command_delay_s_ = 0.0;  // the plant profile's larger command delay (stop_check_config)
   // Perception plan Task 7: with SessionConfig::stop_check, every command B5 proposes goes through the stop check
-  // (ClosedLoopOptions::command_guard); a refusal holds. A refusal episode is a run of refused cycles; with generated
-  // routes, one that lasts kStopReplanS and is held by a static box reaching into the route band (not a mover or a
-  // track, not overhead: a re-plan cannot route around those) requests one re-plan, after the cycle.
-  static constexpr double kStopReplanS = 1.0;
-  // an episode ends after this long without a refusal (B5 retries: refused and allowed cycles alternate at a door)
-  static constexpr double kStopEpisodeGapS = 0.5;
+  // (ClosedLoopOptions::command_guard; a refusal holds), and every cycle the goal manager holds is checked for the record
+  // (ClosedLoopOptions::hold_observer; review I2). With generated routes, a refused cycle in an episode that has lasted
+  // StopCheckRecord::kReplanS, held by a static box reaching into the route band (not a mover or a track, not overhead:
+  // a re-plan cannot route around those), requests one re-plan, after the cycle.
   std::unique_ptr<mobile_manipulator_mpc::StopCheck> stop_check_;
-  struct StopCheckRecord
-  {
-    long checks = 0, holds = 0, episodes = 0, replans = 0;
-    long incident_cycles = 0;    // holds and incident_cycles: refused cycles (an incident: no room to stop or intrusion)
-    long incident_episodes = 0;  // episodes with at least one incident
-    bool in_episode = false, incident_in_episode = false, replan_done = false, replan_pending = false;
-    double episode_start = 0.0, last_refusal = 0.0;
-    std::vector<double> ms;  // wall time per check (the summary only)
-  } stop_record_;
-  bool stop_check_guard(double t, const mobile_manipulator_mpc::State & x, const mobile_manipulator_mpc::CycleOutput & out);  // the plant profile's larger command delay (stop_check_config)
+  StopCheckRecord stop_record_;
+  bool stop_check_guard(double t, const mobile_manipulator_mpc::State & x, const mobile_manipulator_mpc::CycleOutput & out);
+  void stop_check_hold(double t, const mobile_manipulator_mpc::State & x);
+  // a verdict into stop_record_ and its event; `wall0`: when the check began
+  void note_stop_check(double t, const mobile_manipulator_mpc::StopCheckResult & r, bool refused, double wall0);
   std::unique_ptr<MujocoPlant> plant_;
   std::unique_ptr<mobile_manipulator_mpc::Controller> b5_;
   std::unique_ptr<mobile_manipulator_medium::MediumPlanner> medium_;

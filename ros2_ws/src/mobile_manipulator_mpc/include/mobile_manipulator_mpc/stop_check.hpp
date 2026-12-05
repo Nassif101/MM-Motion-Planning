@@ -52,7 +52,8 @@ struct StopCheckConfig
   // The base's map from command to motion (B5's own; identity: the unicycle). It must rise (g_0 and g_inf > 0): the
   // check takes executed velocities back through its inverse. A session's check holds the model of the run's reset;
   // B5 adapts its turn gain online (turn_delta_inf, within +-0.5), so a command start is swept through the reset map
-  // (an executed start round-trips exactly). Task 7 decides whether the check follows the adapted map.
+  // (an executed start round-trips exactly). Whether the check follows the adapted map is raised at perception
+  // checkpoint 2 (the Task 7 review's I4: a gain adapted upwards turns a commanded start faster than swept).
   TrackingModel tracking;
 };
 
@@ -88,6 +89,11 @@ public:
   // retreating stay possible, sliding along it does not). A value that is not finite fails the check.
   StopCheckResult check(const State & x, const Control & command, const Control & executed, const World & world,
                         double now) const;
+  // Task 7 (review I2): a cycle that holds anyway (no command proposed): the room check() gives a refused command, the
+  // hold braking from the executed velocities after the same delay, swept as a start is. ok: the hold keeps clear;
+  // incident: an intrusion at the present state ("intrusion") or no stopping room ("no_stopping_room"); `sweeps` its
+  // sweeps.
+  StopCheckResult hold(const State & x, const Control & executed, const World & world, double now) const;
   const StopCheckConfig & config() const { return config_; }
 
 private:

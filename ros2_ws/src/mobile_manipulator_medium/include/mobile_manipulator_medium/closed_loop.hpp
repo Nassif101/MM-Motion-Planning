@@ -52,6 +52,9 @@ struct ClosedLoopOptions
   // Last command-boundary check. False (or an exception) replaces any proposed output with a
   // controlled base/arm hold; the held command still advances the plant and simulation clock.
   std::function<bool(double, const mmm::State &, const mmm::CycleOutput &)> command_guard;
+  // Perception plan Task 7 (review I2): called on every cycle step_holding() holds (no command is proposed), with the
+  // time and the state after the world's update, before the hold is sent; it cannot change the hold.
+  std::function<void(double, const mmm::State &)> hold_observer;
 };
 
 // The swing sides of a run's ok plans (homotopy labels): the first, the sequence of side changes and the switches after

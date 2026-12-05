@@ -302,6 +302,25 @@ StopCheckResult StopCheck::check(const State & x, const Control & command, const
   return result;
 }
 
+StopCheckResult StopCheck::hold(const State & x, const Control & executed, const World & world, double now) const
+{
+  StopCheckResult result;
+  if (!x.allFinite() || !executed.allFinite() || !std::isfinite(now)) {
+    result.ok = false;
+    result.reason = "invalid";
+    return result;
+  }
+  const Verdict room = sweeps_of(x, as_command(config_, executed, true, true), world, now, result.sweeps);
+  result.ok = room.clear;
+  result.link = room.link;
+  result.obstacle = room.obstacle;
+  result.min_distance_m = room.min_distance;
+  result.stop_time_s = room.duration;
+  result.incident = room.intrusion || !room.clear;
+  result.reason = room.intrusion ? "intrusion" : room.clear ? "" : "no_stopping_room";
+  return result;
+}
+
 StopCheckConfig stop_check_config(const MpcConfig & config, const Limits & limits, double control_period_s,
                                   double command_delay_s)
 {
