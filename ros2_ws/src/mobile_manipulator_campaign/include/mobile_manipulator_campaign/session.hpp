@@ -421,7 +421,9 @@ private:
   std::unique_ptr<mobile_manipulator_mpc::StopCheck> stop_check_;
   struct StopCheckRecord
   {
-    long checks = 0, holds = 0, episodes = 0, incidents = 0, replans = 0;  // holds and incidents: refused cycles
+    long checks = 0, holds = 0, episodes = 0, replans = 0;
+    long incident_cycles = 0;    // holds and incident_cycles: refused cycles (an incident: no room to stop or intrusion)
+    long incident_episodes = 0;  // episodes with at least one incident
     bool in_episode = false, incident_in_episode = false, replan_done = false, replan_pending = false;
     double episode_start = 0.0, last_refusal = 0.0;
     std::vector<double> ms;  // wall time per check (the summary only)

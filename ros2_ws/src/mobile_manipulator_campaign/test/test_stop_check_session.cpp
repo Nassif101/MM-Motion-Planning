@@ -125,6 +125,8 @@ TEST(Session, StopCheckHoldsAndReplansWhenAKnownBoxIsInItsMargin)
   const json stats = s.summary().at("stop_check");
   EXPECT_EQ(stats.at("replans").get<long>(), count(events, "replan_requested"));
   EXPECT_LE(stats.at("replans").get<long>(), stats.at("episodes").get<long>());
+  EXPECT_LE(stats.at("incident_episodes").get<long>(), stats.at("episodes").get<long>());
+  EXPECT_LE(stats.at("incident_cycles").get<long>(), stats.at("holds").get<long>());
   EXPECT_GT(stats.at("holds").get<long>(), 50);
   EXPECT_EQ(s.summary().value("plant_contacts", -1), 0);
   EXPECT_EQ(s.plant().plant().substep_contacts(), 0);
@@ -146,7 +148,13 @@ TEST(Session, StopCheckDoesNotReplanForWhatARouteCannotAvoid)
   EXPECT_TRUE(first->at("incident").get<bool>());
   EXPECT_EQ(count(events, "replan_requested"), 0);
   EXPECT_EQ(s.summary().at("stop_check").at("replans").get<long>(), 0);
-  EXPECT_EQ(s.summary().at("stop_check").at("episodes").get<long>(), 1);  // one episode, never allowed
+  const json stats = s.summary().at("stop_check");
+  EXPECT_EQ(stats.at("episodes").get<long>(), 1);  // one episode, never allowed
+  // an incident from its start: one episode with an incident, every refused cycle an incident cycle. Mutant: the
+  // incident cycles counted as episodes
+  EXPECT_EQ(stats.at("incident_episodes").get<long>(), 1);
+  EXPECT_EQ(stats.at("incident_cycles").get<long>(), stats.at("holds").get<long>());
+  EXPECT_GT(stats.at("holds").get<long>(), 100);
 }
 
 TEST(Session, ALateBoxOnTheRouteIsHeldBeforeTheCheckActs)

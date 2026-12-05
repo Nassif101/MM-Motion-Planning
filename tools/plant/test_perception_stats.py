@@ -1,7 +1,10 @@
 """Tests of perception_stats.py (perception plan Task 5: docs/superpowers/plans/2026-12-01-perception.md)."""
 import json
+import struct
+import zlib
 
 import perception_stats as pst
+import plant_stream as ps
 
 
 def write(root, name, cell, reached, contacts=0, stalled=False, timed_out=False, time_s=40.0, stats=None, audit=None,
@@ -154,16 +157,42 @@ def test_a_run_without_the_substep_count_fails_the_gate(tmp_path):
 
 
 def test_the_stop_checks_episodes_and_incidents_per_cell(tmp_path):
-    # perception plan Task 7: holds and incidents per cell, from the runs' summaries; a set without the check shows "-"
-    # mutant caught: the counts of one run only
+    # perception plan Task 7: the episodes and those with an incident per cell, from the runs' summaries; a set without
+    # the check shows "-". Mutants caught: the counts of one run only; the incident cycles shown as episodes
     given, checked = tmp_path / "given", tmp_path / "checked"
-    for seed, (episodes, incidents) in enumerate(((2, 0), (1, 1)), start=1):
+    for seed, (episodes, incident_episodes) in enumerate(((2, 0), (1, 1)), start=1):
         write(given, f"a-s{seed}", "a", True)
         write(checked, f"a-s{seed}", "a", True, stop_check={"checks": 900, "holds": 30, "episodes": episodes,
-                                                            "incidents": incidents, "replans": 1, "ms_p99": 2.5 + seed})
+                                                            "incident_episodes": incident_episodes,
+                                                            "incident_cycles": 7 * incident_episodes, "replans": 1,
+                                                            "ms_p99": 2.5 + seed})
     row = pst.rows(given, checked)[0]
-    assert row["stop"] == {"episodes": 3, "incidents": 1, "holds": 60, "replans": 2}
+    assert row["stop"] == {"episodes": 3, "incident_episodes": 1, "holds": 60, "incident_cycles": 7, "replans": 2}
     assert row["stop_ms_p99"] == 4.5
     text = pst.markdown([row])
     assert text.splitlines()[2].rstrip().endswith("| 3 / 1 |") and text.splitlines()[-1].rstrip().endswith("| 3 / 1 |")
     assert pst.rows(given, given)[0]["stop"] is None
+
+
+def write_events(path, events):
+    """A run log of a Hello and the given events."""
+    raw = ps.encode(ps.HELLO, {"schema": 3}, [])
+    for event in events:
+        raw += ps.encode(ps.EVENT, event, [])
+    packed = zlib.compress(raw)
+    path.write_bytes(b"MMRUNLG1" + struct.pack("<II", len(raw), len(packed)) + packed)
+
+
+def test_a_run_from_before_the_split_takes_its_incident_episodes_from_the_log(tmp_path):
+    # a summary that counted only the incident cycles (its "incidents"): the episodes with an incident are the log's
+    # stop_check events with incident true (one per such episode). Mutants caught: the legacy count taken as episodes;
+    # every stop_check event counted
+    given, checked = tmp_path / "given", tmp_path / "checked"
+    write(given, "a-s1", "a", True)
+    write(checked, "a-s1", "a", True, stop_check={"checks": 900, "holds": 40, "episodes": 2, "incidents": 35,
+                                                  "replans": 0, "ms_p99": 3.0})
+    write_events(checked / "a-s1" / "run.mmlog", [
+        {"t": 1.0, "event": "stop_check", "incident": False}, {"t": 1.1, "event": "stop_check", "incident": True},
+        {"t": 9.0, "event": "stop_check", "incident": False}, {"t": 9.5, "event": "goal_reached"}])
+    row = pst.rows(given, checked)[0]
+    assert row["stop"] == {"episodes": 2, "incident_episodes": 1, "holds": 40, "incident_cycles": 35, "replans": 0}

@@ -1270,7 +1270,7 @@ bool Session::stop_check_guard(double t, const mmm::State & x, const mmm::CycleO
   }
   ++s.holds;
   s.last_refusal = t;
-  if (r.incident) ++s.incidents;
+  if (r.incident) ++s.incident_cycles;
   const auto record = [&] {
     event("stop_check", {{"reason", r.reason}, {"link", r.link}, {"obstacle", r.obstacle},
                          {"min_distance_m", finite_or_null(r.min_distance_m)}, {"incident", r.incident}});
@@ -1281,9 +1281,11 @@ bool Session::stop_check_guard(double t, const mmm::State & x, const mmm::CycleO
     s.episode_start = t;
     s.replan_done = false;
     s.incident_in_episode = r.incident;
+    if (r.incident) ++s.incident_episodes;
     record();
   } else if (r.incident && !s.incident_in_episode) {  // the episode becomes an incident
     s.incident_in_episode = true;
+    ++s.incident_episodes;
     record();
   }
   // Amendment 1: a re-plan only after a refusal lasting kStopReplanS, and only for a static box reaching into the route
@@ -2106,7 +2108,8 @@ json Session::summary() const
     std::sort(ms.begin(), ms.end());
     const auto at = [&](double q) { return ms.empty() ? 0.0 : ms[std::min(ms.size() - 1, static_cast<std::size_t>(q * ms.size()))]; };
     s["stop_check"] = {{"checks", stop_record_.checks}, {"holds", stop_record_.holds}, {"episodes", stop_record_.episodes},
-                       {"incidents", stop_record_.incidents}, {"replans", stop_record_.replans}, {"ms_p50", at(0.50)},
+                       {"incident_episodes", stop_record_.incident_episodes},
+                       {"incident_cycles", stop_record_.incident_cycles}, {"replans", stop_record_.replans}, {"ms_p50", at(0.50)},
                        {"ms_p99", at(0.99)}, {"ms_max", ms.empty() ? 0.0 : ms.back()}};
   }
   if (!config_.map_error.empty()) s["map_error"] = map_error_json(config_.map_error);

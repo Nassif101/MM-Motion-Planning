@@ -8,7 +8,8 @@ DIR: one set of an ensemble (experiment_runs/perception/<NAME>/<set>), its runs'
 in each condition (a goal script's success where a cell has one), Fisher's exact one-sided p that the perceived
 condition reaches less often, the perceived runs with a contact, why runs did not reach, and from the perceived runs'
 summaries the perception's counts: the worst run's time per scan (p99, ms; the budget is 30), the most boxes exported,
-routes found blocked, and the validation audit's phantom boxes and detection delay where the run recorded them.
+routes found blocked, and the validation audit's phantom boxes and detection delay where the run recorded them; with
+the stop check on (Task 7), its refusal episodes and those with an incident (no room to stop, or an intrusion).
 --gate prints what fails the phase's anti-goals (a contact run; a significant loss, p < 0.05; a phantom box) and exits
 1 when anything does. A contact run has a robot contact at a 50 Hz sample (plant_contacts) or at a physics substep
 between them (plant_substep_contacts, Task 6b); a run that did not record the substep count fails the gate.
@@ -23,6 +24,7 @@ from pathlib import Path
 
 import compare_variants
 import plant_campaign
+import plant_stream as ps
 
 ROOT = Path(__file__).resolve().parents[2]
 BUDGET_MS = 30.0
@@ -45,8 +47,20 @@ def summaries(directory):
             m = RUN_CELL.match(run_dir.name)
             cells.setdefault(m.group("cell") if m else re.sub(r"-s\d+(-n)?$", "", run_dir.name), []).append(None)
             continue
+        check = summary.get("stop_check")
+        if check is not None and "incident_episodes" not in check:  # a run from before the split (Task 7)
+            check["incident_cycles"] = check.pop("incidents", 0)
+            check["incident_episodes"] = incident_episodes(run_dir / "run.mmlog") if check.get("episodes") else 0
         cells.setdefault(summary.get("cell", run_dir.name), []).append(summary)
     return cells
+
+
+def incident_episodes(log_path):
+    """The stop check's episodes with an incident, from a run log: the session records one stop_check event with
+    incident true per such episode (at its start, or when it becomes one). For runs whose summary counted only the
+    incident cycles (its legacy "incidents")."""
+    return sum(1 for kind, header, _ in ps.RunLog(log_path).frames()
+               if kind == ps.EVENT and header.get("event") == "stop_check" and header.get("incident"))
 
 
 def ok(summary):
@@ -96,8 +110,10 @@ def rows(given_dir, perceived_dir):
             "routes_invalidated": sum(s.get("routes_invalidated", 0) for s in stats) if stats else None,
             "phantom_boxes": sum(a.get("phantom_boxes", 0) for a in audits) if audits else None,
             "detection_delay_s": statistics.median(delays) if delays else None,
-            # Task 7: the stop check's refusal episodes, incident cycles, refused cycles and re-plans over the cell's runs
-            "stop": {k: sum(c.get(k, 0) for c in checks) for k in ("episodes", "incidents", "holds", "replans")}
+            # Task 7: the stop check's refusal episodes, those with an incident, the refused cycles, the incident cycles
+            # and the re-plans over the cell's runs
+            "stop": {k: sum(c.get(k, 0) for c in checks)
+                     for k in ("episodes", "incident_episodes", "holds", "incident_cycles", "replans")}
                     if checks else None,
             "stop_ms_p99": max((c.get("ms_p99", 0.0) for c in checks), default=None),
         })
@@ -143,11 +159,11 @@ def timing(perceived_dir):
 def markdown(table):
     fmt = lambda x, d=1: "-" if x is None else f"{x:.{d}f}"
     lines = ["| Cell | Given | Perceived | p | Contact runs | Not reached | Time given / perceived (s) | Min clearance (m) | "
-             "Boxes | Routes blocked | Phantoms | Detection (s) | Perception p99 (ms) | Stop episodes / incidents |",
+             "Boxes | Routes blocked | Phantoms | Detection (s) | Perception p99 (ms) | Stop episodes / with an incident |",
              "|---|---:|---:|---:|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|"]
     # Task 6b (run-evidence review M-1): a side without the substep count cannot show a contact between the samples
     contacts = lambda r: "n/a" if any(r["no_substep_count"]) else str(r["contact_runs"])
-    stop = lambda r: "-" if r.get("stop") is None else f"{r['stop']['episodes']} / {r['stop']['incidents']}"
+    stop = lambda r: "-" if r.get("stop") is None else f"{r['stop']['episodes']} / {r['stop']['incident_episodes']}"
     for r in table:
         reasons = ", ".join(f"{k} {v}" for k, v in sorted(r["not_reached"].items()))
         count = lambda x: "-" if x is None else str(x)
@@ -159,7 +175,7 @@ def markdown(table):
     g = (sum(r["given"][0] for r in table), sum(r["given"][1] for r in table))
     p = (sum(r["perceived"][0] for r in table), sum(r["perceived"][1] for r in table))
     stops = [r["stop"] for r in table if r.get("stop") is not None]
-    stop_all = f"{sum(x['episodes'] for x in stops)} / {sum(x['incidents'] for x in stops)}" if stops else ""
+    stop_all = f"{sum(x['episodes'] for x in stops)} / {sum(x['incident_episodes'] for x in stops)}" if stops else ""
     lines.append(f"| **all** | {g[0]}/{g[1]} | {p[0]}/{p[1]} | | {"n/a" if any(any(r["no_substep_count"]) for r in table) else sum(r['contact_runs'] for r in table)} | | | | | | | | | {stop_all} |")
     return "\n".join(lines)
 
