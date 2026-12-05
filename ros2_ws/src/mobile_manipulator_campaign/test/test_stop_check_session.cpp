@@ -1,0 +1,177 @@
+// Perception plan Task 7: the stop check on every command. With SessionConfig::stop_check every command B5 proposes
+// goes through mmm::StopCheck (the session's command guard); a refusal holds. Refusal episodes are recorded (events
+// "stop_check", the summary's "stop_check"); with generated routes a refusal lasting 1 s by a static box reaching into
+// the route band requests one re-plan (Amendment 1).
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "mobile_manipulator_campaign/session.hpp"
+#include "mobile_manipulator_navigation/known_world.hpp"
+
+namespace mmc = mobile_manipulator_campaign;
+namespace mmm = mobile_manipulator_mpc;
+namespace mmn = mobile_manipulator_navigation;
+namespace mmp = mobile_manipulator_plant;
+using json = nlohmann::json;
+
+namespace
+{
+// A generated-route cell on the realistic plant, its own destination submitted at reset
+mmc::SessionConfig cell(bool stop_check, bool perceived = false)
+{
+  mmc::SessionConfig c;
+  c.mode = mmp::PlantMode::Realistic;
+  c.generated_routes = true;
+  c.auto_goal = true;
+  c.stop_check = stop_check;
+  if (perceived) {
+    c.perception = mmc::PerceptionCondition::Perceived;
+    c.lidar = true;
+  }
+  return c;
+}
+// Advances until the goal ends or `limit_s`; the events
+std::vector<json> run(mmc::Session & s, double limit_s)
+{
+  std::vector<json> events;
+  bool ended = false, more = true;
+  while (s.time() < limit_s && !ended && more) {
+    more = s.advance();  // false on the tick the goal ends: its events are taken first
+    for (auto & e : s.take_events()) {
+      const std::string name = e.at("event");
+      ended |= name == "goal_reached" || name == "failed" || name == "timeout";
+      events.push_back(std::move(e));
+    }
+  }
+  return events;
+}
+long count(const std::vector<json> & events, const std::string & name)
+{
+  return std::count_if(events.begin(), events.end(), [&](const json & e) { return e.at("event") == name; });
+}
+}  // namespace
+
+TEST(RouteBand, AStaticBoxReachingIntoItIsOneAReplanCanAvoid)
+{
+  // Amendment 1: a re-plan is requested only for a static box reaching into the route band (0.02-0.60 m); not for an
+  // overhead box (a beam the arm passes under), a mover or a track, the floor or the robot itself. Mutants: any static
+  // box; any obstacle at all
+  mmm::World world;
+  world.set_static({mmn::Box{"low", Eigen::Vector3d(2.0, 0.0, 0.25), Eigen::Vector3d(0.5, 0.5, 0.5), 0.0},
+                    mmn::Box{"beam", Eigen::Vector3d(2.0, 2.0, 1.75), Eigen::Vector3d(4.0, 0.3, 0.3), 0.0},
+                    mmn::Box{"tall", Eigen::Vector3d(-2.0, 0.0, 1.0), Eigen::Vector3d(0.5, 0.5, 2.0), 0.0}});
+  EXPECT_TRUE(mmc::blocks_the_route_band(world, "low"));
+  EXPECT_TRUE(mmc::blocks_the_route_band(world, "tall"));
+  EXPECT_FALSE(mmc::blocks_the_route_band(world, "beam"));  // 1.6-1.9 m: overhead
+  EXPECT_FALSE(mmc::blocks_the_route_band(world, "worker"));  // not a static box
+  EXPECT_FALSE(mmc::blocks_the_route_band(world, "floor"));
+  EXPECT_FALSE(mmc::blocks_the_route_band(world, "self"));
+}
+
+TEST(Session, StopCheckOffLeavesTheRunUnchanged)
+{
+  // without the flag: no guard, no event, no summary block (the reference logs check that the frames are identical).
+  // Mutant: the guard installed or the record kept whatever the flag
+  mmc::Session s(cell(false));
+  s.reset("v2_open_yard_nav", "", std::nullopt, 1);
+  const auto events = run(s, 10.0);
+  EXPECT_EQ(count(events, "stop_check"), 0);
+  EXPECT_FALSE(s.summary().contains("stop_check"));
+}
+
+TEST(Session, StopCheckOnPassesNormalDriving)
+{
+  // the given condition: the check must not block normal driving (a check that does is a bug, not a cost). The open
+  // yard and the low beam (the arm lowers the panel under it): the goal reached, no refusal. Mutant: a check that
+  // refuses a clear command (for example one that judges the robot against itself)
+  for (const char * scenario : {"v2_open_yard_nav", "v2_low_beam_123_nav"}) {
+    mmc::Session s(cell(true));
+    s.reset(scenario, "", std::nullopt, 1);
+    const auto events = run(s, 120.0);
+    ASSERT_FALSE(events.empty()) << scenario;
+    EXPECT_EQ(count(events, "goal_reached"), 1) << scenario;
+    const json stats = s.summary().at("stop_check");
+    EXPECT_GT(stats.at("checks").get<long>(), 100) << scenario;
+    EXPECT_EQ(stats.at("episodes").get<long>(), 0) << scenario << ": " << stats.dump();
+    EXPECT_EQ(count(events, "stop_check"), 0) << scenario;
+    EXPECT_EQ(s.summary().value("plant_contacts", -1), 0) << scenario;
+    std::printf("%s: %ld checks, ms p50 %.2f p99 %.2f\n", scenario, stats.at("checks").get<long>(),
+                stats.at("ms_p50").get<double>(), stats.at("ms_p99").get<double>());
+  }
+}
+
+TEST(Session, StopCheckHoldsAndReplansWhenAKnownBoxIsInItsMargin)
+{
+  // the given door cell with the check's margin widened to 0.15 m (SessionConfig::stop_check_margin_m): passing the
+  // door frame (a known box reaching into the route band) is refused, the robot holds, and once a refusal has lasted
+  // 1 s one re-plan is requested (Amendment 1). Mutants: no re-plan; a re-plan at every refused cycle; one before 1 s
+  mmc::SessionConfig c = cell(true);
+  c.stop_check_margin_m = 0.15;
+  mmc::Session s(c);
+  s.reset("v2_door_105_nav", "", std::nullopt, 1);
+  const auto events = run(s, 60.0);
+  const auto first = std::find_if(events.begin(), events.end(), [](const json & e) { return e.at("event") == "stop_check"; });
+  ASSERT_NE(first, events.end()) << "no refusal at the door: nothing is tested";
+  EXPECT_NE(first->at("obstacle").get<std::string>().find("DoorFrame"), std::string::npos) << first->dump();
+  const auto replan = std::find_if(first, events.end(), [](const json & e) { return e.at("event") == "replan_requested"; });
+  ASSERT_NE(replan, events.end()) << "no re-plan after the refusal";
+  EXPECT_GE(replan->at("t").get<double>() - first->at("t").get<double>(), 1.0 - 1e-9);
+  const json stats = s.summary().at("stop_check");
+  EXPECT_EQ(stats.at("replans").get<long>(), count(events, "replan_requested"));
+  EXPECT_LE(stats.at("replans").get<long>(), stats.at("episodes").get<long>());
+  EXPECT_GT(stats.at("holds").get<long>(), 50);
+  EXPECT_EQ(s.summary().value("plant_contacts", -1), 0);
+  EXPECT_EQ(s.plant().plant().substep_contacts(), 0);
+}
+
+TEST(Session, StopCheckDoesNotReplanForWhatARouteCannotAvoid)
+{
+  // the check's margin widened to 0.30 m: the robot's own panel is 0.16 m from its wrist, so every moving command is
+  // refused from the start, with no room ("self"); a re-plan cannot route around the robot itself, so none is
+  // requested (Amendment 1). Mutant: any blocking obstacle requesting the re-plan
+  mmc::SessionConfig c = cell(true);
+  c.stop_check_margin_m = 0.30;
+  mmc::Session s(c);
+  s.reset("v2_door_105_nav", "", std::nullopt, 1);
+  const auto events = run(s, 5.0);
+  const auto first = std::find_if(events.begin(), events.end(), [](const json & e) { return e.at("event") == "stop_check"; });
+  ASSERT_NE(first, events.end());
+  EXPECT_EQ(first->at("obstacle"), "self");
+  EXPECT_TRUE(first->at("incident").get<bool>());
+  EXPECT_EQ(count(events, "replan_requested"), 0);
+  EXPECT_EQ(s.summary().at("stop_check").at("replans").get<long>(), 0);
+  EXPECT_EQ(s.summary().at("stop_check").at("episodes").get<long>(), 1);  // one episode, never allowed
+}
+
+TEST(Session, ALateBoxOnTheRouteIsHeldBeforeTheCheckActs)
+{
+  // perceived, the robot at its cruise: a box (0.6 x 0.6 x 1.8 m) placed on its heading where it is confirmed (about
+  // 2.2 s later) with the stopping distance and 0.25 m to spare, and with 0.02 m. On the tick of its export the route
+  // layer invalidates the route and the robot holds while it re-plans; the check then has nothing to refuse. No
+  // contact in either. (A box the route layer cannot see, overhead in the panel's shadow, is a perception limit: Task
+  // 10 counts it.)
+  for (const double spare : {0.25, 0.02}) {
+    mmc::Session s(cell(true, true));
+    s.reset("v2_open_yard_nav", "", std::nullopt, 1);
+    while (s.time() < 8.0) {
+      s.advance();
+      s.take_events();
+    }
+    const auto & p = s.plant().plant().true_state();
+    const double d = p.v * 2.2 + 0.08 + spare, front = 0.55;  // detection at the speed, the braking, the spare
+    const Eigen::Vector2d centre = Eigen::Vector2d(p.base.x, p.base.y) +
+      Eigen::Rotation2Dd(p.base.yaw) * Eigen::Vector2d(front + d + 0.3, 0.0);
+    s.move_body("reserved/0", {centre.x(), centre.y(), 0.9}, p.base.yaw);
+    const double placed = s.time();
+    const auto events = run(s, placed + 10.0);
+    EXPECT_GE(count(events, "route_invalidated"), 1) << spare;
+    EXPECT_EQ(s.summary().value("plant_contacts", -1), 0) << spare;
+    EXPECT_EQ(s.plant().plant().substep_contacts(), 0) << spare;
+  }
+}

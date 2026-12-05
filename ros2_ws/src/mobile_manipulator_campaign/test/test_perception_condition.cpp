@@ -213,11 +213,5 @@ TEST(Session, HelloRecordsTheCondition)
   EXPECT_EQ(s.summary().at("perception"), "perceived");
 }
 
-TEST(Session, TheStopCheckIsRefusedUntilItExists)
-{
-  // Task 0-1 review M3: a flag the session would ignore must not produce runs that later count as stop-check runs
-  // (perception plan Task 7 replaces this test with the check's own)
-  mmc::SessionConfig c = config(PerceptionCondition::Given);
-  c.stop_check = true;
-  EXPECT_THROW(mmc::Session{c}, std::invalid_argument);
-}
+// Task 0-1 review M3's TheStopCheckIsRefusedUntilItExists is replaced by the check's own tests (perception plan Task 7:
+// test_stop_check_session.cpp)

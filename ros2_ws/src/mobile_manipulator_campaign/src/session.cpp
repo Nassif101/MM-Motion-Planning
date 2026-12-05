@@ -28,6 +28,7 @@
 #include "mobile_manipulator_mpc/tracking_model.hpp"
 #include "mobile_manipulator_mpc/replay.hpp"
 #include "mobile_manipulator_mpc/replay_bag.hpp"
+#include "mobile_manipulator_perception/route_layer.hpp"
 #include "mobile_manipulator_plant/frames.hpp"
 #include "mobile_manipulator_plant/model_builder.hpp"
 #include "mobile_manipulator_routing/smac/collision_checker.hpp"
@@ -153,8 +154,6 @@ Session::Session(SessionConfig config) : config_(std::move(config))
   if (config_.scan_decimation < 1) throw std::invalid_argument("Session: scan_decimation must be at least 1");
   if (config_.perception == PerceptionCondition::Perceived && !config_.lidar)
     throw std::invalid_argument("Session: the perceived condition needs the lidar");
-  // Task 0-1 review M3: no silent no-op; perception plan Task 7 wires the check and removes this
-  if (config_.stop_check) throw std::invalid_argument("Session: the stop check is not available yet (perception plan Task 7)");
   for (const MapErrorOffset & offset : config_.map_error)
     if (offset.box.empty() || !std::isfinite(offset.dx) || !std::isfinite(offset.dy))
       throw std::invalid_argument("Session: a map error names a box and finite offsets");
@@ -513,8 +512,19 @@ void Session::reset(const std::string & scenario, const std::string & bag, std::
     audit = std::make_unique<PerceptionAudit>(std::move(hidden));
   }
 
+  // perception plan Task 7: the stop check, with the bounds stop_check_config() gives (built here: nothing below throws)
+  std::unique_ptr<mmm::StopCheck> stop_check;
+  if (config_.stop_check) {
+    mmm::StopCheckConfig bounds = mmm::stop_check_config(c.b5_config, c.bench->limits(), kCycleS,
+      std::max(profile.base_command_delay_s, profile.arm_command_delay_s));
+    if (config_.stop_check_margin_m >= 0.0) bounds.margin_m = config_.stop_check_margin_m;
+    stop_check = std::make_unique<mmm::StopCheck>(b5->collision(), bounds);
+  }
+
   // commit: nothing below throws before the run starts (the stepper goes first: it refers to b5_, medium_, plant_)
   stepper_.reset();
+  stop_check_ = std::move(stop_check);
+  stop_record_ = StopCheckRecord{};
   // perception plan Task 6b (the run-evidence review's M-6): the previous run's log is closed here, not dropped (the
   // writer's destructor swallows a refused close), and a refusal is kept for the caller
   previous_log_error_.reset();
@@ -776,6 +786,8 @@ mmd::ClosedLoopOptions Session::loop_options()
 {
   mmd::ClosedLoopOptions co;
   co.timeout_s = timeout_s_;
+  if (config_.stop_check)  // perception plan Task 7 (the idle stepper is built before reset's commit: the check later)
+    co.command_guard = [this](double t, const mmm::State & x, const mmm::CycleOutput & out) { return stop_check_guard(t, x, out); };
   co.medium = config_.medium;
   co.start_time_s = std::round(time() / kCycleS) * kCycleS;  // the plant's clock: its commands are stamped with it
   if (config_.fork.active()) {
@@ -1243,6 +1255,56 @@ void Session::close_log()
   log->close();
 }
 
+// Perception plan Task 7: one proposed command through the stop check. False holds (ClosedLoopStepper::command_guard).
+bool Session::stop_check_guard(double t, const mmm::State & x, const mmm::CycleOutput & out)
+{
+  if (!stop_check_ || !stepper_ || !plant_) return true;
+  const double wall0 = now_s();
+  const mmm::StopCheckResult r = stop_check_->check(x, out.command, plant_->executed(), stepper_->world(), t);
+  StopCheckRecord & s = stop_record_;
+  s.ms.push_back(1e3 * (now_s() - wall0));
+  ++s.checks;
+  if (r.ok) {
+    if (s.in_episode && t - s.last_refusal >= kStopEpisodeGapS - 1e-9) s.in_episode = false;
+    return true;
+  }
+  ++s.holds;
+  s.last_refusal = t;
+  if (r.incident) ++s.incidents;
+  const auto record = [&] {
+    event("stop_check", {{"reason", r.reason}, {"link", r.link}, {"obstacle", r.obstacle},
+                         {"min_distance_m", finite_or_null(r.min_distance_m)}, {"incident", r.incident}});
+  };
+  if (!s.in_episode) {  // a new episode
+    s.in_episode = true;
+    ++s.episodes;
+    s.episode_start = t;
+    s.replan_done = false;
+    s.incident_in_episode = r.incident;
+    record();
+  } else if (r.incident && !s.incident_in_episode) {  // the episode becomes an incident
+    s.incident_in_episode = true;
+    record();
+  }
+  // Amendment 1: a re-plan only after a refusal lasting kStopReplanS, and only for a static box reaching into the route
+  // band; once an episode. Requested after the cycle (advance), not inside the stepper's
+  if (config_.generated_routes && !s.replan_done && t - s.episode_start >= kStopReplanS - 1e-9 &&
+      blocks_the_route_band(stepper_->world(), r.obstacle)) {
+    s.replan_done = true;
+    s.replan_pending = true;
+  }
+  return false;
+}
+
+bool blocks_the_route_band(const mmm::World & w, const std::string & obstacle)
+{
+  for (std::size_t i = 0; i < w.statics().size(); ++i)
+    if (w.statics()[i].name == obstacle)
+      return w.static_bounds()[i].lo.z() < mobile_manipulator_perception::kRouteBandHiM &&
+             w.static_bounds()[i].hi.z() > mobile_manipulator_perception::kRouteBandLoM;
+  return false;
+}
+
 mmm::StopCheckConfig Session::stop_check_config() const
 {
   if (!plant_ || !case_.bench) throw std::logic_error("Session: stop_check_config before reset");
@@ -1603,6 +1665,13 @@ bool Session::advance()
   const bool tracking = goal_manager_->current() && goal_manager_->current()->state == GoalState::Tracking;
   // false only on the tick the executor ends the goal (execute_cycle records it; the plant did not step)
   const bool stepped = execute_cycle(!tracking);
+  if (stop_record_.replan_pending) {  // perception plan Task 7: a long refusal by a static box in the route band
+    stop_record_.replan_pending = false;
+    if (goal_manager_->current() && goal_manager_->current()->state == GoalState::Tracking &&
+        goal_manager_->request_replan().action == GoalAction::Applied)
+      ++stop_record_.replans;
+    publish_goal_events();
+  }
   if (feed_) {
     // review M1: where the robot is on the tracked route, followed tick by tick so that the index moves on in small
     // steps and never jumps to another pass of the route
@@ -2031,6 +2100,14 @@ json Session::summary() const
     s["perception_stats"]["route_planner_ms_max"] =
       route_planner_ms_.empty() ? 0.0 : *std::max_element(route_planner_ms_.begin(), route_planner_ms_.end());
     s["perception_audit"] = audit_->summary();
+  }
+  if (config_.stop_check) {  // perception plan Task 7 (wall times in the summary only)
+    auto ms = stop_record_.ms;
+    std::sort(ms.begin(), ms.end());
+    const auto at = [&](double q) { return ms.empty() ? 0.0 : ms[std::min(ms.size() - 1, static_cast<std::size_t>(q * ms.size()))]; };
+    s["stop_check"] = {{"checks", stop_record_.checks}, {"holds", stop_record_.holds}, {"episodes", stop_record_.episodes},
+                       {"incidents", stop_record_.incidents}, {"replans", stop_record_.replans}, {"ms_p50", at(0.50)},
+                       {"ms_p99", at(0.99)}, {"ms_max", ms.empty() ? 0.0 : ms.back()}};
   }
   if (!config_.map_error.empty()) s["map_error"] = map_error_json(config_.map_error);
   s["host"] = hostname();

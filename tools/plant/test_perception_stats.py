@@ -5,7 +5,7 @@ import perception_stats as pst
 
 
 def write(root, name, cell, reached, contacts=0, stalled=False, timed_out=False, time_s=40.0, stats=None, audit=None,
-          script_success=None, substep_contacts=0):
+          script_success=None, substep_contacts=0, stop_check=None):
     d = root / name
     d.mkdir(parents=True)
     summary = {"cell": cell, "reached": reached, "plant_contacts": contacts, "stalled": stalled, "timed_out": timed_out,
@@ -18,6 +18,8 @@ def write(root, name, cell, reached, contacts=0, stalled=False, timed_out=False,
         summary["perception_stats"] = stats
     if audit:
         summary["perception_audit"] = audit
+    if stop_check:
+        summary["stop_check"] = stop_check
     (d / "summary.json").write_text(json.dumps(summary))
 
 
@@ -149,3 +151,19 @@ def test_a_run_without_the_substep_count_fails_the_gate(tmp_path):
     columns = lambda line: [c.strip() for c in line.split("|")]
     row = next(line for line in text.splitlines() if line.startswith("| a |"))
     assert columns(row)[5] == "n/a" and columns(text.splitlines()[-1])[5] == "n/a"  # the contact runs: the cell's and all
+
+
+def test_the_stop_checks_episodes_and_incidents_per_cell(tmp_path):
+    # perception plan Task 7: holds and incidents per cell, from the runs' summaries; a set without the check shows "-"
+    # mutant caught: the counts of one run only
+    given, checked = tmp_path / "given", tmp_path / "checked"
+    for seed, (episodes, incidents) in enumerate(((2, 0), (1, 1)), start=1):
+        write(given, f"a-s{seed}", "a", True)
+        write(checked, f"a-s{seed}", "a", True, stop_check={"checks": 900, "holds": 30, "episodes": episodes,
+                                                            "incidents": incidents, "replans": 1, "ms_p99": 2.5 + seed})
+    row = pst.rows(given, checked)[0]
+    assert row["stop"] == {"episodes": 3, "incidents": 1, "holds": 60, "replans": 2}
+    assert row["stop_ms_p99"] == 4.5
+    text = pst.markdown([row])
+    assert text.splitlines()[2].rstrip().endswith("| 3 / 1 |") and text.splitlines()[-1].rstrip().endswith("| 3 / 1 |")
+    assert pst.rows(given, given)[0]["stop"] is None

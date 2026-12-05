@@ -101,6 +101,9 @@ struct SessionConfig
   PerceptionCondition perception = PerceptionCondition::Given;  // plant_campaign --perception given|perceived
   std::vector<MapErrorOffset> map_error;  // plant_campaign --map-error BOX:DX,DY (scenario boxes only)
   bool stop_check = false;  // perception plan Task 7: the whole-body stop check on every command (--stop-check)
+  // the stop check's clearance margin; below 0 the check's own (StopCheckConfig::margin_m, 0.01 m). For tests and
+  // margin studies (perception plan Task 7)
+  double stop_check_margin_m = -1.0;
   ForkConfig fork;  // medium diagnosis Task 4: plant_campaign --fork-at, --fork-set, --fork-cycles
   bool seed_detail = false;  // medium diagnosis Task 1: the richer Plans seed rows (plant_campaign --seed-detail)
   bool prediction = false;  // spec 4B-2: Prediction frames, B5's solved plan every fifth cycle (plant_campaign --prediction)
@@ -186,6 +189,11 @@ std::vector<std::size_t> kept_search_cells(const std::vector<std::size_t> & band
 // The ring kept_search_cells keeps: the cells one voxel of `voxel_m` can cover on a map of `resolution`, rounded up
 // (route-layer-5 review m1; 1 for the 5 cm voxels on the 5 cm route map)
 int voxel_ring_cells(double voxel_m, double resolution);
+
+// Perception plan Task 7 (Amendment 1): whether `obstacle` is a static box of `world` (a known or a perceived one) whose
+// height reaches into the route band (0.02 to 0.60 m, where the route planner's map has it): a re-plan can route
+// around it. A mover, a track, an overhead box, the floor and the robot itself are not.
+bool blocks_the_route_band(const mobile_manipulator_mpc::World & world, const std::string & obstacle);
 
 // Route-layer review I-B, route-layer-2 review m1 and m2, route-layer-3 review m2: how often and how long a goal whose
 // adoption connector is blocked is planned again. A search from the same pose on the same map gives the same plan and
@@ -402,7 +410,23 @@ private:
   uint64_t seed_ = 0;
   double timeout_s_ = 120.0;  // resolved at reset
   ClosedLoopCase case_;
-  double command_delay_s_ = 0.0;  // the plant profile's larger command delay (stop_check_config)
+  double command_delay_s_ = 0.0;
+  // Perception plan Task 7: with SessionConfig::stop_check, every command B5 proposes goes through the stop check
+  // (ClosedLoopOptions::command_guard); a refusal holds. A refusal episode is a run of refused cycles; with generated
+  // routes, one that lasts kStopReplanS and is held by a static box reaching into the route band (not a mover or a
+  // track, not overhead: a re-plan cannot route around those) requests one re-plan, after the cycle.
+  static constexpr double kStopReplanS = 1.0;
+  // an episode ends after this long without a refusal (B5 retries: refused and allowed cycles alternate at a door)
+  static constexpr double kStopEpisodeGapS = 0.5;
+  std::unique_ptr<mobile_manipulator_mpc::StopCheck> stop_check_;
+  struct StopCheckRecord
+  {
+    long checks = 0, holds = 0, episodes = 0, incidents = 0, replans = 0;  // holds and incidents: refused cycles
+    bool in_episode = false, incident_in_episode = false, replan_done = false, replan_pending = false;
+    double episode_start = 0.0, last_refusal = 0.0;
+    std::vector<double> ms;  // wall time per check (the summary only)
+  } stop_record_;
+  bool stop_check_guard(double t, const mobile_manipulator_mpc::State & x, const mobile_manipulator_mpc::CycleOutput & out);  // the plant profile's larger command delay (stop_check_config)
   std::unique_ptr<MujocoPlant> plant_;
   std::unique_ptr<mobile_manipulator_mpc::Controller> b5_;
   std::unique_ptr<mobile_manipulator_medium::MediumPlanner> medium_;

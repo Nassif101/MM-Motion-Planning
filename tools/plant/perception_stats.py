@@ -77,6 +77,7 @@ def rows(given_dir, perceived_dir):
         p_read, g_read = [r for r in p if r is not None], [r for r in g if r is not None]
         stats = [r["perception_stats"] for r in p_read if "perception_stats" in r]
         audits = [r["perception_audit"] for r in p_read if "perception_audit" in r]
+        checks = [r["stop_check"] for r in p_read if "stop_check" in r]  # perception plan Task 7: runs with the check on
         delays = [d for a in audits for d in (a.get("detection_delay_s") or {}).values() if d is not None]
         out.append({
             "cell": cell, "given": (g_ok, len(g)), "perceived": (p_ok, len(p)),
@@ -95,6 +96,10 @@ def rows(given_dir, perceived_dir):
             "routes_invalidated": sum(s.get("routes_invalidated", 0) for s in stats) if stats else None,
             "phantom_boxes": sum(a.get("phantom_boxes", 0) for a in audits) if audits else None,
             "detection_delay_s": statistics.median(delays) if delays else None,
+            # Task 7: the stop check's refusal episodes, incident cycles, refused cycles and re-plans over the cell's runs
+            "stop": {k: sum(c.get(k, 0) for c in checks) for k in ("episodes", "incidents", "holds", "replans")}
+                    if checks else None,
+            "stop_ms_p99": max((c.get("ms_p99", 0.0) for c in checks), default=None),
         })
     return out
 
@@ -138,20 +143,24 @@ def timing(perceived_dir):
 def markdown(table):
     fmt = lambda x, d=1: "-" if x is None else f"{x:.{d}f}"
     lines = ["| Cell | Given | Perceived | p | Contact runs | Not reached | Time given / perceived (s) | Min clearance (m) | "
-             "Boxes | Routes blocked | Phantoms | Detection (s) | Perception p99 (ms) |",
-             "|---|---:|---:|---:|---:|---|---:|---:|---:|---:|---:|---:|---:|"]
+             "Boxes | Routes blocked | Phantoms | Detection (s) | Perception p99 (ms) | Stop episodes / incidents |",
+             "|---|---:|---:|---:|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|"]
     # Task 6b (run-evidence review M-1): a side without the substep count cannot show a contact between the samples
     contacts = lambda r: "n/a" if any(r["no_substep_count"]) else str(r["contact_runs"])
+    stop = lambda r: "-" if r.get("stop") is None else f"{r['stop']['episodes']} / {r['stop']['incidents']}"
     for r in table:
         reasons = ", ".join(f"{k} {v}" for k, v in sorted(r["not_reached"].items()))
         count = lambda x: "-" if x is None else str(x)
         lines.append(f"| {r['cell']} | {r['given'][0]}/{r['given'][1]} | {r['perceived'][0]}/{r['perceived'][1]} | "
                      f"{fmt(r['p'], 3)} | {contacts(r)} | {reasons} | {fmt(r['time_given'])} / {fmt(r['time_perceived'])} | "
                      f"{fmt(r['min_clearance'], 3)} | {count(r['boxes_max'])} | {count(r['routes_invalidated'])} | "
-                     f"{count(r['phantom_boxes'])} | {fmt(r['detection_delay_s'], 2)} | {fmt(r['ms_p99'], 2)} |")
+                     f"{count(r['phantom_boxes'])} | {fmt(r['detection_delay_s'], 2)} | {fmt(r['ms_p99'], 2)} | "
+                     f"{stop(r)} |")
     g = (sum(r["given"][0] for r in table), sum(r["given"][1] for r in table))
     p = (sum(r["perceived"][0] for r in table), sum(r["perceived"][1] for r in table))
-    lines.append(f"| **all** | {g[0]}/{g[1]} | {p[0]}/{p[1]} | | {"n/a" if any(any(r["no_substep_count"]) for r in table) else sum(r['contact_runs'] for r in table)} | | | | | | | | |")
+    stops = [r["stop"] for r in table if r.get("stop") is not None]
+    stop_all = f"{sum(x['episodes'] for x in stops)} / {sum(x['incidents'] for x in stops)}" if stops else ""
+    lines.append(f"| **all** | {g[0]}/{g[1]} | {p[0]}/{p[1]} | | {"n/a" if any(any(r["no_substep_count"]) for r in table) else sum(r['contact_runs'] for r in table)} | | | | | | | | | {stop_all} |")
     return "\n".join(lines)
 
 
