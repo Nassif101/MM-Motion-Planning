@@ -1853,8 +1853,9 @@ built).
 Decision: the check runs on every command with `--stop-check`; its cost cut by a result-preserving cull. Whether it stays
 on in the perceived condition is the user's at the checkpoint (recommended on).
 Reason: 960 runs with the check, 0 contact runs; given reached equal with and without it in every cell; perceived as at
-checkpoint 1. Its false holds come from its arm model (the hold's slowest stop; 9 given episodes, all with an arm joint at
-0.3-0.6 rad/s) and cost nothing measured. Among the perceived boxes it took up to 193 ms a call (p99 up to 62 ms); the
+checkpoint 1. It holds the robot near frames while the arm moves (9 given episodes, an arm joint at 0.3-0.6 rad/s), at
+no measured cost; which of its models finds no room there (the arm's slowest stop, the room's delay, the retreat rule)
+is measured at the checkpoint. Among the perceived boxes it took up to 193 ms a call (p99 up to 62 ms); the
 cull measures an obstacle only where its distance can change the result, with the same results (400 random cases;
 five reruns with equal log fingerprints) and 4-6 times faster (reruns: p99 at most 9.2 ms).
 Benchmark scenario(s): `ensembles.sh` statics, beams, gaps, door: `g_stop`, `p_stop` against `base_given`.
@@ -1863,7 +1864,10 @@ Trade-offs / regressions: false holds near frames while the arm moves (1-105 ref
 fail the same way without the check); the overhead box in the panel's lidar shadow is struck (the accepted
 payload-occlusion limit; Task 10 counts it).
 Keep old variant as baseline? yes: without `--stop-check` the runs are unchanged (reference logs).
-Follow-up: the checkpoint's rulings; Tasks 8-9 (workers) only on the user's word.
+Follow-up: the checkpoint's rulings (the room model, the adapted turn map, the self-filter's 0.10 m shell, which hides
+the part of a box the robot is already within 0.10 m of when it is confirmed); Tasks 8-9 (workers) only on the user's
+word. The Task 7 review's recording fixes (intrusions on allowed cycles, the goal manager's holds checked) count more
+incidents than these ensembles recorded.
 References: [perception results](experiments/perception/results.md) "Task 7".
 
 ## 2026-12-05 - Phase 6 is a statistics phase on the finished pipeline

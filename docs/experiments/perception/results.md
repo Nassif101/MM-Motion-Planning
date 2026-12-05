@@ -378,25 +378,34 @@ gap cells' recorded routes, where the check requests none.
 | the other 19 cells | 0 | 0 | |
 
 The gap and door cells export no perceived box, and their perceived runs repeat the given ones, episodes included.
+These counts are from the ensembles' runs, which recorded refused cycles only: since the review (below) the check also
+records an incident on a cycle it allows (an intrusion while the command retreats) and on the goal manager's holds.
+With the check on, 474 of the 480 given logs are byte-identical to `base_given`; the 6 that differ are the runs with an
+episode.
 
 ### What the check refuses
 
 - **The panel near a frame while the arm moves (both conditions).** The panel passes a gate post, the R4 door frame, a
   partition or a gap brace within the check's 1 cm, at 0.23-0.30 m/s or with the base nearly at rest (r4_from_east
   seed 4, the gap cells). In every episode an arm joint moves at 0.30-0.60 rad/s, and every one becomes an incident
-  (no stopping room) within one to three cycles. The check sweeps the arm with the hold's slowest stop (constant
-  deceleration over at least 0.5 s); when that stop would come too close, the hold itself (`safe_arm_hold`) stops the
-  arm 2, 4 or 8 times faster, or with its 0.1 s emergency stop. These are false holds and incidents of the check's arm
-  model, not of the robot: no contact, the plant's smallest clearance in those cells 0.032-0.041 m, as without the
-  check. They cost nothing measured: door then beam's two and r4_from_west's one hold for 1-4 cycles and reach the goal;
-  the three long ones (r4_from_east seed 4: 5 refused cycles over 9 s; e3_gap_straight_4 seeds 10 and 14: 52 and 105)
-  are in runs that fail the same way without the check (stalled; holding at 120 s). Amendment 1 asked to measure this
-  first: the check following the hold's faster stops would remove most of these incidents, but needs the plant
-  qualification redone for those stops. Raised at the checkpoint.
+  (no stopping room) within one to three cycles. No contact followed: in these runs the plant's smallest clearance is
+  0.032-0.041 m with the check (without it e3_gap_straight_4 seed 14 reached 0.020 m and r4_from_west seed 10 0.038 m).
+  They cost nothing measured: door then beam's two and r4_from_west's one hold for 1-4 cycles and reach the goal; the
+  three long ones (r4_from_east seed 4: 5 refused cycles over 9 s; e3_gap_straight_4 seeds 10 and 14: 52 and 105) are
+  in runs that fail the same way without the check (stalled; holding at 120 s). Why the check finds no room is not yet
+  measured (the review's I3; Amendment 1 asked for the measurement first). Three of its modelling choices can each
+  give it: the arm swept with the hold's slowest stop (constant deceleration over at least 0.5 s), while near an
+  obstacle `safe_arm_hold` stops 2, 4 or 8 times faster or with its 0.1 s emergency stop (stops the plant
+  qualification has not covered); the room swept with the command's delay (the control period plus the transport
+  delay), though the hold is sent in the same cycle and takes effect after the transport delay alone, so a refusal one
+  cycle after an allowance near the margin is an incident by construction (door then beam seed 2: 27.74 then 27.80;
+  seed 14: 31.80 then 31.82); and inside the margin the retreat rule, which fails a hold from a base still creeping at
+  a few mm/s. Raised at the checkpoint, with a replay of the episodes through the variants.
 - **A perceived beam box overlapping the panel (perceived only).** On e3_beam_straight_3 the box the layer exports for
   the beam already overlaps the panel by 1.1-4.0 cm at the present state (the boxes are conservative to the 5 cm voxel)
-  while the real beam is clear: an intrusion. The robot holds for 2-5 cycles (B5 plans against the same box and slows),
-  then drives on; all 20 runs reach the goal at the same median time.
+  while the real beam is clear: an intrusion. The robot holds for 2-5 cycles, until the box leaves the export (seed 1:
+  B5's nearest pair moves to another box 0.13 m away), then drives on; all 20 runs reach the goal at the same median
+  time.
 - **Door then beam, perceived:** seeds 1, 7 and 17 at the gate posts as above; seed 12 twice against perceived boxes
   behind the gate (20 refused cycles). Seed 9 stalled without a refusal, the kind of checkpoint 1's two stalls.
 
@@ -437,11 +446,14 @@ runs (28 ms at most). Task 10 measures the cost over all perceived runs again.
 | Item | What | Proposal |
 |---|---|---|
 | The check in the perceived condition | 0 contact runs, no reach lost, cost now below the period | keep it on from here on (Tasks 9-10) |
-| The arm's false holds | the check's arm stop is the hold's slowest; the hold stops faster near obstacles (above) | leave the check as qualified; no measured cost. Revisit if a later set shows reach lost |
+| Holds the robot did not need | 9 given episodes near a frame, each with an arm joint at 0.3-0.6 rad/s; no contact, no measured cost | decided with the measurement in the row on review I3 |
 | Perceived beam boxes over the panel | voxel-conservative boxes intrude the panel for 2-5 cycles | none: B5 plans against the same boxes |
 | The overhead box in the panel's shadow | a box 0.7-2.5 m high placed ahead of the moving robot is struck: only a few corner voxels are seen behind the carried panel (step 1's test) | the accepted payload-occlusion limit; Task 10 counts it |
 | A late static obstacle inside B5's base margin | B5 holds the robot and the goal stalls (Task 6b's I-C kind) | recorded; no change |
 | Door then beam, perceived | 19/20, one stall without a refusal | as at checkpoint 1 |
+| Why the check finds no room (review I3) | the arm's slowest stop, the room's extra control period and the retreat rule each give it (above) | measure first: replay the 9 given episodes through the variants; then decide the room's delay (transport only, which the qualification must then cover) and the retreat rule for a hold |
+| The check's turn map (review I4) | the check sweeps a commanded turn through B5's map of the run's reset; B5 adapts its turn gain online, and a gain adapted upwards turns faster than swept | follow the adapted map (B5's cycle output has it), or show the qualification covers the adapted range |
+| The self-filter's shell | lidar returns within 0.10 m of the robot's model are taken as its own: a box first confirmed with the robot already that close is exported without the part it touches. A late box placed 0.18-0.30 m inside the stopping distance is struck before its confirmation and the check sees nothing of it (66-91 contact samples, no refusal); with a 0.03 m tolerance the same runs are refused and recorded. Static obstacles are confirmed from metres away; this matters for what appears close (a worker stepping in: Tasks 8-9) | a ruling: keep 0.10 m (checkpoint 1's self-return data: 2.8 % of the robot's returns survive at 0.03 m, none from 0.08 m) as a recorded limit, or a smaller tolerance where the self-returns allow it |
 
 ### Problems, causes, resolutions (Task 7)
 
@@ -449,4 +461,8 @@ runs (28 ms at most). Task 10 measures the cost over all perceived runs again.
 |---|---|---|
 | The summary's "incidents" counted refused cycles next to episodes (78 incidents in 2 episodes) | one counter per refused cycle | `incident_episodes` and `incident_cycles`; `perception_stats` shows episodes / with an incident and counts the incident episodes of older summaries from their logs' events |
 | Among perceived boxes the check took up to 193 ms a call (p99 up to 62 ms against the 20 ms period) | every obstacle in reach measured exactly at every sample of every sweep | the cull (above): the same results, 4-6 times faster in the reruns |
-| A late box on the route and the check (step 1's test) | the route layer invalidates the route in the tick the box is exported; B5 holds while it re-plans | nothing for the check to refuse: no contact with 0.25 and 0.02 m to spare |
+| An intrusion on a command the check allowed (one retreating from it) was never recorded (review I1: B5's nearest pair negative on 14 allowed cycles in 4 perceived runs) | the guard returned on an allowed command before reading the incident | `StopCheckRecord`: a cycle is flagged when refused or with an incident; an episode is a run of flagged cycles |
+| The goal manager's holds were never checked (review I2: 40 holding cycles in the same runs) | a hold proposes no command, so nothing reached the guard | `ClosedLoopOptions::hold_observer`: the session checks every held cycle for the record (`StopCheck::hold`, the room a refusal gets); every cycle is now checked |
+| An episode survived a gap without checks (review M1), so a later refusal could re-plan on its first cycle | an episode ended only on an allowed check | 0.5 s after its last flagged cycle, checked or not |
+| The guard allowed the command when the session had no check (review M2) | it failed open | it holds; an error in the check is held, counted (`errors`) and recorded |
+| A late box on the route and the check (step 1's test; review I2: that test passed with the check off) | the route layer invalidates the route in the tick the box is exported; B5 holds while it re-plans | with 0.25 and 0.02 m to spare the check, which now also checks those holds, finds room: no incident, no contact. 0.12 m inside the stopping distance it refuses at the export (no stopping room), the robot strikes the box and the check records the intrusion while it is held against it (`ALateBoxWithoutStoppingRoomIsAnIncident`) |
