@@ -166,7 +166,8 @@ significantly worse than given; reference logs EQUAL x3; the perception package 
 | **all** | 160/160 | 160/160 | 0 | | | | |
 
 The perceived beam is passed with more room than the given one (smallest plant clearance 0.08-0.16 m against 0.04-0.12
-m given): the boxes are conservative to the voxel and, at range, to the coarsened export.
+m given): the boxes are conservative to the voxel and, while the layer is over the box cap, to the coarsened export
+(corrected 2026-12-04: the export coarsens the tiles with the most boxes, near or far; range plays no part).
 
 ### Nothing unknown: the phantom check (gaps: braces known; door: R4 from the hallway)
 
@@ -184,7 +185,7 @@ with nothing unknown in the scene it changes nothing.
 | Item | What | Proposal |
 |---|---|---|
 | Door then beam 18/20 | 2 stalled runs in the perceived condition (given 20/20; not significant, p = 0.24) | look at the two runs before slice 2; likely the beams' conservative boxes behind the gate |
-| Box cap | every run with an unknown obstacle reaches the 64-box cap at some time (at range the voxels are sparse and ragged), where the export coarsens; three turn cells exported 65-70 boxes | the cap check counts per tile, the final merge can differ by a few: fix (keep the per-tile boxes when the joint merge has more); consider the cap's value with B5's 8-pair budget |
+| Box cap | 173 of 260 runs with an unknown obstacle reach the 64-box cap at some time (corrected 2026-12-04; first written as every run), where the export coarsens; three turn cells exported 65-70 boxes | the cap check counts per tile, the final merge can differ by a few: fix (keep the per-tile boxes when the joint merge has more); consider the cap's value with B5's 8-pair budget |
 | New cell | `v2_unknown_pallet_nav` was added (no existing cell had an unknown obstacle in the route planner's band) | keep in the statics set |
 | Voxel rule | reworked after the review (hit share, clearing on sustained evidence, decay in view only), self tolerance 0.10 m from data | recorded above; no ruling needed unless the user objects |
 
@@ -209,12 +210,16 @@ the 1.05 m gate and, 1.3 m behind it, under a 1.23 m beam; given exact boxes its
 
 Cause: the perceived beam is the true beam plus up to a voxel (its underside at 1.20 m for a true 1.23 m) and the
 noise shell; the pose that clears the true beam by a few centimetres no longer fits. This is the perception's cost in
-the phase's tightest sequencing cell (2 of 20, p 0.24), as accepted in the design; not tuned.
+the phase's tightest sequencing cell (2 of 20, p 0.24), as accepted in the design; not tuned. The box cap's
+coarsening is not shown as the cause: 17 of the cell's 18 perceived runs that reached the cap reached the goal, and
+seed 9 never came near the cap.
 
 Observed beside it: the perceived boxes' names change often (ids above 400 within one run): a box keeps its name only
 while it overlaps its predecessor most, and the ragged voxel set is re-merged into different boxes from scan to scan.
-B5 and F2 keep some state per obstacle name (the depth guard's references, the plans' deepest obstacle). Recorded as
-an improvement to look at with the stop check (slice 2): naming by region instead of by box.
+The names reach the records (the diagnostics' deepest pair) and B5's depth guard, which keeps its references per
+obstacle name but is off by default (`slack_gate_depth_guard_m: -1`; corrected 2026-12-04, first written as if it
+were on). So the renaming does not reach the planners in these runs. Naming by region instead of by box is needed only
+if a per-name state is switched on.
 
 The box cap's overflow (65-70 boxes in three turn cells) is fixed (commit ae5dbf2).
 
@@ -230,12 +235,119 @@ decelerations (0.5 m/s², 1.0 rad/s²), B5's arm hold.
 |---|---|---:|---|
 | Base | 0.15, 0.25 m/s and the cruise (at most 0.26 m/s on these routes) | 10 each | the check's sweep longer by at least 0.015 m; no substep contact |
 | Yaw (a turn in place) | 0.2 and 0.4 rad/s (up to 0.43) | 10 each | longer by at least 0.015 rad |
-| Arm (the right-swing gate's swing) | 0.10-0.12 rad/s, against the arm reference | 10 | within 2 mm of the plant |
+| Arm (the right-swing gate's swing) | 0.10-0.12 rad/s, against the arm reference | 10 | within 2 mrad of the plant (about 3 mm at the panel corner; corrected 2026-12-04, first written as 2 mm) |
 
 | Problem | Cause | Resolution |
 |---|---|---|
 | The arm's reference travelled about 0.012 rad more than the check assumed (0.027-0.033 rad from 0.1 rad/s against 0.015-0.020) | the check braked each joint at its own limit; B5's hold (`safe_arm_hold`) stops all joints together over at least 0.5 s | the check's arm sweep is the hold's stop: T = max(0.5 s, the largest \|v\|/qdd_max), each joint travelling v T / 2 |
 | A contact between two 50 Hz samples would go unnoticed in a qualification | the plant's ground truth is taken at the samples | `Plant::substep_contacts` counts the physics substeps with a robot contact |
-| The plant does not reach the envelope's 0.4 m/s cruise on these routes | F2's speed profile | qualified up to 0.26 m/s; higher speeds rest on the same constant-deceleration model |
+| The base brakes from at most 0.26 m/s in these tests | the envelope's top speed is 0.3 m/s and F2 drives the route at 0.8 of it (corrected 2026-12-04; first written as a 0.4 m/s cruise the plant does not reach) | the commanded cruise is covered; Task 6b widens the qualification to the speeds the given ensembles measure (the arm's swing pushes the wheeled base to 0.46 m/s under a 0.2-0.3 m/s command) |
 
 Measured cost of the check: p99 2.1 ms a call at R4's door with the site's 604 boxes (control period 20 ms).
+
+## Task 6b: before the stop check is wired (2026-12-04)
+
+The perception and plant reviews of 2026-12-02 were checked against the code and the run logs; what held is fixed here
+(plan, Amendment 1). Steps still open are marked.
+
+### The stop check qualified at the speeds the stack produces
+
+Measured first from the given ensembles' logs (540 runs, 1.4 million cycles): every arm joint's reference reaches its
+0.6 rad/s limit at some time (a joint at 0.5 rad/s or more in 0.53 % of the cycles). B5 never commands more than the
+envelope's 0.3 m/s, but the measured base speed reaches 0.46 m/s: the realistic plant drives the base through its wheels'
+contact, and a fast arm swing pushes it (door then beam seed 5 at 46.3 s: 0.459 m/s while turning at 0.235 rad/s, a
+joint at 0.42 rad/s; no contact in those cycles). The stop check sweeps from the executed speed where it exceeds the
+command.
+
+The qualification (`test_stop_check_qualification.cpp`, rewritten in step 6b) takes the check's bounds from the session
+itself (`Session::stop_check_config`: B5's configuration after the plant's tracking-model substitution, the bench's
+limits, 0.02 s plus the profile's 0.03 s command delay) and compares the plant with the check's own sweep of the hold
+(`mmm::hold_path`). The plant stops its turn much sooner than the check's yaw braking for the distance it drives, and
+brakes its speed harder, so its stop runs straighter than the swept turn. The check therefore sweeps a turning start
+twice, with its turn and with its turn stopped at once, and near an obstacle (within the margin plus 1.6 m times half
+the turn) three stops between as well (the turn's motion scaled to 1/4, 1/2, 3/4): a stop between two swept ones is not
+covered by construction, and against the two alone the plant's stops left them by up to 8 mm. The base is compared by
+body points: the corners of the robot's collision boxes (the arm at its pose at the hold), in plan view, against the
+same points along any of the five sweeps. The joints are compared at their extremes over the hold: each joint (a moving joint ahead along its reference's direction and
+back from where it stood, a joint at rest, below 1 mrad/s, any motion). The plant's travel beyond the sweep, summed at
+the robot's farthest point (1.6 m for the yaw and every joint), must stay within 5 mm, half the check's 1 cm margin
+(the other half is also the sweep's sampling allowance: it judges distances 2 cm of travel apart). A joint's lever is
+the most a panel corner moves per radian of it (from the arm's Jacobian at the hold), the yaw's 1.6 m.
+
+| Case | Braking from | Runs | Travel beyond the check's sweep, worst |
+|---|---|---:|---|
+| Base, the open yard | 0.15, 0.25 m/s and the cruise (to 0.26 m/s) | 30 | 1.7 mm (the arm's: a wrist joint deflects while the base brakes) |
+| Yaw, a turn in place | 0.2 and 0.4 rad/s (to 0.43) | 20 | 3.0 mm (most of it the arm's: joint 2 deflects 1.0 mrad at a 1.01 m lever while the turn brakes) |
+| Arm, the right-swing gate | a joint at 0.1 rad/s | 10 | 1.6 mm |
+| Arm, door then beam | a joint at 0.3 rad/s (seeds 1-10), 0.5 (seeds 4, 6, 8, 14, 19), 0.6 (seed 14) | 16 | 0.7 mm |
+| Base, yaw and arm while the arm pushes the base | door then beam: seeds 1, 6, 7, 17 at a joint of 0.4 rad/s and the base above 0.30 m/s; seed 5 at 46.3 s (0.459 m/s, yaw -0.235); seed 6 at 41.8 s (0.381, 0.190, a joint at 0.50); seed 14 at 31.9 s (0.314, a joint at 0.60); the worker cell's seed 15 at 74.6 s (a joint at 0.60 while turning at 0.16 rad/s, nearly at rest) | 8 | 2.9 mm, the base's (8.0 mm against the two sweeps alone: door then beam seed 6 at 41.8 s) |
+
+No substep contact in any case. What the check does not model takes the most: stops between its swept ones, the base's
+drift across its heading against the map's sideslip (1.9 mm left where the map predicts 7 mm right at 0.459 m/s) and
+the arm's deflection while the base brakes (the check keeps resting joints still; joint 2 deflects 1.0 mrad). The
+tightest case leaves 2 mm of the 5 mm. Cost: about 2.75 ms a call with the two sweeps; at R4's door, where an obstacle
+is near and the three between run, p50 7.1 and p99 about 9 ms; an opposing command there (7 sweeps) p50 8.6 ms, and up
+to 10 sweeps, about 12 ms, when both of its starts come near (B5's period is 20 ms). The robot's own clearance and the
+floor's do not call the stops between. Task 7 measures the cost in the loop. The yaw the check sweeps before and after step 6b's fix (below), against the plant: door
+then beam seed 7 (0.079 rad/s) 4.5 and 7.3 mrad against 4.3; seed 5 (-0.235 rad/s) 32.7 and 39.8 against 24.7; a turn
+in place at 0.43 rad/s 101 and 115 against 73. The plant brakes its yaw faster than the check's 1 rad/s², so the
+qualification passes either way; a unit test pins the fix (`StopCheck.AnExecutedTurnIsTheRobotsMotionNotACommand`).
+
+The e3 straight gap's strongest moment (seed 14 at 97.1 s: 0.399 m/s, yaw 0.207, a joint at 0.6) runs on a recorded
+route, which a cancel cannot hold, and the lattice runs have that combination only near rest
+(`tools/plant/stack_extremes.py --min-arm 0.55 --min-yaw 0.15`: 3 runs, at most 0.061 m/s): a fast arm while turning
+at speed is not qualified. The cases' seeds and moments hold for the closed loop as it is: a change to F2, B5 or the
+routing, or another host, can move them (the test then says so; `stack_extremes.py` measures them again).
+
+### The route layer (step 1, four review rounds)
+
+The route planner's map follows the perception's layer (Task 4). Since Task 6b (commits da110bcd, d65b6f50, a485a155,
+cff3c27d):
+
+- The robot's own footprint (grown 1.77 cm) at its yaw is left out of the map, so a re-plan never starts inside an
+  obstacle confirmed late.
+- At a search's start, also the cells its footprint sweeps in the turn in place to the heading Smac starts from (the
+  nearest of the lattice's 16, up to 13.3 degrees away) and to the bin its collision checker tests that at (72 bins;
+  the bin is taken in double and handed over as a float, so only the 26.57-degree family is truncated: 26.57 is tested
+  at 25), once at the robot's place and once at its cell's centre (Smac's position, up to 3.5 cm off). That reaches up
+  to about 16.7 cm beyond the hull, 22 cm counting whole cells, against B5's 0.12 m base margin.
+- The cells the search found Occupied in that band, and a ring of one voxel around them in the band, stay out of the map
+  while the robot is on its route's start part (the leading motions whose sweep touches them; 0.18 m beside a body in
+  the tests); when it passes the part's end the map is built without them and the route is checked again.
+- A layer that blocks the tracked route re-plans it. A blocked adoption connector is re-planned at most 3 times from one
+  place, and for at most 12 s of simulated time per goal (1.84 s of braking from 0.46 m/s at 0.25 m/s², three searches
+  of up to 2.2 s, the longest planning hold of checkpoint 1's 240 perceived searches, and 1.5 s of settling).
+- Routing: the re-plan around a refused segment raised the blocking cell's free neighbours to lethal; beside the start
+  some are cells Smac tests the start's first motions on, and the re-plan ended start_occupied. Marks that leave the
+  start no valid first motion are no longer made. 120 probed poses beside a body, run to the goal: 100 reached / 17
+  start_occupied / 1 rejected / 2 other before, 117 / 0 / 1 / 2 after (no pose worse). In the given condition it changes
+  only re-plans that ended start_occupied: 2 of 15327 recorded summaries, both 5B variant runs, none in the baselines.
+
+Cost on the pallet cell (seed 1): 25 layers, 3.5-5.2 ms p50 a layer (at most about 20 ms on a hot host), one planner
+rebuild of about 130 ms for the search after a layer; the start part's computation 1.2 ms beside a body.
+
+Recorded, not fixed (I-C's kind: B5 holds the robot and the goal stalls, no contact):
+
+- A static obstacle confirmed late inside B5's 0.12 m base margin holds the robot, and a route may run through it (the
+  search's start cleared those cells): the goal stalls until `stall_s`. Raised for checkpoint 2.
+- On the start part the kept cells are hidden from the route check; a robot B5 holds there is not re-planned (a
+  re-plan from the held pose would clear the same band). With a body along the flank the part can run the robot's
+  length.
+- An obstacle that grows by more than one voxel between the search and a layer costs a re-plan; beside a body that
+  re-plan can fail the goal.
+
+### Problems, causes, resolutions (Task 6b)
+
+| Problem | Cause | Resolution |
+|---|---|---|
+| A command reversing an axis was never swept: a reverse into an obstacle behind a robot still creeping forward passed | the sweep started from the executed velocity wherever command and execution had opposite signs | a second sweep takes the command on those axes; both must pass (commit 5170bc2a). B5's per-cycle rate clamp had kept the real gap near a centimetre |
+| The panel folded into the upper arm, or a wrist driven into the chassis, counted as no contact | robot geoms collide only through explicit pairs, and only the panel and the base were paired | the generated model pairs the panel with B5's four self links and the distal arm links with the base geoms; the ground truth gains the self-clearance; every qualified pose stays contact-free and the reference logs stay equal (29e12b73) |
+| A full disk could leave a short run log beside a summary that marks the run done | the log writer never checked its stream | a refused write, flush or close is an error (29e12b73); the campaign closes the log before it writes the summary, and a rerun removes an earlier summary first (67d3428a, 757e492b) |
+| Contacts between two 50 Hz samples were invisible to the summaries and the comparison tools | the summary counted the samples only | the summary carries the substep contact count and the robot's smallest self-clearance; every tool counts both, and a resumed campaign redoes a run without the count (67d3428a, 757e492b) |
+| The stop check pushed a measured yaw rate through B5's command-to-motion map again (0.235 rad/s turned as 0.209: its yaw sweep 6.6 mrad short) | the qualification loaded the identity map and re-derived the sweep, so it never saw the plant sessions' map | an executed start is taken back through the inverse turn map; the qualification uses the session's configuration and the check's own hold path (step 6b) |
+| While B5 eased a turn, the check swept the command, below the robot's turn (4.4 mrad short at 0.235 rad/s) | the sign rule compared a measured rate with a command, and under the map a command turns slower than its value | the starts are chosen in command space (`sweep_starts`, step 6b) |
+| The plant's stop ran straighter than any pose the check swept (about 33 mm at the panel's reach for door then beam seed 6 at 41.8 s), while the qualification compared extents and reported 0.1 mm | the plant stops its turn much sooner than the check's 1 rad/s², for the distance it drives, and brakes its speed harder | the check also sweeps a turning start with its turn stopped at once and, near an obstacle, three stops between (a stop between two swept ones can lie outside both: 8 mm against the two, 2.9 mm against the five); the qualification compares body points with those five (step 6b) |
+| A re-plan after a late obstacle beside the robot failed as an invalid start | the robot's own cells were Occupied in the route map, and Smac starts at a lattice heading and tests a bin and a cell centre, not the robot's pose | the route layer leaves out the robot's footprint and, at a search's start, its turn onto Smac's start (da110bcd, d65b6f50) |
+| The route was re-planned at every layer while the robot drove off beside a body | the clearing ended as soon as the robot moved | the cells are kept for the route on its start part (a485a155), then only the search's own obstacle and a voxel ring (cff3c27d) |
+| 17 of 120 goals beside a body failed after the start's clearing | the refusal re-plan marked cells Smac tests the start's first motions on | routing's re-plan spares those marks (cff3c27d) |
+| A coarsened box reaching far into free space was never a phantom (it lay within 0.15 m of an obstacle) | the audit judged boxes only by their distance to an obstacle | per run: the largest reach of a box corner beyond the nearest unknown obstacle, and the boxes' volume outside the obstacles grown by the tolerance (f7a1fed1) |
