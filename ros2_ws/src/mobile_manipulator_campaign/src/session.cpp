@@ -393,6 +393,7 @@ void Session::reset(const std::string & scenario, const std::string & bag, std::
     timeout = bench.scene().scenario->at("timeout_s").get<double>();
   plant->reset(setup, start_new, seed);
   plant->set_feed_movers(!perceived);
+  plant->plant().set_movers_yield(config_.movers_yield);  // Task 9's stress case when false
   if (config_.lidar) plant->plant().enable_lidar();
   auto b5 = mmm::build_controller(c.b5_config, bench.limits(), bench.urdf(), bench.payload(), 50.0, config_.diagnostics,
                                  config_.row_trace ? kRowTracePeriodS : 0.0, config_.row_trace_all_stages);
@@ -509,7 +510,14 @@ void Session::reset(const std::string & scenario, const std::string & bag, std::
       const int geom = mj_name2id(plant->plant().model(), mjOBJ_GEOM, ("scenario/" + box.name).c_str());
       hidden.push_back({box.name, box.center - half, box.center + half, geom});
     }
-    audit = std::make_unique<PerceptionAudit>(std::move(hidden));
+    // Task 9: the movers, judged against the tracks
+    std::vector<TrueMover> movers;
+    const auto geoms = plant->plant().mover_geoms();
+    for (const auto & m : setup.movers) {
+      const auto it = std::find_if(geoms.begin(), geoms.end(), [&](const auto & g) { return g.first == m.name; });
+      movers.push_back({m.name, m.size, it == geoms.end() ? -1 : it->second});
+    }
+    audit = std::make_unique<PerceptionAudit>(std::move(hidden), 0.15, std::move(movers));
   }
 
   // perception plan Task 7: the stop check, with the bounds stop_check_config() gives (built here: nothing below throws)
@@ -647,7 +655,7 @@ void Session::reset(const std::string & scenario, const std::string & bag, std::
                                   {"lidar", config_.lidar},
                                   {"perception", config_.perception == PerceptionCondition::Perceived ? "perceived" : "given"},
                                   {"map_error", map_error_json(config_.map_error)},
-                                  {"stop_check", config_.stop_check},
+                                  {"stop_check", config_.stop_check}, {"movers_yield", config_.movers_yield},
                                   {"scan_decimation", config_.scan_decimation},
                                   {"timeout_s", timeout_s_},
                                   {"iteration_budget", config_.iteration_budget},
@@ -1049,6 +1057,10 @@ bool Session::execute_cycle(bool holding)
   const double executed = now_s() - wall0;
   wall_s_ += executed;
   execution_wall_s_ += executed;  // a goal's wall_s counts execution work only (Task 14 review M1)
+  if (audit_) {  // Task 9: the movers against the tracks the planners have, every cycle
+    const auto & truth = plant_->plant().true_state();
+    audit_->on_world(time(), plant_->plant().mover_positions(), feed_->tracks(), Eigen::Vector2d(truth.base.x, truth.base.y));
+  }
   if (audit_ && feed_->applied() != audit_applied_) {  // Task 5: what the planners got this cycle, judged
     audit_->on_applied(time(), feed_->boxes());
     audit_applied_ = feed_->applied();
@@ -1320,6 +1332,7 @@ bool Session::stop_check_guard(double t, const mmm::State & x, const mmm::CycleO
     r.reason = std::string("error: ") + e.what();
   }
   note_stop_check(t, r, !r.ok, wall0);
+  if (!r.ok && audit_) audit_->on_hold(r.obstacle);  // Task 9: a refusal by a box a worker left behind
   // Amendment 1: requested after the cycle (advance), not inside the stepper's
   if (!r.ok && config_.generated_routes) stop_record_.replan(t, blocks_the_route_band(stepper_->world(), r.obstacle));
   return r.ok;

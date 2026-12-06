@@ -136,3 +136,56 @@ TEST(PerceptionFeed, RefusesWhatDoesNotEndLaterAndResets)
   feed.push(update(0.5, {"perceived/9"}));  // a reset feed starts its clock again
   EXPECT_THROW(mmc::PerceptionFeed(-0.1), std::invalid_argument);
 }
+
+// plan Task 9: the tracks reach the planners' world as movers
+namespace
+{
+mper::PerceptionUpdate with_track(double t, const std::string & name, const Vector3d & center, const Vector3d & velocity)
+{
+  mper::PerceptionUpdate u = update(t, {});
+  mper::Track track;
+  track.name = name;
+  track.center = center;
+  track.size = Vector3d(0.5, 0.5, 1.8);
+  track.velocity = velocity;
+  track.stamp = t;
+  u.tracks.push_back(track);
+  return u;
+}
+const mmm::ObstacleBox * mover(const std::vector<mmm::ObstacleBox> & movers, const std::string & name)
+{
+  for (const auto & m : movers)
+    if (m.name == name) return &m;
+  return nullptr;
+}
+}  // namespace
+
+TEST(PerceptionFeed, TracksBecomeMoversWithTheirVelocity)
+{
+  // a track applied after the latency is a mover of the planners' world, predicted from its stamp by its own velocity
+  // (not differenced from samples). Mutant: the track left out
+  mmc::PerceptionFeed feed(0.1);
+  mmm::World world = with_wall();
+  feed.push(with_track(2.0, "track/3", Vector3d(3.0, -1.0, 0.9), Vector3d(0.0, 0.8, 0.0)));
+  feed.apply(world, 2.1);
+  const auto movers = world.movers_at(0.5, 2.1);
+  const auto * m = mover(movers, "track/3");
+  ASSERT_NE(m, nullptr);
+  EXPECT_LT((m->pose.translation() - Vector3d(3.0, -1.0 + 0.8 * 0.6, 0.9)).norm(), 1e-9);
+  EXPECT_LT((m->size - Vector3d(0.5, 0.5, 1.8)).norm(), 1e-12);
+  EXPECT_EQ(feed.tracks().size(), 1u);
+}
+
+TEST(PerceptionFeed, EndedTracksAreRemoved)
+{
+  // the next update no longer has the track: it leaves the world at once (not after the movers' staleness). Mutant:
+  // the ended track kept
+  mmc::PerceptionFeed feed(0.1);
+  mmm::World world = with_wall();
+  feed.push(with_track(2.0, "track/3", Vector3d(3.0, -1.0, 0.9), Vector3d(0.0, 0.8, 0.0)));
+  feed.apply(world, 2.1);
+  feed.push(update(2.1, {}));
+  feed.apply(world, 2.2);
+  EXPECT_EQ(mover(world.movers_at(0.0, 2.2), "track/3"), nullptr);
+  EXPECT_TRUE(feed.tracks().empty());
+}

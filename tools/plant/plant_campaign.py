@@ -34,7 +34,7 @@ def runs_of(cells, seeds, mode, kinds=("f2", "b5"), lidar=False, timeout_s=None,
             b5_config=None, start_nudge=None, seed_list=None, cells_only=None, diagnostics=False,
             tracking_model=None, tracking_adaptation=None, profile_timing=False, row_trace=False, medium_config=None,
             routes="recorded", prediction=False, seed_detail=False, iteration_budget=None, perception="given",
-            stop_check=False, scan_decimation=None, route_approach=None, row_trace_all=False):
+            stop_check=False, scan_decimation=None, route_approach=None, row_trace_all=False, movers_no_yield=False):
     """One run per cell, seed (1..seeds) and kind: its directory name and the binary's arguments (but --out). A
     `profile` variant (the grip ensemble) or a `b5_config` variant (E1) is passed to every run, its `tag` in the run
     names; `start_nudge` (rad, E1's twins) is added to every run's start yaw and marks the runs `twin` (name suffix
@@ -53,7 +53,8 @@ def runs_of(cells, seeds, mode, kinds=("f2", "b5"), lidar=False, timeout_s=None,
     (--perception perceived: unknown obstacles and movers reach the planners through the lidar only; needs `lidar`, takes
     no recorded bag), `stop_check` (--stop-check) and `scan_decimation` (--scan-decimation N: every N-th scan into the
     log) go to every run; a cell's `map_error` (a list of {box, dx, dy}) moves the plant's copy of a known scenario box
-    (--map-error BOX:DX,DY each). These conditions are told apart by the output directory, not by a tag. Passage approach:
+    (--map-error BOX:DX,DY each). Task 9: `movers_no_yield` (--movers-no-yield, the stress case: movers walk on whatever
+    the robot does). These conditions are told apart by the output directory, not by a tag. Passage approach:
     `route_approach` (a repository-relative settings file, --route-approach) goes to every lattice run and needs a `tag`."""
     if perception not in ("given", "perceived"):
         raise ValueError(f"perception {perception!r}: given|perceived")
@@ -156,6 +157,8 @@ def runs_of(cells, seeds, mode, kinds=("f2", "b5"), lidar=False, timeout_s=None,
                     args += ["--scan-decimation", str(scan_decimation)]
                 if stop_check:
                     args.append("--stop-check")
+                if movers_no_yield:
+                    args.append("--movers-no-yield")
                 for offset in cell.get("map_error", []):
                     args += ["--map-error", f"{offset['box']}:{float(offset['dx'])},{float(offset['dy'])}"]
                 name = (f"{cell['cell']}-{kind}-{mode}" + ("-lattice" if routes == "lattice" else "") + (f"-{tag}" if tag else "")
@@ -426,7 +429,7 @@ def run(args):
                    medium_config=args.medium_config, routes=args.routes, prediction=args.prediction,
                    seed_detail=args.seed_detail, iteration_budget=args.iteration_budget, perception=args.perception,
                    stop_check=args.stop_check, scan_decimation=args.scan_decimation, route_approach=args.route_approach,
-                   row_trace_all=args.row_trace_all)
+                   row_trace_all=args.row_trace_all, movers_no_yield=args.movers_no_yield)
     left = pending(runs, ROOT / out, args.container)
     print(f"{len(runs)} runs, {len(runs) - len(left)} already done", flush=True)
     try:
@@ -478,6 +481,8 @@ def main():
                    help="perceived: unknown obstacles and movers through the lidar only (needs --lidar; perception phase)")
     r.add_argument("--stop-check", action="store_true", help="the whole-body stop check on every command (perception phase)")
     r.add_argument("--scan-decimation", type=int, help="every N-th scan into the run log (perception phase)")
+    r.add_argument("--movers-no-yield", action="store_true",
+                   help="movers walk on whatever the robot does (perception Task 9's stress case)")
     r.add_argument("--out", required=True)
     t = sub.add_parser("table")
     t.add_argument("--out", required=True)

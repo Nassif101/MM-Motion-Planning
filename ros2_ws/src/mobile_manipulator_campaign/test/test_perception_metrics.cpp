@@ -98,3 +98,91 @@ TEST(PerceptionAudit, MeasuresHowFarTheBoxesReachBeyondTheObstacles)
   audit.on_applied(3.2, {box("perceived/1", Vector3d(2.85, -7.0, 1.20), Vector3d(3.15, -4.0, 1.45))});
   EXPECT_NEAR(audit.summary().at("excess_m3_max").get<double>(), 1.632 - 0.66, 1e-9);
 }
+
+// --- plan Task 9: the workers ---
+namespace
+{
+const mmc::TrueMover kWorker{"worker", Vector3d(0.5, 0.5, 1.8), 43};
+mper::Track track(const std::string & name, const Vector3d & center, const Vector3d & velocity, double stamp)
+{
+  mper::Track t;
+  t.name = name;
+  t.center = center;
+  t.size = Vector3d(0.5, 0.5, 1.8);
+  t.velocity = velocity;
+  t.stamp = stamp;
+  return t;
+}
+}  // namespace
+
+TEST(PerceptionAudit, TrackErrorsAndTheWorkersDetectionDelay)
+{
+  // a worker walking +y at 0.8 m/s, first seen by the lidar at 1.0 s, tracked from 1.5 s with a box 4 cm off and a
+  // velocity 0.1 m/s off; the track is carried from its stamp by its velocity (as B5 does). Mutant: the track taken at
+  // its stamp (the latency's 0.1 s x 0.8 m/s off)
+  mmc::PerceptionAudit audit({}, 0.15, {kWorker});
+  for (int k = 0; k <= 100; ++k) {  // 0-2 s at 50 Hz
+    const double t = 0.02 * k;
+    const Eigen::Vector2d at(3.0, -1.0 + 0.8 * t);
+    if (std::abs(t - 1.0) < 1e-9) audit.on_scan(t, labels({43}));
+    std::vector<mper::Track> tracks;
+    if (t >= 1.5 - 1e-9) tracks.push_back(track("track/7", Vector3d(3.04, -1.0 + 0.8 * (t - 0.1), 0.9), Vector3d(0.0, 0.9, 0.0), t - 0.1));
+    audit.on_world(t, {{"worker", at}}, tracks, Eigen::Vector2d(0.0, -1.0));
+  }
+  const auto s = audit.summary();
+  EXPECT_NEAR(s.at("workers").at("worker").at("first_return_s").get<double>(), 1.0, 1e-9);
+  EXPECT_NEAR(s.at("workers").at("worker").at("detection_delay_s").get<double>(), 0.5, 1e-9);
+  // at t the track is at y(t - 0.1) + 0.9 x 0.1: 1 cm ahead along y, 4 cm off in x
+  EXPECT_NEAR(s.at("track_position_error_m").at("mean").get<double>(), std::hypot(0.04, 0.01), 1e-6);
+  EXPECT_NEAR(s.at("track_velocity_error_mps").at("p95").get<double>(), 0.1, 1e-6);
+  EXPECT_EQ(s.at("ghost_tracks"), 0);
+}
+
+TEST(PerceptionAudit, ATrackOnNoWorkerIsAGhost)
+{
+  // a track 2 m from the only worker matches none: a ghost track (counted once by name). Mutant: no match radius
+  mmc::PerceptionAudit audit({}, 0.15, {kWorker});
+  for (int k = 0; k < 5; ++k)
+    audit.on_world(0.02 * k, {{"worker", Eigen::Vector2d(3.0, 0.0)}}, {track("track/2", Vector3d(3.0, 2.0, 0.9), Vector3d::Zero(), 0.0)},
+                   Eigen::Vector2d(0.0, 0.0));
+  const auto s = audit.summary();
+  EXPECT_EQ(s.at("ghost_tracks"), 1);
+  EXPECT_EQ(s.at("ghost_track_names").at(0), "track/2");
+  EXPECT_EQ(s.at("track_position_error_m").at("samples"), 0);
+}
+
+TEST(PerceptionAudit, GhostBoxOnAWorkersPath)
+{
+  // the plan's GhostBoxOnAWorkersPath: a worker walks from y = -1 to y = 1; a perceived box where it was at y = -1 (what
+  // it left behind) is a ghost, and a refusal by it a ghost hold; a box on the worker where it stands now is the worker
+  // perceived (not a ghost), and a box on the pallet (an unknown obstacle) is the pallet's. Mutant: the worker's
+  // current place counted
+  mmc::PerceptionAudit audit({kPallet}, 0.15, {kWorker});
+  for (int k = 0; k <= 50; ++k)  // 1 s at 2 m/s
+    audit.on_world(0.02 * k, {{"worker", Eigen::Vector2d(3.0, -1.0 + 2.0 * 0.02 * k)}}, {}, Eigen::Vector2d(0.0, 0.0));
+  audit.on_applied(1.0, {box("perceived/1", Vector3d(2.8, -1.1, 0.05), Vector3d(3.2, -0.9, 1.5)),
+                         box("perceived/2", Vector3d(2.8, 0.9, 0.05), Vector3d(3.2, 1.1, 1.5)),
+                         box("perceived/3", Vector3d(-0.5, -5.8, 0.05), Vector3d(0.5, -5.2, 0.9))});
+  audit.on_hold("perceived/1");
+  audit.on_hold("perceived/2");
+  const auto s = audit.summary();
+  EXPECT_EQ(s.at("ghost_boxes"), 1);
+  EXPECT_EQ(s.at("ghost_box_names").at(0), "perceived/1");
+  EXPECT_EQ(s.at("ghost_holds"), 1);
+  EXPECT_EQ(s.at("phantom_boxes"), 0) << "the ghost and the worker perceived are no phantoms";
+}
+
+TEST(PerceptionAudit, AWorkerNearTheRobotWithoutATrackIsCounted)
+{
+  // the near field (the Task 8 review's M7): a worker 1 m from the robot's base for 1 s without a track, then 1 s with
+  // one, then 3 m away without: 1 s untracked near. Mutant: the time counted at any distance
+  mmc::PerceptionAudit audit({}, 0.15, {kWorker});
+  for (int k = 0; k <= 150; ++k) {
+    const double t = 0.02 * k;
+    const Eigen::Vector2d at(t < 2.0 ? 1.0 : 3.0, 0.0);
+    std::vector<mper::Track> tracks;
+    if (t >= 1.0 && t < 2.0) tracks.push_back(track("track/1", Vector3d(at.x(), at.y(), 0.9), Vector3d::Zero(), t));
+    audit.on_world(t, {{"worker", at}}, tracks, Eigen::Vector2d(0.0, 0.0));
+  }
+  EXPECT_NEAR(audit.summary().at("untracked_near_s").get<double>(), 1.0, 0.021);
+}

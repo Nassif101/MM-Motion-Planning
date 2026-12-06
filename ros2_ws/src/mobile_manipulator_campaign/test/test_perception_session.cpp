@@ -221,15 +221,30 @@ TEST(Session, PerceivedFramesCarryThePerceptionsCountsAndRunsRepeatExactly)
   EXPECT_EQ(stats.at("tracks").get<int>(), 0);
 }
 
-TEST(Session, APerceivedWalkingWorkerIsTracked)
+TEST(Session, PerceivedWorkerReachesB5AsATrack)
 {
-  // plan Task 8: the worker crossing the lane is seen by the lidar and tracked (the summary counts the tracks the run
-  // confirmed); Task 9 hands the tracks to B5 in place of the ground truth
+  // plan Tasks 8-9: the worker crossing the lane is seen by the lidar and tracked (the summary counts the tracks the run
+  // confirmed); B5's world has it as a "track/*" mover and never the ground truth's mover; the audit matches the track
+  // to the true worker. Mutant: the feed's tracks left out of the world
   mmc::Session s(perceived(true));
   s.reset("v2_worker_crossing_nav", "", std::nullopt, 1);
-  while (s.time() < 15.0 && s.advance()) s.take_events();
-  EXPECT_GE(s.summary().at("perception_stats").at("tracks").get<int>(), 1);
-  EXPECT_EQ(s.summary().value("plant_contacts", -1), 0);
+  bool track_in_world = false;
+  while (s.time() < 15.0 && s.advance()) {
+    s.take_events();
+    if (s.world() == nullptr) continue;
+    for (const auto & m : s.world()->movers_at(0.0, s.time())) {
+      EXPECT_EQ(m.name.rfind("track/", 0), 0u) << m.name << " at " << s.time();
+      track_in_world = track_in_world || m.name.rfind("track/", 0) == 0;
+    }
+  }
+  EXPECT_TRUE(track_in_world);
+  const auto summary = s.summary();
+  EXPECT_GE(summary.at("perception_stats").at("tracks").get<int>(), 1);
+  const auto & audit = summary.at("perception_audit");
+  EXPECT_GT(audit.at("track_position_error_m").at("samples").get<int>(), 10);
+  EXPECT_LT(audit.at("track_position_error_m").at("mean").get<double>(), 0.2);
+  EXPECT_EQ(audit.at("ghost_tracks"), 0);
+  EXPECT_EQ(summary.value("plant_contacts", -1), 0);
 }
 
 TEST(Session, RouteThroughANewObstacleIsReplanned)

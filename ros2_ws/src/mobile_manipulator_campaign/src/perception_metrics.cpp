@@ -16,8 +16,9 @@ double gap(const Eigen::Vector3d & lo_a, const Eigen::Vector3d & hi_a, const Eig
 }
 }  // namespace
 
-PerceptionAudit::PerceptionAudit(std::vector<TrueObstacle> unknown, double tolerance_m)
-: unknown_(std::move(unknown)), tolerance_(tolerance_m), seen_(unknown_.size())
+PerceptionAudit::PerceptionAudit(std::vector<TrueObstacle> unknown, double tolerance_m, std::vector<TrueMover> movers)
+: unknown_(std::move(unknown)), tolerance_(tolerance_m), seen_(unknown_.size()), movers_(std::move(movers)),
+  walks_(movers_.size())
 {
   if (!std::isfinite(tolerance_) || tolerance_ < 0.0) throw std::invalid_argument("PerceptionAudit: tolerance >= 0");
 }
@@ -27,6 +28,10 @@ void PerceptionAudit::on_scan(double t_scan_end, const ScanLabels & labels)
   for (std::size_t i = 0; i < unknown_.size(); ++i) {
     if (seen_[i].first_return || unknown_[i].geom < 0) continue;
     if (std::find(labels.geom.begin(), labels.geom.end(), unknown_[i].geom) != labels.geom.end()) seen_[i].first_return = t_scan_end;
+  }
+  for (std::size_t m = 0; m < movers_.size(); ++m) {
+    if (walks_[m].first_return || movers_[m].geom < 0) continue;
+    if (std::find(labels.geom.begin(), labels.geom.end(), movers_[m].geom) != labels.geom.end()) walks_[m].first_return = t_scan_end;
   }
 }
 
@@ -57,6 +62,10 @@ void PerceptionAudit::on_applied(double t, const std::vector<mobile_manipulator_
   }
   excess_m3_max_ = std::max(excess_m3_max_, excess);
   if (total > 0.0) excess_share_max_ = std::max(excess_share_max_, excess / total);
+  // a box on an unknown obstacle is its; one on no unknown obstacle is the mover it lies on where the mover is now (the
+  // worker perceived), a ghost on a mover's path but not where it is now (Task 9: what a worker left behind), else a
+  // phantom (known geometry or the robot)
+  ghosts_now_.clear();
   for (const auto & box : boxes) {
     bool on_obstacle = false;
     for (std::size_t i = 0; i < unknown_.size(); ++i) {
@@ -64,8 +73,73 @@ void PerceptionAudit::on_applied(double t, const std::vector<mobile_manipulator_
       on_obstacle = true;
       if (!seen_[i].first_box) seen_[i].first_box = t;
     }
-    if (!on_obstacle) phantoms_.insert(box.name);
+    if (on_obstacle) continue;
+    bool on_mover = false, on_path = false;
+    for (std::size_t m = 0; m < movers_.size(); ++m) {
+      if (!walks_[m].placed || box.box.lo.z() > movers_[m].size.z()) continue;
+      const Eigen::Vector2d half = 0.5 * movers_[m].size.head<2>();
+      const auto overlaps = [&](const Eigen::Vector2d & c) {
+        return ((box.box.lo.head<2>() - (c + half)).array() < 0.0).all() && ((c - half - box.box.hi.head<2>()).array() < 0.0).all();
+      };
+      on_mover = on_mover || overlaps(walks_[m].now);
+      on_path = on_path || std::any_of(walks_[m].path.begin(), walks_[m].path.end(), overlaps);
+    }
+    if (on_mover) continue;
+    if (on_path) {
+      ghost_boxes_.insert(box.name);
+      ghosts_now_.insert(box.name);
+    } else {
+      phantoms_.insert(box.name);
+    }
   }
+}
+
+void PerceptionAudit::on_world(double t, const std::vector<std::pair<std::string, Eigen::Vector2d>> & movers,
+                               const std::vector<mobile_manipulator_perception::Track> & tracks, const Eigen::Vector2d & robot)
+{
+  const double dt = any_world_ ? std::max(0.0, t - last_world_t_) : 0.0;
+  any_world_ = true;
+  last_world_t_ = t;
+  std::vector<Eigen::Vector2d> velocity(movers_.size(), Eigen::Vector2d::Zero());
+  for (const auto & [name, p] : movers) {
+    const auto it = std::find_if(movers_.begin(), movers_.end(), [&](const TrueMover & m) { return m.name == name; });
+    if (it == movers_.end()) continue;
+    Walk & walk = walks_[static_cast<std::size_t>(it - movers_.begin())];
+    walk.now = p;
+    walk.placed = true;
+    if (walk.path.empty() || (walk.path.back() - p).norm() >= 0.05) walk.path.push_back(p);
+    walk.recent.emplace_back(t, p);
+    while (walk.recent.size() > 2 && t - walk.recent.front().first > 0.2) walk.recent.pop_front();
+    const double span = walk.recent.back().first - walk.recent.front().first;
+    if (span > 1e-9) velocity[static_cast<std::size_t>(it - movers_.begin())] = (walk.recent.back().second - walk.recent.front().second) / span;
+  }
+  std::vector<bool> tracked(movers_.size(), false);
+  for (const auto & track : tracks) {
+    // where B5 has the track now: its centre carried from its stamp by its velocity
+    const Eigen::Vector2d at = track.center.head<2>() + track.velocity.head<2>() * (t - track.stamp);
+    std::size_t nearest = movers_.size();
+    double best = kMatchM;
+    for (std::size_t m = 0; m < movers_.size(); ++m) {
+      if (!walks_[m].placed) continue;
+      const double d = (at - walks_[m].now).norm();
+      if (d <= best) best = d, nearest = m;
+    }
+    if (nearest == movers_.size()) {
+      ghost_tracks_.insert(track.name);
+      continue;
+    }
+    tracked[nearest] = true;
+    if (!walks_[nearest].first_track) walks_[nearest].first_track = t;
+    position_errors_.push_back(best);
+    velocity_errors_.push_back((track.velocity.head<2>() - velocity[nearest]).norm());
+  }
+  for (std::size_t m = 0; m < movers_.size(); ++m)
+    if (walks_[m].placed && !tracked[m] && (walks_[m].now - robot).norm() <= kNearM) untracked_near_s_ += dt;
+}
+
+void PerceptionAudit::on_hold(const std::string & obstacle)
+{
+  if (ghosts_now_.count(obstacle)) ++ghost_holds_;
 }
 
 nlohmann::json PerceptionAudit::summary() const
@@ -83,8 +157,45 @@ nlohmann::json PerceptionAudit::summary() const
     if (names.size() == 16) break;
     names.push_back(name);
   }
-  return {{"phantom_boxes", phantoms_.size()}, {"phantom_names", names}, {"first_return_s", first_return},
-          {"first_box_s", first_box}, {"detection_delay_s", delay}, {"overreach_max_m", overreach_max_},
-          {"excess_m3_max", excess_m3_max_}, {"excess_share_max", excess_share_max_}};
+  nlohmann::json out = {{"phantom_boxes", phantoms_.size()}, {"phantom_names", names}, {"first_return_s", first_return},
+                        {"first_box_s", first_box}, {"detection_delay_s", delay}, {"overreach_max_m", overreach_max_},
+                        {"excess_m3_max", excess_m3_max_}, {"excess_share_max", excess_share_max_}};
+  if (movers_.empty()) return out;
+  // Task 9
+  const auto value = [](const std::optional<double> & v) { return v ? nlohmann::json(*v) : nlohmann::json(nullptr); };
+  nlohmann::json workers = nlohmann::json::object();
+  for (std::size_t m = 0; m < movers_.size(); ++m) {
+    const Walk & w = walks_[m];
+    workers[movers_[m].name] = {{"first_return_s", value(w.first_return)}, {"first_track_s", value(w.first_track)},
+                                {"detection_delay_s", w.first_return && w.first_track
+                                                        ? nlohmann::json(*w.first_track - *w.first_return) : nlohmann::json(nullptr)}};
+  }
+  const auto stats = [](std::vector<double> v) {
+    if (v.empty()) return nlohmann::json{{"mean", nullptr}, {"p95", nullptr}, {"samples", 0}};
+    std::sort(v.begin(), v.end());
+    double sum = 0.0;
+    for (const double x : v) sum += x;
+    return nlohmann::json{{"mean", sum / static_cast<double>(v.size())},
+                          {"p95", v[std::min(v.size() - 1, static_cast<std::size_t>(0.95 * static_cast<double>(v.size())))]},
+                          {"samples", v.size()}};
+  };
+  const auto first16 = [](const std::set<std::string> & s) {
+    nlohmann::json a = nlohmann::json::array();
+    for (const auto & n : s) {
+      if (a.size() == 16) break;
+      a.push_back(n);
+    }
+    return a;
+  };
+  out["workers"] = workers;
+  out["track_position_error_m"] = stats(position_errors_);
+  out["track_velocity_error_mps"] = stats(velocity_errors_);
+  out["ghost_tracks"] = ghost_tracks_.size();
+  out["ghost_track_names"] = first16(ghost_tracks_);
+  out["ghost_boxes"] = ghost_boxes_.size();
+  out["ghost_box_names"] = first16(ghost_boxes_);
+  out["ghost_holds"] = ghost_holds_;
+  out["untracked_near_s"] = untracked_near_s_;
+  return out;
 }
 }  // namespace mobile_manipulator_campaign

@@ -343,6 +343,7 @@ void Plant::update_movers(double t)
     mj_kinematics(m_, d_);
     bool blocked = false;
     for (int g : robot_geoms_) {
+      if (!movers_yield_) break;  // Task 9's stress case: it walks on
       if (mj_geomDistance(m_, d_, mover.geom, g, kMoverStandOffM, nullptr) < kMoverStandOffM) {
         blocked = true;
         break;
@@ -475,6 +476,13 @@ GroundTruth Plant::ground_truth() const
     if (dist < cap) truth.min_self_clearance_m = dist;
   }
   return truth;
+}
+
+std::vector<std::pair<std::string, int>> Plant::mover_geoms() const
+{
+  std::vector<std::pair<std::string, int>> out;
+  for (const Mover & mover : movers_) out.emplace_back(mover.motion.spec().name, mover.geom);
+  return out;
 }
 
 std::vector<std::pair<std::string, Eigen::Vector2d>> Plant::mover_positions() const

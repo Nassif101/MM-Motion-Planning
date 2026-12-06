@@ -45,6 +45,12 @@ public:
   // ground_truth() reports, taken at every substep: a touch between two control samples counts).
   long substep_contacts() const { return substep_contacts_; }
   std::vector<std::pair<std::string, Eigen::Vector2d>> mover_positions() const;
+  // Perception plan Task 9: each mover's geom (a lidar return's label), by name.
+  std::vector<std::pair<std::string, int>> mover_geoms() const;
+  // Perception plan Task 9 (Amendment 1's stress case): false, movers walk on whatever the robot does (the stand-off
+  // no longer holds them); true (the default, Unity's ScenarioMover): they wait while the robot is within it. Kept
+  // across resets.
+  void set_movers_yield(bool yield) { movers_yield_ = yield; }
   struct MoverStatus
   {
     std::string name;
@@ -109,6 +115,7 @@ private:
     double height = 0.0;
   };
   std::vector<Mover> movers_;
+  bool movers_yield_ = true;
   long steps_ = 0;
   long substep_contacts_ = 0;
   PlantState truth_;  // the state now; state_ is it after the state delay

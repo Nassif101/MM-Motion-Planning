@@ -299,6 +299,32 @@ TEST_F(PlantIdeal, MoverHoldsWhileRobotWithinStandOff)
   }
 }
 
+TEST_F(PlantIdeal, AMoverThatDoesNotYieldWalksOn)
+{
+  // perception plan Task 9 (the stress case): told not to yield, the mover of the test above walks its lane at its
+  // speed whatever the robot does: never held, its walk the whole time since its trigger. Mutant: the stand-off kept
+  mmp::ScenarioSetup s;
+  s.name = "not_yielding";
+  mmp::MoverSpec mover;
+  mover.name = "worker";
+  mover.start = {-4.0, -3.0};
+  mover.end = {-4.0, -9.0};
+  mover.size = {0.5, 0.5, 1.8};
+  mover.speed_mps = 0.8;
+  mover.trigger_distance_m = 5.0;
+  s.movers.push_back(mover);
+  plant.set_movers_yield(false);
+  plant.reset(s, {-4.0, -5.5, 0.0}, p.poses.at("carry"), 1);
+  for (int k = 0; k < 250; ++k) plant.step(twist(0.0, 0.0), 0.02);  // 5 s
+  const auto status = plant.mover_status().front();
+  EXPECT_DOUBLE_EQ(status.blocked_s, 0.0);
+  EXPECT_GT(status.walked, 2.5) << "past the robot's place in its lane";
+  ASSERT_EQ(plant.mover_geoms().size(), 1u);
+  EXPECT_EQ(plant.mover_geoms().front().first, "worker");
+  EXPECT_GE(plant.mover_geoms().front().second, 0);
+  plant.set_movers_yield(true);
+}
+
 TEST_F(PlantIdeal, SameSeedSameRun)
 {
   mmp::Plant other{p, SITE_MODEL, mmp::PlantMode::Ideal};

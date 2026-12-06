@@ -102,6 +102,7 @@ struct SessionConfig
   PerceptionCondition perception = PerceptionCondition::Given;  // plant_campaign --perception given|perceived
   std::vector<MapErrorOffset> map_error;  // plant_campaign --map-error BOX:DX,DY (scenario boxes only)
   bool stop_check = false;  // perception plan Task 7: the whole-body stop check on every command (--stop-check)
+  bool movers_yield = true;  // perception plan Task 9: false, movers walk on whatever the robot does (--movers-no-yield)
   // the stop check's clearance margin; below 0 the check's own (StopCheckConfig::margin_m, 0.01 m). For tests and
   // margin studies (perception plan Task 7)
   double stop_check_margin_m = -1.0;

@@ -116,8 +116,32 @@ def rows(given_dir, perceived_dir):
                      for k in ("episodes", "incident_episodes", "holds", "incident_cycles", "replans")}
                     if checks else None,
             "stop_ms_p99": max((c.get("ms_p99", 0.0) for c in checks), default=None),
+            "workers": workers_of(audits),
         })
     return out
+
+
+def workers_of(audits):
+    """Task 9, a cell's runs with movers: the worst run's p95 track position and velocity error, the mean position error
+    over the runs, the median detection delay over every worker seen, the workers the lidar saw but no track matched,
+    the ghost tracks, ghost boxes and ghost holds over the runs, and the longest untracked time near the robot."""
+    with_movers = [a for a in audits if "workers" in a]
+    if not with_movers:
+        return None
+    def values(key, stat):
+        return [a[key][stat] for a in with_movers if a.get(key, {}).get(stat) is not None]
+    walks = [w for a in with_movers for w in a["workers"].values()]
+    delays = [w["detection_delay_s"] for w in walks if w.get("detection_delay_s") is not None]
+    means = values("track_position_error_m", "mean")
+    return {"pos_err_p95": max(values("track_position_error_m", "p95"), default=None),
+            "pos_err_mean": statistics.mean(means) if means else None,
+            "vel_err_p95": max(values("track_velocity_error_mps", "p95"), default=None),
+            "delay_median": statistics.median(delays) if delays else None,
+            "undetected": sum(1 for w in walks if w.get("first_return_s") is not None and w.get("first_track_s") is None),
+            "ghost_tracks": sum(a.get("ghost_tracks", 0) for a in with_movers),
+            "ghost_boxes": sum(a.get("ghost_boxes", 0) for a in with_movers),
+            "ghost_holds": sum(a.get("ghost_holds", 0) for a in with_movers),
+            "untracked_near_s": max((a.get("untracked_near_s", 0.0) for a in with_movers), default=None)}
 
 
 def gate(table):
@@ -146,6 +170,11 @@ def gate(table):
                             f"{r['given'][0]}/{r['given'][1]} given (p = {r['p']:.4f})")
         if r["phantom_boxes"]:
             problems.append(f"{r['cell']}: {r['phantom_boxes']} phantom box(es) on known geometry or the robot")
+        w = r.get("workers")
+        if w and w["ghost_boxes"]:  # Task 9 (anti-goals 2, 4, 5): no box a worker left behind, no hold by one
+            problems.append(f"{r['cell']}: {w['ghost_boxes']} ghost box(es) on a worker's path")
+        if w and w["ghost_holds"]:
+            problems.append(f"{r['cell']}: {w['ghost_holds']} ghost hold(s)")
     return problems
 
 
@@ -177,6 +206,16 @@ def markdown(table):
     stops = [r["stop"] for r in table if r.get("stop") is not None]
     stop_all = f"{sum(x['episodes'] for x in stops)} / {sum(x['incident_episodes'] for x in stops)}" if stops else ""
     lines.append(f"| **all** | {g[0]}/{g[1]} | {p[0]}/{p[1]} | | {"n/a" if any(any(r["no_substep_count"]) for r in table) else sum(r['contact_runs'] for r in table)} | | | | | | | | | {stop_all} |")
+    worker_rows = [r for r in table if r.get("workers")]
+    if worker_rows:  # Task 9: the workers through the lidar
+        lines += ["", "| Cell | Track error mean / p95 (m) | Velocity error p95 (m/s) | Detection (s) | Seen, never tracked | "
+                  "Ghost tracks | Ghost boxes | Ghost holds | Untracked near the robot, longest (s) |",
+                  "|---|---:|---:|---:|---:|---:|---:|---:|---:|"]
+        for r in worker_rows:
+            w = r["workers"]
+            lines.append(f"| {r['cell']} | {fmt(w['pos_err_mean'], 3)} / {fmt(w['pos_err_p95'], 3)} | {fmt(w['vel_err_p95'], 2)} | "
+                         f"{fmt(w['delay_median'], 2)} | {w['undetected']} | {w['ghost_tracks']} | {w['ghost_boxes']} | "
+                         f"{w['ghost_holds']} | {fmt(w['untracked_near_s'], 2)} |")
     return "\n".join(lines)
 
 
