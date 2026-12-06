@@ -124,6 +124,35 @@ TEST(StopCheck, NoStoppingRoomIsAnIncident)
   EXPECT_TRUE(slower.incident);
 }
 
+TEST(StopCheck, AgainstAWorkerACommandNoWorseThanHoldingPasses)
+{
+  // perception Task 8 (D4, the user 2026-12-06): a worker walking at 0.5 m/s into the standing robot, 0.2 m in front
+  // of it, enters the margin whatever the robot does (over a stop of 0.65 s it walks 0.33 m). Backing away at 0.3 m/s
+  // brings it into the margin and into contact later than holding does, over the same window (each robot at rest after
+  // its stop while the worker walks on): it passes. Driving at the worker brings both sooner: refused. Mutant: the
+  // comparison left out (backing away refused). PredictsTracksOverTheSweep has the deep case (a signed distance stops
+  // ordering two sweeps that both overlap the worker)
+  const Vector3d size(0.5, 0.5, 1.8);
+  const double x0 = front() + 0.2 + 0.25;
+  World walking;
+  walking.update_mover("worker", Eigen::Vector2d(x0 + 0.05, 0.0), size, -0.1);
+  walking.update_mover("worker", Eigen::Vector2d(x0, 0.0), size, 0.0);
+  const StopCheck check(model(), bounds());
+  const auto back = check.check(kStart, drive(-0.3), Control::Zero(), walking, 0.0);
+  EXPECT_TRUE(back.ok) << back.reason;
+  EXPECT_EQ(back.obstacle, "worker");
+  EXPECT_LT(back.min_distance_m, 0.01) << "the worker still enters the margin: the comparison let it pass";
+  const auto forward = check.check(kStart, drive(0.3), Control::Zero(), walking, 0.0);
+  EXPECT_FALSE(forward.ok);
+  EXPECT_EQ(forward.obstacle, "worker");
+  // a worker standing 8 cm in front: backing away keeps the margin, driving at it enters the margin and comes closer
+  // than holding (8 cm): refused
+  World standing;
+  standing.update_mover("worker", Eigen::Vector2d(front() + 0.08 + 0.25, 0.0), size, 0.0);
+  EXPECT_TRUE(check.check(kStart, drive(-0.3), Control::Zero(), standing, 0.0).ok);
+  EXPECT_FALSE(check.check(kStart, drive(0.3), Control::Zero(), standing, 0.0).ok);
+}
+
 TEST(StopCheck, TheHoldActsAfterTheTransportDelayAlone)
 {
   // perception checkpoint 2 (the Task 7 review's I3): a refused command's hold is sent in the cycle that refuses it and

@@ -9,6 +9,7 @@
 // taken with the collision model's exact distances: the known and perceived boxes within reach, the movers and tracks
 // predicted to the sample's time, the floor and the robot itself (the panel against its own links). It replaces a
 // base-only command guard and a separate 3D safety check.
+#include <map>
 #include <string>
 #include <utility>
 #include <vector>
@@ -92,8 +93,13 @@ public:
   // swept ones is not covered by construction; the plant's stops are qualified against the five). Every obstacle is
   // judged on its own distance: the sweep must keep margin_m to it; to an obstacle already inside the margin it must
   // never come closer than it is now and, if it moves at all, end at least retreat_m farther away (standing still and
-  // retreating stay possible, sliding along it does not). A value that is not finite fails the check. A refused
-  // command's room: the hold, braking from the executed velocities after hold_delay_s, swept as a start is.
+  // retreating stay possible, sliding along it does not). A mover is judged so too, and where it alone fails a command
+  // that is no worse than holding passes (perception Task 8, D4, the user 2026-12-06: a worker walking into the robot
+  // fails every command, the hold included): the command's sweeps bring each failing mover into the margin and into
+  // contact no sooner than the hold's, both over the same window (each robot at rest after its stop until the command's
+  // sweep ends; the mover keeps walking). A value that is not finite fails the check. A refused command's room: the hold, braking from the executed
+  // velocities after hold_delay_s, swept as a start is (judged as above, without the comparison: holding into a worker's
+  // margin is an incident).
   StopCheckResult check(const State & x, const Control & command, const Control & executed, const World & world,
                         double now) const;
   // Task 7 (review I2): a cycle that holds anyway (no command proposed): the room check() gives a refused command, the
@@ -107,6 +113,11 @@ public:
   const StopCheckConfig & config() const { return config_; }
 
 private:
+  // D4: when a sweep first brings a mover within the margin and into contact (seconds; infinity: never)
+  struct MoverEntry
+  {
+    double margin_at, contact_at;
+  };
   struct Verdict
   {
     bool clear = true;       // every obstacle passes
@@ -118,16 +129,23 @@ private:
     // the smallest distance to a world obstacle (the boxes and movers; not the floor or the robot itself, which a turn
     // does not bring nearer), clear or not
     double obstacle_distance = 0.0;
+    bool movers_only = true;                   // not clear: every failing obstacle is a mover (D4)
+    std::map<std::string, MoverEntry> movers;  // each mover's earliest entries over the sweep (over sweeps_of's sweeps)
   };
   // A start's sweeps: the start, its turn stopped at once and, when a world obstacle comes within margin_m plus lever_m
   // times half the turn of either, between_sweeps stops between; the first that fails, else the closest. Adds the
   // sweeps run to `count`. `delay`: how long the start acts before braking (delay_s, or hold_delay_s for a hold).
+  // `hold_movers` and `until` as for sweep().
   Verdict sweeps_of(const State & x, const Control & start, const World & world, double now, double delay,
-                    int & count) const;
+                    int & count, const std::map<std::string, MoverEntry> * hold_movers = nullptr,
+                    double until = 0.0) const;
   // `paired_yaw_travel`: the yaw travel whose between-sweeps trigger this sweep's obstacle distance is compared with
-  // when larger than its own (the turn stopped at once is judged by its full turn's)
+  // when larger than its own (the turn stopped at once is judged by its full turn's). D4: `hold_movers`, the hold's
+  // earliest entries per mover: a failing mover passes when this sweep enters its margin and contact no sooner;
+  // `until`: the robot rests at its stop until then (the movers keep moving).
   Verdict sweep(const State & x, const Control & start, const World & world, double now, double delay,
-                double paired_yaw_travel = 0.0) const;
+                double paired_yaw_travel = 0.0, const std::map<std::string, MoverEntry> * hold_movers = nullptr,
+                double until = 0.0) const;
   CollisionModel collision_;
   StopCheckConfig config_;
 };

@@ -14,12 +14,17 @@ namespace
 {
 constexpr double kInf = std::numeric_limits<double>::infinity();
 constexpr double kNotWorse = 1e-6;  // a sweep this close to the present clearance does not reduce it
+// D4: at rest after its stop, the robot is sampled this often (a walking mover, 1 m/s, moves 2 cm between samples)
+constexpr double kRestStepS = 0.02;
 
 // One obstacle over the sweep: its distance now, its smallest, its last, and the robot link at the smallest.
 struct Trace
 {
   double present = kInf, smallest = kInf, last = kInf;
   bool at_present = false;  // it existed at the present state
+  bool mover = false;       // one of the world's movers (D4)
+  // D4: when it first comes within the margin and into contact (seconds into the sweep; infinity: never)
+  double margin_at = kInf, contact_at = kInf;
   std::string link;
 };
 
@@ -140,7 +145,8 @@ void StopCheck::set_tracking(const TrackingModel & tracking)
 }
 
 StopCheck::Verdict StopCheck::sweep(const State & x, const Control & start, const World & world, double now,
-                                    double delay, double paired_yaw_travel) const
+                                    double delay, double paired_yaw_travel,
+                                    const std::map<std::string, MoverEntry> * hold_movers, double until) const
 {
   // the known and perceived boxes the sweep can reach: within the robot's reach plus the base's travel
   const double v = std::abs(start(0));
@@ -156,12 +162,14 @@ StopCheck::Verdict StopCheck::sweep(const State & x, const Control & start, cons
   }
 
   std::map<std::string, Trace> traces;  // by obstacle name; "floor" and "self" beside the world's
-  const auto note = [&](const std::string & name, double distance, const std::string & link, bool present) {
+  const auto note = [&](const std::string & name, double distance, const std::string & link, bool present, double t) {
     Trace & trace = traces[name];
     if (present) {
       trace.present = distance;
       trace.at_present = true;
     }
+    if (distance < config_.margin_m) trace.margin_at = std::min(trace.margin_at, t);
+    if (distance < 0.0) trace.contact_at = std::min(trace.contact_at, t);
     if (distance < trace.smallest) {
       trace.smallest = distance;
       trace.link = link;
@@ -169,8 +177,12 @@ StopCheck::Verdict StopCheck::sweep(const State & x, const Control & start, cons
     trace.last = distance;
   };
   const bool moves = (start.array() != 0.0).any();
-  const auto samples = sweep_path(config_, x, start, delay);
+  auto samples = sweep_path(config_, x, start, delay);
   const double yaw_travel = std::abs(std::remainder(samples.back().second(2) - x(2), 2.0 * M_PI));
+  const double stopped = samples.back().first;
+  // D4: at rest at its stop until `until`, the movers walking on
+  for (double t = stopped + kRestStepS; t < until + kRestStepS - 1e-9; t += kRestStepS)
+    samples.emplace_back(std::min(t, until), samples.back().second);
   // The cull (Task 7): past the present state an obstacle is measured only when its lower bound is within a threshold
   // above every value of it the result reads: the margin plus the retreat (whether it passes; a box inside the margin
   // must retreat by retreat_m, so a bound above that settles its last), the between-sweeps trigger (sweeps_of compares
@@ -184,30 +196,32 @@ StopCheck::Verdict StopCheck::sweep(const State & x, const Control & start, cons
   const auto look = [&](const State & at, double t, bool present) {
     const double floor = collision_.floor_distance(at);
     if (std::isfinite(floor)) {
-      note("floor", floor, "panel", present);
+      note("floor", floor, "panel", present, t);
       measured = std::min(measured, floor);
     }
     if (const auto self = collision_.nearest_self(at)) {
-      note("self", self->distance, self->obstacle, present);
+      note("self", self->distance, self->obstacle, present, t);
       measured = std::min(measured, self->distance);
     }
     obstacles.erase(obstacles.begin() + static_cast<std::ptrdiff_t>(statics.size()), obstacles.end());  // then the movers at t
     for (auto & mover : world.movers_at(t, now)) obstacles.push_back(std::move(mover));
     const double below = present ? kInf : std::max(keep, measured);
-    for (const NearestPair & pair : collision_.nearest_each(at, obstacles, below)) {
+    const std::vector<NearestPair> pairs = collision_.nearest_each(at, obstacles, below);
+    for (std::size_t i = 0; i < pairs.size(); ++i) {
+      const NearestPair & pair = pairs[i];
+      if (i >= statics.size()) traces[pair.obstacle].mover = true;
       if (!pair.exact) {
         traces[pair.obstacle].last = pair.distance;
         continue;
       }
-      note(pair.obstacle, pair.distance, pair.link, present);
+      note(pair.obstacle, pair.distance, pair.link, present, t);
       measured = std::min(measured, pair.distance);
     }
   };
   for (std::size_t k = 0; k < samples.size(); ++k) look(samples[k].second, samples[k].first, k == 0);
-  const double t = samples.back().first;
 
   Verdict verdict;
-  verdict.duration = t;
+  verdict.duration = stopped;
   verdict.yaw_travel = yaw_travel;
   verdict.min_distance = kInf;
   verdict.obstacle_distance = kInf;
@@ -224,8 +238,14 @@ StopCheck::Verdict StopCheck::sweep(const State & x, const Control & start, cons
     } else {
       passes = false;  // it would enter the margin
     }
+    if (!passes && trace.mover && hold_movers != nullptr) {  // D4: within its margin and in contact no sooner than holding
+      const auto it = hold_movers->find(name);
+      passes = it != hold_movers->end() && trace.margin_at >= it->second.margin_at && trace.contact_at >= it->second.contact_at;
+    }
+    if (trace.mover) verdict.movers[name] = MoverEntry{trace.margin_at, trace.contact_at};
     if (!passes) {
       verdict.clear = false;
+      verdict.movers_only = verdict.movers_only && trace.mover;
       if (trace.smallest < worst) {
         worst = trace.smallest;
         verdict.link = trace.link;
@@ -246,28 +266,41 @@ StopCheck::Verdict StopCheck::sweep(const State & x, const Control & start, cons
 // 8 mm against the two, 2.9 mm against five. So when a world obstacle comes within the margin plus lever_m times half
 // the turn of either, the stops between are swept as well (the turn's motion scaled evenly).
 StopCheck::Verdict StopCheck::sweeps_of(const State & x, const Control & start, const World & world, double now,
-                                        double delay, int & count) const
+                                        double delay, int & count, const std::map<std::string, MoverEntry> * hold_movers,
+                                        double until) const
 {
   const auto scaled = [&](Control u, double share) {  // the turn's motion times `share`, as a command
     u(1) = turn_command(config_.tracking, share * turn_rate(config_.tracking, u(1)));
     return u;
   };
-  const Verdict full = sweep(x, start, world, now, delay);
+  const Verdict full = sweep(x, start, world, now, delay, 0.0, hold_movers, until);
   ++count;
   Verdict best = full;
+  std::map<std::string, MoverEntry> movers = full.movers;  // each mover's earliest entries over every sweep run
   const auto consider = [&](const Verdict & verdict) {
     ++count;
+    for (const auto & [name, entry] : verdict.movers) {
+      const auto [it, fresh] = movers.try_emplace(name, entry);
+      if (!fresh) {
+        it->second.margin_at = std::min(it->second.margin_at, entry.margin_at);
+        it->second.contact_at = std::min(it->second.contact_at, entry.contact_at);
+      }
+    }
     if (best.clear && (!verdict.clear || verdict.min_distance < best.min_distance)) best = verdict;
   };
-  if (start(1) == 0.0 || !best.clear) return best;
-  const Verdict straight = sweep(x, scaled(start, 0.0), world, now, delay, full.yaw_travel);
+  const auto done = [&]() {
+    best.movers = movers;
+    return best;
+  };
+  if (start(1) == 0.0 || !best.clear) return done();
+  const Verdict straight = sweep(x, scaled(start, 0.0), world, now, delay, full.yaw_travel, hold_movers, until);
   consider(straight);
   const double nearest = std::min(full.obstacle_distance, straight.obstacle_distance);
-  if (!best.clear || nearest >= config_.margin_m + config_.lever_m * full.yaw_travel / 2.0) return best;
+  if (!best.clear || nearest >= config_.margin_m + config_.lever_m * full.yaw_travel / 2.0) return done();
   for (int k = 1; k <= config_.between_sweeps && best.clear; ++k)
     consider(sweep(x, scaled(start, static_cast<double>(k) / (config_.between_sweeps + 1)), world, now, delay,
-                   full.yaw_travel));
-  return best;
+                   full.yaw_travel, hold_movers, until));
+  return done();
 }
 
 StopCheckResult StopCheck::check(const State & x, const Control & command, const Control & executed, const World & world,
@@ -291,6 +324,22 @@ StopCheckResult StopCheck::check(const State & x, const Control & command, const
   if (starts.opposes && proposed.clear) {
     const Verdict other = sweeps_of(x, starts.reversed, world, now, config_.delay_s, count);
     if (!other.clear || other.min_distance < proposed.min_distance) proposed = other;
+  }
+  // D4 (the user 2026-12-06): failing on movers alone, the command passes against them where it is no worse than
+  // holding: it brings each into its margin and into contact no sooner than the hold does (a signed distance cannot
+  // order two sweeps that both overlap a mover: the penetration depth stops growing). The hold's sweeps give each
+  // mover's earliest entries, and the command's sweeps run again judged against them, both with the robot at rest
+  // after its stop until the command's sweep ends (the movers walk on)
+  if (!proposed.clear && proposed.movers_only) {
+    const double until = proposed.duration;
+    const Verdict reference =
+      sweeps_of(x, as_command(config_, executed, true, true), world, now, config_.hold_delay_s, count, nullptr, until);
+    Verdict again = sweeps_of(x, starts.start, world, now, config_.delay_s, count, &reference.movers, until);
+    if (starts.opposes && again.clear) {
+      const Verdict other = sweeps_of(x, starts.reversed, world, now, config_.delay_s, count, &reference.movers, until);
+      if (!other.clear || other.min_distance < again.min_distance) again = other;
+    }
+    proposed = again;
   }
   result.sweeps = count;
   result.ok = proposed.clear;
