@@ -398,6 +398,7 @@ private:
   std::vector<double> route_layer_ms_, route_planner_ms_;
   long perception_boxes_max_ = 0, perception_unexplained_ = 0, route_layers_ = 0, routes_invalidated_ = 0;
   std::set<std::string> perception_tracks_;  // perception plan Task 8: the tracks the tracker confirmed this run
+  long perception_releases_ = 0;             // checkpoint 3: the spots workers that walked off handed back
   // route-layer-5 review m4, route-layer-5b reviews n1 and n2: over the run's searches that ended and were read (a
   // search that went stale, was canceled or was restarted by a layer before its result was read is left out), their
   // re-plans around refused segments and the marks of their refusals left out so that the start keeps a valid first

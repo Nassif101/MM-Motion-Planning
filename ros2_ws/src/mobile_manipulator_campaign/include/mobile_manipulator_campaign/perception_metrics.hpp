@@ -66,11 +66,14 @@ public:
   // outside the unknown obstacles grown by the tolerance, at any update; excess_share_max, that volume over the
   // boxes' whole volume at the same update. Task 9 (with movers): per mover first_return_s, moved_s (when it set off),
   // first_track_s and detection_delay_s (from its first lidar return after it set off to the first track on it the
-  // planners had); ghost_box_longest_s (the longest a ghost box stayed one); track_position_error_m
+  // planners had after it set off, the Task 9 review's M3); ghost_box_longest_s (the longest a ghost box stayed one: a
+  // box on a mover's path, not on the mover now, overlapping a place where a box was on the mover at an earlier update,
+  // the review's M2; places, not names, since the export renames boxes; a box on the path elsewhere is a phantom);
+  // track_position_error_m
   // and track_velocity_error_mps (mean, p95, samples: every cycle, every track matched within kMatchM of a mover's true
   // centre, at the time, with the velocity B5 uses); ghost_tracks (distinct tracks that matched no mover at some
   // cycle) and their names (at most 16); ghost_boxes and names; ghost_holds; untracked_near_s (the time a mover within
-  // kNearM of the robot's base had no track).
+  // kNearM of the robot's base had no track after it set off: a waiting worker is static evidence by design, M3).
   nlohmann::json summary() const;
 
 private:
@@ -98,6 +101,7 @@ private:
   std::vector<double> position_errors_, velocity_errors_;
   std::set<std::string> ghost_tracks_, ghost_boxes_, ghosts_now_;
   std::map<std::string, std::pair<double, double>> ghost_seen_;  // each ghost box's first and last time as a ghost
+  std::vector<std::pair<Eigen::Vector2d, Eigen::Vector2d>> held_;  // where boxes were on a mover (x-y extents)
   long ghost_holds_ = 0;
   double untracked_near_s_ = 0.0, last_world_t_ = 0.0;
   bool any_world_ = false;

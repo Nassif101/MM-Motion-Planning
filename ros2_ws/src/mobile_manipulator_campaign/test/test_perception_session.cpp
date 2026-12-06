@@ -245,6 +245,13 @@ TEST(Session, PerceivedWorkerReachesB5AsATrack)
   EXPECT_LT(audit.at("track_position_error_m").at("mean").get<double>(), 0.2);
   EXPECT_EQ(audit.at("ghost_tracks"), 0);
   EXPECT_EQ(summary.value("plant_contacts", -1), 0);
+  // the Task 9 review's I1: how long the stand-off held each mover, and how far it walked
+  ASSERT_EQ(summary.at("mover_status").size(), 1u);
+  EXPECT_EQ(summary.at("mover_status").at(0).at("name"), "crossing_worker");
+  EXPECT_GE(summary.at("mover_status").at(0).at("blocked_s").get<double>(), 0.0);
+  EXPECT_GT(summary.at("mover_status").at(0).at("walked_m").get<double>(), 0.5);
+  // checkpoint 3: the worker waited in view, so its spot is handed back once its track is born
+  EXPECT_GE(summary.at("perception_stats").at("spot_releases").get<int>(), 1);
 }
 
 TEST(Session, RouteThroughANewObstacleIsReplanned)

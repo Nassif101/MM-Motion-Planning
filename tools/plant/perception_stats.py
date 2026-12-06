@@ -210,7 +210,7 @@ def markdown(table):
     worker_rows = [r for r in table if r.get("workers")]
     if worker_rows:  # Task 9: the workers through the lidar
         lines += ["", "| Cell | Track error mean / p95 (m) | Velocity error p95 (m/s) | Detection (s) | Seen, never tracked | "
-                  "Ghost tracks | Ghost boxes, longest (s) | Ghost holds | Untracked near the robot, longest (s) |",
+                  "Ghost tracks | Ghost boxes, longest (s) | Ghost holds | Untracked near the robot, most in a run (s) |",
                   "|---|---:|---:|---:|---:|---:|---:|---:|---:|"]
         for r in worker_rows:
             w = r["workers"]

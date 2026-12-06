@@ -86,8 +86,16 @@ void PerceptionAudit::on_applied(double t, const std::vector<mobile_manipulator_
       on_mover = on_mover || overlaps(walks_[m].now);
       on_path = on_path || std::any_of(walks_[m].path.begin(), walks_[m].path.end(), overlaps);
     }
-    if (on_mover) continue;
-    if (on_path) {
+    const Eigen::Vector2d lo = box.box.lo.head<2>(), hi = box.box.hi.head<2>();
+    if (on_mover) {
+      if (std::none_of(held_.begin(), held_.end(), [&](const auto & h) { return h.first == lo && h.second == hi; }))
+        held_.emplace_back(lo, hi);
+      continue;
+    }
+    const bool on_held = std::any_of(held_.begin(), held_.end(), [&](const auto & h) {
+      return ((lo - h.second).array() < 0.0).all() && ((h.first - hi).array() < 0.0).all();
+    });
+    if (on_path && on_held) {  // left behind (a box on the path where nothing held the mover is no ghost)
       ghost_boxes_.insert(box.name);
       ghosts_now_.insert(box.name);
       auto [it, fresh] = ghost_seen_.try_emplace(box.name, t, t);
@@ -135,12 +143,12 @@ void PerceptionAudit::on_world(double t, const std::vector<std::pair<std::string
       continue;
     }
     tracked[nearest] = true;
-    if (!walks_[nearest].first_track) walks_[nearest].first_track = t;
+    if (!walks_[nearest].first_track && walks_[nearest].moved) walks_[nearest].first_track = t;  // after it set off (M3)
     position_errors_.push_back(best);
     velocity_errors_.push_back((track.velocity.head<2>() - velocity[nearest]).norm());
   }
   for (std::size_t m = 0; m < movers_.size(); ++m)
-    if (walks_[m].placed && !tracked[m] && (walks_[m].now - robot).norm() <= kNearM) untracked_near_s_ += dt;
+    if (walks_[m].moved && !tracked[m] && (walks_[m].now - robot).norm() <= kNearM) untracked_near_s_ += dt;
 }
 
 void PerceptionAudit::on_hold(const std::string & obstacle)

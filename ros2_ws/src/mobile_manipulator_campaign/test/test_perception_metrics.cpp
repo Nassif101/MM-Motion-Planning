@@ -153,35 +153,44 @@ TEST(PerceptionAudit, ATrackOnNoWorkerIsAGhost)
 
 TEST(PerceptionAudit, GhostBoxOnAWorkersPath)
 {
-  // the plan's GhostBoxOnAWorkersPath: a worker walks from y = -1 to y = 1; a perceived box where it was at y = -1 (what
-  // it left behind) is a ghost, and a refusal by it a ghost hold; a box on the worker where it stands now is the worker
-  // perceived (not a ghost), and a box on the pallet (an unknown obstacle) is the pallet's. Mutant: the worker's
-  // current place counted
+  // the plan's GhostBoxOnAWorkersPath: a worker walks from y = -1 to y = 1; a perceived box where it stood at y = -1,
+  // on it then (what it left behind), is a ghost, and a refusal by it a ghost hold; a box on the worker where it stands
+  // now is the worker perceived (not a ghost), and a box on the pallet (an unknown obstacle) is the pallet's. A box on
+  // its path where no box held it (at y = 0, appearing after it passed) is a phantom (the Task 9 review's M2); a box
+  // renamed by the export where one held it (perceived/5 at y = -1) is a ghost. Mutants: the worker's current place
+  // counted; any box on the path a ghost; ghosts by name
   mmc::PerceptionAudit audit({kPallet}, 0.15, {kWorker});
-  for (int k = 0; k <= 50; ++k)  // 1 s at 2 m/s
+  audit.on_world(0.0, {{"worker", Eigen::Vector2d(3.0, -1.0)}}, {}, Eigen::Vector2d(0.0, 0.0));
+  audit.on_applied(0.0, {box("perceived/1", Vector3d(2.8, -1.1, 0.05), Vector3d(3.2, -0.9, 1.5))});
+  for (int k = 1; k <= 50; ++k)  // 1 s at 2 m/s
     audit.on_world(0.02 * k, {{"worker", Eigen::Vector2d(3.0, -1.0 + 2.0 * 0.02 * k)}}, {}, Eigen::Vector2d(0.0, 0.0));
   audit.on_applied(1.0, {box("perceived/1", Vector3d(2.8, -1.1, 0.05), Vector3d(3.2, -0.9, 1.5)),
                          box("perceived/2", Vector3d(2.8, 0.9, 0.05), Vector3d(3.2, 1.1, 1.5)),
-                         box("perceived/3", Vector3d(-0.5, -5.8, 0.05), Vector3d(0.5, -5.2, 0.9))});
+                         box("perceived/3", Vector3d(-0.5, -5.8, 0.05), Vector3d(0.5, -5.2, 0.9)),
+                         box("perceived/4", Vector3d(2.8, -0.1, 0.05), Vector3d(3.2, 0.1, 1.5)),
+                         box("perceived/5", Vector3d(2.85, -1.05, 0.05), Vector3d(3.15, -0.95, 1.5))});
   audit.on_hold("perceived/1");
   audit.on_hold("perceived/2");
   const auto s = audit.summary();
-  EXPECT_EQ(s.at("ghost_boxes"), 1);
+  EXPECT_EQ(s.at("ghost_boxes"), 2);
   EXPECT_EQ(s.at("ghost_box_names").at(0), "perceived/1");
+  EXPECT_EQ(s.at("ghost_box_names").at(1), "perceived/5");
   EXPECT_EQ(s.at("ghost_holds"), 1);
-  EXPECT_EQ(s.at("phantom_boxes"), 0) << "the ghost and the worker perceived are no phantoms";
+  EXPECT_EQ(s.at("phantom_boxes"), 1) << "the box on the path where no box held the worker";
+  EXPECT_EQ(s.at("phantom_names").at(0), "perceived/4");
 }
 
 TEST(PerceptionAudit, AWorkerNearTheRobotWithoutATrackIsCounted)
 {
-  // the near field (the Task 8 review's M7): a worker 1 m from the robot's base for 1 s without a track, then 1 s with
-  // one, then 3 m away without: 1 s untracked near. Mutant: the time counted at any distance
+  // the near field (the Task 8 review's M7): a worker waits 1 m from the robot's base for 1 s (static evidence by
+  // design, not counted: the Task 9 review's M3), steps 0.2 m and stays 1 s without a track, then 1 s with one, then
+  // 3 m away without: 1 s untracked near. Mutants: the time counted at any distance; the waiting counted
   mmc::PerceptionAudit audit({}, 0.15, {kWorker});
-  for (int k = 0; k <= 150; ++k) {
+  for (int k = 0; k <= 200; ++k) {
     const double t = 0.02 * k;
-    const Eigen::Vector2d at(t < 2.0 ? 1.0 : 3.0, 0.0);
+    const Eigen::Vector2d at(t < 3.0 ? 1.0 : 3.0, t < 1.0 ? -0.2 : 0.0);
     std::vector<mper::Track> tracks;
-    if (t >= 1.0 && t < 2.0) tracks.push_back(track("track/1", Vector3d(at.x(), at.y(), 0.9), Vector3d::Zero(), t));
+    if (t >= 2.0 && t < 3.0) tracks.push_back(track("track/1", Vector3d(at.x(), at.y(), 0.9), Vector3d::Zero(), t));
     audit.on_world(t, {{"worker", at}}, tracks, Eigen::Vector2d(0.0, 0.0));
   }
   EXPECT_NEAR(audit.summary().at("untracked_near_s").get<double>(), 1.0, 0.021);
@@ -191,9 +200,10 @@ TEST(PerceptionAudit, AWaitingWorkerIsTheWorkerPerceivedAndItsDelayRunsFromSetti
 {
   // a worker stands in view at (3, 0) until 3 s, then walks +y at 0.8 m/s; the lidar saw it from 0.1 s and the planners
   // had its track from 4.0 s. Its face's voxels lie a voxel and the noise outside its true footprint: the worker
-  // perceived, no phantom. The delay runs from setting off (1.0 s, not 3.9). Once it has walked off, a box left where it
+  // perceived, no phantom. The delay runs from setting off (moved 5 cm at 3.08 s: 0.92 s, not 3.9), and a track on it
+  // while it waited (1.0-1.2 s) does not end it (the Task 9 review's M3). Once it has walked off, a box left where it
   // stood is a ghost for as long as it stays. Mutants: no tolerance (the face's box a phantom); the delay from the
-  // first return
+  // first return; the first track at any time
   mmc::PerceptionAudit audit({}, 0.15, {kWorker});
   audit.on_scan(0.1, labels({43}));
   const mper::PerceivedBox face = box("perceived/1", Vector3d(2.65, -0.25, 0.05), Vector3d(2.75, 0.25, 1.8));
@@ -202,6 +212,7 @@ TEST(PerceptionAudit, AWaitingWorkerIsTheWorkerPerceivedAndItsDelayRunsFromSetti
     const Eigen::Vector2d at(3.0, t < 3.0 ? 0.0 : 0.8 * (t - 3.0));
     std::vector<mper::Track> tracks;
     if (t >= 4.0 - 1e-9) tracks.push_back(track("track/1", Vector3d(at.x(), at.y(), 0.9), Vector3d(0.0, 0.8, 0.0), t));
+    if (t >= 1.0 - 1e-9 && t < 1.2) tracks.push_back(track("track/9", Vector3d(at.x(), at.y(), 0.9), Vector3d::Zero(), t));
     audit.on_world(t, {{"worker", at}}, tracks, Eigen::Vector2d(0.0, 0.0));
     if (t <= 4.6 + 1e-9 && k % 5 == 0) audit.on_applied(t, {face});  // the waiting spot's box, until 4.6 s
   }

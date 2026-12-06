@@ -569,6 +569,7 @@ void Session::reset(const std::string & scenario, const std::string & bag, std::
   perception_ms_.clear();
   perception_boxes_max_ = perception_unexplained_ = route_layers_ = routes_invalidated_ = route_refusal_retries_ = 0;
   perception_tracks_.clear();
+  perception_releases_ = 0;
   route_start_marks_spared_ = 0;
   fork_applied_t_.reset();
   fork_plans_ = 0;
@@ -1172,6 +1173,7 @@ bool Session::execute_cycle(bool holding)
         perception_boxes_max_ = std::max<long>(perception_boxes_max_, static_cast<long>(update.boxes.size()));
         perception_unexplained_ += static_cast<long>(update.unexplained);
         for (const auto & track : update.tracks) perception_tracks_.insert(track.name);
+        perception_releases_ += static_cast<long>(update.released);
         perception_note_ = json{{"scan_end", update.t_scan_end}, {"boxes", update.boxes.size()},
                                 {"tracks", update.tracks.size()}, {"unexplained", update.unexplained},
                                 {"self", update.self_removed}, {"known", update.known_removed}};
@@ -2146,7 +2148,8 @@ json Session::summary() const
                              {"ms_max", ms.empty() ? 0.0 : ms.back()}, {"boxes_max", perception_boxes_max_},
                              {"unexplained_points", perception_unexplained_}, {"applied", feed_->applied()},
                              {"route_layers", route_layers_}, {"routes_invalidated", routes_invalidated_},
-                             {"tracks", perception_tracks_.size()}};  // plan Task 8: the tracks confirmed
+                             {"tracks", perception_tracks_.size()},  // plan Task 8: the tracks confirmed
+                             {"spot_releases", perception_releases_}};  // checkpoint 3: the walk-off releases
     // review I4: the route layers' own wall time (not in ms_*, which is Perception::update's): per layer the map and
     // the tracked route's check; per search that follows a layer the Smac planner's rebuild
     ms = route_layer_ms_;
@@ -2159,6 +2162,12 @@ json Session::summary() const
     s["perception_stats"]["route_planner_ms_max"] =
       route_planner_ms_.empty() ? 0.0 : *std::max_element(route_planner_ms_.begin(), route_planner_ms_.end());
     s["perception_audit"] = audit_->summary();
+  }
+  if (plant_) {  // the Task 9 review's I1: per mover, how long the stand-off held it (never, movers that do not yield)
+    nlohmann::json movers = nlohmann::json::array();
+    for (const auto & m : plant_->plant().mover_status())
+      movers.push_back(nlohmann::json{{"name", m.name}, {"blocked_s", m.blocked_s}, {"walked_m", m.walked}, {"finished", m.finished}});
+    if (!movers.empty()) s["mover_status"] = movers;
   }
   if (config_.stop_check) {  // perception plan Task 7 (wall times in the summary only)
     auto ms = stop_record_.ms;
