@@ -31,6 +31,10 @@ Bounds bounds_of(const ObstacleBox & box);
 
 constexpr double kMoverJumpM = 1.0;   // a larger step between samples resets the velocity
 constexpr double kMoverStaleS = 1.0;  // movers whose last sample is older are dropped
+// Perception Task 8 (D3, the user 2026-12-06): a mover's velocity is followed at most this far ahead of now (B5's
+// horizon), then it is held where that leaves it; unbounded, F2's 8 s horizon carried a walking worker 8 m on, through
+// walls. The stop check's sweeps (at most about 1.6 s) lie within it.
+constexpr double kMoverPredictS = 2.0;
 
 // A box for World::update_box from a full orientation (the demo's draggable obstacles, which a user can tip over):
 // an upright box (tilted less than kUprightTiltRad) keeps its yaw; a tilted one becomes its axis-aligned bounds, a
@@ -73,8 +77,8 @@ public:
   void update_track(const std::string & name, const Eigen::Vector3d & center, double yaw, const Eigen::Vector3d & size,
                     const Eigen::Vector3d & velocity, double stamp);
   void remove_mover(const std::string & name);
-  // The known boxes, then the movers (by name) predicted to now + t_ahead; movers whose last
-  // sample is more than kMoverStaleS before `now` are left out.
+  // The known boxes, then the movers (by name) predicted to now + t_ahead (at most kMoverPredictS ahead of now: held
+  // from there); movers whose last sample is more than kMoverStaleS before `now` are left out.
   std::vector<ObstacleBox> at(double t_ahead, double now) const;
 
   // The two parts of at() without copying the static boxes: the known boxes followed by the perceived ones and,

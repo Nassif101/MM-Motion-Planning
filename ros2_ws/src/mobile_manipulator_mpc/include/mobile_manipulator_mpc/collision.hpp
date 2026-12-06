@@ -129,6 +129,15 @@ public:
   // exact distances are not computed; the rows are the same.
   std::vector<DistanceRow> rows(const std::vector<State> & nominal, double dt, double now, const World & world,
                                 CollisionStats * stats) const;
+  // Perception Task 8 (D1, the user 2026-12-06): as rows(), with stage k's movers predicted to now + times[k] (one
+  // time per state) instead of now + k * dt. F2's speed schedule samples the route by distance: a mover belongs where
+  // it is when the robot reaches the sample. std::invalid_argument when the sizes differ.
+  std::vector<DistanceRow> rows_at(const std::vector<State> & nominal, const std::vector<double> & times, double now,
+                                   const World & world, CollisionStats * stats) const;
+  // Perception Task 8 (D2): as rows() against the known and perceived boxes alone, the movers left out (the medium
+  // planner's passage logic is about the static geometry a posture must pass; movers are the time-indexed rows').
+  std::vector<DistanceRow> static_rows(const std::vector<State> & nominal, const World & world,
+                                       CollisionStats * stats) const;
 
   // The robot primitive closest to any of `obstacles` at state `x`, with no margin and no
   // activation distance: every primitive (including the base's, whatever its height) against
@@ -185,6 +194,9 @@ public:
 
 private:
   struct Impl;
+  // rows(), rows_at() and static_rows(): stage k's movers predicted to now + times[k], or none without `movers`
+  std::vector<DistanceRow> rows_for(const std::vector<State> & nominal, const std::vector<double> & times, bool movers,
+                                    double now, const World & world, CollisionStats * stats) const;
   std::shared_ptr<const Impl> impl_;
 };
 }  // namespace mobile_manipulator_mpc

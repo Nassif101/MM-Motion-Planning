@@ -323,7 +323,8 @@ public:
   // Fills task.speed_scale over the reach of a plan from task.s0: the robot with `measured`'s arm placed on the route
   // every 0.1 m (at its heading), its clearance beyond the margins over the obstacles (the smallest within 0.2 m behind
   // and 0.6 m ahead, so a plan slows before a tight passage) mapped to tight_speed_scale at none and 1 at
-  // clearance_target_m - arm margin and beyond.
+  // clearance_target_m - arm margin and beyond. A sample's movers are where they are when the robot reaches it at the
+  // nominal speed (perception Task 8, D1); the passage (task.passage) is the static geometry's (D2).
   void schedule_speed(RouteTask & task, const mmm::State & measured, const mmm::World & world, double now) const;
   // The forward speed's bounds `t` s into the plan from the start speed v0: [0, v_max], widened to what braking (decel)
   // reaches from a v0 outside it (a start reversing or too fast is not the plan's to undo at once).
@@ -341,13 +342,14 @@ public:
   // passage and, beyond the plan's end, its last posture placed on the route every kPassageDs (the passable check's
   // arc lengths, at the route's pose and heading); sample, at and gradient are that state's (placed: sample -1, the
   // gradient's joint part only). The cost (weights.passage_clearance) sums the hinge over all those states, each by
-  // its time. nullopt when nothing of the passage is judged.
+  // its time; the placed states against the static geometry alone (perception Task 8, D2), the plan's samples against
+  // its time-indexed rows. nullopt when nothing of the passage is judged.
   std::optional<PassageClearance> passage_clearance(const Trajectory & t, const RouteTask & task,
                                                     const mmm::World & world, double now) const;
   // Phase 5B Task 12 (A): the least distance of the arm and panel rows (not the base's) to the obstacles with the posture
   // `q` placed on the route over the passage (task.passage, from its start to its end every kPassageDs, at the route's
   // pose: as the term places a plan's last posture); +infinity with no row within the activation distance; nullopt
-  // without a passage.
+  // without a passage. Against the known and perceived boxes alone (perception Task 8, D2: `now` unused).
   std::optional<double> passage_room(const Joints & q, const RouteTask & task, const mmm::World & world, double now) const;
 
   // `rows` (optional): the collision pass of `nominal` against (world, now), as merit() hands it out; computed when null.
@@ -371,12 +373,13 @@ public:
   // blocked when at some arc length that best misses B5's margins on the obstacle rows by more than kBlockedDepthM
   // (0.1 m; generous: a posture mid-turn towards a passing one is not called blocked). True without a passage.
   // `from_s`: where the check starts (the plan's end; its own rows judge it up to there); NaN: the passage's start. True
-  // when nothing of the passage is left beyond it.
+  // when nothing of the passage is left beyond it. Against the known and perceived boxes alone (perception Task 8, D2: a
+  // mover frozen where it is now made a passage it was walking through look blocked; `now` unused).
   bool passable(const Joints & q, const RouteTask & task, const mmm::World & world, double now,
                 double from_s = std::numeric_limits<double>::quiet_NaN()) const;
   // Phase 5B slice 3b revised (the door wedges): whether the base at `x` is wedged at task.passage: a base primitive
   // within B5's base margin + kWedgeSlackM of an obstacle and a heading more than kWedgeHeadingRad off the route's at
-  // the passage's narrowest point. False without a passage.
+  // the passage's narrowest point. False without a passage. Against the static geometry alone (perception Task 8, D2).
   bool base_wedged(const mmm::State & x, const RouteTask & task, const mmm::World & world, double now) const;
   // The progress reference speed at arc length s: v_nom tapered towards the goal (config goal_taper: linear over the
   // last kProgressTaperM or a constant deceleration, Phase 5B Task 10), never below the breakaway before it, 0 at it.

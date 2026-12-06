@@ -492,6 +492,63 @@ TEST(Collision, MoverPredictionUsedPerStage)
   EXPECT_EQ(*stages.rbegin(), 19);
 }
 
+TEST(Collision, RowsAtPredictsEachStageToItsOwnTime)
+{
+  // perception Task 8 (D1, the user 2026-12-06): rows_at places stage k's movers at now + times[k] (F2's speed
+  // schedule: the robot's arrival at a route sample); rows() is the uniform k * dt. The worker of the test above:
+  // with rows()'s times the rows are the same, field for field; with every stage now it stays out of reach; with the
+  // times reversed it is near in the early stages. Mutant: the times ignored (k * dt)
+  World world;
+  const Vector3d size(0.5, 0.5, 1.8);
+  world.update_mover("worker", Vector2d(3.0, 0.0), size, 0.0);
+  world.update_mover("worker", Vector2d(2.9, 0.0), size, 0.1);
+  const std::vector<State> nominal(20, state(0.0, 0.0, 0.0, joints("home")));
+  const CollisionModel collision = model();
+  std::vector<double> uniform(nominal.size());
+  for (size_t k = 0; k < uniform.size(); ++k) uniform[k] = static_cast<double>(k) * 0.1;
+  const auto a = collision.rows(nominal, 0.1, 0.1, world, nullptr);
+  const auto b = collision.rows_at(nominal, uniform, 0.1, world, nullptr);
+  ASSERT_EQ(a.size(), b.size());
+  for (size_t i = 0; i < a.size(); ++i) {
+    EXPECT_EQ(a[i].stage, b[i].stage);
+    EXPECT_EQ(a[i].obstacle, b[i].obstacle);
+    EXPECT_EQ(a[i].distance, b[i].distance);
+  }
+  for (const auto & row : collision.rows_at(nominal, std::vector<double>(nominal.size(), 0.0), 0.1, world, nullptr))
+    EXPECT_NE(row.obstacle, "worker");
+  const std::vector<double> reversed(uniform.rbegin(), uniform.rend());
+  std::set<int> stages;
+  for (const auto & row : collision.rows_at(nominal, reversed, 0.1, world, nullptr))
+    if (row.obstacle == "worker") stages.insert(row.stage);
+  ASSERT_FALSE(stages.empty());
+  EXPECT_EQ(*stages.begin(), 0);
+  EXPECT_LT(*stages.rbegin(), 14);
+  EXPECT_THROW(collision.rows_at(nominal, std::vector<double>(3, 0.0), 0.1, world, nullptr), std::invalid_argument);
+}
+
+TEST(Collision, StaticRowsLeaveTheMoversOut)
+{
+  // perception Task 8 (D2): static_rows measures the known and perceived boxes alone (F2's passage logic). A worker
+  // in front of the robot and a wall beside it: rows() has both; static_rows() is rows() without the worker, field for
+  // field. Mutant: the movers kept
+  const World without = world_of({mmn::Box{"wall", Vector3d(0.0, 1.0, 1.0), Vector3d(2.0, 0.2, 2.0), 0.0}});
+  World world = without;
+  world.update_mover("worker", Vector2d(1.0, 0.0), Vector3d(0.5, 0.5, 1.8), 0.0);
+  const std::vector<State> nominal(3, state(0.0, 0.0, 0.0, joints("home")));
+  const CollisionModel collision = model();
+  std::set<std::string> with;
+  for (const auto & row : collision.rows(nominal, 0.1, 0.0, world, nullptr)) with.insert(row.obstacle);
+  ASSERT_TRUE(with.count("worker") && with.count("wall")) << "both within reach: nothing is tested otherwise";
+  const auto a = collision.rows(nominal, 0.1, 0.0, without, nullptr);
+  const auto b = collision.static_rows(nominal, world, nullptr);
+  ASSERT_EQ(a.size(), b.size());
+  for (size_t i = 0; i < a.size(); ++i) {
+    EXPECT_EQ(a[i].stage, b[i].stage);
+    EXPECT_EQ(a[i].obstacle, b[i].obstacle);
+    EXPECT_EQ(a[i].distance, b[i].distance);
+  }
+}
+
 TEST(Collision, BoundsLoseNoPairWithinActivation)
 {
   // The pruning by lower and upper bounds must give the same rows as evaluating every pair:

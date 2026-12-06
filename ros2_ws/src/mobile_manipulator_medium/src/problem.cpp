@@ -258,8 +258,13 @@ void MediumProblem::schedule_speed(RouteTask & task, const mmm::State & measured
   constexpr double kDs = 0.1, kBehindM = 0.2, kAheadM = 0.6;
   const double length = task.route->length();
   const double s_end = std::min(length, task.s0 + config_.speed_fraction * limits_.v_max * basis_->horizon_s());
+  // Perception Task 8 (D1, the user 2026-12-06): a sample's movers where they are when the robot reaches it at the
+  // nominal speed; the samples behind the start, now. (They were placed collision_dt apart for samples kDs apart: as
+  // if the robot drove 0.625 m/s.)
+  const double v_nom = std::max(config_.speed_fraction * limits_.v_max, 1e-3);
+  const auto arrival = [&](double s) { return std::max(0.0, s - task.s0) / v_nom; };
   // the robot on the route from kBehindM behind the start to kAheadM beyond the reach
-  std::vector<double> at;
+  std::vector<double> at, times;
   std::vector<mmm::State> X;
   for (double s = task.s0 - kBehindM; s <= s_end + kAheadM + 1e-9; s += kDs) {
     const double sc = std::clamp(s, 0.0, length);
@@ -267,10 +272,11 @@ void MediumProblem::schedule_speed(RouteTask & task, const mmm::State & measured
     x.head<2>() = task.route->at(sc);
     x(2) = task.route->heading_at(sc);
     at.push_back(s);
+    times.push_back(arrival(s));
     X.push_back(x);
   }
   std::vector<double> free(X.size(), kInf);
-  for (const auto & row : collision_.rows(X, config_.collision_dt, now, world, nullptr))
+  for (const auto & row : collision_.rows_at(X, times, now, world, nullptr))
     if (is_obstacle_row(row)) free[row.stage] = std::min(free[row.stage], row.distance - b5_margin(row));
   const double full = config_.clearance_target_m - config_.arm_margin_m;
   task.scale_s0 = task.s0;
@@ -286,7 +292,7 @@ void MediumProblem::schedule_speed(RouteTask & task, const mmm::State & measured
   // The comfort pull (weights.comfort_free): the comfort pose on the route from the start to kComfortAheadM beyond the
   // reach; released (0) where it conflicts within kComfortAheadM ahead, so a swing or a lowering there stays cheap.
   constexpr double kComfortAheadM = 1.5;
-  std::vector<double> at_c;
+  std::vector<double> at_c, times_c;
   std::vector<mmm::State> Xc;
   for (double s = task.s0 - kBehindM; s <= s_end + kComfortAheadM + 1e-9; s += kDs) {
     const double sc = std::clamp(s, 0.0, length);
@@ -295,10 +301,11 @@ void MediumProblem::schedule_speed(RouteTask & task, const mmm::State & measured
     x(2) = task.route->heading_at(sc);
     x.tail<6>() = q_comfort_;
     at_c.push_back(s);
+    times_c.push_back(arrival(s));
     Xc.push_back(x);
   }
   std::vector<double> free_c(Xc.size(), kInf);
-  for (const auto & row : collision_.rows(Xc, config_.collision_dt, now, world, nullptr))
+  for (const auto & row : collision_.rows_at(Xc, times_c, now, world, nullptr))
     if (is_obstacle_row(row)) free_c[row.stage] = std::min(free_c[row.stage], row.distance - b5_margin(row));
   task.comfort_scale.clear();
   for (double s = task.s0; s <= s_end + 1e-9; s += kDs) {
@@ -311,17 +318,25 @@ void MediumProblem::schedule_speed(RouteTask & task, const mmm::State & measured
   // the samples behind it: a passage whose end is behind the robot is gone, Task 6 review I2)
   task.passage.reset();
   if (!config_.passage_commitment) return;
+  // Perception Task 8 (D2): the passage is the static geometry's; with movers in the world the comfort samples are
+  // judged again against the known and perceived boxes alone
+  std::vector<double> fixed_c = free_c;
+  if (!world.movers_at(0.0, now).empty()) {
+    fixed_c.assign(Xc.size(), kInf);
+    for (const auto & row : collision_.static_rows(Xc, world, nullptr))
+      if (is_obstacle_row(row)) fixed_c[row.stage] = std::min(fixed_c[row.stage], row.distance - b5_margin(row));
+  }
   size_t first = 0;
-  while (first < at_c.size() && (at_c[first] < task.s0 - 1e-9 || !(free_c[first] < 0.0))) ++first;
+  while (first < at_c.size() && (at_c[first] < task.s0 - 1e-9 || !(fixed_c[first] < 0.0))) ++first;
   if (first == at_c.size()) return;
   size_t last = first;
-  while (last + 1 < at_c.size() && free_c[last + 1] < 0.0) ++last;
+  while (last + 1 < at_c.size() && fixed_c[last + 1] < 0.0) ++last;
   double deepest = kInf;
-  for (size_t i = first; i <= last; ++i) deepest = std::min(deepest, free_c[i]);
+  for (size_t i = first; i <= last; ++i) deepest = std::min(deepest, fixed_c[i]);
   // the middle of the deepest samples (a penetration depth saturates over a run of them)
   size_t lo = last, hi = first;
   for (size_t i = first; i <= last; ++i)
-    if (free_c[i] <= deepest + kPassageDeepestTolM) lo = std::min(lo, i), hi = std::max(hi, i);
+    if (fixed_c[i] <= deepest + kPassageDeepestTolM) lo = std::min(lo, i), hi = std::max(hi, i);
   auto clamped = [&](double s) { return std::clamp(s, 0.0, length); };
   task.passage = Passage{clamped(at_c[first]), clamped(at_c[last]), clamped(0.5 * (at_c[lo] + at_c[hi]))};
 }
@@ -371,7 +386,7 @@ std::optional<PassageClearance> MediumProblem::passage_clearance(const Trajector
 }
 
 std::optional<double> MediumProblem::passage_room(const Joints & q, const RouteTask & task, const mmm::World & world,
-                                                  double now) const
+                                                  double /*now: the static geometry*/) const
 {
   if (!task.passage || task.route == nullptr) return std::nullopt;
   const Passage & p = *task.passage;
@@ -387,14 +402,14 @@ std::optional<double> MediumProblem::passage_room(const Joints & q, const RouteT
     placed.push_back(x);
   }
   double room = kInf;
-  for (const auto & row : collision_.rows(placed, 0.0, now, world, nullptr))
+  for (const auto & row : collision_.static_rows(placed, world, nullptr))  // perception Task 8 (D2): static geometry
     if (!row.midstage && !row.base && is_obstacle_row(row)) room = std::min(room, row.distance);
   return room;
 }
 
 std::vector<MediumProblem::ClearancePoint> MediumProblem::passage_clearance_points(
   const std::vector<mmm::State> & X, const CollisionRows & plan_rows, const RouteTask & task, const mmm::World & world,
-  double now, bool * judged) const
+  double /*now: its placed part is the static geometry's*/, bool * judged) const
 {
   std::vector<ClearancePoint> out;
   if (judged != nullptr) *judged = false;
@@ -449,7 +464,7 @@ std::vector<MediumProblem::ClearancePoint> MediumProblem::passage_clearance_poin
     if (share[k] > 0.0 && best[k])
       out.push_back({k, config_.collision_dt * share[k], best[k]->distance, best[k]->gradient, X[k]});
   if (!placed.empty()) {
-    const CollisionRows rows = collision_.rows(placed, 0.0, now, world, nullptr);
+    const CollisionRows rows = collision_.static_rows(placed, world, nullptr);  // perception Task 8 (D2)
     least(rows, static_cast<int>(placed.size()), best);
     for (size_t i = 0; i < placed.size(); ++i) {
       if (!best[i]) continue;
@@ -828,18 +843,20 @@ double MediumProblem::clearance(const Trajectory & t, const mmm::World & world, 
   return least;
 }
 
-bool MediumProblem::base_wedged(const mmm::State & x, const RouteTask & task, const mmm::World & world, double now) const
+bool MediumProblem::base_wedged(const mmm::State & x, const RouteTask & task, const mmm::World & world,
+                                double /*now: the static geometry*/) const
 {
   if (!task.passage || task.route == nullptr) return false;
   const double off = std::atan2(std::sin(x(2) - task.route->heading_at(task.passage->s_narrowest)),
                                 std::cos(x(2) - task.route->heading_at(task.passage->s_narrowest)));
   if (std::abs(off) <= kWedgeHeadingRad) return false;
-  for (const auto & row : collision_.rows({x}, 0.0, now, world, nullptr))
+  for (const auto & row : collision_.static_rows({x}, world, nullptr))  // perception Task 8 (D2): the passage's posts
     if (row.base && is_obstacle_row(row) && row.distance - b5_margin(row) < kWedgeSlackM) return true;
   return false;
 }
 
-bool MediumProblem::passable(const Joints & q, const RouteTask & task, const mmm::World & world, double now,
+bool MediumProblem::passable(const Joints & q, const RouteTask & task, const mmm::World & world,
+                             double /*now: the static geometry*/,
                              double from_s) const
 {
   if (!task.passage || task.route == nullptr) return true;
@@ -866,9 +883,10 @@ bool MediumProblem::passable(const Joints & q, const RouteTask & task, const mmm
         X.push_back(x);
       }
   }
-  // every pose's least obstacle distance beyond B5's margins (one pass; dt 0: the world as it is now)
+  // every pose's least obstacle distance beyond B5's margins (one pass), against the static geometry (perception Task 8,
+  // D2: a mover frozen where it is now made a passage it was walking through look blocked)
   std::vector<double> free(X.size(), kInf);
-  for (const auto & row : collision_.rows(X, 0.0, now, world, nullptr))
+  for (const auto & row : collision_.static_rows(X, world, nullptr))
     if (is_obstacle_row(row) && !row.midstage) free[row.stage] = std::min(free[row.stage], row.distance - b5_margin(row));
   for (int i = 0; i < ns; ++i) {
     const auto begin = free.begin() + i * per_s;

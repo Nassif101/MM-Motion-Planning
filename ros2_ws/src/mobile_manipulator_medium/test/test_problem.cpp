@@ -704,6 +704,29 @@ TEST(Problem, SpeedScheduleSlowsThroughATightPassage)
   for (const double v : open.speed_scale) EXPECT_DOUBLE_EQ(v, 1.0);
 }
 
+TEST(Problem, TheSpeedSchedulePlacesAMoverWhereItIsWhenTheRobotArrives)
+{
+  // perception Task 8 (D1, the user 2026-12-06): a route sample's movers where they are when the robot reaches it at the
+  // nominal speed (0.24 m/s). A fast mover crossing the route 1.3 m ahead (6 m/s, on the route at 1.67 s) is there when
+  // the robot reaches s = 0.4 and well clear of the route at every other sample's time (its 2 s cap leaves it 2 m off):
+  // the schedule is tight from the start (its window looks 0.6 m ahead) and 1 from s = 1.1 on. With the samples placed
+  // collision_dt apart (0.1 m each: the old timing) it stood on the route for the samples at 0.8 and 0.9 m instead.
+  // Mutant: the old timing
+  const auto p = problem();
+  const auto route = straight_route(0.0, 10.0);
+  const double v_nom = p.config().speed_fraction * limits().v_max;
+  const double crossing = 0.4 / v_nom;
+  mmm::World world;
+  const Eigen::Vector3d size(0.5, 0.5, 1.8);
+  world.update_mover("worker", Eigen::Vector2d(1.3, -6.0 * (crossing + 0.1)), size, -0.1);  // +6 m/s along y
+  world.update_mover("worker", Eigen::Vector2d(1.3, -6.0 * crossing), size, 0.0);
+  mmd::RouteTask task = task_on(route);
+  p.schedule_speed(task, state(0.0, 0.0, 0.0, pose("carry")), world, 0.0);
+  EXPECT_LT(p.speed_scale(task, 0.0), 1.0) << "the robot reaches the crossing at s = 0.4 as the mover does";
+  EXPECT_DOUBLE_EQ(p.speed_scale(task, 1.1), 1.0) << "the mover is gone by then";
+  EXPECT_DOUBLE_EQ(p.speed_scale(task, 1.5), 1.0);
+}
+
 TEST(Problem, PlanningMarginWidensOnlyTheCollisionRows)
 {
   // Phase 5B slice 2: margins.plan_extra_arm widens the arm and panel margin in F2's collision rows only; the
@@ -879,6 +902,36 @@ TEST(Problem, PassableJudgesThePassageFromWhereThePlanEnds)
   EXPECT_FALSE(p.passable(pose("carry"), task, world, 0.0, task.passage->s_start));
   EXPECT_FALSE(p.passable(pose("carry"), task, world, 0.0, 1.9)) << "the braces are still ahead";
   EXPECT_TRUE(p.passable(pose("carry"), task, world, 0.0, task.passage->s_end + 0.05)) << "nothing of it left";
+}
+
+TEST(Problem, ThePassageLogicJudgesTheStaticGeometryAlone)
+{
+  // perception Task 8 (D2): the passage, its room, the passable and the wedge checks are about the static geometry. A
+  // worker standing in E3's 0.42 m gap now (one it may walk out of) changes none of them; alone on an open route it makes
+  // no passage. Mutant: the movers frozen where they are now (as before)
+  const auto route = straight_route(-2.0, 2.0);
+  const auto p = problem(passage_on());
+  const auto x = state(-1.5, 0.0, 0.0, pose("carry"));
+  const mmm::World statics = braces(0.42);
+  mmm::World with = statics;
+  with.update_mover("worker", Eigen::Vector2d(0.0, 0.0), Eigen::Vector3d(0.3, 0.3, 1.8), 0.0);
+  mmd::RouteTask a = task_on(route), b = task_on(route);
+  a.s0 = b.s0 = 0.5;
+  p.schedule_speed(a, x, statics, 0.0);
+  p.schedule_speed(b, x, with, 0.0);
+  ASSERT_TRUE(a.passage.has_value());
+  ASSERT_TRUE(b.passage.has_value());
+  EXPECT_DOUBLE_EQ(b.passage->s_start, a.passage->s_start);
+  EXPECT_DOUBLE_EQ(b.passage->s_end, a.passage->s_end);
+  EXPECT_DOUBLE_EQ(b.passage->s_narrowest, a.passage->s_narrowest);
+  EXPECT_TRUE(p.passable(pose("vertical_carry"), b, with, 0.0)) << "the edge-on panel passes the gap (the braces')";
+  EXPECT_EQ(p.passage_room(pose("vertical_carry"), b, with, 0.0), p.passage_room(pose("vertical_carry"), a, statics, 0.0));
+  mmm::World alone = world_of({});
+  alone.update_mover("worker", Eigen::Vector2d(0.0, 0.0), Eigen::Vector3d(0.5, 0.5, 1.8), 0.0);
+  mmd::RouteTask open = task_on(route);
+  open.s0 = 0.5;
+  p.schedule_speed(open, x, alone, 0.0);
+  EXPECT_FALSE(open.passage.has_value()) << "a worker on the route is no passage";
 }
 
 TEST(Problem, ASkewedBaseAtADoorPostIsWedged)

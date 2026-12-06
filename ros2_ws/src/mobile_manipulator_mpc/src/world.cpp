@@ -115,7 +115,7 @@ std::vector<ObstacleBox> World::movers_at(double t_ahead, double now) const
   for (const auto & [name, mover] : movers_) {
     if (now - mover.stamp > kMoverStaleS) continue;
     Eigen::Isometry3d pose = Eigen::Isometry3d::Identity();
-    pose.translation() = mover.center + mover.velocity * (now + t_ahead - mover.stamp);
+    pose.translation() = mover.center + mover.velocity * (now + std::min(t_ahead, kMoverPredictS) - mover.stamp);
     if (mover.yaw != 0.0) pose.linear() = Eigen::AngleAxisd(mover.yaw, Eigen::Vector3d::UnitZ()).toRotationMatrix();
     boxes.push_back({name, pose, mover.size});
   }

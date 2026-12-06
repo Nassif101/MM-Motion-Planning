@@ -260,9 +260,11 @@ std::vector<Obstacle> near_statics(const World & world, const Far & far)
 // `near` then the movers at `t_ahead` that are not `far`; `movers` keeps the movers' boxes.
 template <typename Far>
 void stage_obstacles(const World & world, double t_ahead, double now, const std::vector<Obstacle> & near,
-                     const Far & far, std::vector<ObstacleBox> & movers, std::vector<Obstacle> & out)
+                     const Far & far, std::vector<ObstacleBox> & movers, std::vector<Obstacle> & out,
+                     bool with_movers = true)
 {
-  movers = world.movers_at(t_ahead, now);
+  if (with_movers) movers = world.movers_at(t_ahead, now);
+  else movers.clear();
   out.assign(near.begin(), near.end());
   for (const ObstacleBox & mover : movers) {
     const Obstacle o = make_obstacle(mover, bounds_of(mover));
@@ -461,6 +463,28 @@ void CollisionModel::set_base_margin(double base_margin_m)
 std::vector<DistanceRow> CollisionModel::rows(const std::vector<State> & nominal, double dt, double now,
                                               const World & world, CollisionStats * stats) const
 {
+  std::vector<double> times(nominal.size());
+  for (size_t k = 0; k < times.size(); ++k) times[k] = static_cast<double>(k) * dt;
+  return rows_for(nominal, times, true, now, world, stats);
+}
+
+std::vector<DistanceRow> CollisionModel::rows_at(const std::vector<State> & nominal, const std::vector<double> & times,
+                                                 double now, const World & world, CollisionStats * stats) const
+{
+  if (times.size() != nominal.size()) throw std::invalid_argument("CollisionModel::rows_at: one time per state");
+  return rows_for(nominal, times, true, now, world, stats);
+}
+
+std::vector<DistanceRow> CollisionModel::static_rows(const std::vector<State> & nominal, const World & world,
+                                                     CollisionStats * stats) const
+{
+  return rows_for(nominal, std::vector<double>(nominal.size(), 0.0), false, 0.0, world, stats);
+}
+
+std::vector<DistanceRow> CollisionModel::rows_for(const std::vector<State> & nominal, const std::vector<double> & times,
+                                                  bool with_movers, double now, const World & world,
+                                                  CollisionStats * stats) const
+{
   const auto start = std::chrono::steady_clock::now();
   const Impl & m = *impl_;
   const CollisionConfig & c = m.config;
@@ -495,7 +519,7 @@ std::vector<DistanceRow> CollisionModel::rows(const std::vector<State> & nominal
   for (size_t k = 0; k < stages; ++k) {
     const State & x = nominal[k];
     const Placed * at = &placed[k * count];
-    stage_obstacles(world, static_cast<double>(k) * dt, now, near, far, movers, obstacles);
+    stage_obstacles(world, times[k], now, near, far, movers, obstacles, with_movers);
     candidates.clear();
 
     // Candidate pairs whose lower bound is within the activation distance.

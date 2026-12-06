@@ -82,6 +82,21 @@ TEST(World, MoverPredictedAtConstantVelocity)
   EXPECT_LT((find(world.at(0.0, 10.1), "worker")->pose.translation() - Vector3d(0.05, -0.02, 0.9)).norm(), 1e-12);
 }
 
+TEST(World, AMoverIsFollowedAtMostTwoSecondsAhead)
+{
+  // perception Task 8 (D3, the user 2026-12-06): the velocity is followed kMoverPredictS (2 s, B5's horizon) ahead of
+  // now, then the mover is held; F2's 8 s horizon carried a walking worker 8 m on. Mutant: the cap left out
+  World world;
+  const Vector3d size(0.5, 0.5, 1.8);
+  world.update_mover("worker", Vector2d(0.0, 0.0), size, 10.0);
+  world.update_mover("worker", Vector2d(0.1, 0.0), size, 10.1);  // 1 m/s along x, sampled 0.2 s before now
+  const auto at = [&](double t_ahead) { return find(world.at(t_ahead, 10.3), "worker")->pose.translation().x(); };
+  EXPECT_NEAR(at(1.0), 0.1 + 1.2, 1e-9);
+  EXPECT_NEAR(at(kMoverPredictS), 0.1 + 0.2 + kMoverPredictS, 1e-9);
+  EXPECT_NEAR(at(8.0), 0.1 + 0.2 + kMoverPredictS, 1e-9) << "held from 2 s ahead of now on";
+  EXPECT_DOUBLE_EQ(kMoverPredictS, 2.0);
+}
+
 TEST(World, FirstSampleHasZeroVelocity)
 {
   World world;
