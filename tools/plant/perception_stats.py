@@ -145,10 +145,12 @@ def workers_of(audits):
             "untracked_near_s": max((a.get("untracked_near_s", 0.0) for a in with_movers), default=None)}
 
 
-def gate(table):
+def gate(table, stress=False):
     """What fails the anti-goals: a perceived contact run, a significant loss against given, a phantom box; and what
     makes the comparison unsound (review I3): runs without a summary or without the substep contact count, unequal run
-    counts, a cell on one side only, a contact run in the given condition (the baseline itself is broken)."""
+    counts, a cell on one side only, a contact run in the given condition (the baseline itself is broken). `stress`
+    (the stress set, checkpoint 3 ruling, the user 2026-12-06): the perceived condition's contact runs and its loss
+    against given are the measured limit of perception's latency, reported, not gated; the given condition's are."""
     problems = []
     for r in table:
         if r["given"][1] == 0 or r["perceived"][1] == 0:
@@ -164,9 +166,9 @@ def gate(table):
                 problems.append(f"{r['cell']}: {missing} run(s) without the substep contact count ({side})")
         if r["given_contact_runs"]:
             problems.append(f"{r['cell']}: {r['given_contact_runs']} contact run(s) in the given condition")
-        if r["contact_runs"]:
+        if r["contact_runs"] and not stress:
             problems.append(f"{r['cell']}: {r['contact_runs']} contact run(s) in the perceived condition")
-        if r["p"] is not None and r["p"] < 0.05:
+        if r["p"] is not None and r["p"] < 0.05 and not stress:
             problems.append(f"{r['cell']}: reached {r['perceived'][0]}/{r['perceived'][1]} against "
                             f"{r['given'][0]}/{r['given'][1]} given (p = {r['p']:.4f})")
         if r["phantom_boxes"]:
@@ -227,12 +229,18 @@ def main(argv=None):
     t.add_argument("--given", required=True)
     t.add_argument("--perceived", required=True)
     t.add_argument("--gate", action="store_true")
+    t.add_argument("--stress", action="store_true",
+                   help="the stress set: the perceived condition's contacts and losses are reported, not gated")
     args = ap.parse_args(argv)
     table = rows(ROOT / args.given, ROOT / args.perceived)
     print(markdown(table))
     print(f"\ntiming: {timing(ROOT / args.perceived)} (budget {BUDGET_MS} ms a scan)")
     if args.gate:
-        problems = gate(table)
+        problems = gate(table, stress=args.stress)
+        if args.stress:
+            for r in table:
+                if r["contact_runs"]:
+                    print(f"REPORTED (stress): {r['cell']}: {r['contact_runs']} contact run(s) in the perceived condition")
         for problem in problems:
             print("GATE:", problem)
         return 1 if problems else 0

@@ -60,6 +60,18 @@ def test_table_marks_a_contact_run(tmp_path):
     assert pst.gate(pst.rows(given, perceived)) == ["a: 1 contact run(s) in the perceived condition"]
 
 
+def test_the_stress_set_gates_contacts_in_the_given_condition_only(tmp_path):
+    # checkpoint 3 (the user 2026-12-06): in the stress set the perceived condition's contacts are perception's measured
+    # latency limit, reported; a contact with ground-truth workers still fails. Mutants: stress ignored; given not gated
+    given, perceived = tmp_path / "given", tmp_path / "perceived"
+    write(given, "a-s1", "a", True)
+    write(perceived, "a-s1", "a", True, contacts=3)
+    assert pst.gate(pst.rows(given, perceived), stress=True) == []
+    given_touch = tmp_path / "given_touch"
+    write(given_touch, "a-s1", "a", True, contacts=2)
+    assert pst.gate(pst.rows(given_touch, perceived), stress=True) == ["a: 1 contact run(s) in the given condition"]
+
+
 def test_gate_flags_a_significant_loss_and_phantoms(tmp_path):
     given, perceived = tmp_path / "given", tmp_path / "perceived"
     for seed in range(1, 21):

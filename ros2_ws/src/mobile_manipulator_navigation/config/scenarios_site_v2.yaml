@@ -221,14 +221,14 @@ scenarios:
     task: navigate_to_pose
     timeout_s: 120
   v2_worker_cuts_in_nav:
-    description: Drive 8 m along the spine from carry while a worker steps from walkway W1 across the route close ahead of the robot (perception plan Task 9's stress case, run with movers that do not yield - plant_campaign --movers-no-yield).
+    description: Drive 8 m along the spine from carry while a worker steps from walkway W1 across the route close ahead of the robot (perception plan Task 9's stress case, run with movers that do not yield - plant_campaign --movers-no-yield). Tight enough that a yielding worker would be held (the robot comes within the 0.1 m stand-off; it then deadlocks, 5C), loose enough that the robot can stay clear of a worker that walks on (set off 0.1 m later, the worker walks into the robot).
     arm_pose: carry
     footprint_profile: carry
     start: [-17.25, 0.0, 0.0]
     goal: [-9.25, 0.0, 0.0]
     movers:
-      - {name: cutting_worker, start: [-12.25, 1.5], end: [-12.25, -3.0], size_x: 0.5, size_y: 0.5,
-         height: 1.8, speed_mps: 0.8, trigger_distance_m: 1.6, crossings: 1}
+      - {name: cutting_worker, start: [-12.25, 1.1], end: [-12.25, -3.0], size_x: 0.5, size_y: 0.5,
+         height: 1.8, speed_mps: 1.0, trigger_distance_m: 1.3, crossings: 1}
     task: navigate_to_pose
     timeout_s: 90
   # The 35 m spine route (its Tier 2 A/B partner over the rumble strips and road plates was removed on 2026-10-22).
