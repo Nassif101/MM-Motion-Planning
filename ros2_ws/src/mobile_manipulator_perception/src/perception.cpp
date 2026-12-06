@@ -41,7 +41,7 @@ PerceptionUpdate Perception::update(const mobile_manipulator_routing::LidarObser
   update.unexplained = points.size();
   // plan Task 8: the tracker's returns (tracks' and candidates') leave the layer's hits, their rays stay in `clearing`;
   // a candidate that turned out static keeps the confirmation it accumulated
-  TrackerResult tracked = tracker_.update(points, observation.t_end, &layer_);
+  TrackerResult tracked = tracker_.update(points, observation.t_end, &layer_, &clearing);
   for (const StaticCredit & credit : tracked.turned_static) layer_.credit(credit.points, credit.since, credit.last, credit.hits);
   std::vector<bool> held(points.size());
   for (std::size_t i = 0; i < held.size(); ++i) held[i] = !tracked.static_points[i];

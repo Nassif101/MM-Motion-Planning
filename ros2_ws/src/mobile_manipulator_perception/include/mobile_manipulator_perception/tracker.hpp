@@ -36,9 +36,11 @@ class Tracker
 public:
   explicit Tracker(const PerceptionConfig & config);
   // One scan's unexplained returns (after the self-filter and the map subtraction), at the scan's end time t; `layer`
-  // (optional): the voxel layer before this scan, whose confirmed voxels make a detection on them static evidence.
+  // (optional): the voxel layer before this scan, whose confirmed voxels make a detection on them static evidence;
+  // `clearing` (optional): every return of the scan after the self-filter, whose rays through a track's box end it.
   // std::invalid_argument when t is not later than the previous scan's.
-  TrackerResult update(const ScanPoints & unexplained, double t, const VoxelLayer * layer = nullptr);
+  TrackerResult update(const ScanPoints & unexplained, double t, const VoxelLayer * layer = nullptr,
+                       const ScanPoints * clearing = nullptr);
   void reset();
 
 private:
@@ -82,6 +84,8 @@ private:
   };
   std::vector<Detection> detect(const ScanPoints & unexplained) const;
   Eigen::Vector3d predicted(const Object & object, double t) const;
+  // at least track_free_rays rays of `clearing` pass through the track's box at t and end beyond it
+  bool seen_free(const Object & object, double t, const ScanPoints & clearing) const;
   // The line through a part of the object's history (`part`: the centre, or an edge).
   template <class Part>
   static Fit fit(const std::vector<Sample> & history, Part part);

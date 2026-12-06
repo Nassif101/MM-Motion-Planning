@@ -62,6 +62,13 @@ struct PerceptionConfig
   double track_z_min_m = 0.05, track_z_max_m = 2.2;  // the layer's band (the review's M3: no worker's return enters it)
   double track_link_m = 0.30;
   double worker_max_extent_m = 0.8, worker_min_height_m = 0.8;
+  // Checkpoint 3 (the user 2026-12-06), the near field: close to the sensor a worker shows less than its height (the
+  // lidar's view spans lidar_fov_down_deg below to lidar_fov_up_deg above its horizon: the Livox Mid-360's); there the
+  // least height asked is worker_near_share of what the view shows of a worker_height_m worker at the cluster's range,
+  // if that is below worker_min_height_m (half a metre from the sensor the view shows about 0.6 m of a worker, so a
+  // stopped worker the robot waits beside stayed no detection and its track ended).
+  double lidar_fov_down_deg = 7.0, lidar_fov_up_deg = 52.0;
+  double worker_near_share = 0.8;
   double worker_footprint_m = 0.5, worker_height_m = 1.8;
   // A detection belongs to the object whose predicted centre is nearest, within track_gate_m (greedy, nearest first).
   double track_gate_m = 0.6;
@@ -82,9 +89,13 @@ struct PerceptionConfig
   int track_still_scans = 3;
   double track_still_speed_mps = 0.1;
   // Without detections a track coasts: its velocity followed for track_coast_full_s, then fading linearly to zero at
-  // track_coast_s, when the track ends (long enough for the carried panel's shadow). A candidate unseen for
-  // track_candidate_lost_s is dropped; a static record unseen for track_coast_s is forgotten.
+  // track_coast_s, where its box comes to rest. It ends when its space is seen free (checkpoint 3, the user 2026-12-06:
+  // not on a timer): at least track_free_rays rays of a scan pass through its box and end beyond it by clear_margin_m;
+  // else after track_forget_s without a detection (out of view). A candidate unseen for track_candidate_lost_s is
+  // dropped; a static record unseen for track_coast_s is forgotten.
   double track_coast_full_s = 0.5, track_coast_s = 1.5;
+  int track_free_rays = 5;
+  double track_forget_s = 10.0;
   double track_candidate_lost_s = 0.5;
 };
 

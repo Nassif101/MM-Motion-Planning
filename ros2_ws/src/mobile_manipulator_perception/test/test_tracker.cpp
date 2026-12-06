@@ -358,9 +358,12 @@ TEST(Tracker, OccludedTrackCoasts)
   EXPECT_FALSE(r.tracks.front().coasting);
 }
 
-TEST(Tracker, EndedTrackIsListed)
+TEST(Tracker, ATrackEndsWhenItsSpaceIsSeenFree)
 {
-  // without detections for more than track_coast_s the track ends: listed once in `ended`, gone from `tracks`
+  // checkpoint 3 (the user 2026-12-06): a track without detections keeps its box (its velocity faded to rest by 1.5 s)
+  // until its space is seen free: a scan's rays pass through the box and end beyond it (on a wall behind). Out of view
+  // (no return at all) it stays past the former 1.5 s; once seen free it ends, listed once. Mutants: the 1.5 s timer;
+  // the rays not counted
   mp::Tracker tracker{mp::PerceptionConfig{}};
   const Vector3d start(3.25, -1.5, 0.9), velocity(0.0, 0.8, 0.0);
   std::string name;
@@ -368,13 +371,54 @@ TEST(Tracker, EndedTrackIsListed)
     const auto r = tracker.update(scan(faces(walking(start, velocity, 0.1 * k), kWorker), 0.1 * k), 0.1 * k);
     if (!r.tracks.empty()) name = r.tracks.front().name;
   }
-  int listed = 0;
+  ASSERT_FALSE(name.empty());
   for (int k = 11; k <= 40; ++k) {
+    const auto r = tracker.update(scan({}, 0.1 * k), 0.1 * k, nullptr, nullptr);
+    ASSERT_EQ(r.tracks.size(), 1u) << "out of view, at " << 0.1 * k << " s";
+    EXPECT_TRUE(r.ended.empty());
+  }
+  // the box rests 1 s of walking beyond its last detection (y = -0.7 + 0.8): rays to a wall at x = 6 cross it
+  std::vector<Vector3d> wall;
+  for (double y = -0.1; y <= 0.3; y += 0.05)
+    for (double z = 0.3; z <= 1.5; z += 0.2) wall.emplace_back(6.0, y, z);
+  const auto behind = scan(wall, 4.1);
+  const auto r = tracker.update(scan({}, 4.1), 4.1, nullptr, &behind);
+  EXPECT_TRUE(r.tracks.empty());
+  EXPECT_EQ(std::count(r.ended.begin(), r.ended.end(), name), 1);
+}
+
+TEST(Tracker, ATrackOutOfViewIsForgotten)
+{
+  // a track whose space no ray reaches ends track_forget_s after its last detection, listed once
+  mp::Tracker tracker{mp::PerceptionConfig{}};
+  const Vector3d start(3.25, -1.5, 0.9), velocity(0.0, 0.8, 0.0);
+  for (int k = 1; k <= 10; ++k) tracker.update(scan(faces(walking(start, velocity, 0.1 * k), kWorker), 0.1 * k), 0.1 * k);
+  int listed = 0;
+  for (int k = 11; k <= 120; ++k) {
     const auto r = tracker.update(scan({}, 0.1 * k), 0.1 * k);
-    listed += static_cast<int>(std::count(r.ended.begin(), r.ended.end(), name));
-    if (0.1 * k > 1.0 + 1.5 + 1e-9) EXPECT_TRUE(r.tracks.empty()) << "at " << 0.1 * k << " s";
+    listed += static_cast<int>(r.ended.size());
+    if (0.1 * k < 1.0 + mp::PerceptionConfig{}.track_forget_s - 0.05) EXPECT_EQ(r.tracks.size(), 1u) << "at " << 0.1 * k;
+    if (0.1 * k > 1.0 + mp::PerceptionConfig{}.track_forget_s + 0.05) EXPECT_TRUE(r.tracks.empty()) << "at " << 0.1 * k;
   }
   EXPECT_EQ(listed, 1);
+}
+
+TEST(Tracker, AWorkerCloseToTheSensorIsStillADetection)
+{
+  // checkpoint 3, the near field: half a metre from the sensor the view (7 degrees down, 52 up) shows 0.63 m of a
+  // worker; a cluster of 0.6 m there is a detection (held out as a candidate), the same cluster 3 m away is not (the
+  // view would show 1.27 m of a worker there). Mutant: the fixed 0.8 m
+  const auto face = [](double x) {
+    std::vector<Vector3d> points;
+    for (double y = -0.225; y < 0.25; y += 0.05)
+      for (double z = 0.875; z < 1.45; z += 0.05) points.emplace_back(x, y, z);
+    return points;
+  };
+  mp::Tracker near{mp::PerceptionConfig{}}, far{mp::PerceptionConfig{}};
+  const auto n = near.update(scan(face(kSensor.x() + 0.45), 0.1), 0.1);
+  const auto f = far.update(scan(face(kSensor.x() + 3.0), 0.1), 0.1);
+  EXPECT_TRUE(std::none_of(n.static_points.begin(), n.static_points.end(), [](bool b) { return b; })) << "near: a candidate";
+  EXPECT_TRUE(std::all_of(f.static_points.begin(), f.static_points.end(), [](bool b) { return b; })) << "far: static";
 }
 
 TEST(Tracker, AFaceSeenFromAPassingRobotInjectsNoVelocity)

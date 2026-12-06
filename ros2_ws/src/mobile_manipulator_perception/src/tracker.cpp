@@ -49,7 +49,8 @@ Tracker::Tracker(const PerceptionConfig & config) : config_(config)
       !(c.track_velocity_window_s > 0.0) || !(c.track_fit_rms_m > 0.0) ||
       !(c.track_edge_share >= 0.0 && c.track_edge_share <= 1.0) || c.track_still_scans < 1 || !(c.track_still_speed_mps >= 0.0) ||
       !(c.track_coast_full_s >= 0.0) || !(c.track_coast_s > c.track_coast_full_s) ||
-      !(c.track_candidate_lost_s >= 0.0) || !(c.confirm_s >= 0.0))
+      !(c.track_candidate_lost_s >= 0.0) || !(c.confirm_s >= 0.0) || c.track_free_rays < 1 || !(c.track_forget_s > 0.0) ||
+      !(c.lidar_fov_down_deg >= 0.0) || !(c.lidar_fov_up_deg >= 0.0) || !(c.worker_near_share >= 0.0 && c.worker_near_share <= 1.0))
     throw std::invalid_argument("Tracker: the tracker's settings are out of range");
 }
 
@@ -121,17 +122,27 @@ std::vector<Tracker::Detection> Tracker::detect(const ScanPoints & unexplained) 
   std::vector<Detection> out;
   for (const auto & members : clusters) {
     Eigen::Vector3d lo = Eigen::Vector3d::Constant(std::numeric_limits<double>::infinity()), hi = -lo;
-    Eigen::Vector2d centroid = Eigen::Vector2d::Zero(), origin = Eigen::Vector2d::Zero();
+    Eigen::Vector2d centroid = Eigen::Vector2d::Zero();
+    Eigen::Vector3d sensor = Eigen::Vector3d::Zero();
     for (const std::size_t i : members) {
       lo = lo.cwiseMin(unexplained.points[i]);
       hi = hi.cwiseMax(unexplained.points[i]);
       centroid += unexplained.points[i].head<2>();
-      origin += unexplained.origins[i].head<2>();
+      sensor += unexplained.origins[i];
     }
     centroid /= static_cast<double>(members.size());
-    origin /= static_cast<double>(members.size());
+    sensor /= static_cast<double>(members.size());
+    const Eigen::Vector2d origin = sensor.head<2>();
     const Eigen::Vector2d extent = (hi - lo).head<2>();
-    if (extent.maxCoeff() > c.worker_max_extent_m || hi.z() - lo.z() < c.worker_min_height_m) continue;
+    // the least height a worker's cluster shows here: worker_min_height_m, or near the sensor (checkpoint 3) a share of
+    // what its view shows of a worker at the cluster's range
+    double range = std::numeric_limits<double>::infinity();
+    for (const std::size_t i : members) range = std::min(range, (unexplained.points[i].head<2>() - origin).norm());
+    constexpr double kDeg = M_PI / 180.0;
+    const double shown = std::max(0.0, std::min(c.worker_height_m, sensor.z() + range * std::tan(c.lidar_fov_up_deg * kDeg)) -
+                                         std::max(c.track_z_min_m, sensor.z() - range * std::tan(c.lidar_fov_down_deg * kDeg)));
+    const double least = std::min(c.worker_min_height_m, c.worker_near_share * shown);
+    if (extent.maxCoeff() > c.worker_max_extent_m || hi.z() - lo.z() < least) continue;
     // The worker's footprint, an axis-aligned square as the planners' movers are (Amendment 1: the face seen pushed back
     // along the sensor's ray, so a face switch injects no velocity), axis by axis: where the sensor lies outside the
     // returns' extent, the nearest returns are the near face and the centre lies half the side beyond them; where it
@@ -213,7 +224,40 @@ Tracker::Fit Tracker::fit(const std::vector<Sample> & h, Part part)
   return out;
 }
 
-TrackerResult Tracker::update(const ScanPoints & unexplained, double t, const VoxelLayer * layer)
+bool Tracker::seen_free(const Object & object, double t, const ScanPoints & clearing) const
+{
+  // the track's box where it is now (as handed out), from the ground to its top
+  const Eigen::Vector3d center = predicted(object, t) + object.box_offset;
+  const Eigen::Vector3d half = 0.5 * object.box_size;
+  const Eigen::Vector3d lo = center - half, hi = center + half;
+  int through = 0;
+  for (std::size_t i = 0; i < clearing.size(); ++i) {
+    const Eigen::Vector3d & o = clearing.origins[i];
+    const Eigen::Vector3d & p = clearing.points[i];
+    if (((o.array() < lo.array()) && (p.array() < lo.array())).any() || ((o.array() > hi.array()) && (p.array() > hi.array())).any())
+      continue;  // both on one side of the box
+    const Eigen::Vector3d ray = p - o;
+    const double length = ray.norm();
+    if (!(length > config_.clear_margin_m)) continue;
+    double enter = 0.0, exit = 1.0;
+    for (int a = 0; a < 3; ++a) {
+      if (ray(a) == 0.0) {
+        if (o(a) < lo(a) || o(a) > hi(a)) exit = -1.0;
+        continue;
+      }
+      double ta = (lo(a) - o(a)) / ray(a), tb = (hi(a) - o(a)) / ray(a);
+      if (ta > tb) std::swap(ta, tb);
+      enter = std::max(enter, ta);
+      exit = std::min(exit, tb);
+    }
+    // through the box (from outside it) and ending beyond it by the clearing margin: the space it crossed is free
+    if (enter > 0.0 && enter < exit && exit * length < length - config_.clear_margin_m) ++through;
+    if (through >= config_.track_free_rays) return true;
+  }
+  return false;
+}
+
+TrackerResult Tracker::update(const ScanPoints & unexplained, double t, const VoxelLayer * layer, const ScanPoints * clearing)
 {
   if (any_ && !(t > last_t_)) throw std::invalid_argument("Tracker: a scan that does not end after the previous one");
   any_ = true;
@@ -334,11 +378,16 @@ TrackerResult Tracker::update(const ScanPoints & unexplained, double t, const Vo
     remove[o] = true;
   }
 
-  // objects without a detection: tracks coast and end, candidates are dropped
+  // objects without a detection: candidates are dropped; tracks coast and end when their space is seen free
+  // (checkpoint 3: a stopped worker the robot waits beside, no detection up close, kept its full box), else when
+  // forgotten out of view
   for (std::size_t o = 0; o < objects_.size(); ++o) {
     if (associated[o] || remove[o]) continue;
     const Object & object = objects_[o];
-    if (object.confirmed ? t - object.last_seen > c.track_coast_s : t - object.last_seen > c.track_candidate_lost_s) {
+    const bool gone = object.confirmed
+                        ? t - object.last_seen > c.track_forget_s || (clearing != nullptr && seen_free(object, t, *clearing))
+                        : t - object.last_seen > c.track_candidate_lost_s;
+    if (gone) {
       if (object.confirmed) result.ended.push_back("track/" + std::to_string(object.id));
       remove[o] = true;
     }
