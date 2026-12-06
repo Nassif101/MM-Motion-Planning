@@ -327,6 +327,8 @@ public:
   // Perception plan Task 4: the perceived condition's pipeline and its feed to the planners' world (null when given).
   const mobile_manipulator_perception::Perception * perception() const { return perception_.get(); }
   const PerceptionFeed * perception_feed() const { return feed_.get(); }
+  // Perception checkpoint 2: the stop check (null without it); its map is B5's of the last checked cycle
+  const mobile_manipulator_mpc::StopCheck * stop_check() const { return stop_check_.get(); }
 
 private:
   // The parsed fork settings (ForkConfig::set) and the fork's record

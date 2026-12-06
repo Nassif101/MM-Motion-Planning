@@ -391,6 +391,39 @@ TEST(StopCheck, ACommandOpposingTheMotionIsSweptToo)
   EXPECT_TRUE(check.check(kStart, drive(0.02), drive(0.02), behind, 0.0).ok);
 }
 
+TEST(StopCheck, ACommandIsSweptThroughTheMapItIsGiven)
+{
+  // perception checkpoint 2 (the Task 7 review's I4): B5 adapts its turn gain online, and a gain adapted upwards turns
+  // a commanded start faster than the reset map sweeps it; the session gives the check B5's model of each cycle
+  // (set_tracking). A spin in place commanded at 0.35 rad/s past a post the standing robot clears by 5.5 cm: through the
+  // identity map the panel's corner keeps about 1.6 cm, through a gain of 1.3 it enters the margin. Mutant: set_tracking
+  // ignored
+  const World probe = world_of({mmn::Box{"probe", Vector3d(0.0, 10.5, 1.25), Vector3d(12.0, 1.0, 2.5), 0.0}});
+  const double left = 10.0 - model().nearest(kStart, probe.at(0.0, 0.0))->distance;
+  const World post =
+    world_of({mmn::Box{"post", Vector3d(front() - 0.1, left + 0.055 + 0.1, 1.25), Vector3d(0.2, 0.2, 2.5), 0.0}});
+  Control spin = Control::Zero();
+  spin(1) = 0.35;
+  StopCheck check(model(), bounds());
+  const auto reset = check.check(kStart, spin, Control::Zero(), post, 0.0);
+  EXPECT_TRUE(reset.ok) << reset.reason;
+  EXPECT_EQ(reset.obstacle, "post");
+  TrackingModel faster;
+  faster.turn_delta_inf = 0.3;
+  faster.turn_delta_zero = 0.3;
+  check.set_tracking(faster);
+  EXPECT_EQ(check.config().tracking.turn_delta_inf, 0.3);
+  const auto adapted = check.check(kStart, spin, Control::Zero(), post, 0.0);
+  EXPECT_FALSE(adapted.ok);
+  EXPECT_EQ(adapted.obstacle, "post");
+  EXPECT_LT(adapted.min_distance_m, reset.min_distance_m - 0.005);
+  // a map that does not rise is refused, and the check keeps the one it has
+  TrackingModel falling;
+  falling.turn_delta_inf = -1.0;
+  EXPECT_THROW(check.set_tracking(falling), std::invalid_argument);
+  EXPECT_EQ(check.config().tracking.turn_delta_inf, 0.3);
+}
+
 TEST(StopCheck, TheYawBrakesAtItsOwnLimit)
 {
   // a turn in place at 1 rad/s stops in the delay plus 1 / yaw_decel

@@ -56,10 +56,10 @@ struct StopCheckConfig
   // (the results are the same).
   bool cull = true;
   // The base's map from command to motion (B5's own; identity: the unicycle). It must rise (g_0 and g_inf > 0): the
-  // check takes executed velocities back through its inverse. A session's check holds the model of the run's reset;
-  // B5 adapts its turn gain online (turn_delta_inf, within +-0.5), so a command start is swept through the reset map
-  // (an executed start round-trips exactly). Whether the check follows the adapted map is raised at perception
-  // checkpoint 2 (the Task 7 review's I4: a gain adapted upwards turns a commanded start faster than swept).
+  // check takes executed velocities back through its inverse. B5 adapts its turn gain online (turn_delta_inf, within
+  // +-0.5), and a gain adapted upwards turns a commanded start faster than the reset map sweeps it (an executed start
+  // round-trips either way), so a session's check follows B5's model of each cycle (StopCheck::set_tracking; perception
+  // checkpoint 2, the Task 7 review's I4).
   TrackingModel tracking;
 };
 
@@ -101,6 +101,9 @@ public:
   // incident: an intrusion at the present state ("intrusion") or no stopping room ("no_stopping_room"); `sweeps` its
   // sweeps.
   StopCheckResult hold(const State & x, const Control & executed, const World & world, double now) const;
+  // The base's map the next checks sweep with (StopCheckConfig::tracking): B5's model of the cycle (perception
+  // checkpoint 2, the Task 7 review's I4). std::invalid_argument for a map that does not rise (g_0 and g_inf > 0).
+  void set_tracking(const TrackingModel & tracking);
   const StopCheckConfig & config() const { return config_; }
 
 private:

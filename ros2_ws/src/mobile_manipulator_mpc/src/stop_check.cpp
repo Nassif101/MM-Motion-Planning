@@ -127,10 +127,16 @@ StopCheck::StopCheck(const CollisionModel & collision, StopCheckConfig config) :
     throw std::invalid_argument("StopCheck: delay, margin, retreat, hold >= 0; decelerations, step, reach, travel, lever > 0");
   if (!(config_.hold_delay_s >= 0.0 && config_.hold_delay_s <= config_.delay_s))
     throw std::invalid_argument("StopCheck: 0 <= hold_delay_s <= delay_s (the hold is sent in the cycle it is decided)");
-  // the stop-check-2 review's M-8 (c): executed velocities are taken back through the map's inverse
-  if (!(std::min(1.0 + config_.tracking.turn_delta_zero, 1.0 + config_.tracking.turn_delta_inf) > 0.0))
-    throw std::invalid_argument("StopCheck: the tracking model's turn map must rise (g_0 and g_inf > 0)");
+  set_tracking(config_.tracking);
   if (config_.between_sweeps < 0) throw std::invalid_argument("StopCheck: between_sweeps >= 0");
+}
+
+void StopCheck::set_tracking(const TrackingModel & tracking)
+{
+  // the stop-check-2 review's M-8 (c): executed velocities are taken back through the map's inverse
+  if (!(std::min(1.0 + tracking.turn_delta_zero, 1.0 + tracking.turn_delta_inf) > 0.0))
+    throw std::invalid_argument("StopCheck: the tracking model's turn map must rise (g_0 and g_inf > 0)");
+  config_.tracking = tracking;
 }
 
 StopCheck::Verdict StopCheck::sweep(const State & x, const Control & start, const World & world, double now,

@@ -1306,6 +1306,9 @@ bool Session::stop_check_guard(double t, const mmm::State & x, const mmm::CycleO
   const double wall0 = now_s();
   mmm::StopCheckResult r;
   try {
+    // checkpoint 2 (review I4): the command is swept through the map B5 planned it with (its online correction's); the
+    // goal manager's holds after it through the same (an executed start round-trips through any map)
+    stop_check_->set_tracking(out.tracking_model);
     r = stop_check_->check(x, out.command, plant_->executed(), stepper_->world(), t);
   } catch (const std::exception & e) {  // review M2: the stepper would hold it too; here it is counted and recorded
     ++stop_record_.errors;

@@ -214,6 +214,25 @@ TEST(Session, StopCheckDoesNotReplanForWhatARouteCannotAvoid)
   EXPECT_GT(stats.at("holds").get<long>(), 100);
 }
 
+TEST(Session, TheCheckFollowsB5sAdaptedTurnMap)
+{
+  // perception checkpoint 2 (review I4): B5 adapts its turn gain online (tracking_adaptation, the sessions' default)
+  // where the robot turns; the check sweeps each command through B5's model of the cycle, not the reset's. Door then
+  // beam turns early (its seed 1 adapted to -0.28 in the I4 measurement). Mutant: the guard leaving the check's map at
+  // the reset's
+  mmc::Session s(cell(true));
+  s.reset("v2_door_then_beam_nav", "", std::nullopt, 1);
+  ASSERT_NE(s.stop_check(), nullptr);
+  const double reset = s.stop_check_config().tracking.turn_delta_inf;
+  EXPECT_EQ(s.stop_check()->config().tracking.turn_delta_inf, reset);
+  while (s.time() < 40.0 && s.stop_check()->config().tracking.turn_delta_inf == reset) {
+    s.advance();
+    s.take_events();
+  }
+  EXPECT_NE(s.stop_check()->config().tracking.turn_delta_inf, reset) << "B5's estimate moved: the check follows it";
+  EXPECT_LE(std::abs(s.stop_check()->config().tracking.turn_delta_inf), 0.5);
+}
+
 TEST(Session, ALateBoxOnTheRouteIsHeldBeforeTheCheckActs)
 {
   // perceived, the robot at its cruise: a box (0.6 x 0.6 x 1.8 m) placed on its heading where it is confirmed (about
