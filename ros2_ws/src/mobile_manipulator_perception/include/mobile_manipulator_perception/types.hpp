@@ -53,6 +53,39 @@ struct PerceptionConfig
   // it) without a hit. A voxel no ray reaches (the robot looks away, the blind zone, the panel's shadow, returns the
   // self-filter took) is neither cleared nor forgotten.
   double clear_margin_m = 0.10;
+
+  // The tracker (plan Task 8, with Amendment 1's rules). The unexplained returns between these heights are clustered in
+  // the horizontal plane over 5 cm cells, linked when the cells' centres are closer than track_link_m. A cluster at most worker_max_extent_m across and at
+  // least worker_min_height_m tall is a worker detection: a worker_footprint_m square at least worker_height_m tall,
+  // its near face at the nearest return (one visible face pushed back along the sensor's ray, so a face switch injects
+  // no velocity). Any other cluster, and every return outside the band, is static evidence for the voxel layer.
+  double track_z_min_m = 0.10, track_z_max_m = 2.0;
+  double track_link_m = 0.30;
+  double worker_max_extent_m = 0.8, worker_min_height_m = 0.8;
+  double worker_footprint_m = 0.5, worker_height_m = 1.8;
+  // A detection belongs to the object whose predicted centre is nearest, within track_gate_m (greedy, nearest first).
+  double track_gate_m = 0.6;
+  // A candidate becomes a track after track_birth_scans detections moving at least track_min_speed_mps (the velocity a
+  // least-squares fit over the last track_velocity_window_s) with their centres within track_fit_rms_m (RMS) of the
+  // fitted line and both edges of its silhouette moving along with it, each at least track_edge_share of its speed;
+  // one that has not after confirm_s is static evidence, crediting the voxel layer with its scans (it keeps its
+  // accumulated confirmation), and so are later detections overlapping it. On the plant, static shapes the passing robot
+  // revealed piece by piece looked like slow walkers: clusters whose centres jumped for 3-4 scans (fit RMS 0.04-0.10 m,
+  // a fitted 0.4-1.5 m/s; hence five detections and the fit), and a shelf's corner revealed smoothly (0.24 m/s, RMS
+  // 0.01 m) whose far edge stood still (its slower edge 0.0-0.29 of the speed; the workers' 0.77-1.1).
+  int track_birth_scans = 5;
+  double track_fit_rms_m = 0.03;
+  double track_edge_share = 0.5;
+  double track_min_speed_mps = 0.2;
+  double track_velocity_window_s = 0.5;
+  // The dead band: a track's velocity is zero after track_still_scans detections fitted below track_still_speed_mps.
+  int track_still_scans = 3;
+  double track_still_speed_mps = 0.1;
+  // Without detections a track coasts: its velocity followed for track_coast_full_s, then fading linearly to zero at
+  // track_coast_s, when the track ends (long enough for the carried panel's shadow). A candidate unseen for
+  // track_candidate_lost_s is dropped; a static record unseen for track_coast_s is forgotten.
+  double track_coast_full_s = 0.5, track_coast_s = 1.5;
+  double track_candidate_lost_s = 0.5;
 };
 
 // A scan's returns in the map frame, index-aligned: the point, the sensor's position when it was measured, its
@@ -96,9 +129,11 @@ struct PerceptionUpdate
 {
   double t_scan_end = 0.0;
   std::vector<PerceivedBox> boxes;
-  std::vector<Track> tracks;  // empty until plan Task 8
+  std::vector<Track> tracks;               // confirmed tracks, coasting included (plan Task 8)
+  std::vector<std::string> ended_tracks;  // tracks the tracker removed with this observation
   std::optional<std::vector<mobile_manipulator_routing::Cell>> route;
   std::size_t self_removed = 0, known_removed = 0, unexplained = 0;
+  std::size_t tracked = 0;  // unexplained returns held out of the voxel layer (tracks' and candidates')
   double compute_s = 0.0;  // update()'s wall time, for the timing gate only: it never feeds a result
 };
 

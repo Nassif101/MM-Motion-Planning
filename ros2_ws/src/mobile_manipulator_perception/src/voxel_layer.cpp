@@ -121,6 +121,30 @@ void VoxelLayer::seen(const Eigen::Vector3i & voxel, double t, bool through)
   ++(through ? cell.through : cell.behind);
 }
 
+void VoxelLayer::credit(const ScanPoints & points, double since, double last, int hits)
+{
+  if (!(last >= since)) throw std::invalid_argument("VoxelLayer::credit: the last hit before the streak's start");
+  if (hits < 1) return;
+  const double range2 = config_.range_m * config_.range_m;
+  for (std::size_t i = 0; i < points.size(); ++i) {
+    const Eigen::Vector3d & p = points.points[i];
+    if (p.z() < config_.z_min_m || p.z() > config_.z_max_m) continue;
+    if ((p - points.origins[i]).squaredNorm() > range2) continue;
+    const Eigen::Vector3i voxel = voxel_of(p);
+    Cell & cell = cells_[key(voxel)];
+    blocks_.insert(key(block_of(voxel)));
+    if (cell.state == VoxelState::Occupied) continue;
+    if (cell.state == VoxelState::Candidate && cell.first_hit <= since && cell.hits >= hits) continue;  // longer already
+    cell.state = VoxelState::Candidate;
+    cell.first_hit = since;
+    cell.last_hit = last;
+    cell.hits = hits;
+    cell.ever_hit = true;
+    cell.misses = 0;
+    cell.unhit_s = 0.0;
+  }
+}
+
 void VoxelLayer::integrate(const ScanPoints & clearing, const ScanPoints & occupied, double t)
 {
   if (any_ && t < last_t_) throw std::invalid_argument("VoxelLayer: a scan earlier than the last one");

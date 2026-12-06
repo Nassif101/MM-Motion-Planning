@@ -216,6 +216,20 @@ TEST(Session, PerceivedFramesCarryThePerceptionsCountsAndRunsRepeatExactly)
   EXPECT_GE(stats.at("ms_p99").get<double>(), stats.at("ms_p50").get<double>());
   EXPECT_GT(stats.at("boxes_max").get<int>(), 0);
   EXPECT_GT(stats.at("applied").get<int>(), 10);
+  // plan Task 8: the pallet looks worker-sized face-on (0.8 m wide, 1 m tall): a candidate, then static evidence, never
+  // a track
+  EXPECT_EQ(stats.at("tracks").get<int>(), 0);
+}
+
+TEST(Session, APerceivedWalkingWorkerIsTracked)
+{
+  // plan Task 8: the worker crossing the lane is seen by the lidar and tracked (the summary counts the tracks the run
+  // confirmed); Task 9 hands the tracks to B5 in place of the ground truth
+  mmc::Session s(perceived(true));
+  s.reset("v2_worker_crossing_nav", "", std::nullopt, 1);
+  while (s.time() < 15.0 && s.advance()) s.take_events();
+  EXPECT_GE(s.summary().at("perception_stats").at("tracks").get<int>(), 1);
+  EXPECT_EQ(s.summary().value("plant_contacts", -1), 0);
 }
 
 TEST(Session, RouteThroughANewObstacleIsReplanned)

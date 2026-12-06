@@ -560,6 +560,7 @@ void Session::reset(const std::string & scenario, const std::string & bag, std::
   perception_note_.reset();
   perception_ms_.clear();
   perception_boxes_max_ = perception_unexplained_ = route_layers_ = routes_invalidated_ = route_refusal_retries_ = 0;
+  perception_tracks_.clear();
   route_start_marks_spared_ = 0;
   fork_applied_t_.reset();
   fork_plans_ = 0;
@@ -1158,6 +1159,7 @@ bool Session::execute_cycle(bool holding)
         perception_ms_.push_back(1e3 * update.compute_s);
         perception_boxes_max_ = std::max<long>(perception_boxes_max_, static_cast<long>(update.boxes.size()));
         perception_unexplained_ += static_cast<long>(update.unexplained);
+        for (const auto & track : update.tracks) perception_tracks_.insert(track.name);
         perception_note_ = json{{"scan_end", update.t_scan_end}, {"boxes", update.boxes.size()},
                                 {"tracks", update.tracks.size()}, {"unexplained", update.unexplained},
                                 {"self", update.self_removed}, {"known", update.known_removed}};
@@ -2128,7 +2130,8 @@ json Session::summary() const
     s["perception_stats"] = {{"scans", ms.size()}, {"ms_p50", quantile(0.50)}, {"ms_p99", quantile(0.99)},
                              {"ms_max", ms.empty() ? 0.0 : ms.back()}, {"boxes_max", perception_boxes_max_},
                              {"unexplained_points", perception_unexplained_}, {"applied", feed_->applied()},
-                             {"route_layers", route_layers_}, {"routes_invalidated", routes_invalidated_}};
+                             {"route_layers", route_layers_}, {"routes_invalidated", routes_invalidated_},
+                             {"tracks", perception_tracks_.size()}};  // plan Task 8: the tracks confirmed
     // review I4: the route layers' own wall time (not in ms_*, which is Perception::update's): per layer the map and
     // the tracked route's check; per search that follows a layer the Smac planner's rebuild
     ms = route_layer_ms_;

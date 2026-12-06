@@ -1,0 +1,361 @@
+// Worker tracks and the moving/static split (perception plan Task 8, with Amendment 1's rules).
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <chrono>
+#include <cstdio>
+#include <cmath>
+#include <string>
+#include <vector>
+
+#include "mobile_manipulator_perception/perception.hpp"
+#include "mobile_manipulator_perception/tracker.hpp"
+#include "support.hpp"
+
+using namespace perception_test;
+namespace mmn = mobile_manipulator_navigation;
+using Eigen::Vector3d;
+
+namespace
+{
+const Vector3d kSensor(0.3, 0.0, 0.9);
+const Vector3d kWorker(0.5, 0.5, 1.8);
+
+// The returns of an axis-aligned box's faces that face the sensor (every 5 cm, from 0.1 m up to its top).
+std::vector<Vector3d> faces(const Vector3d & center, const Vector3d & size, const Vector3d & sensor = kSensor)
+{
+  std::vector<Vector3d> points;
+  const Vector3d lo = center - 0.5 * size, hi = center + 0.5 * size;
+  const double top = std::min(hi.z(), 2.0);
+  for (int axis = 0; axis < 2; ++axis)
+    for (const double side : {lo(axis), hi(axis)}) {
+      if ((side == lo(axis) && sensor(axis) >= side) || (side == hi(axis) && sensor(axis) <= side)) continue;
+      const int other = 1 - axis;
+      for (double u = lo(other) + 0.025; u < hi(other); u += 0.05)
+        for (double z = std::max(lo.z(), 0.1) + 0.025; z < top; z += 0.05) {
+          Vector3d p;
+          p(axis) = side;
+          p(other) = u;
+          p.z() = z;
+          points.push_back(p);
+        }
+    }
+  return points;
+}
+mp::ScanPoints scan(const std::vector<Vector3d> & points, double t, const Vector3d & sensor = kSensor)
+{
+  mp::ScanPoints s;
+  for (const auto & p : points) {
+    s.points.push_back(p);
+    s.origins.push_back(sensor);
+    s.t.push_back(t);
+    s.batch.push_back(0);
+  }
+  return s;
+}
+// A worker's centre at t: from `start`, walking at `velocity` (on the ground: z is half its height)
+Vector3d walking(const Vector3d & start, const Vector3d & velocity, double t) { return start + velocity * t; }
+
+// The pipeline of test_perception (a robot standing at the origin, nothing known but a far wall)
+mp::Perception pipeline()
+{
+  const mmn::Box wall{"wall", Vector3d(4.0, 6.0, 1.0), Vector3d(2.0, 0.2, 2.0), 0.0};
+  return mp::Perception(mp::PerceptionConfig{}, self_filter(), mp::MapSubtraction({wall}, 0.06), nullptr);
+}
+mr::LidarObservation at(double t, const std::vector<Vector3d> & map_points, std::uint64_t index)
+{
+  Eigen::Isometry3d sensor = Eigen::Isometry3d::Identity();
+  sensor.translation() = kSensor;
+  auto o = observation({{t, sensor, mr::Pose2{0.0, 0.0, 0.0}, pose("carry"), map_points}});
+  o.scan = index;
+  o.t_start = t - 0.1;
+  o.t_end = o.t_received = t;
+  o.batches[0].t = t;
+  return o;
+}
+}  // namespace
+
+TEST(Tracker, CrossingWorkerBecomesATrack)
+{
+  // a worker crossing 3 m ahead at 0.8 m/s: one track at its fifth detection, its speed within 0.1 m/s after 1 s and
+  // its box where the worker is (the face seen pushed back to the footprint)
+  mp::Tracker tracker{mp::PerceptionConfig{}};
+  const Vector3d start(3.25, -1.5, 0.9), velocity(0.0, 0.8, 0.0);
+  mp::TrackerResult r;
+  for (int k = 1; k <= 10; ++k) {
+    const double t = 0.1 * k;
+    r = tracker.update(scan(faces(walking(start, velocity, t), kWorker), t), t);
+    if (k == 4) EXPECT_TRUE(r.tracks.empty()) << "not before the fifth detection";
+    if (k == 5) EXPECT_EQ(r.tracks.size(), 1u) << "born at the fifth detection";
+  }
+  ASSERT_EQ(r.tracks.size(), 1u);
+  const mp::Track & track = r.tracks.front();
+  EXPECT_EQ(track.name.rfind("track/", 0), 0u);
+  EXPECT_FALSE(track.coasting);
+  EXPECT_NEAR(track.velocity.norm(), 0.8, 0.1);
+  EXPECT_NEAR(track.velocity.y(), 0.8, 0.1);
+  EXPECT_LT((track.center.head<2>() - walking(start, velocity, 1.0).head<2>()).norm(), 0.1);
+  EXPECT_NEAR(track.size.x(), 0.5, 1e-12);
+  EXPECT_GE(track.size.z(), 1.8);
+  EXPECT_TRUE(std::none_of(r.static_points.begin(), r.static_points.end(), [](bool b) { return b; }))
+    << "a track's returns stay out of the layer";
+}
+
+TEST(Tracker, CrossingWorkerNeverEntersTheLayer)
+{
+  // through the pipeline: a worker walking slowly (0.25 m/s) across the view keeps its front face in a voxel for 2 s,
+  // which the layer alone would confirm (walls behind it). Its returns stay out of the layer: no box, ever. Mutant:
+  // the tracker's returns kept as hits
+  auto p = pipeline();
+  const Vector3d start(3.25, -0.8, 0.9), velocity(0.0, 0.25, 0.0);
+  bool tracked = false;
+  for (int k = 1; k <= 60; ++k) {
+    const double t = 0.1 * k;
+    const auto u = p.update(at(t, faces(walking(start, velocity, t), kWorker), static_cast<std::uint64_t>(k)));
+    EXPECT_TRUE(u.boxes.empty()) << "at " << t << " s";
+    tracked = tracked || !u.tracks.empty();
+    if (k > 5) EXPECT_EQ(u.tracked, u.unexplained) << "every return of the worker held out at " << t << " s";
+  }
+  EXPECT_TRUE(tracked);
+  EXPECT_TRUE(p.layer().occupied().empty());
+}
+
+TEST(Tracker, StoppedWorkerStaysATrack)
+{
+  // a worker walks 2 s at 0.8 m/s and stops for 3 s, swaying by a centimetre (the range noise's size): the same track
+  // throughout, its velocity zero within the dead band (three still detections after the velocity window), its
+  // returns still out of the layer. Mutant: no dead band (the sway's fitted velocity)
+  mp::Tracker tracker{mp::PerceptionConfig{}};
+  const Vector3d start(3.25, -1.5, 0.9), velocity(0.0, 0.8, 0.0);
+  std::string name;
+  mp::TrackerResult r;
+  for (int k = 1; k <= 50; ++k) {
+    const double t = 0.1 * k;
+    const Vector3d sway(0.01 * std::sin(1.7 * k), 0.01 * std::cos(2.3 * k), 0.0);
+    const Vector3d c = t <= 2.0 ? walking(start, velocity, t) : Vector3d(walking(start, velocity, 2.0) + sway);
+    r = tracker.update(scan(faces(c, kWorker), t), t);
+    EXPECT_TRUE(r.ended.empty()) << "at " << t << " s";
+    if (k >= 5) {  // born at the fifth detection
+      ASSERT_EQ(r.tracks.size(), 1u) << "at " << t << " s";
+      if (name.empty()) name = r.tracks.front().name;
+      EXPECT_EQ(r.tracks.front().name, name);
+    }
+    if (t >= 2.0 + 0.5 + 0.35) EXPECT_EQ(r.tracks.front().velocity.norm(), 0.0) << "at " << t << " s";
+  }
+  EXPECT_TRUE(std::none_of(r.static_points.begin(), r.static_points.end(), [](bool b) { return b; }));
+  EXPECT_TRUE(r.turned_static.empty());
+}
+
+TEST(Tracker, AStillWorkerSizedObjectBecomesStaticAndKeepsItsConfirmation)
+{
+  // a post the size of a worker that never moves: a candidate (held out) until confirm_s, then static evidence that
+  // credits the layer with its scans, so its voxels are confirmed when they would have been without the tracker; never
+  // a track. A low pallet is no worker: static evidence from its first scan. Mutant: no credit (confirmed confirm_s
+  // later)
+  const Vector3d post(3.2, 0.0, 0.75), post_size(0.4, 0.4, 1.5);
+  mp::Tracker tracker{mp::PerceptionConfig{}};
+  bool turned = false;
+  for (int k = 1; k <= 30; ++k) {
+    const double t = 0.1 * k;
+    const auto r = tracker.update(scan(faces(post, post_size), t), t);
+    EXPECT_TRUE(r.tracks.empty());
+    const bool all_static = std::all_of(r.static_points.begin(), r.static_points.end(), [](bool b) { return b; });
+    if (!r.turned_static.empty()) {
+      EXPECT_FALSE(turned);
+      turned = true;
+      EXPECT_NEAR(t, 0.1 + mp::PerceptionConfig{}.confirm_s, 1e-9);
+      EXPECT_EQ(r.turned_static.front().hits, k - 1);
+      EXPECT_DOUBLE_EQ(r.turned_static.front().since, 0.1);
+    }
+    EXPECT_EQ(all_static, turned) << "held out until it turned static, at " << t << " s";
+  }
+  EXPECT_TRUE(turned);
+
+  // through the pipeline: the first box at the same scan as without the tracker
+  const auto first_box = [&](bool tracker_on) {
+    mp::PerceptionConfig config;
+    if (!tracker_on) config.worker_min_height_m = 10.0;  // no cluster is a worker: the layer alone
+    const mmn::Box wall{"wall", Vector3d(4.0, 6.0, 1.0), Vector3d(2.0, 0.2, 2.0), 0.0};
+    mp::Perception p(config, self_filter(), mp::MapSubtraction({wall}, 0.06), nullptr);
+    for (int k = 1; k <= 40; ++k)
+      if (!p.update(at(0.1 * k, faces(post, post_size), static_cast<std::uint64_t>(k))).boxes.empty()) return k;
+    return -1;
+  };
+  const int with = first_box(true), without = first_box(false);
+  ASSERT_GT(without, 0);
+  EXPECT_EQ(with, without) << "the credit keeps the confirmation the held-out scans accumulated";
+
+  mp::Tracker other{mp::PerceptionConfig{}};
+  const auto pallet = other.update(scan(faces(Vector3d(3.4, 0.0, 0.25), Vector3d(1.2, 0.8, 0.5)), 0.1), 0.1);
+  EXPECT_TRUE(std::all_of(pallet.static_points.begin(), pallet.static_points.end(), [](bool b) { return b; }));
+}
+
+TEST(Tracker, ACandidateSeenPartlyUpCloseKeepsItsConfirmation)
+{
+  // a static box the robot approaches is a candidate while it looks like a worker; up close only its lower part is in
+  // view (no longer a worker-sized cluster). Its returns then go to the layer with the confirmation the candidate
+  // accumulated: the first box at the same scan as without the tracker (the session's late box was struck before
+  // this). Mutant: the candidate dropped without the credit (confirmed 1.5 s later)
+  const Vector3d post(3.2, 0.0, 0.75), post_size(0.4, 0.4, 1.5), low(3.2, 0.0, 0.3), low_size(0.4, 0.4, 0.6);
+  const auto first_box = [&](bool tracker_on) {
+    mp::PerceptionConfig config;
+    if (!tracker_on) config.worker_min_height_m = 10.0;
+    const mmn::Box wall{"wall", Vector3d(4.0, 6.0, 1.0), Vector3d(2.0, 0.2, 2.0), 0.0};
+    mp::Perception p(config, self_filter(), mp::MapSubtraction({wall}, 0.06), nullptr);
+    for (int k = 1; k <= 40; ++k) {
+      const double t = 0.1 * k;
+      const auto points = t <= 1.5 + 1e-9 ? faces(post, post_size) : faces(low, low_size);
+      if (!p.update(at(t, points, static_cast<std::uint64_t>(k))).boxes.empty()) return k;
+    }
+    return -1;
+  };
+  const int with = first_box(true), without = first_box(false);
+  ASSERT_GT(without, 0);
+  EXPECT_EQ(with, without);
+}
+
+TEST(Tracker, ShapesThatOnlySeemToMoveAreNoTracks)
+{
+  // the kinds of phantom the plant's runs showed (door then beam, the robot passing a beam's end; the gate cell's
+  // shelf): (a) a static shape revealed piece by piece, its visible part growing 15 cm a scan for four scans and then
+  // gone (its centre moves 0.75 m/s, in a straight line); (b) a cluster whose centre jumps 8 cm back and forth while
+  // drifting 0.3 m/s (fit RMS 0.08 m); (c) a shape revealed smoothly for a second, 5 cm a scan, one edge standing still
+  // (its centre 0.25 m/s, a clean line). None is a track. Mutants: birth at the third detection (a), the fit's RMS not
+  // checked (b), the edges not checked (c)
+  mp::Tracker revealed{mp::PerceptionConfig{}};
+  for (int k = 1; k <= 8; ++k) {
+    const double t = 0.1 * k;
+    const double width = 0.15 * std::min(k, 4);
+    const auto points = k <= 4 ? faces(Vector3d(3.2, -0.3 + 0.5 * width, 0.6), Vector3d(0.6, width, 1.1)) : std::vector<Vector3d>{};
+    EXPECT_TRUE(revealed.update(scan(points, t), t).tracks.empty()) << "(a) at " << t << " s";
+  }
+  mp::Tracker jumping{mp::PerceptionConfig{}};
+  for (int k = 1; k <= 10; ++k) {
+    const double t = 0.1 * k;
+    const Vector3d c(3.2, 0.03 * k + (k % 2 == 0 ? 0.08 : -0.08), 0.9);
+    EXPECT_TRUE(jumping.update(scan(faces(c, kWorker), t), t).tracks.empty()) << "(b) at " << t << " s";
+  }
+  mp::Tracker smooth{mp::PerceptionConfig{}};
+  for (int k = 1; k <= 10; ++k) {
+    const double t = 0.1 * k, width = 0.2 + 0.05 * (k - 1);
+    const auto points = faces(Vector3d(3.2, -0.35 + 0.5 * width, 0.6), Vector3d(0.6, width, 1.1));
+    EXPECT_TRUE(smooth.update(scan(points, t), t).tracks.empty()) << "(c) at " << t << " s";
+  }
+}
+
+TEST(Tracker, OccludedTrackCoasts)
+{
+  // a track loses its detections (the panel's shadow) for 1.0 s: still a track, coasting, carried by its velocity for
+  // 0.5 s and then by a fading one; found again where the worker is, the same track
+  mp::Tracker tracker{mp::PerceptionConfig{}};
+  const Vector3d start(3.25, -1.5, 0.9), velocity(0.0, 0.8, 0.0);
+  std::string name;
+  for (int k = 1; k <= 10; ++k) {
+    const auto r = tracker.update(scan(faces(walking(start, velocity, 0.1 * k), kWorker), 0.1 * k), 0.1 * k);
+    if (!r.tracks.empty()) name = r.tracks.front().name;
+  }
+  ASSERT_FALSE(name.empty());
+  mp::TrackerResult r;
+  for (int k = 11; k <= 20; ++k) {
+    r = tracker.update(scan({}, 0.1 * k), 0.1 * k);
+    ASSERT_EQ(r.tracks.size(), 1u) << "at " << 0.1 * k << " s";
+    EXPECT_TRUE(r.tracks.front().coasting);
+    EXPECT_EQ(r.tracks.front().name, name);
+  }
+  // 1.0 s without detections: 0.5 s at full velocity, then half of the fade's 1.0 s (its mean share 0.75)
+  EXPECT_NEAR(r.tracks.front().velocity.norm(), 0.8 * 0.5, 0.1);
+  EXPECT_NEAR(r.tracks.front().center.y(), walking(start, velocity, 1.0).y() + 0.8 * (0.5 + 0.5 * 0.75), 0.1);
+  r = tracker.update(scan(faces(walking(start, velocity, 2.1), kWorker), 2.1), 2.1);
+  ASSERT_EQ(r.tracks.size(), 1u);
+  EXPECT_EQ(r.tracks.front().name, name) << "found again within the gate";
+  EXPECT_FALSE(r.tracks.front().coasting);
+}
+
+TEST(Tracker, EndedTrackIsListed)
+{
+  // without detections for more than track_coast_s the track ends: listed once in `ended`, gone from `tracks`
+  mp::Tracker tracker{mp::PerceptionConfig{}};
+  const Vector3d start(3.25, -1.5, 0.9), velocity(0.0, 0.8, 0.0);
+  std::string name;
+  for (int k = 1; k <= 10; ++k) {
+    const auto r = tracker.update(scan(faces(walking(start, velocity, 0.1 * k), kWorker), 0.1 * k), 0.1 * k);
+    if (!r.tracks.empty()) name = r.tracks.front().name;
+  }
+  int listed = 0;
+  for (int k = 11; k <= 40; ++k) {
+    const auto r = tracker.update(scan({}, 0.1 * k), 0.1 * k);
+    listed += static_cast<int>(std::count(r.ended.begin(), r.ended.end(), name));
+    if (0.1 * k > 1.0 + 1.5 + 1e-9) EXPECT_TRUE(r.tracks.empty()) << "at " << 0.1 * k << " s";
+  }
+  EXPECT_EQ(listed, 1);
+}
+
+TEST(Tracker, AFaceSeenFromAPassingRobotInjectsNoVelocity)
+{
+  // Amendment 1: a standing worker seen from a robot driving past (the visible faces switch from its side to its
+  // front): its box stays where it is, so no track is born. Mutant: the box at the returns' centroid
+  mp::Tracker tracker{mp::PerceptionConfig{}};
+  const Vector3d worker(3.0, 1.0, 0.9);
+  for (int k = 1; k <= 20; ++k) {
+    const double t = 0.1 * k;
+    const Vector3d sensor(0.3 + 0.3 * t, -1.0 + 1.0 * t, 0.9);  // the robot passes at 1 m/s
+    const auto r = tracker.update(scan(faces(worker, kWorker, sensor), t, sensor), t);
+    EXPECT_TRUE(r.tracks.empty()) << "at " << t << " s";
+  }
+}
+
+TEST(Tracker, IsDeterministic)
+{
+  // two trackers given the same scans give the same tracks, bit for bit
+  mp::Tracker a{mp::PerceptionConfig{}}, b{mp::PerceptionConfig{}};
+  const Vector3d s1(3.25, -1.5, 0.9), v1(0.0, 0.8, 0.0), s2(5.0, 1.5, 0.9), v2(-0.3, -0.6, 0.0);
+  for (int k = 1; k <= 30; ++k) {
+    const double t = 0.1 * k;
+    auto points = faces(walking(s1, v1, t), kWorker);
+    const auto more = faces(walking(s2, v2, t), kWorker);
+    points.insert(points.end(), more.begin(), more.end());
+    const auto ra = a.update(scan(points, t), t), rb = b.update(scan(points, t), t);
+    ASSERT_EQ(ra.tracks.size(), rb.tracks.size());
+    for (std::size_t i = 0; i < ra.tracks.size(); ++i) {
+      EXPECT_EQ(ra.tracks[i].name, rb.tracks[i].name);
+      EXPECT_EQ(ra.tracks[i].center, rb.tracks[i].center);
+      EXPECT_EQ(ra.tracks[i].velocity, rb.tracks[i].velocity);
+    }
+    EXPECT_EQ(ra.static_points, rb.static_points);
+    if (k == 30) EXPECT_EQ(ra.tracks.size(), 2u);
+  }
+}
+
+TEST(Tracker, RefusesAScanThatDoesNotEndLater)
+{
+  mp::Tracker tracker{mp::PerceptionConfig{}};
+  tracker.update(scan({}, 1.0), 1.0);
+  EXPECT_THROW(tracker.update(scan({}, 1.0), 1.0), std::invalid_argument);
+  mp::PerceptionConfig bad;
+  bad.track_coast_s = bad.track_coast_full_s;
+  EXPECT_THROW(mp::Tracker{bad}, std::invalid_argument);
+}
+
+TEST(Tracker, DISABLED_TimePerScan)
+{
+  // the tracker's wall time per scan on a dense face (a shelf 2 m wide, 1.45 m tall, sampled every 1-2 cm) and a worker
+  // beside it; run by hand (--gtest_also_run_disabled_tests)
+  for (const double step : {0.03, 0.02, 0.01}) {
+    std::vector<Vector3d> points;
+    for (double y = -1.0; y < 1.0; y += step)
+      for (double z = 0.1; z < 1.45; z += step) points.emplace_back(3.0, y, z);
+    mp::Tracker tracker{mp::PerceptionConfig{}};
+    std::vector<double> ms;
+    for (int k = 1; k <= 60; ++k) {
+      auto all = points;
+      const auto worker = faces(walking(Vector3d(3.5, 1.6, 0.9), Vector3d(0.0, -0.5, 0.0), 0.1 * k), kWorker);
+      all.insert(all.end(), worker.begin(), worker.end());
+      const auto s = scan(all, 0.1 * k);
+      const auto start = std::chrono::steady_clock::now();
+      tracker.update(s, 0.1 * k);
+      ms.push_back(1e3 * std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count());
+    }
+    std::sort(ms.begin(), ms.end());
+    std::printf("tracker: %zu returns a scan: p50 %.3f ms, p99 %.3f ms, max %.3f ms\n", points.size(), ms[30], ms[59], ms.back());
+  }
+}

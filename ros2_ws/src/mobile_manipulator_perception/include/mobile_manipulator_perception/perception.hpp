@@ -1,6 +1,7 @@
 #pragma once
 // The perception pipeline per lidar observation (design "Pipeline, per drained scan"): map-frame points, the
-// self-filter, map subtraction, the persistent voxel layer and its exports. Deterministic: its outputs depend only on
+// self-filter, map subtraction, the tracker (plan Task 8: worker tracks; their returns and the candidates' stay out of
+// the layer), the persistent voxel layer and its exports. Deterministic: its outputs depend only on
 // the observations given (compute_s aside).
 #include <memory>
 
@@ -8,6 +9,7 @@
 #include "mobile_manipulator_perception/map_subtraction.hpp"
 #include "mobile_manipulator_perception/route_layer.hpp"
 #include "mobile_manipulator_perception/self_filter.hpp"
+#include "mobile_manipulator_perception/tracker.hpp"
 #include "mobile_manipulator_perception/voxel_layer.hpp"
 
 namespace mobile_manipulator_perception
@@ -28,6 +30,7 @@ private:
   SelfFilter self_;
   MapSubtraction known_;
   std::shared_ptr<const mobile_manipulator_routing::GridSnapshot> route_grid_;
+  Tracker tracker_;
   VoxelLayer layer_;
   BoxExport export_;
   std::vector<PerceivedBox> boxes_;

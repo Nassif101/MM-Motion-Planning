@@ -7,13 +7,15 @@ namespace mobile_manipulator_perception
 {
 Perception::Perception(PerceptionConfig config, SelfFilter self, MapSubtraction known,
                        std::shared_ptr<const mobile_manipulator_routing::GridSnapshot> route_grid)
-: config_(config), self_(std::move(self)), known_(std::move(known)), route_grid_(std::move(route_grid)), layer_(config),
+: config_(config), self_(std::move(self)), known_(std::move(known)), route_grid_(std::move(route_grid)), tracker_(config),
+  layer_(config),
   export_(config)
 {
 }
 
 void Perception::reset()
 {
+  tracker_.reset();
   layer_.clear();
   export_.reset();
   boxes_.clear();
@@ -37,6 +39,15 @@ PerceptionUpdate Perception::update(const mobile_manipulator_routing::LidarObser
   const ScanPoints clearing = points;  // every return that is not the robot's own crossed free space up to its end
   update.known_removed = known_.apply(points);
   update.unexplained = points.size();
+  // plan Task 8: the tracker's returns (tracks' and candidates') leave the layer's hits, their rays stay in `clearing`;
+  // a candidate that turned out static keeps the confirmation it accumulated
+  TrackerResult tracked = tracker_.update(points, observation.t_end);
+  for (const StaticCredit & credit : tracked.turned_static) layer_.credit(credit.points, credit.since, credit.last, credit.hits);
+  std::vector<bool> held(points.size());
+  for (std::size_t i = 0; i < held.size(); ++i) held[i] = !tracked.static_points[i];
+  update.tracked = erase_points(points, held);
+  update.tracks = std::move(tracked.tracks);
+  update.ended_tracks = std::move(tracked.ended);
   layer_.integrate(clearing, points, observation.t_end);
 
   if (layer_.revision() != boxes_revision_) {

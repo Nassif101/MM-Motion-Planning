@@ -1,0 +1,88 @@
+#pragma once
+// Worker tracks and the moving/static split (perception plan Task 8, with Amendment 1's rules). Per scan the
+// unexplained returns in the tracker's height band are clustered in the horizontal plane; a cluster of a worker's size
+// is a detection, anything else (a wall, a pallet, a beam) stays static evidence for the voxel layer. A detection that
+// moves becomes a track ("track/<id>") whose points never enter the layer, also when it stops later; one that has not
+// moved by confirm_s becomes static evidence and keeps the confirmation its scans accumulated. A track without
+// detections coasts and ends. Deterministic: the result depends only on the scans given.
+#include <string>
+#include <vector>
+
+#include "mobile_manipulator_perception/types.hpp"
+
+namespace mobile_manipulator_perception
+{
+// A candidate that turned out static: this scan's returns of it and its detections before this scan, for the voxel
+// layer to credit (VoxelLayer::credit) so it keeps the confirmation they accumulated.
+struct StaticCredit
+{
+  ScanPoints points;
+  double since = 0.0;  // its first detection
+  double last = 0.0;   // its detection before this scan
+  int hits = 0;        // its detections before this scan
+};
+
+struct TrackerResult
+{
+  std::vector<Track> tracks;             // confirmed tracks, coasting included, by name
+  std::vector<std::string> ended;        // tracks removed this scan
+  std::vector<bool> static_points;       // per unexplained return: it may enter the voxel layer
+  std::vector<StaticCredit> turned_static;  // candidates that turned out static this scan
+};
+
+class Tracker
+{
+public:
+  explicit Tracker(const PerceptionConfig & config);
+  // One scan's unexplained returns (after the self-filter and the map subtraction), at the scan's end time t.
+  // std::invalid_argument when t is not later than the previous scan's.
+  TrackerResult update(const ScanPoints & unexplained, double t);
+  void reset();
+
+private:
+  struct Detection
+  {
+    Eigen::Vector3d center, size;   // the worker-sized box, its near face at the nearest return
+    Eigen::Vector2d left, right;    // its outermost returns across the sensor's ray (the silhouette's edges)
+    std::vector<std::size_t> points;  // indices into the scan's unexplained returns
+  };
+  struct Sample
+  {
+    double t;
+    Eigen::Vector3d center;
+    Eigen::Vector2d left, right;
+  };
+  // A least-squares line through positions over time: its velocity and the positions' RMS distance from it.
+  struct Fit
+  {
+    Eigen::Vector2d velocity = Eigen::Vector2d::Zero();
+    double rms = 0.0;
+  };
+  struct Object  // a candidate or a confirmed track
+  {
+    int id = 0;
+    bool confirmed = false;
+    Eigen::Vector3d center, size, velocity = Eigen::Vector3d::Zero();
+    double first_seen = 0.0, last_seen = 0.0;
+    int scans = 0;        // detections associated
+    int still_scans = 0;  // consecutive detections fitted below track_still_speed_mps
+    std::vector<Sample> history;  // within track_velocity_window_s
+  };
+  struct Static  // a candidate that turned out static: detections overlapping it are static evidence
+  {
+    Eigen::Vector3d center, size;
+    double last_seen = 0.0;
+  };
+  std::vector<Detection> detect(const ScanPoints & unexplained) const;
+  Eigen::Vector3d predicted(const Object & object, double t) const;
+  // The line through a part of the object's history (`part`: the centre, or an edge).
+  template <class Part>
+  static Fit fit(const std::vector<Sample> & history, Part part);
+  PerceptionConfig config_;
+  std::vector<Object> objects_;  // by id
+  std::vector<Static> statics_;
+  int next_id_ = 1;
+  double last_t_ = 0.0;
+  bool any_ = false;
+};
+}  // namespace mobile_manipulator_perception
