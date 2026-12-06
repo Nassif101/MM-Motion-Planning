@@ -186,3 +186,30 @@ TEST(PerceptionAudit, AWorkerNearTheRobotWithoutATrackIsCounted)
   }
   EXPECT_NEAR(audit.summary().at("untracked_near_s").get<double>(), 1.0, 0.021);
 }
+
+TEST(PerceptionAudit, AWaitingWorkerIsTheWorkerPerceivedAndItsDelayRunsFromSettingOff)
+{
+  // a worker stands in view at (3, 0) until 3 s, then walks +y at 0.8 m/s; the lidar saw it from 0.1 s and the planners
+  // had its track from 4.0 s. Its face's voxels lie a voxel and the noise outside its true footprint: the worker
+  // perceived, no phantom. The delay runs from setting off (1.0 s, not 3.9). Once it has walked off, a box left where it
+  // stood is a ghost for as long as it stays. Mutants: no tolerance (the face's box a phantom); the delay from the
+  // first return
+  mmc::PerceptionAudit audit({}, 0.15, {kWorker});
+  audit.on_scan(0.1, labels({43}));
+  const mper::PerceivedBox face = box("perceived/1", Vector3d(2.65, -0.25, 0.05), Vector3d(2.75, 0.25, 1.8));
+  for (int k = 0; k <= 300; ++k) {  // 0-6 s
+    const double t = 0.02 * k;
+    const Eigen::Vector2d at(3.0, t < 3.0 ? 0.0 : 0.8 * (t - 3.0));
+    std::vector<mper::Track> tracks;
+    if (t >= 4.0 - 1e-9) tracks.push_back(track("track/1", Vector3d(at.x(), at.y(), 0.9), Vector3d(0.0, 0.8, 0.0), t));
+    audit.on_world(t, {{"worker", at}}, tracks, Eigen::Vector2d(0.0, 0.0));
+    if (t <= 4.6 + 1e-9 && k % 5 == 0) audit.on_applied(t, {face});  // the waiting spot's box, until 4.6 s
+  }
+  const auto s = audit.summary();
+  EXPECT_EQ(s.at("phantom_boxes"), 0);
+  EXPECT_NEAR(s.at("workers").at("worker").at("moved_s").get<double>(), 3.08, 0.021);
+  EXPECT_NEAR(s.at("workers").at("worker").at("detection_delay_s").get<double>(), 0.92, 0.021);
+  EXPECT_EQ(s.at("ghost_boxes"), 1) << "the waiting spot's box once the worker had walked off";
+  EXPECT_GT(s.at("ghost_box_longest_s").get<double>(), 0.5);
+  EXPECT_LT(s.at("ghost_box_longest_s").get<double>(), 1.3);
+}

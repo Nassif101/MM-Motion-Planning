@@ -141,6 +141,7 @@ def workers_of(audits):
             "ghost_tracks": sum(a.get("ghost_tracks", 0) for a in with_movers),
             "ghost_boxes": sum(a.get("ghost_boxes", 0) for a in with_movers),
             "ghost_holds": sum(a.get("ghost_holds", 0) for a in with_movers),
+            "ghost_box_longest_s": max((a.get("ghost_box_longest_s", 0.0) for a in with_movers), default=None),
             "untracked_near_s": max((a.get("untracked_near_s", 0.0) for a in with_movers), default=None)}
 
 
@@ -171,8 +172,8 @@ def gate(table):
         if r["phantom_boxes"]:
             problems.append(f"{r['cell']}: {r['phantom_boxes']} phantom box(es) on known geometry or the robot")
         w = r.get("workers")
-        if w and w["ghost_boxes"]:  # Task 9 (anti-goals 2, 4, 5): no box a worker left behind, no hold by one
-            problems.append(f"{r['cell']}: {w['ghost_boxes']} ghost box(es) on a worker's path")
+        # Task 9 (anti-goals 2, 4, 5; checkpoint 3, the user 2026-12-06): no hold by a box a worker left behind; the boxes
+        # a standing worker leaves when it walks off are reported with their lifetime, not gated
         if w and w["ghost_holds"]:
             problems.append(f"{r['cell']}: {w['ghost_holds']} ghost hold(s)")
     return problems
@@ -209,12 +210,12 @@ def markdown(table):
     worker_rows = [r for r in table if r.get("workers")]
     if worker_rows:  # Task 9: the workers through the lidar
         lines += ["", "| Cell | Track error mean / p95 (m) | Velocity error p95 (m/s) | Detection (s) | Seen, never tracked | "
-                  "Ghost tracks | Ghost boxes | Ghost holds | Untracked near the robot, longest (s) |",
+                  "Ghost tracks | Ghost boxes, longest (s) | Ghost holds | Untracked near the robot, longest (s) |",
                   "|---|---:|---:|---:|---:|---:|---:|---:|---:|"]
         for r in worker_rows:
             w = r["workers"]
             lines.append(f"| {r['cell']} | {fmt(w['pos_err_mean'], 3)} / {fmt(w['pos_err_p95'], 3)} | {fmt(w['vel_err_p95'], 2)} | "
-                         f"{fmt(w['delay_median'], 2)} | {w['undetected']} | {w['ghost_tracks']} | {w['ghost_boxes']} | "
+                         f"{fmt(w['delay_median'], 2)} | {w['undetected']} | {w['ghost_tracks']} | {w['ghost_boxes']}, {fmt(w['ghost_box_longest_s'], 2)} | "
                          f"{w['ghost_holds']} | {fmt(w['untracked_near_s'], 2)} |")
     return "\n".join(lines)
 

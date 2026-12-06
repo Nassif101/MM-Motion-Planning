@@ -201,18 +201,18 @@ def test_a_run_from_before_the_split_takes_its_incident_episodes_from_the_log(tm
 def test_the_workers_table_and_the_ghost_gate(tmp_path):
     # perception plan Task 9: per cell the worst run's p95 track errors, the mean position error over the runs, the
     # median detection delay over every worker, the workers seen but never tracked, the ghosts summed and the longest
-    # untracked time near the robot; a ghost box or a ghost hold fails the gate. Mutants caught: the errors of one run
-    # only; ghosts not in the gate
+    # untracked time near the robot; a ghost hold fails the gate, ghost boxes are reported with their longest lifetime
+    # (checkpoint 3). Mutants caught: the errors of one run only; ghost holds not in the gate
     given, perceived = tmp_path / "given", tmp_path / "perceived"
     audits = [
         {"phantom_boxes": 0, "workers": {"worker": {"first_return_s": 5.0, "first_track_s": 5.6, "detection_delay_s": 0.6}},
          "track_position_error_m": {"mean": 0.04, "p95": 0.08, "samples": 300},
          "track_velocity_error_mps": {"mean": 0.05, "p95": 0.12, "samples": 300},
-         "ghost_tracks": 0, "ghost_boxes": 0, "ghost_holds": 0, "untracked_near_s": 0.3},
+         "ghost_tracks": 0, "ghost_boxes": 0, "ghost_holds": 0, "ghost_box_longest_s": 0.0, "untracked_near_s": 0.3},
         {"phantom_boxes": 0, "workers": {"worker": {"first_return_s": 4.0, "first_track_s": None, "detection_delay_s": None}},
          "track_position_error_m": {"mean": 0.06, "p95": 0.11, "samples": 200},
          "track_velocity_error_mps": {"mean": 0.07, "p95": 0.09, "samples": 200},
-         "ghost_tracks": 1, "ghost_boxes": 2, "ghost_holds": 1, "untracked_near_s": 1.2},
+         "ghost_tracks": 1, "ghost_boxes": 2, "ghost_holds": 1, "ghost_box_longest_s": 0.8, "untracked_near_s": 1.2},
     ]
     for seed, audit in enumerate(audits, start=1):
         write(given, f"w-s{seed}", "w", True)
@@ -223,7 +223,7 @@ def test_the_workers_table_and_the_ghost_gate(tmp_path):
     assert w["delay_median"] == 0.6 and w["undetected"] == 1
     assert (w["ghost_tracks"], w["ghost_boxes"], w["ghost_holds"], w["untracked_near_s"]) == (1, 2, 1, 1.2)
     problems = pst.gate([row])
-    assert any("ghost box" in p for p in problems) and any("ghost hold" in p for p in problems)
-    assert "| w | 0.050 / 0.110 | 0.12 | 0.60 | 1 | 1 | 2 | 1 | 1.20 |" in pst.markdown([row])
+    assert any("ghost hold" in p for p in problems) and not any("ghost box" in p for p in problems)
+    assert "| w | 0.050 / 0.110 | 0.12 | 0.60 | 1 | 1 | 2, 0.80 | 1 | 1.20 |" in pst.markdown([row])
     write(perceived / "static", "s-s1", "s", True, audit={"phantom_boxes": 0})
     assert pst.rows(given, perceived / "static")[0]["workers"] is None

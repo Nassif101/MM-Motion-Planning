@@ -64,8 +64,9 @@ public:
   // distance of a box corner from the nearest unknown obstacle's true extent over the run (a box exact to the voxel
   // reaches a voxel and the noise; a coarsened one far more); excess_m3_max, the largest volume of the applied boxes
   // outside the unknown obstacles grown by the tolerance, at any update; excess_share_max, that volume over the
-  // boxes' whole volume at the same update. Task 9 (with movers): per mover first_return_s, first_track_s and
-  // detection_delay_s (from its first lidar return to the first track on it the planners had); track_position_error_m
+  // boxes' whole volume at the same update. Task 9 (with movers): per mover first_return_s, moved_s (when it set off),
+  // first_track_s and detection_delay_s (from its first lidar return after it set off to the first track on it the
+  // planners had); ghost_box_longest_s (the longest a ghost box stayed one); track_position_error_m
   // and track_velocity_error_mps (mean, p95, samples: every cycle, every track matched within kMatchM of a mover's true
   // centre, at the time, with the velocity B5 uses); ghost_tracks (distinct tracks that matched no mover at some
   // cycle) and their names (at most 16); ghost_boxes and names; ghost_holds; untracked_near_s (the time a mover within
@@ -85,7 +86,8 @@ private:
   // Task 9
   struct Walk
   {
-    std::optional<double> first_return, first_track;
+    std::optional<double> first_return, first_track, moved;  // moved: when it set off (5 cm from where it stood first)
+    Eigen::Vector2d start = Eigen::Vector2d::Zero();
     std::deque<std::pair<double, Eigen::Vector2d>> recent;  // the last 0.2 s of positions (its velocity)
     std::vector<Eigen::Vector2d> path;                      // where it has been, every 5 cm
     Eigen::Vector2d now = Eigen::Vector2d::Zero();
@@ -95,6 +97,7 @@ private:
   std::vector<Walk> walks_;
   std::vector<double> position_errors_, velocity_errors_;
   std::set<std::string> ghost_tracks_, ghost_boxes_, ghosts_now_;
+  std::map<std::string, std::pair<double, double>> ghost_seen_;  // each ghost box's first and last time as a ghost
   long ghost_holds_ = 0;
   double untracked_near_s_ = 0.0, last_world_t_ = 0.0;
   bool any_world_ = false;

@@ -77,7 +77,9 @@ void PerceptionAudit::on_applied(double t, const std::vector<mobile_manipulator_
     bool on_mover = false, on_path = false;
     for (std::size_t m = 0; m < movers_.size(); ++m) {
       if (!walks_[m].placed || box.box.lo.z() > movers_[m].size.z()) continue;
-      const Eigen::Vector2d half = 0.5 * movers_[m].size.head<2>();
+      // the mover's footprint grown by the tolerance, as an unknown obstacle's (its faces' voxels lie a voxel and the
+      // noise outside it)
+      const Eigen::Vector2d half = 0.5 * movers_[m].size.head<2>() + Eigen::Vector2d::Constant(tolerance_);
       const auto overlaps = [&](const Eigen::Vector2d & c) {
         return ((box.box.lo.head<2>() - (c + half)).array() < 0.0).all() && ((c - half - box.box.hi.head<2>()).array() < 0.0).all();
       };
@@ -88,6 +90,8 @@ void PerceptionAudit::on_applied(double t, const std::vector<mobile_manipulator_
     if (on_path) {
       ghost_boxes_.insert(box.name);
       ghosts_now_.insert(box.name);
+      auto [it, fresh] = ghost_seen_.try_emplace(box.name, t, t);
+      it->second.second = t;
     } else {
       phantoms_.insert(box.name);
     }
@@ -105,6 +109,8 @@ void PerceptionAudit::on_world(double t, const std::vector<std::pair<std::string
     const auto it = std::find_if(movers_.begin(), movers_.end(), [&](const TrueMover & m) { return m.name == name; });
     if (it == movers_.end()) continue;
     Walk & walk = walks_[static_cast<std::size_t>(it - movers_.begin())];
+    if (!walk.placed) walk.start = p;
+    if (!walk.moved && (p - walk.start).norm() > 0.05) walk.moved = t;  // it set off (a waiting worker stood until then)
     walk.now = p;
     walk.placed = true;
     if (walk.path.empty() || (walk.path.back() - p).norm() >= 0.05) walk.path.push_back(p);
@@ -166,9 +172,14 @@ nlohmann::json PerceptionAudit::summary() const
   nlohmann::json workers = nlohmann::json::object();
   for (std::size_t m = 0; m < movers_.size(); ++m) {
     const Walk & w = walks_[m];
-    workers[movers_[m].name] = {{"first_return_s", value(w.first_return)}, {"first_track_s", value(w.first_track)},
-                                {"detection_delay_s", w.first_return && w.first_track
-                                                        ? nlohmann::json(*w.first_track - *w.first_return) : nlohmann::json(nullptr)}};
+    // the detection delay runs from the first return of the walking worker: its first return or its setting off,
+    // whichever came later (a worker standing in view is perceived static until it walks, as the plan's rule has it)
+    std::optional<double> from = w.first_return;
+    if (from && w.moved) from = std::max(*from, *w.moved);
+    workers[movers_[m].name] = {{"first_return_s", value(w.first_return)}, {"moved_s", value(w.moved)},
+                                {"first_track_s", value(w.first_track)},
+                                {"detection_delay_s", from && w.first_track && *w.first_track >= *from
+                                                        ? nlohmann::json(*w.first_track - *from) : nlohmann::json(nullptr)}};
   }
   const auto stats = [](std::vector<double> v) {
     if (v.empty()) return nlohmann::json{{"mean", nullptr}, {"p95", nullptr}, {"samples", 0}};
@@ -195,6 +206,9 @@ nlohmann::json PerceptionAudit::summary() const
   out["ghost_boxes"] = ghost_boxes_.size();
   out["ghost_box_names"] = first16(ghost_boxes_);
   out["ghost_holds"] = ghost_holds_;
+  double longest = 0.0;
+  for (const auto & [name, seen] : ghost_seen_) longest = std::max(longest, seen.second - seen.first);
+  out["ghost_box_longest_s"] = longest;
   out["untracked_near_s"] = untracked_near_s_;
   return out;
 }
