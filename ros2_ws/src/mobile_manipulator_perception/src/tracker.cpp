@@ -132,34 +132,46 @@ std::vector<Tracker::Detection> Tracker::detect(const ScanPoints & unexplained) 
     origin /= static_cast<double>(members.size());
     const Eigen::Vector2d extent = (hi - lo).head<2>();
     if (extent.maxCoeff() > c.worker_max_extent_m || hi.z() - lo.z() < c.worker_min_height_m) continue;
-    // The worker's footprint, an axis-aligned square as the planners' movers are, from the returns of the faces the
-    // sensor sees (Amendment 1: one visible face pushed back along the sensor's ray, so a face switch injects no
-    // velocity): across the ray its centre is the middle of the returns' extent (a square is centrally symmetric),
-    // along it the nearest return plus the square's support in that direction, half the side times |d_x| + |d_y|.
-    // Exact for any direction d, whichever faces are seen, as long as the nearest corner and the outline are.
+    // The worker's footprint, an axis-aligned square as the planners' movers are (Amendment 1: the face seen pushed back
+    // along the sensor's ray, so a face switch injects no velocity), axis by axis: where the sensor lies outside the
+    // returns' extent, the nearest returns are the near face and the centre lies half the side beyond them; where it
+    // lies within (it sees one face, from inside the worker's slab), the centre is the middle of the face's extent.
+    // Exact for an axis-aligned square seen whole, with one face in view or two (the Task 8 review's I2: the middle of
+    // the extent across the ray was not, with one face in view).
+    const double half = 0.5 * c.worker_footprint_m;
+    Eigen::Vector2d center;
+    for (int a = 0; a < 2; ++a) {
+      if (origin(a) < lo(a)) center(a) = lo(a) + half;
+      else if (origin(a) > hi(a)) center(a) = hi(a) - half;
+      else center(a) = 0.5 * (lo(a) + hi(a));
+    }
+    // the silhouette's edges across the sensor's ray (the birth's edge rule)
     Eigen::Vector2d ray = centroid - origin;
     ray = ray.norm() > 1e-9 ? Eigen::Vector2d(ray.normalized()) : Eigen::Vector2d::UnitX();
     const Eigen::Vector2d normal(-ray.y(), ray.x());
-    double near = std::numeric_limits<double>::infinity();
     double left = std::numeric_limits<double>::infinity(), right = -left;
-    for (const std::size_t i : members) {
-      const Eigen::Vector2d r = unexplained.points[i].head<2>() - origin;
-      near = std::min(near, r.dot(ray));
-      left = std::min(left, r.dot(normal));
-      right = std::max(right, r.dot(normal));
-    }
-    const double support = 0.5 * c.worker_footprint_m * (std::abs(ray.x()) + std::abs(ray.y()));
-    const Eigen::Vector2d center = origin + ray * (near + support) + normal * (0.5 * (left + right));
     Eigen::Vector2d left_point = Eigen::Vector2d::Zero(), right_point = Eigen::Vector2d::Zero();
+    // the returns' mean time (the Task 8 review's I3: a scan's batches span its period), as offsets from the first
+    // return's (exact when they share one)
+    const double t0 = unexplained.t[members.front()];
+    double when = 0.0;
     for (const std::size_t i : members) {
       const double across = (unexplained.points[i].head<2>() - origin).dot(normal);
-      if (across == left) left_point = unexplained.points[i].head<2>();
-      if (across == right) right_point = unexplained.points[i].head<2>();
+      if (across < left) left = across, left_point = unexplained.points[i].head<2>();
+      if (across > right) right = across, right_point = unexplained.points[i].head<2>();
+      when += unexplained.t[i] - t0;
     }
     const double height = std::max(c.worker_height_m, hi.z());
     Detection d;
+    d.t = t0 + when / static_cast<double>(members.size());
     d.center = Eigen::Vector3d(center.x(), center.y(), 0.5 * height);
     d.size = Eigen::Vector3d(c.worker_footprint_m, c.worker_footprint_m, height);
+    // the box handed out covers every return as well (the review's I4: a cluster up to 0.8 m across stuck out of the
+    // square); for a worker it is the square
+    const Eigen::Vector2d box_lo = (center - Eigen::Vector2d::Constant(half)).cwiseMin(lo.head<2>());
+    const Eigen::Vector2d box_hi = (center + Eigen::Vector2d::Constant(half)).cwiseMax(hi.head<2>());
+    d.box_offset = Eigen::Vector3d(0.5 * (box_lo + box_hi).x() - center.x(), 0.5 * (box_lo + box_hi).y() - center.y(), 0.0);
+    d.box_size = Eigen::Vector3d(box_hi.x() - box_lo.x(), box_hi.y() - box_lo.y(), height);
     d.left = left_point;
     d.right = right_point;
     d.points = members;
@@ -201,7 +213,7 @@ Tracker::Fit Tracker::fit(const std::vector<Sample> & h, Part part)
   return out;
 }
 
-TrackerResult Tracker::update(const ScanPoints & unexplained, double t)
+TrackerResult Tracker::update(const ScanPoints & unexplained, double t, const VoxelLayer * layer)
 {
   if (any_ && !(t > last_t_)) throw std::invalid_argument("Tracker: a scan that does not end after the previous one");
   any_ = true;
@@ -212,24 +224,30 @@ TrackerResult Tracker::update(const ScanPoints & unexplained, double t)
   std::vector<Detection> detections = detect(unexplained);
   std::vector<bool> used(detections.size(), false);
 
-  // detections over a static record are static evidence
-  for (std::size_t d = 0; d < detections.size(); ++d)
+  // detections over a static record, or mostly on voxels the layer has confirmed (the Task 8 review's I4: a static
+  // shape the layer knows is neither a candidate nor a track's), are static evidence
+  for (std::size_t d = 0; d < detections.size(); ++d) {
     for (Static & s : statics_)
       if (overlaps(detections[d].center, detections[d].size, s.center, s.size)) {
         s.last_seen = t;
         used[d] = true;
       }
+    if (used[d] || layer == nullptr) continue;
+    std::size_t confirmed = 0;
+    for (const std::size_t i : detections[d].points)
+      confirmed += layer->state(layer->voxel_of(unexplained.points[i])) == VoxelState::Occupied;
+    used[d] = 2 * confirmed >= detections[d].points.size();
+  }
 
-  // association: nearest predicted centre within the gate, greedy (by distance, then object, then detection)
+  // association: nearest predicted centre (at the detection's time) within the gate, greedy (by distance, then object,
+  // then detection)
   std::vector<std::tuple<double, std::size_t, std::size_t>> pairs;  // (distance, object, detection)
-  for (std::size_t o = 0; o < objects_.size(); ++o) {
-    const Eigen::Vector3d at = predicted(objects_[o], t);
+  for (std::size_t o = 0; o < objects_.size(); ++o)
     for (std::size_t d = 0; d < detections.size(); ++d) {
       if (used[d]) continue;
-      const double distance = (detections[d].center.head<2>() - at.head<2>()).norm();
+      const double distance = (detections[d].center.head<2>() - predicted(objects_[o], detections[d].t).head<2>()).norm();
       if (distance <= c.track_gate_m) pairs.emplace_back(distance, o, d);
     }
-  }
   std::sort(pairs.begin(), pairs.end());
   std::vector<bool> associated(objects_.size(), false);
   std::vector<bool> remove(objects_.size(), false);
@@ -241,10 +259,13 @@ TrackerResult Tracker::update(const ScanPoints & unexplained, double t)
     const double previous = object.last_seen;
     object.center = detection.center;
     object.size = detection.size;
-    object.last_seen = t;
+    object.box_offset = detection.box_offset;
+    object.box_size = detection.box_size;
+    object.last_seen = detection.t;
+    object.missed = 0;
     ++object.scans;
-    object.history.push_back({t, detection.center, detection.left, detection.right});
-    while (object.history.size() > 2 && t - object.history.front().t > c.track_velocity_window_s)
+    object.history.push_back({detection.t, detection.center, detection.left, detection.right});
+    while (object.history.size() > 2 && detection.t - object.history.front().t > c.track_velocity_window_s)
       object.history.erase(object.history.begin());
     const Fit body = fit(object.history, [](const Sample & s) { return Eigen::Vector2d(s.center.head<2>()); });
     const Fit left = fit(object.history, [](const Sample & s) { return s.left; });
@@ -256,10 +277,11 @@ TrackerResult Tracker::update(const ScanPoints & unexplained, double t)
     const bool edges_move = std::min(left.velocity.dot(along), right.velocity.dot(along)) >= c.track_edge_share * speed;
     object.still_scans = fitted.norm() < c.track_still_speed_mps ? object.still_scans + 1 : 0;
     object.velocity = object.still_scans >= c.track_still_scans ? Eigen::Vector3d::Zero() : fitted;
-    if (!object.confirmed && object.scans >= c.track_birth_scans && speed >= c.track_min_speed_mps &&
-        body.rms <= c.track_fit_rms_m && edges_move)
+    // birth: the review's M2, as many samples within the fit's window as detections asked for
+    if (!object.confirmed && static_cast<int>(object.history.size()) >= c.track_birth_scans &&
+        speed >= c.track_min_speed_mps && body.rms <= c.track_fit_rms_m && edges_move)
       object.confirmed = true;
-    if (!object.confirmed && t - object.first_seen >= c.confirm_s) {
+    if (!object.confirmed && detection.t - object.first_seen >= c.confirm_s - 1e-9) {
       // it did not move: static evidence from now on, with the confirmation its detections accumulated
       StaticCredit credit;
       credit.since = object.first_seen;
@@ -279,17 +301,24 @@ TrackerResult Tracker::update(const ScanPoints & unexplained, double t)
     for (const std::size_t i : detection.points) result.static_points[i] = false;
   }
 
-  // A candidate without a detection whose returns are still there, no longer a worker-sized cluster (seen up close,
-  // partly), is static evidence as well: the static returns within its footprint grown by track_link_m get the
+  // A candidate missed in two scans running whose returns are still there, no longer a worker-sized cluster (seen up
+  // close, partly), is static evidence as well: the static returns within its square grown by kCreditMarginM get the
   // confirmation its detections accumulated (else they would restart it, confirm_s late: a static box ahead of the
-  // robot was struck so)
+  // robot was struck so). Two scans, its own square and not the returns of this scan's new detections (the review's
+  // M1: a walking candidate missed once, or beside a new one, is not turned static).
+  constexpr double kCreditMarginM = 0.1;
+  std::vector<bool> fresh(unexplained.size(), false);  // the returns of the detections that become new candidates
+  for (std::size_t d = 0; d < detections.size(); ++d)
+    if (!used[d])
+      for (const std::size_t i : detections[d].points) fresh[i] = true;
   for (std::size_t o = 0; o < objects_.size(); ++o) {
     if (associated[o] || remove[o] || objects_[o].confirmed) continue;
-    const Object & object = objects_[o];
-    const Eigen::Vector2d half = 0.5 * object.size.head<2>() + Eigen::Vector2d::Constant(c.track_link_m);
+    Object & object = objects_[o];
+    if (++object.missed < 2) continue;
+    const Eigen::Vector2d half = 0.5 * object.size.head<2>() + Eigen::Vector2d::Constant(kCreditMarginM);
     StaticCredit credit;
     for (std::size_t i = 0; i < unexplained.size(); ++i) {
-      if (!result.static_points[i]) continue;
+      if (!result.static_points[i] || fresh[i]) continue;
       if (((unexplained.points[i].head<2>() - object.center.head<2>()).cwiseAbs().array() > half.array()).any()) continue;
       credit.points.points.push_back(unexplained.points[i]);
       credit.points.origins.push_back(unexplained.origins[i]);
@@ -316,7 +345,10 @@ TrackerResult Tracker::update(const ScanPoints & unexplained, double t)
   }
   std::vector<Object> kept;
   for (std::size_t o = 0; o < objects_.size(); ++o)
-    if (!remove[o]) kept.push_back(std::move(objects_[o]));
+    if (!remove[o]) {
+      objects_[o].seen = associated[o];
+      kept.push_back(std::move(objects_[o]));
+    }
   objects_ = std::move(kept);
 
   // new candidates, their returns held out
@@ -326,9 +358,12 @@ TrackerResult Tracker::update(const ScanPoints & unexplained, double t)
     object.id = next_id_++;
     object.center = detections[d].center;
     object.size = detections[d].size;
-    object.first_seen = object.last_seen = t;
+    object.box_offset = detections[d].box_offset;
+    object.box_size = detections[d].box_size;
+    object.first_seen = object.last_seen = detections[d].t;
     object.scans = 1;
-    object.history.push_back({t, detections[d].center, detections[d].left, detections[d].right});
+    object.seen = true;
+    object.history.push_back({detections[d].t, detections[d].center, detections[d].left, detections[d].right});
     objects_.push_back(std::move(object));
     for (const std::size_t i : detections[d].points) result.static_points[i] = false;
   }
@@ -336,16 +371,17 @@ TrackerResult Tracker::update(const ScanPoints & unexplained, double t)
                                 [&](const Static & s) { return t - s.last_seen > c.track_coast_s; }),
                  statics_.end());
 
+  // the tracks at the scan's end (the review's I3: from their detections' own times), each box covering its returns
   for (const Object & object : objects_) {
     if (!object.confirmed) continue;
     const double tau = t - object.last_seen;
     Track track;
     track.name = "track/" + std::to_string(object.id);
-    track.center = predicted(object, t);
-    track.size = object.size;
+    track.center = predicted(object, t) + object.box_offset;
+    track.size = object.box_size;
     track.velocity = object.velocity * coast_share(tau, c.track_coast_full_s, c.track_coast_s);
     track.stamp = t;
-    track.coasting = tau > 0.0;
+    track.coasting = !object.seen;
     result.tracks.push_back(std::move(track));
   }
   return result;

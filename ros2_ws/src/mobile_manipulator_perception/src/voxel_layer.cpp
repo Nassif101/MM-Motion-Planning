@@ -135,10 +135,12 @@ void VoxelLayer::credit(const ScanPoints & points, double since, double last, in
     blocks_.insert(key(block_of(voxel)));
     if (cell.state == VoxelState::Occupied) continue;
     if (cell.state == VoxelState::Candidate && cell.first_hit <= since && cell.hits >= hits) continue;  // longer already
+    // a streak these returns began after the credited detections (the tracker waits two missed scans) continues them
+    const bool newer = cell.state == VoxelState::Candidate && cell.first_hit > last;
+    cell.hits = newer ? hits + cell.hits : hits;
+    cell.last_hit = newer ? cell.last_hit : last;
     cell.state = VoxelState::Candidate;
     cell.first_hit = since;
-    cell.last_hit = last;
-    cell.hits = hits;
     cell.ever_hit = true;
     cell.misses = 0;
     cell.unhit_s = 0.0;

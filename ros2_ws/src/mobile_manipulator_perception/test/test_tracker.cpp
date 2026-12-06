@@ -2,6 +2,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <cstdint>
 #include <chrono>
 #include <cstdio>
 #include <cmath>
@@ -165,7 +166,7 @@ TEST(Tracker, AStillWorkerSizedObjectBecomesStaticAndKeepsItsConfirmation)
       turned = true;
       EXPECT_NEAR(t, 0.1 + mp::PerceptionConfig{}.confirm_s, 1e-9);
       EXPECT_EQ(r.turned_static.front().hits, k - 1);
-      EXPECT_DOUBLE_EQ(r.turned_static.front().since, 0.1);
+      EXPECT_NEAR(r.turned_static.front().since, 0.1, 1e-9);
     }
     EXPECT_EQ(all_static, turned) << "held out until it turned static, at " << t << " s";
   }
@@ -240,6 +241,92 @@ TEST(Tracker, ShapesThatOnlySeemToMoveAreNoTracks)
     const double t = 0.1 * k, width = 0.2 + 0.05 * (k - 1);
     const auto points = faces(Vector3d(3.2, -0.35 + 0.5 * width, 0.6), Vector3d(0.6, width, 1.1));
     EXPECT_TRUE(smooth.update(scan(points, t), t).tracks.empty()) << "(c) at " << t << " s";
+  }
+}
+
+TEST(Tracker, ACloseCrossingIsPlacedWhereTheWorkerIs)
+{
+  // the Task 8 review's I2: a worker crossing 1 m in front of the sensor is seen from inside its own slab (one face)
+  // and then from beside it (two faces). The box is where the worker is all along, within 1.5 cm (the returns lie on a
+  // 5 cm grid), so no face switch shows as motion. Mutant: the middle of the extent across the sensor's ray (up to 5 cm
+  // off, then a jump)
+  mp::Tracker tracker{mp::PerceptionConfig{}};
+  const Vector3d start(kSensor.x() + 1.0 + 0.25, -1.0, 0.9), velocity(0.0, 0.8, 0.0);
+  int tracked = 0;
+  for (int k = 1; k <= 25; ++k) {
+    const double t = 0.1 * k;
+    const Vector3d truth = walking(start, velocity, t);
+    const auto r = tracker.update(scan(faces(truth, kWorker), t), t);
+    if (r.tracks.empty()) continue;
+    ++tracked;
+    EXPECT_LT((r.tracks.front().center.head<2>() - truth.head<2>()).norm(), 0.015) << "at " << t << " s, y " << truth.y();
+  }
+  EXPECT_GE(tracked, 15);
+}
+
+TEST(Tracker, ATrackIsWhereTheWorkerIsAtTheScansEnd)
+{
+  // the Task 8 review's I3: a scan's returns arrive in batches over its 0.1 s, the worker walking on between them. The
+  // track is placed at the scan's end from its returns' mean time, not where they were half a scan earlier. Mutant:
+  // the returns taken at the scan's end (0.8 m/s x 0.045 s: 3.6 cm behind)
+  mp::Tracker tracker{mp::PerceptionConfig{}};
+  const Vector3d start(3.25, -1.5, 0.9), velocity(0.0, 0.8, 0.0);
+  mp::TrackerResult r;
+  for (int k = 1; k <= 15; ++k) {
+    const double t = 0.1 * k;
+    mp::ScanPoints s;
+    for (int b = 0; b < 10; ++b) {  // ten batches, each a tenth of the returns at its own time
+      const double tb = t - 0.1 + 0.01 * (b + 1);
+      const auto points = faces(walking(start, velocity, tb), kWorker);
+      for (std::size_t i = static_cast<std::size_t>(b); i < points.size(); i += 10) {
+        s.points.push_back(points[i]);
+        s.origins.push_back(kSensor);
+        s.t.push_back(tb);
+        s.batch.push_back(static_cast<std::uint32_t>(b));
+      }
+    }
+    r = tracker.update(s, t);
+  }
+  ASSERT_EQ(r.tracks.size(), 1u);
+  EXPECT_LT((r.tracks.front().center.head<2>() - walking(start, velocity, 1.5).head<2>()).norm(), 0.015);
+}
+
+TEST(Tracker, ATracksBoxCoversItsReturns)
+{
+  // the Task 8 review's I4: a cluster wider than the worker's square (a cart 0.7 x 0.4 m, 1 m tall, pushed at 0.5 m/s)
+  // is tracked with a box that covers every return. Mutant: the square alone
+  mp::Tracker tracker{mp::PerceptionConfig{}};
+  const Vector3d start(3.2, -1.0, 0.5), size(0.4, 0.7, 1.0), velocity(0.0, 0.5, 0.0);
+  mp::TrackerResult r;
+  std::vector<Vector3d> last;
+  for (int k = 1; k <= 12; ++k) {
+    last = faces(walking(start, velocity, 0.1 * k), size);
+    r = tracker.update(scan(last, 0.1 * k), 0.1 * k);
+  }
+  ASSERT_EQ(r.tracks.size(), 1u);
+  const mp::Track & track = r.tracks.front();
+  EXPECT_GE(track.size.y(), 0.7 - 0.05);
+  for (const auto & p : last)
+    EXPECT_TRUE(((p.head<2>() - track.center.head<2>()).cwiseAbs().array() <= 0.5 * track.size.head<2>().array() + 1e-9).all())
+      << p.transpose();
+}
+
+TEST(Tracker, AShapeOnConfirmedVoxelsIsNoCandidate)
+{
+  // the Task 8 review's I4: a worker-sized shape whose returns fall on voxels the layer has confirmed is static
+  // evidence: never a candidate held out of the layer, never a track's (a coasting track could otherwise take it, and
+  // the layer would lose it). Mutant: the layer not consulted (a candidate, its returns held out)
+  const Vector3d post(3.2, 0.0, 0.75), post_size(0.4, 0.4, 1.5);
+  mp::VoxelLayer layer{mp::PerceptionConfig{}};
+  for (int k = 1; k <= 25; ++k) {
+    const auto s = scan(faces(post, post_size), 0.1 * k);
+    layer.integrate(s, s, 0.1 * k);
+  }
+  ASSERT_FALSE(layer.occupied().empty());
+  mp::Tracker tracker{mp::PerceptionConfig{}};
+  for (int k = 26; k <= 40; ++k) {
+    const auto r = tracker.update(scan(faces(post, post_size), 0.1 * k), 0.1 * k, &layer);
+    EXPECT_TRUE(std::all_of(r.static_points.begin(), r.static_points.end(), [](bool b) { return b; })) << "at " << 0.1 * k;
   }
 }
 

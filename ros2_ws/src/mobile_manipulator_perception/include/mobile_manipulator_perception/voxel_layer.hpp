@@ -40,8 +40,9 @@ public:
   std::size_t stored() const { return cells_.size(); }  // the voxels the layer keeps a record of
   // Plan Task 8 (a tracker candidate that turned out static keeps the confirmation it accumulated, Amendment 1): the
   // voxels of `points` (returns as integrate() counts them) that are not occupied become candidates whose streak began
-  // at `since` with `hits` hit scans, the last at `last` (a longer streak a voxel already has is kept). Call it before
-  // the scan's integrate(), which then counts this scan's hit. std::invalid_argument when last is before since.
+  // at `since` with `hits` hit scans, the last at `last` (a longer streak a voxel already has is kept; one begun after
+  // `last` is joined to them). Call it before the scan's integrate(), which then counts this scan's hit.
+  // std::invalid_argument when last is before since.
   void credit(const ScanPoints & points, double since, double last, int hits);
   void clear();
 

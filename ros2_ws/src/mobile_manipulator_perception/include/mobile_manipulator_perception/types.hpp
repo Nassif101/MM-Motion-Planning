@@ -59,7 +59,7 @@ struct PerceptionConfig
   // least worker_min_height_m tall is a worker detection: a worker_footprint_m square at least worker_height_m tall,
   // its near face at the nearest return (one visible face pushed back along the sensor's ray, so a face switch injects
   // no velocity). Any other cluster, and every return outside the band, is static evidence for the voxel layer.
-  double track_z_min_m = 0.10, track_z_max_m = 2.0;
+  double track_z_min_m = 0.05, track_z_max_m = 2.2;  // the layer's band (the review's M3: no worker's return enters it)
   double track_link_m = 0.30;
   double worker_max_extent_m = 0.8, worker_min_height_m = 0.8;
   double worker_footprint_m = 0.5, worker_height_m = 1.8;

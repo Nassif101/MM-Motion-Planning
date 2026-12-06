@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "mobile_manipulator_perception/types.hpp"
+#include "mobile_manipulator_perception/voxel_layer.hpp"
 
 namespace mobile_manipulator_perception
 {
@@ -34,15 +35,18 @@ class Tracker
 {
 public:
   explicit Tracker(const PerceptionConfig & config);
-  // One scan's unexplained returns (after the self-filter and the map subtraction), at the scan's end time t.
+  // One scan's unexplained returns (after the self-filter and the map subtraction), at the scan's end time t; `layer`
+  // (optional): the voxel layer before this scan, whose confirmed voxels make a detection on them static evidence.
   // std::invalid_argument when t is not later than the previous scan's.
-  TrackerResult update(const ScanPoints & unexplained, double t);
+  TrackerResult update(const ScanPoints & unexplained, double t, const VoxelLayer * layer = nullptr);
   void reset();
 
 private:
   struct Detection
   {
-    Eigen::Vector3d center, size;   // the worker-sized box, its near face at the nearest return
+    double t = 0.0;                 // its returns' mean time
+    Eigen::Vector3d center, size;   // the worker's footprint square
+    Eigen::Vector3d box_offset, box_size;  // the box handed out: the square and every return (offset from `center`)
     Eigen::Vector2d left, right;    // its outermost returns across the sensor's ray (the silhouette's edges)
     std::vector<std::size_t> points;  // indices into the scan's unexplained returns
   };
@@ -63,7 +67,10 @@ private:
     int id = 0;
     bool confirmed = false;
     Eigen::Vector3d center, size, velocity = Eigen::Vector3d::Zero();
-    double first_seen = 0.0, last_seen = 0.0;
+    Eigen::Vector3d box_offset = Eigen::Vector3d::Zero(), box_size = Eigen::Vector3d::Zero();  // the box handed out
+    double first_seen = 0.0, last_seen = 0.0;  // its first and last detections' times
+    int missed = 0;     // scans running without a detection
+    bool seen = false;  // detected in the last scan
     int scans = 0;        // detections associated
     int still_scans = 0;  // consecutive detections fitted below track_still_speed_mps
     std::vector<Sample> history;  // within track_velocity_window_s
