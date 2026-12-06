@@ -147,14 +147,14 @@ void VoxelLayer::credit(const ScanPoints & points, double since, double last, in
   }
 }
 
-void VoxelLayer::release(const Eigen::Vector2d & lo, const Eigen::Vector2d & hi, double since)
+void VoxelLayer::release(const Eigen::Vector3d & lo, const Eigen::Vector3d & hi, double began, double since)
 {
   bool erased = false, changed = false;
   for (auto it = cells_.begin(); it != cells_.end();) {
     const Cell & cell = it->second;
-    const Eigen::Vector2d center = (unkey(it->first).head<2>().cast<double>().array() + 0.5) * config_.voxel_m;
-    if ((cell.state == VoxelState::Candidate || cell.state == VoxelState::Occupied) && cell.last_hit <= since + 1e-9 &&
-        (center.array() >= lo.array()).all() && (center.array() <= hi.array()).all()) {
+    const Eigen::Vector3d center = (unkey(it->first).cast<double>().array() + 0.5) * config_.voxel_m;
+    if ((cell.state == VoxelState::Candidate || cell.state == VoxelState::Occupied) && cell.first_hit >= began - 1e-9 &&
+        cell.last_hit <= since + 1e-9 && (center.array() >= lo.array()).all() && (center.array() <= hi.array()).all()) {
       changed |= cell.state == VoxelState::Occupied;
       erased = true;
       it = cells_.erase(it);

@@ -41,10 +41,35 @@ bool overlaps(const Eigen::Vector3d & ca, const Eigen::Vector3d & sa, const Eige
 
 // The margin around a shape's square within which its returns count as its own (a voxel and the noise).
 constexpr double kCreditMarginM = 0.1;
-// Checkpoint 3: a new candidate whose detection lies within track_gate_m of a spot where a worker stood, seen there at
-// most kWalkedOffS before, is taken for that worker setting off (its first detection off the spot comes the scan after
-// the last on it).
+// Checkpoint 3: a new candidate whose detection lies within track_gate_m of where a worker was last seen stepping off
+// its spot, at most kWalkedOffS before, is taken for that worker (its first detection off the spot comes the scan
+// after the last on it). Stepping off (the Task 9 review's I2): the detections overlapping the spot have left its
+// centre by more than kStepOffM.
 constexpr double kWalkedOffS = 0.5;
+constexpr double kStepOffM = 0.1;
+// The Task 9 review's C1: a track's space is seen free by rays through its core, kFreeCoreM about the footprint's
+// centre across. A worker 0.5 m across standing within 0.2 m of where the track has it fills the core, so every such
+// ray would end on it; the box's edge, past the worker by the estimate's error, does not count.
+constexpr double kFreeCoreM = 0.05;
+
+// The line o + s (p - o) within the box [lo, hi]: s in [enter, exit] (empty when enter >= exit).
+std::pair<double, double> crossing(const Eigen::Vector3d & o, const Eigen::Vector3d & p, const Eigen::Vector3d & lo,
+                                   const Eigen::Vector3d & hi)
+{
+  double enter = -std::numeric_limits<double>::infinity(), exit = std::numeric_limits<double>::infinity();
+  const Eigen::Vector3d ray = p - o;
+  for (int a = 0; a < 3; ++a) {
+    if (ray(a) == 0.0) {
+      if (o(a) < lo(a) || o(a) > hi(a)) return {1.0, 0.0};  // parallel to the slab and outside it
+      continue;
+    }
+    double ta = (lo(a) - o(a)) / ray(a), tb = (hi(a) - o(a)) / ray(a);
+    if (ta > tb) std::swap(ta, tb);
+    enter = std::max(enter, ta);
+    exit = std::min(exit, tb);
+  }
+  return {enter, exit};
+}
 }  // namespace
 
 Tracker::Tracker(const PerceptionConfig & config) : config_(config)
@@ -231,35 +256,51 @@ Tracker::Fit Tracker::fit(const std::vector<Sample> & h, Part part)
   return out;
 }
 
-bool Tracker::seen_free(const Object & object, double t, const ScanPoints & clearing) const
+bool Tracker::seen_free(const Object & object, double t, const ScanPoints & unexplained, const ScanPoints & clearing) const
 {
+  const PerceptionConfig & c = config_;
   // the track's box where it is now (as handed out), from the ground to its top
-  const Eigen::Vector3d center = predicted(object, t) + object.box_offset;
-  const Eigen::Vector3d half = 0.5 * object.box_size;
-  const Eigen::Vector3d lo = center - half, hi = center + half;
+  const Eigen::Vector3d foot = predicted(object, t);
+  const Eigen::Vector3d center = foot + object.box_offset;
+  const Eigen::Vector3d lo = center - 0.5 * object.box_size, hi = center + 0.5 * object.box_size;
+  // the Task 9 review's C1: a return inside the box is something there (the worker, not a detection in this scan)
+  for (const Eigen::Vector3d & p : unexplained.points)
+    if (p.z() >= c.track_z_min_m && p.z() <= c.track_z_max_m && (p.array() >= lo.array()).all() && (p.array() <= hi.array()).all())
+      return false;
+  // rays through the core (the band's floor to the box's top), ending beyond the whole box by the clearing margin; a ray
+  // may start inside the box (a box come to rest on the robot, the review's M1)
+  const Eigen::Vector3d core_lo(foot.x() - kFreeCoreM, foot.y() - kFreeCoreM, std::max(lo.z(), c.track_z_min_m));
+  const Eigen::Vector3d core_hi(foot.x() + kFreeCoreM, foot.y() + kFreeCoreM, hi.z());
   int through = 0;
   for (std::size_t i = 0; i < clearing.size(); ++i) {
     const Eigen::Vector3d & o = clearing.origins[i];
     const Eigen::Vector3d & p = clearing.points[i];
-    if (((o.array() < lo.array()) && (p.array() < lo.array())).any() || ((o.array() > hi.array()) && (p.array() > hi.array())).any())
-      continue;  // both on one side of the box
-    const Eigen::Vector3d ray = p - o;
-    const double length = ray.norm();
-    if (!(length > config_.clear_margin_m)) continue;
-    double enter = 0.0, exit = 1.0;
-    for (int a = 0; a < 3; ++a) {
-      if (ray(a) == 0.0) {
-        if (o(a) < lo(a) || o(a) > hi(a)) exit = -1.0;
-        continue;
-      }
-      double ta = (lo(a) - o(a)) / ray(a), tb = (hi(a) - o(a)) / ray(a);
-      if (ta > tb) std::swap(ta, tb);
-      enter = std::max(enter, ta);
-      exit = std::min(exit, tb);
+    if (((o.array() < core_lo.array()) && (p.array() < core_lo.array())).any() ||
+        ((o.array() > core_hi.array()) && (p.array() > core_hi.array())).any())
+      continue;  // both on one side of the core
+    const double length = (p - o).norm();
+    if (!(length > c.clear_margin_m)) continue;
+    const auto [enter, exit] = crossing(o, p, core_lo, core_hi);
+    if (!(std::min(exit, 1.0) > std::max(enter, 0.0))) continue;
+    const double box_exit = crossing(o, p, lo, hi).second;
+    if (box_exit * length < length - c.clear_margin_m && ++through >= c.track_free_rays) return true;
+  }
+  return false;
+}
+
+bool Tracker::shadowed(const Eigen::Vector3d & lo, const Eigen::Vector3d & hi, const Eigen::Vector3d & sensor, double t) const
+{
+  const double z = 0.5 * (lo.z() + hi.z());
+  const std::vector<Eigen::Vector3d> samples{{0.5 * (lo.x() + hi.x()), 0.5 * (lo.y() + hi.y()), z}, {lo.x(), lo.y(), z},
+                                             {lo.x(), hi.y(), z}, {hi.x(), lo.y(), z}, {hi.x(), hi.y(), z}};
+  for (const Object & object : objects_) {
+    if (!object.confirmed) continue;
+    const Eigen::Vector3d center = predicted(object, t) + object.box_offset;
+    const Eigen::Vector3d box_lo = center - 0.5 * object.box_size, box_hi = center + 0.5 * object.box_size;
+    for (const Eigen::Vector3d & sample : samples) {
+      const auto [enter, exit] = crossing(sensor, sample, box_lo, box_hi);
+      if (std::min(exit, 1.0) > std::max(enter, 0.0)) return true;
     }
-    // through the box (from outside it) and ending beyond it by the clearing margin: the space it crossed is free
-    if (enter > 0.0 && enter < exit && exit * length < length - config_.clear_margin_m) ++through;
-    if (through >= config_.track_free_rays) return true;
   }
   return false;
 }
@@ -280,6 +321,10 @@ TrackerResult Tracker::update(const ScanPoints & unexplained, double t, const Vo
   for (std::size_t d = 0; d < detections.size(); ++d) {
     for (Static & s : statics_)
       if (overlaps(detections[d].center, detections[d].size, s.center, s.size)) {
+        // the Task 9 review's I2: its occupant on the spot, or (the farthest this scan) moving off it
+        const Eigen::Vector2d at = detections[d].center.head<2>(), spot = s.center.head<2>();
+        if (s.last_seen != t || (at - spot).norm() > (s.last_at - spot).norm()) s.last_at = at;
+        if ((at - spot).norm() <= kStepOffM) s.held = t;
         s.last_seen = t;
         used[d] = true;
       }
@@ -332,16 +377,8 @@ TrackerResult Tracker::update(const ScanPoints & unexplained, double t, const Vo
     if (!object.confirmed && static_cast<int>(object.history.size()) >= c.track_birth_scans &&
         speed >= c.track_min_speed_mps && body.rms <= c.track_fit_rms_m && edges_move) {
       object.confirmed = true;
-      // checkpoint 3: born of a worker that stood beside it and has not been seen there since: the worker walked off,
-      // its spot goes back to the layer (a shape still there, seen after the candidate appeared, keeps it)
-      if (object.from != 0) {
-        const auto spot = std::find_if(statics_.begin(), statics_.end(), [&](const Static & s) { return s.id == object.from; });
-        if (spot == statics_.end() || spot->last_seen <= object.from_since + 1e-9) {
-          result.walked_off.push_back({object.from_lo, object.from_hi, object.from_since});
-          if (spot != statics_.end()) statics_.erase(spot);
-        }
-        object.from = 0;
-      }
+      // checkpoint 3: born of a worker that stepped off a spot: the spot goes back to the layer (below)
+      object.release_pending = object.from != 0;
     }
     if (!object.confirmed && detection.t - object.first_seen >= c.confirm_s - 1e-9) {
       // it did not move: static evidence from now on, with the confirmation its detections accumulated
@@ -356,13 +393,28 @@ TrackerResult Tracker::update(const ScanPoints & unexplained, double t, const Vo
         credit.points.batch.push_back(unexplained.batch[i]);
       }
       result.turned_static.push_back(std::move(credit));
-      // the spot (checkpoint 3): its footprint square and its returns' box, grown by the margin
+      // the spot (checkpoint 3): its footprint square and its returns' box, grown by the margin; in z its returns'
+      // extent grown by the margin (the Task 9 review's I2: not the column above or below the worker)
       const Eigen::Vector2d square = 0.5 * detection.size.head<2>(), box = 0.5 * detection.box_size.head<2>();
       const Eigen::Vector2d box_center = (detection.center + detection.box_offset).head<2>();
-      const Eigen::Vector2d margin = Eigen::Vector2d::Constant(kCreditMarginM);
-      statics_.push_back({detection.center, detection.size, t, next_static_id_++, true,
-                          (detection.center.head<2>() - square).cwiseMin(box_center - box) - margin,
-                          (detection.center.head<2>() + square).cwiseMax(box_center + box) + margin});
+      double z_lo = std::numeric_limits<double>::infinity(), z_hi = -z_lo;
+      for (const std::size_t i : detection.points) {
+        z_lo = std::min(z_lo, unexplained.points[i].z());
+        z_hi = std::max(z_hi, unexplained.points[i].z());
+      }
+      Static stood;
+      stood.center = detection.center;
+      stood.size = detection.size;
+      stood.last_seen = stood.held = t;
+      stood.last_at = detection.center.head<2>();
+      stood.id = next_static_id_++;
+      stood.stood = true;
+      stood.began = object.first_seen;
+      stood.lo << (detection.center.head<2>() - square).cwiseMin(box_center - box), z_lo;
+      stood.hi << (detection.center.head<2>() + square).cwiseMax(box_center + box), z_hi;
+      stood.lo -= Eigen::Vector3d::Constant(kCreditMarginM);
+      stood.hi += Eigen::Vector3d::Constant(kCreditMarginM);
+      statics_.push_back(stood);
       remove[o] = true;
       continue;
     }
@@ -413,7 +465,7 @@ TrackerResult Tracker::update(const ScanPoints & unexplained, double t, const Vo
     if (associated[o] || remove[o]) continue;
     const Object & object = objects_[o];
     const bool gone = object.confirmed
-                        ? t - object.last_seen > c.track_forget_s || (clearing != nullptr && seen_free(object, t, *clearing))
+                        ? t - object.last_seen > c.track_forget_s || (clearing != nullptr && seen_free(object, t, unexplained, *clearing))
                         : t - object.last_seen > c.track_candidate_lost_s;
     if (gone) {
       if (object.confirmed) result.ended.push_back("track/" + std::to_string(object.id));
@@ -428,6 +480,31 @@ TrackerResult Tracker::update(const ScanPoints & unexplained, double t, const Vo
     }
   objects_ = std::move(kept);
 
+  // checkpoint 3: a track born of a worker that stepped off a spot hands the spot back once nothing has been seen on it
+  // since and no track stands between the sensor and it (the Task 9 review's I2: a shape there could be hidden); once
+  // (the review's M5)
+  Eigen::Vector3d sensor = Eigen::Vector3d::Zero();
+  const ScanPoints & rays = clearing != nullptr && clearing->size() > 0 ? *clearing : unexplained;
+  for (const Eigen::Vector3d & o : rays.origins) sensor += o;
+  for (Object & object : objects_) {
+    if (!object.release_pending || rays.size() == 0) continue;
+    const auto spot = std::find_if(statics_.begin(), statics_.end(), [&](const Static & s) { return s.id == object.from; });
+    if (spot != statics_.end() && spot->last_seen > object.from_since + 1e-9) {  // something on it again: it keeps it
+      object.from = 0;
+      object.release_pending = false;
+      continue;
+    }
+    if (shadowed(object.from_lo, object.from_hi, sensor / static_cast<double>(rays.size()), t)) continue;
+    result.walked_off.push_back({object.from_lo, object.from_hi, object.from_began, object.from_since});
+    if (spot != statics_.end()) statics_.erase(spot);
+    const int id = object.from;
+    for (Object & other : objects_)
+      if (other.from == id) {
+        other.from = 0;
+        other.release_pending = false;
+      }
+  }
+
   // new candidates, their returns held out
   for (std::size_t d = 0; d < detections.size(); ++d) {
     if (used[d]) continue;
@@ -441,17 +518,17 @@ TrackerResult Tracker::update(const ScanPoints & unexplained, double t, const Vo
     object.scans = 1;
     object.seen = true;
     object.history.push_back({detections[d].t, detections[d].center, detections[d].left, detections[d].right});
-    // checkpoint 3: beside a spot where a worker stood, seen there until just now: perhaps that worker setting off
+    // checkpoint 3: where a worker was just seen stepping off its spot (the Task 9 review's I2: its occupant last seen
+    // off the spot's centre; a shape appearing beside a spot still held is no one stepping off it)
     double nearest = std::numeric_limits<double>::infinity();
     for (const Static & s : statics_) {
-      const Eigen::Vector2d at = detections[d].center.head<2>();
-      if (!s.stood || t - s.last_seen > kWalkedOffS + 1e-9) continue;
-      if (((at - s.lo).array() < -c.track_gate_m).any() || ((at - s.hi).array() > c.track_gate_m).any()) continue;
-      const double distance = (at - s.center.head<2>()).norm();
-      if (distance >= nearest) continue;
+      const double distance = (detections[d].center.head<2>() - s.last_at).norm();
+      if (!s.stood || t - s.last_seen > kWalkedOffS + 1e-9 || s.held >= s.last_seen - 1e-9) continue;
+      if (distance > c.track_gate_m || distance >= nearest) continue;
       nearest = distance;
       object.from = s.id;
       object.from_since = s.last_seen;
+      object.from_began = s.began;
       object.from_lo = s.lo;
       object.from_hi = s.hi;
     }

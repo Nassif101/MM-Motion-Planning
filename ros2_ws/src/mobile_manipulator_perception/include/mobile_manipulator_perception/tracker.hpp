@@ -29,7 +29,8 @@ struct StaticCredit
 // (VoxelLayer::release) when the track born of the worker appears.
 struct WalkedOff
 {
-  Eigen::Vector2d lo, hi;  // the spot: its footprint square and its returns' box, grown by 0.1 m
+  Eigen::Vector3d lo, hi;  // the spot: its footprint square and its returns' box, grown by 0.1 m (z: its returns')
+  double began = 0.0;      // the worker's first detection there (voxels confirmed before it are not its)
   double since = 0.0;      // the last scan a detection was seen on it
 };
 
@@ -39,7 +40,7 @@ struct TrackerResult
   std::vector<std::string> ended;        // tracks removed this scan
   std::vector<bool> static_points;       // per unexplained return: it may enter the voxel layer
   std::vector<StaticCredit> turned_static;  // candidates that turned out static this scan
-  std::vector<WalkedOff> walked_off;        // tracks born this scan of a worker that stood still before
+  std::vector<WalkedOff> walked_off;        // spots handed back this scan by tracks of workers that stood still there
 };
 
 class Tracker
@@ -87,10 +88,12 @@ private:
     int scans = 0;        // detections associated
     int still_scans = 0;  // consecutive detections fitted below track_still_speed_mps
     std::vector<Sample> history;  // within track_velocity_window_s
-    // checkpoint 3: the static spot it appeared beside, seen until just before (0: none), and that spot
+    // checkpoint 3: the spot a worker stood on that it stepped off (0: none), and that spot; release_pending: born a
+    // track, the spot to be handed back once no track hides it (the Task 9 review's I2)
     int from = 0;
-    double from_since = 0.0;
-    Eigen::Vector2d from_lo = Eigen::Vector2d::Zero(), from_hi = Eigen::Vector2d::Zero();
+    double from_since = 0.0, from_began = 0.0;
+    Eigen::Vector3d from_lo = Eigen::Vector3d::Zero(), from_hi = Eigen::Vector3d::Zero();
+    bool release_pending = false;
   };
   struct Static  // a candidate that turned out static: detections overlapping it are static evidence
   {
@@ -98,12 +101,20 @@ private:
     double last_seen = 0.0;
     int id = 0;
     bool stood = false;  // a worker-sized detection that stood still for confirm_s (not a lost candidate's returns)
-    Eigen::Vector2d lo = Eigen::Vector2d::Zero(), hi = Eigen::Vector2d::Zero();  // the spot (WalkedOff)
+    Eigen::Vector3d lo = Eigen::Vector3d::Zero(), hi = Eigen::Vector3d::Zero();  // the spot (WalkedOff)
+    double began = 0.0;  // the stood candidate's first detection
+    // the Task 9 review's I2: the last scan a detection overlapping it lay within kStepOffM of its centre (its occupant
+    // on the spot), and the centre of the farthest detection overlapping it in the last scan it was seen
+    double held = 0.0;
+    Eigen::Vector2d last_at = Eigen::Vector2d::Zero();
   };
   std::vector<Detection> detect(const ScanPoints & unexplained) const;
   Eigen::Vector3d predicted(const Object & object, double t) const;
-  // at least track_free_rays rays of `clearing` pass through the track's box at t and end beyond it
-  bool seen_free(const Object & object, double t, const ScanPoints & clearing) const;
+  // no unexplained return lies inside the track's box at t, and at least track_free_rays rays of `clearing` cross the
+  // box's core and end beyond the box
+  bool seen_free(const Object & object, double t, const ScanPoints & unexplained, const ScanPoints & clearing) const;
+  // a confirmed track's box lies between `sensor` and a sample of the spot [lo, hi] (its centre and corners)
+  bool shadowed(const Eigen::Vector3d & lo, const Eigen::Vector3d & hi, const Eigen::Vector3d & sensor, double t) const;
   // The line through a part of the object's history (`part`: the centre, or an edge).
   template <class Part>
   static Fit fit(const std::vector<Sample> & history, Part part);

@@ -403,6 +403,81 @@ TEST(Tracker, ATrackOutOfViewIsForgotten)
   EXPECT_EQ(listed, 1);
 }
 
+// A track of a worker who walked 1 s from (3.25, -1.5) at 0.8 m/s along +y and was then seen no more: its box comes to
+// rest centred at (3.25, 0.1) by 2.5 s (the velocity faded out); `name` gets its name.
+static mp::Tracker resting_track(std::string & name)
+{
+  mp::Tracker tracker{mp::PerceptionConfig{}};
+  const Vector3d start(3.25, -1.5, 0.9), velocity(0.0, 0.8, 0.0);
+  for (int k = 1; k <= 10; ++k) {
+    const auto r = tracker.update(scan(faces(walking(start, velocity, 0.1 * k), kWorker), 0.1 * k), 0.1 * k);
+    if (!r.tracks.empty()) name = r.tracks.front().name;
+  }
+  for (int k = 11; k <= 30; ++k) tracker.update(scan({}, 0.1 * k), 0.1 * k);
+  return tracker;
+}
+
+// Points on a wall at x = 6 behind the resting box (seen from kSensor), at the wall's y values, z 0.3-1.5
+static std::vector<Vector3d> wall_at(const std::vector<double> & ys)
+{
+  std::vector<Vector3d> wall;
+  for (const double y : ys)
+    for (double z = 0.3; z <= 1.5; z += 0.2) wall.emplace_back(6.0, y, z);
+  return wall;
+}
+
+TEST(Tracker, OnlyRaysThroughItsCoreSeeATracksSpaceFree)
+{
+  // the Task 9 review's C1: the box handed out runs past the worker by the estimate's error, so rays through its edge
+  // may pass a worker still there. Rays crossing the resting box (y -0.15 to 0.35) beside its core (y 0.05 to 0.15)
+  // end no track; rays through the core do. Mutant: the whole box counts
+  std::string name;
+  mp::Tracker tracker = resting_track(name);
+  ASSERT_FALSE(name.empty());
+  const auto sides = scan(wall_at({-0.2, -0.15, -0.1, 0.45, 0.5, 0.55}), 3.1);
+  const auto beside = tracker.update(scan({}, 3.1), 3.1, nullptr, &sides);
+  EXPECT_EQ(beside.tracks.size(), 1u) << "rays beside the core";
+  const auto core = scan(wall_at({0.1, 0.15, 0.2, 0.25}), 3.2);
+  const auto through = tracker.update(scan({}, 3.2), 3.2, nullptr, &core);
+  EXPECT_TRUE(through.tracks.empty());
+  EXPECT_EQ(std::count(through.ended.begin(), through.ended.end(), name), 1);
+}
+
+TEST(Tracker, AReturnInsideItsBoxKeepsATrack)
+{
+  // the Task 9 review's C1: a worker still there but no detection in this scan (here only its legs return, too short
+  // to be a worker) keeps its track, even with rays through the core beside them. Mutant: returns inside not checked
+  std::string name;
+  mp::Tracker tracker = resting_track(name);
+  std::vector<Vector3d> legs;
+  for (double z = 0.125; z < 0.45; z += 0.05) legs.emplace_back(3.1, 0.3, z);
+  std::vector<Vector3d> all = wall_at({0.1, 0.15, 0.2, 0.25});
+  all.insert(all.end(), legs.begin(), legs.end());
+  const auto rays = scan(all, 3.1);
+  const auto r = tracker.update(scan(legs, 3.1), 3.1, nullptr, &rays);
+  EXPECT_EQ(r.tracks.size(), 1u);
+  EXPECT_TRUE(r.ended.empty());
+}
+
+TEST(Tracker, ABoxComeToRestOnTheSensorCanBeSeenFree)
+{
+  // the Task 9 review's M1: a worker walking at the sensor and then seen no more coasts to rest over it (centre 0.3, 0);
+  // rays starting inside the core and ending on a wall beyond the box see it free. Mutant: rays must start outside
+  mp::Tracker tracker{mp::PerceptionConfig{}};
+  const Vector3d start(1.9, 0.0, 0.9), velocity(-0.8, 0.0, 0.0);
+  std::string name;
+  for (int k = 1; k <= 10; ++k) {
+    const auto r = tracker.update(scan(faces(walking(start, velocity, 0.1 * k), kWorker), 0.1 * k), 0.1 * k);
+    if (!r.tracks.empty()) name = r.tracks.front().name;
+  }
+  ASSERT_FALSE(name.empty());
+  for (int k = 11; k <= 30; ++k) ASSERT_EQ(tracker.update(scan({}, 0.1 * k), 0.1 * k).tracks.size(), 1u);
+  const auto wall = scan(wall_at({-0.03, 0.0, 0.03}), 3.1);
+  const auto r = tracker.update(scan({}, 3.1), 3.1, nullptr, &wall);
+  EXPECT_TRUE(r.tracks.empty());
+  EXPECT_EQ(std::count(r.ended.begin(), r.ended.end(), name), 1);
+}
+
 TEST(Tracker, AWorkerCloseToTheSensorIsStillADetection)
 {
   // checkpoint 3, the near field: half a metre from the sensor the view (7 degrees down, 52 up) shows 0.63 m of a
@@ -454,26 +529,86 @@ TEST(Tracker, AWorkerThatWalksOffReleasesWhereItStood)
   EXPECT_LT(since, 3.8);
 }
 
-TEST(Tracker, AWorkerSettingOffBesideAShapeStillThereReleasesNothing)
+// A post the size of a worker at (3.2, 0) from 0.1 s (static after confirm_s) and a walker who appears at (3.2, 0.8),
+// 0.8 m beside it, at 2.5 s and walks +y at 0.8 m/s; the post is seen after 2.5 s only if `post_stays`. True when the
+// walker became a track; `released` counts the spots handed back.
+static bool walker_beside_a_post(bool post_stays, int & released)
 {
-  // a post the size of a worker stands still (static after confirm_s) and stays; a worker who appears beside it and
-  // walks off is born a track, but the post is seen there after the worker appeared: nothing is released. Mutant: the
-  // post's later sightings not checked
   mp::Tracker tracker{mp::PerceptionConfig{}};
   const Vector3d post(3.2, 0.0, 0.75), post_size(0.4, 0.4, 1.5), start(3.2, 0.8, 0.9), velocity(0.0, 0.8, 0.0);
   bool born = false;
   for (int k = 1; k <= 50; ++k) {
     const double t = 0.1 * k;
-    std::vector<Vector3d> points = faces(post, post_size);
+    std::vector<Vector3d> points;
+    if (t < 2.5 - 1e-9 || post_stays) points = faces(post, post_size);
     if (t >= 2.5 - 1e-9) {
       const auto walker = faces(walking(start, velocity, t - 2.5), kWorker);
       points.insert(points.end(), walker.begin(), walker.end());
     }
     const auto r = tracker.update(scan(points, t), t);
     born = born || !r.tracks.empty();
+    released += static_cast<int>(r.walked_off.size());
+  }
+  return born;
+}
+
+TEST(Tracker, AWorkerSettingOffBesideAShapeStillThereReleasesNothing)
+{
+  // a walker who appears beside a post that stands still is no one stepping off the post's spot: nothing is released,
+  // whether the post is seen afterwards or hidden (the Task 9 review's I2). Mutant: the link as first written (any
+  // stood spot whose region, grown by the gate, holds the new candidate)
+  for (const bool post_stays : {true, false}) {
+    int released = 0;
+    EXPECT_TRUE(walker_beside_a_post(post_stays, released));
+    EXPECT_EQ(released, 0) << (post_stays ? "post seen" : "post hidden");
+  }
+}
+
+TEST(Tracker, SomethingOnTheSpotAgainKeepsIt)
+{
+  // a worker stands at (3.25, -1.0) until 3 s and walks off +y; from 3.8 s another worker stands at (3.25, -1.3), on
+  // the spot's square: the spot is not handed back when the first one's track is born. Mutant: the spot's later
+  // sightings not checked
+  mp::Tracker tracker{mp::PerceptionConfig{}};
+  const Vector3d spot(3.25, -1.0, 0.9), velocity(0.0, 0.8, 0.0), other(3.25, -1.3, 0.9);
+  bool born = false;
+  for (int k = 1; k <= 60; ++k) {
+    const double t = 0.1 * k;
+    std::vector<Vector3d> points = faces(t <= 3.0 + 1e-9 ? spot : walking(spot, velocity, t - 3.0), kWorker);
+    if (t >= 3.8 - 1e-9) {
+      const auto second = faces(other, kWorker);
+      points.insert(points.end(), second.begin(), second.end());
+    }
+    const auto r = tracker.update(scan(points, t), t);
+    born = born || !r.tracks.empty();
     EXPECT_TRUE(r.walked_off.empty()) << "at " << t << " s";
   }
   EXPECT_TRUE(born);
+}
+
+TEST(Tracker, ASpotIsHandedBackOnlyOnceNoTrackHidesIt)
+{
+  // the Task 9 review's I2: a worker stands at (3.25, 0), straight ahead of the sensor, until 3 s, walks back toward the
+  // sensor for 1.5 s (its track born on the way, its box between the sensor and the spot) and then +y out of the line:
+  // the spot is handed back once, after the turn, when no track hides it. Mutant: released at the birth
+  mp::Tracker tracker{mp::PerceptionConfig{}};
+  const Vector3d spot(3.25, 0.0, 0.9);
+  double born_at = -1.0, released_at = -1.0;
+  int released = 0;
+  for (int k = 1; k <= 80; ++k) {
+    const double t = 0.1 * k;
+    Vector3d at = spot;
+    if (t > 3.0) at = walking(spot, Vector3d(-0.8, 0.0, 0.0), std::min(t, 4.5) - 3.0);
+    if (t > 4.5) at = walking(at, Vector3d(0.0, 0.8, 0.0), t - 4.5);
+    const auto r = tracker.update(scan(faces(at, kWorker), t), t);
+    if (born_at < 0.0 && !r.tracks.empty()) born_at = t;
+    if (!r.walked_off.empty() && released_at < 0.0) released_at = t;
+    released += static_cast<int>(r.walked_off.size());
+  }
+  ASSERT_GT(born_at, 0.0);
+  ASSERT_LT(born_at, 4.5) << "born on the way back, in the line";
+  EXPECT_EQ(released, 1);
+  EXPECT_GT(released_at, 4.5) << "after the turn";
 }
 
 TEST(Tracker, AWaitingWorkersSpotLeavesTheMapWhenItWalksOff)

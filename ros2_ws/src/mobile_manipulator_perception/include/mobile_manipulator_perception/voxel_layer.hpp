@@ -45,9 +45,10 @@ public:
   // std::invalid_argument when last is before since.
   void credit(const ScanPoints & points, double since, double last, int hits);
   // Checkpoint 3 (the user 2026-12-06, a worker that walked off takes the voxels its standing confirmed along): the
-  // candidate and occupied voxels whose centre lies within [lo, hi] in x and y and whose last hit was no later than
-  // `since` are forgotten (a voxel hit later still holds something).
-  void release(const Eigen::Vector2d & lo, const Eigen::Vector2d & hi, double since);
+  // candidate and occupied voxels whose centre lies within [lo, hi], whose streak began at or after `began` (the
+  // Task 9 review's I2: what was there before the worker is not its) and whose last hit was no later than `since` (a
+  // voxel hit later still holds something) are forgotten.
+  void release(const Eigen::Vector3d & lo, const Eigen::Vector3d & hi, double began, double since);
   void clear();
 
 private:

@@ -145,6 +145,7 @@ struct PerceptionUpdate
   std::optional<std::vector<mobile_manipulator_routing::Cell>> route;
   std::size_t self_removed = 0, known_removed = 0, unexplained = 0;
   std::size_t tracked = 0;  // unexplained returns held out of the voxel layer (tracks' and candidates')
+  std::size_t released = 0;  // checkpoint 3: spots handed back to the layer by workers that walked off
   double compute_s = 0.0;  // update()'s wall time, for the timing gate only: it never feeds a result
 };
 

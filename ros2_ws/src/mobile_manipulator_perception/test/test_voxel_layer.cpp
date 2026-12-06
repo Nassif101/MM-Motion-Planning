@@ -312,24 +312,29 @@ TEST(VoxelLayer, OccupiedIsSortedAndClearEmptiesIt)
 TEST(VoxelLayer, ReleaseForgetsTheVoxelsNotHitSince)
 {
   // checkpoint 3 (the user 2026-12-06): a worker that walked off takes the voxels its standing confirmed along.
-  // release() forgets the stored voxels within the region (in x and y) whose last hit was no later than `since`: kA, hit
-  // last at 2.0 s, goes; kC beside it, hit again until 2.5 s, stays (something is still there); kB, outside the region,
-  // stays. Nothing to forget leaves the revision. Mutants: `since` ignored (kC forgotten); the region ignored (kB)
+  // release() forgets the stored voxels within the region whose streak began at or after `began` and whose last hit
+  // was no later than `since`: kA (0.5-2.5 s) goes. kOld, there since 0.0 s (before the worker, the Task 9 review's
+  // I2), stays; kC, hit again until 3.0 s (something is still there), stays; kB beside the region and kHigh above it
+  // stay. Nothing to forget leaves the revision. Mutants: `began`, `since`, the region in x-y, the region in z ignored
   mp::VoxelLayer layer{mp::PerceptionConfig{}};
-  const Vector3d kC(3.02, 0.22, 1.02);
-  hit(layer, {kA, kB, kC}, 0.0, 2.0);
-  hit(layer, {kB, kC}, 2.1, 2.5);
-  ASSERT_TRUE(is_occupied(layer, kA) && is_occupied(layer, kB) && is_occupied(layer, kC));
+  const Vector3d kC(3.02, 0.22, 1.02), kOld(3.02, -0.18, 1.02), kHigh(3.02, 0.02, 2.02);
+  hit(layer, {kOld}, 0.0, 0.4);
+  hit(layer, {kOld, kA, kB, kC, kHigh}, 0.5, 2.0);
+  hit(layer, {kA, kB, kC, kHigh}, 2.1, 2.5);
+  hit(layer, {kC}, 2.6, 3.0);
+  for (const Vector3d & p : {kA, kB, kC, kOld, kHigh}) ASSERT_TRUE(is_occupied(layer, p)) << p.transpose();
   const auto revision = layer.revision();
-  layer.release(Eigen::Vector2d(2.9, -0.1), Eigen::Vector2d(3.1, 0.3), 2.0);
+  layer.release(Vector3d(2.9, -0.25, 0.5), Vector3d(3.1, 0.3, 1.5), 0.5, 2.5);
   EXPECT_EQ(layer.state(layer.voxel_of(kA)), mp::VoxelState::Unobserved);
-  EXPECT_TRUE(is_occupied(layer, kC));
-  EXPECT_TRUE(is_occupied(layer, kB));
+  EXPECT_TRUE(is_occupied(layer, kOld)) << "there before the worker";
+  EXPECT_TRUE(is_occupied(layer, kC)) << "hit after `since`";
+  EXPECT_TRUE(is_occupied(layer, kB)) << "beside the region";
+  EXPECT_TRUE(is_occupied(layer, kHigh)) << "above the region";
   EXPECT_GT(layer.revision(), revision);
   const auto after = layer.revision();
-  layer.release(Eigen::Vector2d(10.0, 10.0), Eigen::Vector2d(11.0, 11.0), 2.5);
+  layer.release(Vector3d(10.0, 10.0, 0.0), Vector3d(11.0, 11.0, 2.0), 0.0, 3.0);
   EXPECT_EQ(layer.revision(), after);
-  hit(layer, {kB, kC}, 2.6, 2.6);  // the layer goes on
+  hit(layer, {kB, kC}, 3.1, 3.1);  // the layer goes on
   EXPECT_TRUE(is_occupied(layer, kB) && is_occupied(layer, kC));
 }
 
