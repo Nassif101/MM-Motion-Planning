@@ -1,6 +1,7 @@
 // Perception plan Task 6 step 3, Task 6b steps 6 and 6b: the stop check's sweep against the realistic plant's real
-// hold. The check assumes that a refused command is followed by a hold that brings every axis to rest within the command
-// delay plus braking at the configured decelerations. Here the plant drives, the session's hold is triggered (a
+// hold. The check assumes that a refused command is followed by a hold, sent in the same cycle, that brings every axis
+// to rest within the transport delay (StopCheckConfig::hold_delay_s; perception checkpoint 2) plus braking at the
+// configured decelerations. Here the plant drives, the session's hold is triggered (a
 // canceled goal: the same controlled hold a refused command gets), and what the plant travels until it is at rest is
 // compared with the check's own sweep of that hold (mmm::hold_path, with the session's own configuration:
 // Session::stop_check_config, B5's tracking map included, and the velocities the plant executes, as Task 7 will pass
@@ -333,10 +334,11 @@ TEST(StopCheckQualification, TheCheckIsConfiguredAsTheSessionsB5)
   EXPECT_NEAR(c.tracking.turn_delta_zero, -0.974567, 1e-9);  // tracking_model_mujoco.yaml
   EXPECT_NEAR(c.tracking.turn_scale, 0.0225, 1e-12);
   EXPECT_GT(c.delay_s, 0.02);  // B5's period and the command's transport delay
+  EXPECT_NEAR(c.hold_delay_s, c.delay_s - 0.02, 1e-12);  // the hold's: the transport delay alone (checkpoint 2)
   EXPECT_GT(c.base_decel, 0.0);
   EXPECT_GT(c.yaw_decel, 0.0);
-  std::printf("the session's stop check: delay %.3f s, decelerations %.2f m/s^2 and %.2f rad/s^2\n", c.delay_s,
-              c.base_decel, c.yaw_decel);
+  std::printf("the session's stop check: delay %.3f s (the hold's %.3f s), decelerations %.2f m/s^2 and %.2f rad/s^2\n",
+              c.delay_s, c.hold_delay_s, c.base_decel, c.yaw_decel);
 }
 
 TEST(StopCheckQualification, BaseBraking)

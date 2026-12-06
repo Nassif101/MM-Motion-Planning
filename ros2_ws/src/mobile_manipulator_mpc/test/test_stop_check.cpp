@@ -124,6 +124,24 @@ TEST(StopCheck, NoStoppingRoomIsAnIncident)
   EXPECT_TRUE(slower.incident);
 }
 
+TEST(StopCheck, TheHoldActsAfterTheTransportDelayAlone)
+{
+  // perception checkpoint 2 (the Task 7 review's I3): a refused command's hold is sent in the cycle that refuses it and
+  // acts after the transport delay (hold_delay_s, 0.03 s), not after the command's delay (0.05 s, which adds the control
+  // period until the next check). At 0.5 m/s the two stops end 1 cm apart: a wall that leaves the command's sweep 5 mm
+  // inside the margin leaves the hold's 5 mm outside it. Mutant: the room swept with delay_s ("no_stopping_room")
+  const StopCheck check(model(), bounds());
+  const World wall = wall_ahead(travel(0.5) + 0.005);
+  const auto result = check.check(kStart, drive(0.5), drive(0.5), wall, 0.0);
+  EXPECT_FALSE(result.ok);
+  EXPECT_EQ(result.reason, "would_collide");
+  EXPECT_FALSE(result.incident);
+  EXPECT_GE(result.room_sweeps, 1) << "the hold is swept although it is the start itself";
+  // the goal manager's hold and the qualification's hold_path take the same delay: 0.5 m/s for 0.03 s, then braking
+  EXPECT_TRUE(check.hold(kStart, drive(0.5), wall, 0.0).ok);
+  EXPECT_NEAR(hold_path(bounds(), kStart, drive(0.5)).back()(0), 0.5 * 0.03 + 0.5 * 0.5 / (2.0 * 0.5), 1e-6);
+}
+
 TEST(StopCheck, PanelSweepIntoABeamFails)
 {
   const StopCheck check(model(), bounds());
@@ -277,7 +295,14 @@ TEST(StopCheck, ConfigFromTheProfile)
   EXPECT_EQ((bounds.arm_decel - limits().qdd_max).norm(), 0.0);
   EXPECT_EQ(bounds.tracking.map_parameters(), config().tracking.map_parameters());  // review I3: B5's own base model
   EXPECT_THROW(stop_check_config(config(), limits(), 0.0, 0.03), std::invalid_argument);
-  EXPECT_THROW(StopCheck(model(), StopCheckConfig{0.05, 0.0}), std::invalid_argument);  // no deceleration
+  StopCheckConfig no_decel;
+  no_decel.base_decel = 0.0;
+  EXPECT_THROW(StopCheck(model(), no_decel), std::invalid_argument);
+  // perception checkpoint 2: the hold acts after the transport delay alone, never after the command's delay
+  EXPECT_NEAR(bounds.hold_delay_s, 0.03, 1e-12);
+  StopCheckConfig late_hold;
+  late_hold.hold_delay_s = late_hold.delay_s + 0.01;
+  EXPECT_THROW(StopCheck(model(), late_hold), std::invalid_argument);
 }
 
 // --- Task 6a review ---
@@ -402,8 +427,8 @@ TEST(StopCheck, AnExecutedTurnIsTheRobotsMotionNotACommand)
   ASSERT_GE(path.size(), 2u);
   // the first step turns at the measured rate. Mutant: the map applied to the executed rate (0.209)
   EXPECT_NEAR(path[1](2) - path[0](2), 0.235 * 0.005, 1e-7);
-  // and the sweep turns at least as far as that rate braked at the limit after the delay
-  EXPECT_GE(path.back()(2) - path.front()(2), 0.235 * 0.05 + 0.235 * 0.235 / (2.0 * 1.0) - 1e-4);
+  // and the sweep turns at least as far as that rate braked at the limit after the hold's delay (0.03 s)
+  EXPECT_GE(path.back()(2) - path.front()(2), 0.235 * c.hold_delay_s + 0.235 * 0.235 / (2.0 * 1.0) - 1e-4);
   // check() sweeps it so: its stop time is the delay and the braking of the command (0.261 rad/s at 1 rad/s^2)
   EXPECT_NEAR(check.check(kStart, Control::Zero(), executed, World{}, 0.0).stop_time_s, 0.05 + turn_command(c.tracking, 0.235), 0.006);
   // a command larger than the motion is still a command (the map's own turn)
@@ -541,11 +566,12 @@ TEST(StopCheck, NearAnObstacleTheStopsBetweenAreSweptToo)
   three.between_sweeps = 1;
   EXPECT_EQ(StopCheck(model(), three).check(kStart, turn, Control::Zero(), near, 0.0).sweeps, 3);
   // the hold's room, when the command is refused, is swept as a start is (the stop-check-2e review's m-2 and m-3).
-  // Already turning so beside the post: the hold is the start itself, its verdict reused, and no room. Mutant: the
-  // room's two sweeps only ("would_collide")
+  // Already turning so beside the post: the hold is the start itself but acts after the transport delay alone, so it
+  // is swept on its own (perception checkpoint 2): all five, and a stop between leaves no room. Mutant: the room's two
+  // sweeps only ("would_collide")
   const auto turning = five.check(kStart, turn, turn, post, 0.0);
   EXPECT_EQ(turning.reason, "no_stopping_room");
-  EXPECT_EQ(turning.room_sweeps, 0);
+  EXPECT_EQ(turning.room_sweeps, 5);
   // at rest: the hold stands, one sweep, and has room
   const auto from_rest = five.check(kStart, turn, Control::Zero(), post, 0.0);
   EXPECT_EQ(from_rest.reason, "would_collide");

@@ -3,7 +3,8 @@
 // review): one check outside the optimizer, in front of every command. It asks whether the robot, its arm and the
 // carried panel can still come to rest clear of the world if the proposed command is sent now: the command acts for
 // the delay (the control period until the next check plus the command's transport delay), then every axis brakes at
-// its limit. The sweep follows B5's own base model (the tracking model's turn map) and is sampled so that no point of
+// its limit. A refused command's hold is sent in the same cycle, so its room is swept with the transport delay alone
+// (perception checkpoint 2, the Task 7 review's I3). The sweep follows B5's own base model (the tracking model's turn map) and is sampled so that no point of
 // the robot travels more than max_sample_travel_m between samples. At every sample each obstacle's own distance is
 // taken with the collision model's exact distances: the known and perceived boxes within reach, the movers and tracks
 // predicted to the sample's time, the floor and the robot itself (the panel against its own links). It replaces a
@@ -22,12 +23,17 @@ namespace mobile_manipulator_mpc
 struct StopCheckConfig
 {
   double delay_s = 0.05;       // the command acts this long before braking can begin
+  // the hold acts after this (the transport delay; at most delay_s): the velocities the robot has carry on this long
+  double hold_delay_s = 0.03;
   double base_decel = 0.5;     // m/s^2
   double yaw_decel = 1.0;      // rad/s^2
   Eigen::Matrix<double, 6, 1> arm_decel = Eigen::Matrix<double, 6, 1>::Constant(1.0);  // rad/s^2 per joint
   // The arm stops as B5's hold stops it (safe_arm_hold): all joints together over T = max(arm_hold_min_s, the
-  // largest |v_j| / arm_decel_j), each at constant deceleration (a joint travels v T / 2). The slowest stop the hold
-  // chooses; its faster variants travel less.
+  // largest |v_j| / arm_decel_j), each at constant deceleration (a joint travels v T / 2): the hold's first and
+  // slowest stop, the one the plant's qualification covers. Where it has no room, safe_arm_hold falls back to 2, 4 or 8
+  // times faster stops or its 0.1 s emergency stop; those are not qualified, and a faster stop is not always clearer
+  // (its joints travel less, but the arm's motion may have been moving the panel away: perception checkpoint 2). So
+  // the check keeps this stop, and an incident's no stopping room means no room for it.
   double arm_hold_min_s = 0.5;  // kArmHoldMinS
   double margin_m = 0.01;      // the sweep must keep this clearance to every obstacle
   double step_s = 0.04;        // the sweep's longest time step
@@ -60,7 +66,7 @@ struct StopCheckConfig
 struct StopCheckResult
 {
   bool ok = true;         // the command may be sent
-  bool incident = false;  // an intrusion at the present state, or no stopping room even braking now
+  bool incident = false;  // an intrusion at the present state, or no room for the hold sent now
   // empty when ok and no incident; "would_collide", "no_stopping_room", "intrusion", "invalid" (a value not finite)
   std::string reason;
   std::string link, obstacle;   // the pair that fails the check, else the closest pair of the sweep
@@ -69,8 +75,8 @@ struct StopCheckResult
   // the sweeps run for the command: 1 for a start that does not turn, 2 for one that does, 2 + between_sweeps near an
   // obstacle (stopping at the first that fails); an opposing command adds its reversed start's
   int sweeps = 0;
-  // the hold's sweeps when the command is refused (as a start's; 0 when the hold is the start itself, its verdict
-  // reused). A refused opposing command near an obstacle runs up to 15 in all (the stop-check-2e review's m-2)
+  // the hold's sweeps when the command is refused (as a start's, after hold_delay_s). A refused opposing command near
+  // an obstacle runs up to 15 in all (the stop-check-2e review's m-2)
   int room_sweeps = 0;
 };
 
@@ -86,11 +92,12 @@ public:
   // swept ones is not covered by construction; the plant's stops are qualified against the five). Every obstacle is
   // judged on its own distance: the sweep must keep margin_m to it; to an obstacle already inside the margin it must
   // never come closer than it is now and, if it moves at all, end at least retreat_m farther away (standing still and
-  // retreating stay possible, sliding along it does not). A value that is not finite fails the check.
+  // retreating stay possible, sliding along it does not). A value that is not finite fails the check. A refused
+  // command's room: the hold, braking from the executed velocities after hold_delay_s, swept as a start is.
   StopCheckResult check(const State & x, const Control & command, const Control & executed, const World & world,
                         double now) const;
   // Task 7 (review I2): a cycle that holds anyway (no command proposed): the room check() gives a refused command, the
-  // hold braking from the executed velocities after the same delay, swept as a start is. ok: the hold keeps clear;
+  // hold braking from the executed velocities after hold_delay_s, swept as a start is. ok: the hold keeps clear;
   // incident: an intrusion at the present state ("intrusion") or no stopping room ("no_stopping_room"); `sweeps` its
   // sweeps.
   StopCheckResult hold(const State & x, const Control & executed, const World & world, double now) const;
@@ -111,11 +118,12 @@ private:
   };
   // A start's sweeps: the start, its turn stopped at once and, when a world obstacle comes within margin_m plus lever_m
   // times half the turn of either, between_sweeps stops between; the first that fails, else the closest. Adds the
-  // sweeps run to `count`.
-  Verdict sweeps_of(const State & x, const Control & start, const World & world, double now, int & count) const;
+  // sweeps run to `count`. `delay`: how long the start acts before braking (delay_s, or hold_delay_s for a hold).
+  Verdict sweeps_of(const State & x, const Control & start, const World & world, double now, double delay,
+                    int & count) const;
   // `paired_yaw_travel`: the yaw travel whose between-sweeps trigger this sweep's obstacle distance is compared with
   // when larger than its own (the turn stopped at once is judged by its full turn's)
-  Verdict sweep(const State & x, const Control & start, const World & world, double now,
+  Verdict sweep(const State & x, const Control & start, const World & world, double now, double delay,
                 double paired_yaw_travel = 0.0) const;
   CollisionModel collision_;
   StopCheckConfig config_;
@@ -135,14 +143,14 @@ SweepStarts sweep_starts(const StopCheckConfig & config, const Control & command
 
 // The states a check with `config` sweeps for the hold (perception Task 6b, the run-evidence review's I-1: the allowed
 // travel the plant's qualification compares with): from `x`, the velocities the robot has (`executed`, its motion, the
-// base's taken back through the tracking map to the commands that give it) for the delay, then braked to rest, as
-// StopCheck::check sweeps them; the present state first.
+// base's taken back through the tracking map to the commands that give it) for the hold's delay, then braked to rest,
+// as StopCheck::check sweeps a refused command's room; the present state first.
 std::vector<State> hold_path(const StopCheckConfig & config, const State & x, const Control & executed);
 
 // The check's bounds from the active profile: the delay is the control period plus the command's transport delay
-// (the larger of the base's and the arm's in the plant profile); the decelerations are the operating envelope's;
-// the base's map is the MPC configuration's tracking model. std::invalid_argument for a period that is not positive
-// or a negative delay.
+// (the larger of the base's and the arm's in the plant profile), the hold's delay the transport delay alone; the
+// decelerations are the operating envelope's; the base's map is the MPC configuration's tracking model.
+// std::invalid_argument for a period that is not positive or a negative delay.
 StopCheckConfig stop_check_config(const MpcConfig & config, const Limits & limits, double control_period_s,
                                   double command_delay_s);
 }  // namespace mobile_manipulator_mpc
