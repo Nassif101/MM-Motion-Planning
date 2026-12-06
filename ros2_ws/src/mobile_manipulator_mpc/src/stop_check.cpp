@@ -16,6 +16,9 @@ constexpr double kInf = std::numeric_limits<double>::infinity();
 constexpr double kNotWorse = 1e-6;  // a sweep this close to the present clearance does not reduce it
 // D4: at rest after its stop, the robot is sampled this often (a walking mover, 1 m/s, moves 2 cm between samples)
 constexpr double kRestStepS = 0.02;
+// D4, a mover already inside the margin (the Task 8 review's C1): how much deeper than now a sweep may go before the
+// comparison asks when (the penetration depth orders two sweeps near the surface, not deep inside)
+constexpr double kDeeperM = 0.02;
 
 // One obstacle over the sweep: its distance now, its smallest, its last, and the robot link at the smallest.
 struct Trace
@@ -23,8 +26,10 @@ struct Trace
   double present = kInf, smallest = kInf, last = kInf;
   bool at_present = false;  // it existed at the present state
   bool mover = false;       // one of the world's movers (D4)
-  // D4: when it first comes within the margin and into contact (seconds into the sweep; infinity: never)
-  double margin_at = kInf, contact_at = kInf;
+  // D4: when it first comes within the margin, into contact and kDeeperM deeper than now (seconds into the sweep,
+  // interpolated between samples: the command's and the hold's sweeps are sampled on different grids; infinity: never)
+  double margin_at = kInf, contact_at = kInf, deeper_at = kInf;
+  double previous_t = 0.0, previous = kInf;  // the last exact sample, for the interpolation
   std::string link;
 };
 
@@ -168,8 +173,17 @@ StopCheck::Verdict StopCheck::sweep(const State & x, const Control & start, cons
       trace.present = distance;
       trace.at_present = true;
     }
-    if (distance < config_.margin_m) trace.margin_at = std::min(trace.margin_at, t);
-    if (distance < 0.0) trace.contact_at = std::min(trace.contact_at, t);
+    const auto entry = [&](double level, double & at) {
+      if (!(distance < level) || at < kInf) return;
+      at = trace.previous >= level && t > trace.previous_t
+             ? trace.previous_t + (trace.previous - level) / (trace.previous - distance) * (t - trace.previous_t)
+             : t;
+    };
+    entry(config_.margin_m, trace.margin_at);
+    entry(0.0, trace.contact_at);
+    if (trace.at_present) entry(trace.present - kDeeperM, trace.deeper_at);
+    trace.previous_t = t;
+    trace.previous = distance;
     if (distance < trace.smallest) {
       trace.smallest = distance;
       trace.link = link;
@@ -238,11 +252,24 @@ StopCheck::Verdict StopCheck::sweep(const State & x, const Control & start, cons
     } else {
       passes = false;  // it would enter the margin
     }
-    if (!passes && trace.mover && hold_movers != nullptr) {  // D4: within its margin and in contact no sooner than holding
+    if (!passes && trace.mover && hold_movers != nullptr) {  // D4: no worse than holding
       const auto it = hold_movers->find(name);
-      passes = it != hold_movers->end() && trace.margin_at >= it->second.margin_at && trace.contact_at >= it->second.contact_at;
+      if (it != hold_movers->end()) {
+        const MoverEntry & hold = it->second;
+        if (!(trace.at_present && trace.present < config_.margin_m)) {
+          // within its margin and in contact no sooner than holding
+          passes = trace.margin_at >= hold.margin_at && trace.contact_at >= hold.contact_at;
+        } else {
+          // already inside the margin (the review's C1: both enter it at once, so the entries alone let any command
+          // pass): no closer than the hold comes, at its closest and at the end, kDeeperM deeper than now no sooner
+          // (deep inside, where the depth stops ordering the two) and, not yet in contact, in contact no sooner
+          passes = trace.smallest >= hold.smallest - kNotWorse && trace.last >= hold.last - kNotWorse &&
+                   trace.deeper_at >= hold.deeper_at && (trace.present < 0.0 || trace.contact_at >= hold.contact_at);
+        }
+      }
     }
-    if (trace.mover) verdict.movers[name] = MoverEntry{trace.margin_at, trace.contact_at};
+    if (trace.mover)
+      verdict.movers[name] = MoverEntry{trace.margin_at, trace.contact_at, trace.deeper_at, trace.smallest, trace.last};
     if (!passes) {
       verdict.clear = false;
       verdict.movers_only = verdict.movers_only && trace.mover;
@@ -281,9 +308,12 @@ StopCheck::Verdict StopCheck::sweeps_of(const State & x, const Control & start, 
     ++count;
     for (const auto & [name, entry] : verdict.movers) {
       const auto [it, fresh] = movers.try_emplace(name, entry);
-      if (!fresh) {
+      if (!fresh) {  // the hold's worst over its sweeps
         it->second.margin_at = std::min(it->second.margin_at, entry.margin_at);
         it->second.contact_at = std::min(it->second.contact_at, entry.contact_at);
+        it->second.deeper_at = std::min(it->second.deeper_at, entry.deeper_at);
+        it->second.smallest = std::min(it->second.smallest, entry.smallest);
+        it->second.last = std::min(it->second.last, entry.last);
       }
     }
     if (best.clear && (!verdict.clear || verdict.min_distance < best.min_distance)) best = verdict;
@@ -331,15 +361,21 @@ StopCheckResult StopCheck::check(const State & x, const Control & command, const
   // mover's earliest entries, and the command's sweeps run again judged against them, both with the robot at rest
   // after its stop until the command's sweep ends (the movers walk on)
   if (!proposed.clear && proposed.movers_only) {
-    const double until = proposed.duration;
-    const Verdict reference =
-      sweeps_of(x, as_command(config_, executed, true, true), world, now, config_.hold_delay_s, count, nullptr, until);
+    // one window for every sweep compared (the review's I1): the latest of the command's starts' stops and the hold's
+    // (the first pass's verdict may be its turn stopped at once, or the reversed start's)
+    const Control hold = as_command(config_, executed, true, true);
+    double until = std::max(sweep_path(config_, x, starts.start, config_.delay_s).back().first,
+                            sweep_path(config_, x, hold, config_.hold_delay_s).back().first);
+    if (starts.opposes) until = std::max(until, sweep_path(config_, x, starts.reversed, config_.delay_s).back().first);
+    result.mover_compared = true;
+    const Verdict reference = sweeps_of(x, hold, world, now, config_.hold_delay_s, count, nullptr, until);
     Verdict again = sweeps_of(x, starts.start, world, now, config_.delay_s, count, &reference.movers, until);
     if (starts.opposes && again.clear) {
       const Verdict other = sweeps_of(x, starts.reversed, world, now, config_.delay_s, count, &reference.movers, until);
       if (!other.clear || other.min_distance < again.min_distance) again = other;
     }
     proposed = again;
+    result.mover_passed = proposed.clear;
   }
   result.sweeps = count;
   result.ok = proposed.clear;

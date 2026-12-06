@@ -156,6 +156,7 @@ TEST(Session, StopCheckOnPassesNormalDriving)
     const json stats = s.summary().at("stop_check");
     EXPECT_GT(stats.at("checks").get<long>(), 100) << scenario;
     EXPECT_EQ(stats.at("episodes").get<long>(), 0) << scenario << ": " << stats.dump();
+    EXPECT_EQ(stats.at("mover_comparisons").get<long>(), 0) << scenario << ": no mover, no comparison (Task 8, D4)";
     EXPECT_EQ(count(events, "stop_check"), 0) << scenario;
     EXPECT_EQ(s.summary().value("plant_contacts", -1), 0) << scenario;
     std::printf("%s: %ld checks, ms p50 %.2f p99 %.2f\n", scenario, stats.at("checks").get<long>(),

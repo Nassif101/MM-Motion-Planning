@@ -79,6 +79,9 @@ struct StopCheckResult
   // the hold's sweeps when the command is refused (as a start's, after hold_delay_s). A refused opposing command near
   // an obstacle runs up to 15 in all (the stop-check-2e review's m-2)
   int room_sweeps = 0;
+  // perception Task 8 (D4): the comparison with the hold ran (the command failed on movers alone), and it let the
+  // command pass
+  bool mover_compared = false, mover_passed = false;
 };
 
 class StopCheck
@@ -96,8 +99,10 @@ public:
   // retreating stay possible, sliding along it does not). A mover is judged so too, and where it alone fails a command
   // that is no worse than holding passes (perception Task 8, D4, the user 2026-12-06: a worker walking into the robot
   // fails every command, the hold included): the command's sweeps bring each failing mover into the margin and into
-  // contact no sooner than the hold's, both over the same window (each robot at rest after its stop until the command's
-  // sweep ends; the mover keeps walking). A value that is not finite fails the check. A refused command's room: the hold, braking from the executed
+  // contact no sooner than the hold's, both over the same window (each robot at rest after its stop until the latest of
+  // the command's and the hold's stops; the mover keeps walking). A mover already inside the margin is entered at once
+  // by every sweep: there the command comes no closer than the hold, at its closest and at the end, goes 2 cm deeper
+  // than now no sooner and, not yet in contact, into contact no sooner (the Task 8 review's C1). A value that is not finite fails the check. A refused command's room: the hold, braking from the executed
   // velocities after hold_delay_s, swept as a start is (judged as above, without the comparison: holding into a worker's
   // margin is an incident).
   StopCheckResult check(const State & x, const Control & command, const Control & executed, const World & world,
@@ -113,10 +118,11 @@ public:
   const StopCheckConfig & config() const { return config_; }
 
 private:
-  // D4: when a sweep first brings a mover within the margin and into contact (seconds; infinity: never)
+  // D4: when a sweep first brings a mover within the margin, into contact and 2 cm deeper than now, and its distances
   struct MoverEntry
   {
-    double margin_at, contact_at;
+    double margin_at, contact_at, deeper_at;  // entries (seconds; infinity: never)
+    double smallest, last;                    // distances: over the sweep, at its end
   };
   struct Verdict
   {

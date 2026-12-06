@@ -1262,6 +1262,8 @@ void Session::close_log()
 bool StopCheckRecord::note(double t, const mmm::StopCheckResult & r, bool refused)
 {
   if (in_episode && t - last_flagged >= kGapS - 1e-9) in_episode = false;  // also after a gap without checks (M1)
+  mover_comparisons += r.mover_compared;
+  mover_passes += r.mover_passed;
   if (!refused && !r.incident) return false;
   last_flagged = t;
   holds += refused;
@@ -2152,6 +2154,7 @@ json Session::summary() const
     s["stop_check"] = {{"checks", stop_record_.checks}, {"holds", stop_record_.holds}, {"episodes", stop_record_.episodes},
                        {"incident_episodes", stop_record_.incident_episodes},
                        {"incident_cycles", stop_record_.incident_cycles}, {"replans", stop_record_.replans},
+                       {"mover_comparisons", stop_record_.mover_comparisons}, {"mover_passes", stop_record_.mover_passes},
                        {"errors", stop_record_.errors}, {"ms_p50", at(0.50)},
                        {"ms_p99", at(0.99)}, {"ms_max", ms.empty() ? 0.0 : ms.back()}};
   }

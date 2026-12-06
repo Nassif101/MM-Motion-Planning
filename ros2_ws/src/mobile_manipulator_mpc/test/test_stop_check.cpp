@@ -153,6 +153,36 @@ TEST(StopCheck, AgainstAWorkerACommandNoWorseThanHoldingPasses)
   EXPECT_FALSE(check.check(kStart, drive(0.3), Control::Zero(), standing, 0.0).ok);
 }
 
+TEST(StopCheck, AgainstAWorkerInsideTheMarginACommandMustNotGoDeeper)
+{
+  // the Task 8 review's C1: a worker already inside the margin is entered at once by every sweep, so the entry times
+  // alone let any command pass. Standing 1 cm into the robot's front: driving at it (0.3 m/s, 10 cm deeper) is refused,
+  // backing away passes. Standing 4 mm inside the margin: a creep (0.04 m/s, 3.6 mm closer, short of contact) is
+  // refused. Walking in at 0.2 m/s from 5 mm inside: backing away passes (no closer than holding), driving at it does
+  // not. Mutant: the entries alone (the first D4), each refusal passes
+  const Vector3d size(0.5, 0.5, 1.8);
+  const StopCheck check(model(), bounds());
+  const auto standing = [&](double gap) {
+    World w;
+    w.update_mover("worker", Eigen::Vector2d(front() + gap + 0.25, 0.0), size, 0.0);
+    return w;
+  };
+  const World touching = standing(-0.01), close = standing(0.006);
+  const auto into = check.check(kStart, drive(0.3), Control::Zero(), touching, 0.0);
+  EXPECT_FALSE(into.ok);
+  EXPECT_TRUE(into.mover_compared);
+  EXPECT_FALSE(into.mover_passed);
+  EXPECT_TRUE(check.check(kStart, drive(-0.3), Control::Zero(), touching, 0.0).ok);
+  EXPECT_FALSE(check.check(kStart, drive(0.04), Control::Zero(), close, 0.0).ok) << "a creep towards a standing worker";
+  World walking;
+  walking.update_mover("worker", Eigen::Vector2d(front() + 0.005 + 0.25 + 0.02, 0.0), size, -0.1);
+  walking.update_mover("worker", Eigen::Vector2d(front() + 0.005 + 0.25, 0.0), size, 0.0);
+  const auto back = check.check(kStart, drive(-0.3), Control::Zero(), walking, 0.0);
+  EXPECT_TRUE(back.ok) << back.reason;
+  EXPECT_TRUE(back.mover_passed) << "the comparison let it pass";
+  EXPECT_FALSE(check.check(kStart, drive(0.3), Control::Zero(), walking, 0.0).ok);
+}
+
 TEST(StopCheck, TheHoldActsAfterTheTransportDelayAlone)
 {
   // perception checkpoint 2 (the Task 7 review's I3): a refused command's hold is sent in the cycle that refuses it and

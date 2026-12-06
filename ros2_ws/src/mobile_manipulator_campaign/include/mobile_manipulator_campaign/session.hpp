@@ -207,6 +207,8 @@ struct StopCheckRecord
   long checks = 0, holds = 0, episodes = 0, replans = 0, errors = 0;  // holds: the refused commands
   long incident_cycles = 0;    // the checked cycles with an incident (refused, allowed or held)
   long incident_episodes = 0;  // the episodes with at least one incident
+  // perception Task 8 (D4): the checks that compared a command with the hold against movers, and those it let pass
+  long mover_comparisons = 0, mover_passes = 0;
   bool in_episode = false, incident_in_episode = false, replan_done = false, replan_pending = false;
   double episode_start = 0.0, last_flagged = 0.0;
   std::vector<double> ms;  // wall time per check (the summary only)
