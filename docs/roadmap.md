@@ -1840,6 +1840,47 @@ Keep old variant as baseline? the representation and backend options remain in `
 Follow-up: Task 12 (closed loop): motion quality for both arm masks; Phase 6: tilted openings, contact points.
 References: [phase5a.md](experiments/medium-horizon/phase5a.md) "Open-loop bench, solver and seeds".
 
+## 2026-12-06 - Perception Task 9 (checkpoint 3): workers through the lidar
+
+Phase: perception (plan Task 9)
+Component: `mobile_manipulator_perception` (`Tracker`: the track's end, the near field, the walk-off release;
+`VoxelLayer::release`), `mobile_manipulator_campaign` (`PerceptionAudit`, `SessionConfig::movers_yield`),
+`mobile_manipulator_plant` (`Plant::set_movers_yield`), `tools/plant/perception_stats.py`, the scenario
+`v2_worker_cuts_in_nav`
+Problem / hypothesis: the perceived condition's movers are the tracker's tracks alone (since Task 4); whether they keep
+workers off the robot had not been measured. The first perceived runs touched the worker who stops in the lane in 9 of
+20 runs: close to the sensor the lidar's view shows about 0.6 m of a worker (a detection needed 0.8 m), the track ended
+on its 1.5 s timer, and the leg box came 2 s later, below the panel.
+Variants considered: per ruling 1 a track ending on a timer (before) or when its space is seen free; a fixed least
+height or one following the view. Per ruling 2 ghost boxes gated or reported with their lifetime. Per ruling 3 the
+crossing cell with movers that do not yield, or a cut-in cell. Per ruling 4 (the leftover spot) keeping and reporting
+it, clearing it when the worker's track is born, or a forget timer for spots a worker made.
+Decision: (the user, 2026-12-06) a track ends when 5 rays of a scan pass through its box and end beyond it, or 10 s
+out of view; near the sensor a worker's cluster needs 0.8 of what the view shows at its range; the gate is ghost holds
+= 0, ghost boxes reported with their lifetime; the stress cell `v2_worker_cuts_in_nav` (a late worker that does not
+yield, cutting across the route); the track born of a worker that stood still releases the spot's voxels not hit
+since (`VoxelLayer::release`).
+Reason: after the rulings the stopped worker had 0 contact runs (9), no untracked time near the robot (18 s) and track
+error p95 0.138 m (0.431); reached 14/20 against the given 15/20 (p = 0.5), the timeouts the given condition's own
+(5C). A waiting worker's spot had stayed a box from its setting off to the run's end (up to 115 s), because the layer
+forgets only what it sees through; with the release a ghost box lasts at most 1.0 s (setting off to the track's birth)
+and no outcome changed. The crossing with movers that do not yield ran as with yielding ones (its worker never came
+within the stand-off).
+Benchmark scenario(s): the workers set and the stress cell, given (`g_workers_stop2`, `g_stress`) and perceived
+(`p_workers2` -> `p_workers3` -> `p_workers4`, `p_stress` -> `p_stress2`), 20 seeds, with the stop check; the
+perceived cells without workers as controls (`p_tracker6` against `p_tracker5`).
+Metrics before / after: see Reason. Detection 1.12-1.42 s (median per cell), track error mean 0.026-0.061 m, velocity
+error p95 0.06-0.13 m/s, ghost tracks 0, ghost holds 0, phantoms 0, 0 contact runs in 80 perceived worker and stress
+runs; the controls 0 tracks, every log's frames equal; perception p99 at most 12.5 ms a scan.
+Trade-offs / regressions: a track out of view keeps its box (at rest) for up to 10 s; a spot is released only when
+the worker's track is born (about 1 s after it sets off). The stress cell never reaches the stop check (B5's
+prediction keeps 0.13-0.17 m), so D4's pass against a non-yielding worker rests on its unit tests.
+Keep old variant as baseline? no: the given condition runs no perception; the perceived runs before the rulings stay
+in `p_workers2` and `p_stress`.
+Follow-up: the stopped worker's timeouts go to 5C (the approach/hold policy: wait or go around a worker standing in
+the lane), in both conditions. Task 10 (checkpoint 4): map error, occlusion count, timing, the records and ADR 0022.
+References: [perception results](experiments/perception/results.md) "Task 9".
+
 ## 2026-12-06 - Perception Task 8: workers in time, the check against workers, the tracker
 
 Phase: perception (plan Task 8)
