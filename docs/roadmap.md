@@ -1867,7 +1867,9 @@ Trade-offs / regressions: a track is born at its fifth detection (0.4 s after th
 held out of the layer as a candidate for up to 2 s, credited when it turns static (its first box at the same scan).
 Keep old variant as baseline? no: the given runs without movers are byte-identical (reference logs).
 Follow-up: Task 9 (checkpoint 3): the ground-truth movers out of the perceived condition, track errors, detection
-delay, ghost counts, the non-yielding worker.
+delay, ghost counts (tracks matching no worker), the near field, the non-yielding worker. The task's review (1
+Critical: D4 let any command pass against a worker already inside the margin) is fixed (93336c70, fa926381); the
+affected cells rerun with the same outcomes (results.md "The review and its fixes").
 References: [perception results](experiments/perception/results.md) "Task 8".
 
 ## 2026-12-06 - Perception checkpoint 2 closed: the hold's room after the transport delay, B5's adapted turn map

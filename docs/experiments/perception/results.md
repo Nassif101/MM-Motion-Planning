@@ -574,14 +574,15 @@ Amendment 1 put the mover-time fixes before the tracker; the user ruled their de
 The reference logs stay byte-identical (no movers in their cells). The given worker cells, the only ones with movers
 (`g_workers_d` against `base_given/workers`, 20 seeds each):
 
-| Cell | Reached before / after | Smallest clearance before / after (median) | Median time before / after (s) |
+| Cell | Reached before / after | Smallest clearance before / after (median) | Median time of the reached runs before / after (s) |
 |---|---:|---:|---:|
 | v2_worker_crossing_nav | 20/20 / 20/20 | 0.557 / 0.635 m (0.558 / 0.652) | 36.6 / 37.0 |
 | v2_worker_late_crossing_nav | 20/20 / 20/20 | 0.118 / 0.056 m (0.119 / 0.120) | 38.8 / 39.8 |
 | v2_worker_stops_in_lane_nav | 12/20 / 15/20 | 0.046 / 0.053 m (0.096 / 0.112) | 57.8 / 51.6 |
 
-0 contact runs. The late crossing's 0.056 m is one run (seed 14), above B5's 0.05 m arm margin; the others are
-unchanged. The stopped worker's timeouts are the stopped worker's (5C).
+0 contact runs. The late crossing's 0.056 m is one run (seed 14), above B5's 0.05 m arm margin; the others' median is
+unchanged, their spread is not (0.104-0.153 m per seed after, 0.118-0.122 m before). The stopped worker's median time
+over all runs is 77.6 s before and 54.2 s after (the timeouts count 120 s); its timeouts are the stopped worker's (5C).
 
 ### The stop check against workers (step 2, ef01287f)
 
@@ -593,23 +594,27 @@ unchanged. The stopped worker's timeouts are the stopped worker's (5C).
   worker passed, because a signed distance stops ordering two sweeps that both overlap the worker. Statics and the
   room keep their rules: holding into a worker's margin stays an incident.
 - On the given worker cells with the check (`g_workers_stop`), 59 of 60 logs are byte-identical to the runs without
-  it, and the 60th has one refused cycle without an incident: B5 keeps workers outside the check's 1 cm. D4 matters
-  where a worker does not yield (Task 9's stress case).
+  it, and the 60th (late crossing seed 14) has one refused cycle without an incident. After the review's fixes the
+  summary counts the comparisons (`mover_comparisons`, `mover_passes`): in the same cells (`g_workers_stop2`) the
+  comparison ran once in 60 runs, on that refused cycle, and let no command pass. D4 is for a worker that does not
+  yield (Task 9's stress case).
 
 ### The tracker (step 3, 83021c91)
 
-- **Detections.** The unexplained returns between 0.10 and 2.0 m are clustered in the horizontal plane (5 cm cells
-  linked within 0.30 m). A cluster at most 0.8 m across and at least 0.8 m tall is a worker detection, its box a 0.5 m
-  axis-aligned square at least 1.8 m tall. Across the sensor's ray the box sits at the silhouette's middle, along it
-  at the nearest return plus the square's support: exact for any viewing direction, so a switch of the visible face
-  injects no velocity. Everything else is static evidence for the voxel layer.
+- **Detections.** The unexplained returns in the layer's band (0.05-2.2 m) are clustered in the horizontal plane
+  (5 cm cells linked within 0.30 m). A cluster at most 0.8 m across and at least 0.8 m tall is a worker detection, at
+  its returns' mean time: a 0.5 m axis-aligned square at least 1.8 m tall, placed axis by axis (half the side beyond
+  the near face where the sensor lies outside the returns' extent, the face's middle where it lies within): exact for
+  a square with one face in view or two, so a switch of the visible face injects no velocity. The box handed out also
+  covers every return. A detection mostly on voxels the layer has confirmed, and everything else, is static evidence
+  for the voxel layer.
 - **Candidates and tracks.** A candidate's returns stay out of the layer; their rays still clear. It becomes a track
-  at 5 detections that move at least 0.2 m/s, whose centres fit a line within 0.03 m RMS, and whose silhouette edges
-  both move with it, each at least half its speed. A track that stops stays a track, its velocity zeroed after 3
+  at 5 detections within the fit's 0.5 s window that move at least 0.2 m/s, whose centres fit a line within 0.03 m
+  RMS, and whose silhouette edges both move with it, each at least half its speed. A track that stops stays a track, its velocity zeroed after 3
   still detections. Without detections it coasts at full velocity for 0.5 s, fading to zero at 1.5 s, when it ends.
-- **Static after all.** A candidate that has not moved by confirm_s (2 s), or one unseen whose returns are still there
-  (no longer worker-sized up close), is static evidence. It credits the layer with its detections, so its first box
-  comes at the same scan as without the tracker.
+- **Static after all.** A candidate that has not moved by confirm_s (2 s), or one missed in two scans running whose
+  returns are still within its square (no longer worker-sized up close), is static evidence. It credits the layer
+  with its detections, so its first box comes at the same scan as without the tracker.
 
 Found in the runs before the commit:
 
@@ -617,7 +622,7 @@ Found in the runs before the commit:
 |---|---|---|
 | A static 0.6 m box ahead of the robot was a candidate; up close only its lower part was in view, the candidate was lost and the box's confirmation restarted (struck in `Session.ALateBox*`) | the first box 2 s late | the unseen candidate's credit |
 | Door then beam: static shapes the passing robot revealed piece by piece made clusters whose centres jumped for 3-4 scans, born as tracks at 3 detections (2 incident episodes against `track/15`) | fit RMS 0.04-0.10 m, a fitted 0.4-1.5 m/s; a crossing worker's RMS 0.005-0.015 m | birth at 5 detections, RMS at most 0.03 m |
-| The gate cell's shelf: a corner revealed smoothly was born at 5 detections (4 of 5 seeds) | 0.24 m/s, RMS 0.01 m; its slower silhouette edge moved 0.0-0.29 of the speed, six real workers' 0.77-1.1 | both edges at least 0.5 of the speed |
+| The gate cell's shelf: a corner revealed smoothly was born at 5 detections (4 of 5 seeds) | 0.24 m/s, RMS 0.01 m; its slower silhouette edge moved 0.0-0.29 of the speed, six real workers' 0.77-1.1 (the probe logs: `probe_births`; the phantoms' RMS above came from a probe whose logs were not kept) | both edges at least 0.5 of the speed |
 | Clustering the returns themselves | gate cell perception p99 24 ms against 10 ms without the tracker | 5 cm cells: at most 0.4 ms a scan at 27 000 returns |
 
 Perceived runs with the check against `p_stop2` (`p_tracker3`): the static set (100), the beam cells (5 seeds, 40) and
@@ -629,6 +634,34 @@ again with the cell clustering (`p_tracker4`): 0 tracks, the same outcomes.
 Perception's wall time in that round was inflated by the host: the low-beam cells, where the tracker does nothing, rose
 from 4.1 to 6.5 ms (p99 median), and three gate runs had single scans of 69-94 ms. Task 10 measures it over all
 perceived runs.
+
+### The review (one Opus review) and its fixes
+
+The review found 1 Critical, 4 Important and 7 Minor items.
+- **C1 (Critical).** D4 compared entry times; a worker already inside the margin, or touching, is entered at once by
+  every sweep, so any command passed (a command 10 cm deeper into a standing worker was allowed).
+- **I1.** The window was the first pass's verdict's stop, shorter than the hold's in some cases.
+- **I2.** The footprint was off by up to 5 cm with one face in view, the crossing geometry: the "exact for any viewing
+  direction" claim was wrong.
+- **I3.** Tracks took the scan's end time and trailed a walking worker by half a scan.
+- **I4.** A track's box could leave returns uncovered, and a static shape taken by a coasting track had no way back.
+- **The Minors.** Among them: the entries compared on different sample grids (M4), the lost-candidate credit's reach
+  (M1), samples in the fit window at birth (M2), the tracker's band against the layer's (M3), and records that the data
+  did not show (M6, corrected above).
+
+Fixed: the stop check (93336c70: C1, I1, M4, the comparison counters) and the tracker (fa926381: I2, I3, I4, M1, M2,
+M3), each with tests that fail on their mutants (I1 and the interpolation are not pinned by a test). Open: a static
+shape coming into view beside a coasting track before the layer confirms it can still be taken (a stopped track stays
+a track, the plan's rule): Task 9 counts tracks that match no worker; the near field (a worker closer than about 0.57 m
+shows under 0.8 m of height and is not a detection, M7): Task 9 measures it.
+
+After the fixes, the affected cells again:
+- **Given worker cells with the check (`g_workers_stop2`).** Reached, clearances and times as without the check; 59 of
+  60 logs byte-identical to `g_workers_d`; one comparison, no pass.
+- **Perceived (`p_tracker5`, the same 146 runs as `p_tracker3`, the controls now after every change).** 0 tracks, no
+  event naming one, outcomes unchanged in every cell, 104 logs byte-identical (door then beam 18 of 20). Perception p99
+  in the gate cell 15.0 ms median, 18.5 at most (10.1 and 12.7 without the tracker); the others within 1.4 ms of
+  `p_stop2`.
 
 ### Open for Task 9
 
@@ -650,3 +683,8 @@ perceived runs.
 | A static box was struck when its candidate was lost up close | its confirmation restarted when its cluster stopped being worker-sized | the unseen candidate's credit |
 | Phantom tracks from static shapes revealed by the passing robot | 3 detections, a centre's motion alone | 5 detections, the fit's RMS and both silhouette edges |
 | The tracker cost up to 20 ms a scan on dense faces | single linkage over every return | clustering over 5 cm cells |
+| D4 let any command pass against a worker already inside the margin (review C1) | every sweep enters its margin at once: the entries tie | no closer than the hold, 2 cm deeper no sooner, contact no sooner |
+| The comparison's window could be shorter than the hold's stop (review I1) | it was the first pass's verdict's | the latest of the command's starts' and the hold's stops |
+| The footprint was off by up to 5 cm with one face in view (review I2) | the extent's middle across the ray | placed axis by axis |
+| Tracks trailed a walking worker by half a scan (review I3) | the scan's end time for returns spread over 0.1 s | the returns' mean time |
+| A track's box left returns uncovered; a static shape could become a track's (review I4) | the square alone; association took any detection in the gate | the box covers the returns; detections on confirmed voxels are static |
