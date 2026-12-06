@@ -224,3 +224,64 @@ TEST(PerceptionAudit, AWaitingWorkerIsTheWorkerPerceivedAndItsDelayRunsFromSetti
   EXPECT_GT(s.at("ghost_box_longest_s").get<double>(), 0.5);
   EXPECT_LT(s.at("ghost_box_longest_s").get<double>(), 1.3);
 }
+
+// Perception plan Task 10: the panel's shadow
+TEST(Occlusion, PointBehindThePanelIsShadowed)
+{
+  // a plate 0.1 x 1.0 x 1.0 m at (1, 0, 1) between the sensor at (0, 0, 1) and the point; the same plate turned 90
+  // degrees about z lies along the ray and shadows it too. Mutant: the panel's rotation ignored (see the next test)
+  Eigen::Isometry3d panel = Eigen::Isometry3d::Identity();
+  panel.translation() = Vector3d(1.0, 0.0, 1.0);
+  const Vector3d sensor(0.0, 0.0, 1.0), plate(0.1, 1.0, 1.0);
+  EXPECT_TRUE(mmc::in_panel_shadow(sensor, panel, plate, Vector3d(2.0, 0.0, 1.0)));
+  EXPECT_TRUE(mmc::in_panel_shadow(sensor, panel, plate, Vector3d(3.0, 0.4, 1.3)));
+  panel.linear() = Eigen::AngleAxisd(M_PI / 2.0, Vector3d::UnitZ()).toRotationMatrix();
+  EXPECT_TRUE(mmc::in_panel_shadow(sensor, panel, plate, Vector3d(2.0, 0.0, 1.0)));
+}
+
+TEST(Occlusion, PointBesideThePanelIsNot)
+{
+  // beside the plate, above it, and (the plate turned 90 degrees, thin across y) a ray passing 0.24 m beside it
+  Eigen::Isometry3d panel = Eigen::Isometry3d::Identity();
+  panel.translation() = Vector3d(1.0, 0.0, 1.0);
+  const Vector3d sensor(0.0, 0.0, 1.0), plate(0.1, 1.0, 1.0);
+  EXPECT_FALSE(mmc::in_panel_shadow(sensor, panel, plate, Vector3d(2.0, 2.0, 1.0)));
+  EXPECT_FALSE(mmc::in_panel_shadow(sensor, panel, plate, Vector3d(2.0, 0.0, 3.0)));
+  panel.linear() = Eigen::AngleAxisd(M_PI / 2.0, Vector3d::UnitZ()).toRotationMatrix();
+  EXPECT_FALSE(mmc::in_panel_shadow(sensor, panel, plate, Vector3d(2.0, 0.5, 1.0)));
+}
+
+TEST(Occlusion, PointBetweenSensorAndPanelIsNot)
+{
+  // a point short of the plate, and a point on the plate itself (its own surface, no shadow)
+  Eigen::Isometry3d panel = Eigen::Isometry3d::Identity();
+  panel.translation() = Vector3d(1.0, 0.0, 1.0);
+  const Vector3d sensor(0.0, 0.0, 1.0), plate(0.1, 1.0, 1.0);
+  EXPECT_FALSE(mmc::in_panel_shadow(sensor, panel, plate, Vector3d(0.5, 0.0, 1.0)));
+  EXPECT_FALSE(mmc::in_panel_shadow(sensor, panel, plate, Vector3d(1.0, 0.2, 1.0)));
+}
+
+TEST(PerceptionAudit, CountsTheScansWithSomethingInThePanelsShadow)
+{
+  // Amendment 1: per mover and unknown obstacle within range of the sensor, the scans with any of its 8 corners in the
+  // panel's shadow and those with every corner and its centre in it. A worker straight behind a 1 x 2 m plate is
+  // hidden whole; a pallet beside it partly; a box 10 m away is out of range (6 m) and not counted. Mutants: any and
+  // every swapped; the range ignored
+  const mmc::TrueObstacle pallet{"pallet", Vector3d(1.8, 0.8, 0.0), Vector3d(2.2, 1.2, 0.5), 41};
+  const mmc::TrueObstacle far{"far_box", Vector3d(9.8, -0.2, 0.0), Vector3d(10.2, 0.2, 1.0), 42};
+  mmc::PerceptionAudit audit({pallet, far}, 0.15, {kWorker});
+  Eigen::Isometry3d panel = Eigen::Isometry3d::Identity();
+  panel.translation() = Vector3d(1.0, 0.0, 1.0);
+  for (int k = 0; k < 3; ++k)
+    audit.on_occlusion(Vector3d(0.0, 0.0, 1.0), panel, Vector3d(0.1, 1.0, 2.0), {{"worker", Eigen::Vector2d(2.0, 0.0)}}, 6.0);
+  const auto s = audit.summary().at("occlusion");
+  EXPECT_EQ(s.at("worker").at("scans"), 3);
+  EXPECT_EQ(s.at("worker").at("any_corner"), 3);
+  EXPECT_EQ(s.at("worker").at("all_corners"), 3);
+  EXPECT_EQ(s.at("pallet").at("scans"), 3);
+  EXPECT_EQ(s.at("pallet").at("any_corner"), 3);
+  EXPECT_EQ(s.at("pallet").at("all_corners"), 0);
+  EXPECT_EQ(s.at("far_box").at("scans"), 0);
+  EXPECT_EQ(audit.summary().at("occluded_scans_any"), 6);
+  EXPECT_EQ(audit.summary().at("occluded_scans_all"), 3);
+}

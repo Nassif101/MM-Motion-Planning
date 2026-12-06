@@ -21,6 +21,8 @@ PerceptionAudit::PerceptionAudit(std::vector<TrueObstacle> unknown, double toler
   walks_(movers_.size())
 {
   if (!std::isfinite(tolerance_) || tolerance_ < 0.0) throw std::invalid_argument("PerceptionAudit: tolerance >= 0");
+  for (const TrueObstacle & obstacle : unknown_) shadowed_[obstacle.name];  // Task 10: listed, in range or not
+  for (const TrueMover & mover : movers_) shadowed_[mover.name];
 }
 
 void PerceptionAudit::on_scan(double t_scan_end, const ScanLabels & labels)
@@ -151,6 +153,55 @@ void PerceptionAudit::on_world(double t, const std::vector<std::pair<std::string
     if (walks_[m].moved && !tracked[m] && (walks_[m].now - robot).norm() <= kNearM) untracked_near_s_ += dt;
 }
 
+bool in_panel_shadow(const Eigen::Vector3d & sensor, const Eigen::Isometry3d & panel_pose, const Eigen::Vector3d & panel_size,
+                     const Eigen::Vector3d & point)
+{
+  // in the panel's frame, the segment's fractions within the box [-size/2, size/2]
+  const Eigen::Isometry3d to_panel = panel_pose.inverse();
+  const Eigen::Vector3d o = to_panel * sensor, ray = to_panel * point - o, half = 0.5 * panel_size;
+  double enter = -std::numeric_limits<double>::infinity(), exit = std::numeric_limits<double>::infinity();
+  for (int a = 0; a < 3; ++a) {
+    if (ray(a) == 0.0) {
+      if (std::abs(o(a)) > half(a)) return false;
+      continue;
+    }
+    double ta = (-half(a) - o(a)) / ray(a), tb = (half(a) - o(a)) / ray(a);
+    if (ta > tb) std::swap(ta, tb);
+    enter = std::max(enter, ta);
+    exit = std::min(exit, tb);
+  }
+  // through the box and out of it before the point (a point inside the box is the panel's own)
+  return std::max(enter, 0.0) < exit && exit < 1.0;
+}
+
+void PerceptionAudit::on_occlusion(const Eigen::Vector3d & sensor, const Eigen::Isometry3d & panel_pose,
+                                   const Eigen::Vector3d & panel_size,
+                                   const std::vector<std::pair<std::string, Eigen::Vector2d>> & movers, double range_m)
+{
+  const auto count = [&](const std::string & name, const Eigen::Vector3d & lo, const Eigen::Vector3d & hi) {
+    const Eigen::Vector3d center = 0.5 * (lo + hi);
+    if ((center - sensor).norm() > range_m) return;
+    Shadowed & s = shadowed_[name];
+    ++s.scans;
+    bool any = false, all = in_panel_shadow(sensor, panel_pose, panel_size, center);
+    for (int corner = 0; corner < 8; ++corner) {
+      const Eigen::Vector3d p((corner & 1) ? hi.x() : lo.x(), (corner & 2) ? hi.y() : lo.y(), (corner & 4) ? hi.z() : lo.z());
+      const bool shadowed = in_panel_shadow(sensor, panel_pose, panel_size, p);
+      any = any || shadowed;
+      all = all && shadowed;
+    }
+    s.any_corner += any;
+    s.all_corners += all;
+  };
+  for (const TrueObstacle & obstacle : unknown_) count(obstacle.name, obstacle.lo, obstacle.hi);
+  for (const auto & [name, p] : movers) {
+    const auto it = std::find_if(movers_.begin(), movers_.end(), [&](const TrueMover & m) { return m.name == name; });
+    if (it == movers_.end()) continue;
+    const Eigen::Vector3d half(0.5 * it->size.x(), 0.5 * it->size.y(), 0.0);
+    count(name, Eigen::Vector3d(p.x(), p.y(), 0.0) - half, Eigen::Vector3d(p.x(), p.y(), it->size.z()) + half);
+  }
+}
+
 void PerceptionAudit::on_hold(const std::string & obstacle)
 {
   if (ghosts_now_.count(obstacle)) ++ghost_holds_;
@@ -174,6 +225,17 @@ nlohmann::json PerceptionAudit::summary() const
   nlohmann::json out = {{"phantom_boxes", phantoms_.size()}, {"phantom_names", names}, {"first_return_s", first_return},
                         {"first_box_s", first_box}, {"detection_delay_s", delay}, {"overreach_max_m", overreach_max_},
                         {"excess_m3_max", excess_m3_max_}, {"excess_share_max", excess_share_max_}};
+  // Task 10: the panel's shadow
+  nlohmann::json occlusion = nlohmann::json::object();
+  long any = 0, all = 0;
+  for (const auto & [name, sh] : shadowed_) {
+    occlusion[name] = {{"scans", sh.scans}, {"any_corner", sh.any_corner}, {"all_corners", sh.all_corners}};
+    any += sh.any_corner;
+    all += sh.all_corners;
+  }
+  out["occlusion"] = occlusion;
+  out["occluded_scans_any"] = any;
+  out["occluded_scans_all"] = all;
   if (movers_.empty()) return out;
   // Task 9
   const auto value = [](const std::optional<double> & v) { return v ? nlohmann::json(*v) : nlohmann::json(nullptr); };

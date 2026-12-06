@@ -1179,6 +1179,15 @@ bool Session::execute_cycle(bool holding)
                                 {"self", update.self_removed}, {"known", update.known_removed}};
         feed_->push(std::move(update));
         audit_->on_scan(scan->t_end, adapted.labels);
+        // perception plan Task 10: who stood in the panel's shadow (the true panel, the sensor where the scan ended)
+        const Eigen::Vector3d panel_size = plant_->plant().profile().payload_size;
+        if (!adapted.observation.batches.empty() && panel_size.minCoeff() > 0.0) {
+          const auto o = mobile_manipulator_routing::sensor_origin(adapted.observation.batches.back());
+          std::vector<std::pair<std::string, Eigen::Vector2d>> movers;
+          for (const auto & m : plant_->plant().mover_status()) movers.emplace_back(m.name, m.position);
+          audit_->on_occlusion(Eigen::Vector3d(o[0], o[1], o[2]), plant_->plant().true_state().panel, panel_size, movers,
+                               mobile_manipulator_perception::PerceptionConfig{}.range_m);
+        }
         observations_.push(std::move(adapted));
         observations_.take();  // counted, and consumed here
       } else {

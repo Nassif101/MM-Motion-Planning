@@ -252,6 +252,8 @@ TEST(Session, PerceivedWorkerReachesB5AsATrack)
   EXPECT_GT(summary.at("mover_status").at(0).at("walked_m").get<double>(), 0.5);
   // checkpoint 3: the worker waited in view, so its spot is handed back once its track is born
   EXPECT_GE(summary.at("perception_stats").at("spot_releases").get<int>(), 1);
+  // plan Task 10: the worker within the lidar's range is counted for the panel's shadow every scan
+  EXPECT_GT(audit.at("occlusion").at("crossing_worker").at("scans").get<int>(), 10);
 }
 
 TEST(Session, RouteThroughANewObstacleIsReplanned)

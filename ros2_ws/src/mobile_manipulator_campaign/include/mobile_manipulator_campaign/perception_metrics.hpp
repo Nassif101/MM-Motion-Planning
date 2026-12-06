@@ -14,6 +14,7 @@
 #include <vector>
 
 #include <Eigen/Core>
+#include <Eigen/Geometry>
 #include <nlohmann/json.hpp>
 
 #include "mobile_manipulator_campaign/observation_adapter.hpp"
@@ -38,6 +39,12 @@ struct TrueMover
   int geom = -1;
 };
 
+// Perception plan Task 10: the segment from `sensor` to `point` passes through the panel box (`panel_pose`: its centre and
+// orientation in the map frame; `panel_size`: its full extent) and leaves it before the point: the point lies in the
+// panel's shadow. A point on the panel itself, or short of it, is not.
+bool in_panel_shadow(const Eigen::Vector3d & sensor, const Eigen::Isometry3d & panel_pose, const Eigen::Vector3d & panel_size,
+                     const Eigen::Vector3d & point);
+
 class PerceptionAudit
 {
 public:
@@ -58,6 +65,11 @@ public:
                 const std::vector<mobile_manipulator_perception::Track> & tracks, const Eigen::Vector2d & robot);
   // Task 9: a refused command whose closest obstacle is `obstacle`: a ghost hold when that is a ghost box now.
   void on_hold(const std::string & obstacle);
+  // Task 10 (Amendment 1), every drained scan: the sensor's position, the panel's true pose and size, the movers' true
+  // positions. Per mover and unknown obstacle whose centre lies within range_m of the sensor: a scan in range, one with
+  // any of its 8 corners in the panel's shadow, one with every corner and its centre in it.
+  void on_occlusion(const Eigen::Vector3d & sensor, const Eigen::Isometry3d & panel_pose, const Eigen::Vector3d & panel_size,
+                    const std::vector<std::pair<std::string, Eigen::Vector2d>> & movers, double range_m);
   // phantom_boxes: distinct perceived boxes (by name) that lay on no unknown obstacle at some time; phantom_names (at
   // most 16); per unknown obstacle first_return_s, first_box_s and detection_delay_s (null until seen or exported).
   // Task 4-5 review I2, how much more than the obstacles the boxes on them claim: overreach_max_m, the largest
@@ -74,6 +86,8 @@ public:
   // centre, at the time, with the velocity B5 uses); ghost_tracks (distinct tracks that matched no mover at some
   // cycle) and their names (at most 16); ghost_boxes and names; ghost_holds; untracked_near_s (the time a mover within
   // kNearM of the robot's base had no track after it set off: a waiting worker is static evidence by design, M3).
+  // Task 10: occlusion (per mover and unknown obstacle: scans in range, any_corner, all_corners), occluded_scans_any and
+  // occluded_scans_all (their sums).
   nlohmann::json summary() const;
 
 private:
@@ -102,6 +116,11 @@ private:
   std::set<std::string> ghost_tracks_, ghost_boxes_, ghosts_now_;
   std::map<std::string, std::pair<double, double>> ghost_seen_;  // each ghost box's first and last time as a ghost
   std::vector<std::pair<Eigen::Vector2d, Eigen::Vector2d>> held_;  // where boxes were on a mover (x-y extents)
+  struct Shadowed
+  {
+    long scans = 0, any_corner = 0, all_corners = 0;
+  };
+  std::map<std::string, Shadowed> shadowed_;  // Task 10, by mover or unknown obstacle
   long ghost_holds_ = 0;
   double untracked_near_s_ = 0.0, last_world_t_ = 0.0;
   bool any_world_ = false;
