@@ -389,7 +389,8 @@ episode.
   partition or a gap brace within the check's 1 cm, at 0.23-0.30 m/s or with the base nearly at rest (r4_from_east
   seed 4, the gap cells). In every episode an arm joint moves at 0.30-0.60 rad/s, and every one becomes an incident
   (no stopping room) within one to three cycles. No contact followed: in these runs the plant's smallest clearance is
-  0.032-0.041 m with the check (without it e3_gap_straight_4 seed 14 reached 0.020 m and r4_from_west seed 10 0.038 m).
+  0.032-0.047 m with the check (without it e3_gap_straight_4 seed 14 reached 0.020 m, r4_from_west seed 10 0.038 m and
+  door then beam seeds 2 and 14 0.043-0.044 m; corrected at checkpoint 2, first written 0.032-0.041 m).
   They cost nothing measured: door then beam's two and r4_from_west's one hold for 1-4 cycles and reach the goal; the
   three long ones (r4_from_east seed 4: 5 refused cycles over 9 s; e3_gap_straight_4 seeds 10 and 14: 52 and 105) are
   in runs that fail the same way without the check (stalled; holding at 120 s). Why the check finds no room is not yet
@@ -400,7 +401,8 @@ episode.
   delay), though the hold is sent in the same cycle and takes effect after the transport delay alone, so a refusal one
   cycle after an allowance near the margin is an incident by construction (door then beam seed 2: 27.74 then 27.80;
   seed 14: 31.80 then 31.82); and inside the margin the retreat rule, which fails a hold from a base still creeping at
-  a few mm/s. Raised at the checkpoint, with a replay of the episodes through the variants.
+  a few mm/s. Measured at checkpoint 2 (below): the room's delay gives the incidents of the five short episodes, the
+  arm's stop the rest and nearly every refusal, the retreat rule none.
 - **A perceived beam box overlapping the panel (perceived only).** On e3_beam_straight_3 the box the layer exports for
   the beam already overlaps the panel by 1.1-4.0 cm at the present state (the boxes are conservative to the 5 cm voxel)
   while the real beam is clear: an intrusion. The robot holds for 2-5 cycles, until the box leaves the export (seed 1:
@@ -443,17 +445,101 @@ runs (28 ms at most). Task 10 measures the cost over all perceived runs again.
 
 ### Open at checkpoint 2
 
-| Item | What | Proposal |
+Ruled by the user on 2026-12-06 (the last column; the measurements and the rerun in "Checkpoint 2" below).
+
+| Item | What | Proposal, then the ruling |
 |---|---|---|
-| The check in the perceived condition | 0 contact runs, no reach lost, cost now below the period | keep it on from here on (Tasks 9-10) |
-| Holds the robot did not need | 9 given episodes near a frame, each with an arm joint at 0.3-0.6 rad/s; no contact, no measured cost | decided with the measurement in the row on review I3 |
-| Perceived beam boxes over the panel | voxel-conservative boxes intrude the panel for 2-5 cycles | none: B5 plans against the same boxes |
-| The overhead box in the panel's shadow | a box 0.7-2.5 m high placed ahead of the moving robot is struck: only a few corner voxels are seen behind the carried panel (step 1's test) | the accepted payload-occlusion limit; Task 10 counts it |
-| A late static obstacle inside B5's base margin | B5 holds the robot and the goal stalls (Task 6b's I-C kind) | recorded; no change |
-| Door then beam, perceived | 19/20, one stall without a refusal | as at checkpoint 1 |
-| Why the check finds no room (review I3) | the arm's slowest stop, the room's extra control period and the retreat rule each give it (above) | measure first: replay the 9 given episodes through the variants; then decide the room's delay (transport only, which the qualification must then cover) and the retreat rule for a hold |
-| The check's turn map (review I4) | the check sweeps a commanded turn through B5's map of the run's reset; B5 adapts its turn gain online, and a gain adapted upwards turns faster than swept | follow the adapted map (B5's cycle output has it), or show the qualification covers the adapted range |
-| The self-filter's shell | lidar returns within 0.10 m of the robot's model are taken as its own: a box first confirmed with the robot already that close is exported without the part it touches. A late box placed 0.18-0.30 m inside the stopping distance is struck before its confirmation and the check sees nothing of it (66-91 contact samples, no refusal); with a 0.03 m tolerance the same runs are refused and recorded. Static obstacles are confirmed from metres away; this matters for what appears close (a worker stepping in: Tasks 8-9) | a ruling: keep 0.10 m (checkpoint 1's self-return data: 2.8 % of the robot's returns survive at 0.03 m, none from 0.08 m) as a recorded limit, or a smaller tolerance where the self-returns allow it |
+| The check in the perceived condition | 0 contact runs, no reach lost, cost now below the period | keep it on from here on (Tasks 9-10). **Ruled: on** |
+| Holds the robot did not need | 9 given episodes near a frame, each with an arm joint at 0.3-0.6 rad/s; no contact, no measured cost | decided with the measurement in the row on review I3. **Ruled: see I3** |
+| Perceived beam boxes over the panel | voxel-conservative boxes intrude the panel for 2-5 cycles | none: B5 plans against the same boxes. **Ruled: no change** |
+| The overhead box in the panel's shadow | a box 0.7-2.5 m high placed ahead of the moving robot is struck: only a few corner voxels are seen behind the carried panel (step 1's test) | the accepted payload-occlusion limit; Task 10 counts it. **Ruled: as proposed** |
+| A late static obstacle inside B5's base margin | B5 holds the robot and the goal stalls (Task 6b's I-C kind) | recorded; no change. **Ruled: no change** |
+| Door then beam, perceived | 19/20, one stall without a refusal | as at checkpoint 1. **Ruled: as at checkpoint 1** |
+| Why the check finds no room (review I3) | the arm's slowest stop, the room's extra control period and the retreat rule each give it (above) | measure first: replay the 9 given episodes through the variants; then decide the room's delay (transport only, which the qualification must then cover) and the retreat rule for a hold. **Ruled: the room swept with the transport delay alone (qualified); the check keeps the arm's qualified stop; the retreat rule unchanged (it caused none)** |
+| The check's turn map (review I4) | the check sweeps a commanded turn through B5's map of the run's reset; B5 adapts its turn gain online, and a gain adapted upwards turns faster than swept | follow the adapted map (B5's cycle output has it), or show the qualification covers the adapted range. **Ruled: follow the adapted map** |
+| The self-filter's shell | lidar returns within 0.10 m of the robot's model are taken as its own: a box first confirmed with the robot already that close is exported without the part it touches. A late box placed 0.18-0.30 m inside the stopping distance is struck before its confirmation and the check sees nothing of it (66-91 contact samples, no refusal); with a 0.03 m tolerance the same runs are refused and recorded. Static obstacles are confirmed from metres away; this matters for what appears close (a worker stepping in: Tasks 8-9) | a ruling: keep 0.10 m (checkpoint 1's self-return data: 2.8 % of the robot's returns survive at 0.03 m, none from 0.08 m) as a recorded limit, or a smaller tolerance where the self-returns allow it. **Ruled: keep 0.10 m as a recorded limit** (measured: a smaller tolerance records few more of the struck boxes, below); revisit with workers (Tasks 8-9) only if they show it |
+
+### Checkpoint 2 (2026-12-06): the measurements, the rulings and the rerun
+
+**Why the check finds no room (review I3).** A probe build (temporary; not committed) reran the six given runs with
+the nine episodes: they repeat exactly (the same times and refused cycles). On every flagged cycle it ran the check
+again with one modelling choice changed at a time.
+
+| Variant | No-room cycles with room (of 121) | Episodes left without an incident (of 9) | Refusals the variant allows (of 169) |
+|---|---:|---:|---:|
+| The check as it was | 0 | 0 | 0 |
+| The retreat rule off (inside the margin: never closer, no retreat) | 0 | 0 | 0 |
+| The room swept with the transport delay alone (0.03 s, not 0.05) | 36 | 5 | (the room only) |
+| The room with margin 0 | 79 | 7 | (the room only) |
+| The arm's stop 2 times faster | 119 | 7 | 167 |
+| The arm's stop 8 times faster, or at once | 120 | 8 | 167 |
+
+The room's delay gives the incidents of the five short episodes (door then beam seeds 2 and 14, r4_from_east seed 4
+twice, r4_from_west seed 10): the allowance one cycle before, the refusal after. The arm's stop gives the rest and
+nearly every refusal; the two refusals left with the arm stopped at once are the base's (door then beam seed 2,
+r4_from_west seed 10). The retreat rule gives none. What the robot did: `safe_arm_hold`, evaluated at the same cycles
+with the measured joint velocities, chose its first stop (the one the check sweeps and the plant's qualification
+covers) in 7 of the 169, the 2-times-faster stop in 87, 4 times in 55, 8 times in 17 and its 0.1 s emergency stop in 3.
+Near the frames the robot stopped its arm with stops the plant has not been qualified for; no contact followed (the
+plant's smallest clearance 3.2-4.7 cm in these runs). A faster stop is not always clearer: at r4_from_west seed 10 the
+hold has room with the transport delay and the first stop, not with the 8-times-faster one (the arm's motion was
+carrying the panel away from the partition).
+
+**The adapted turn map (review I4).** 54 given runs with the check (the six above and seeds 1 and 3 of every cell of
+statics, beams, gaps and door), 155,055 checked commands. B5's adapted `turn_delta_inf` ranged from -0.279 to +0.141
+(the reset map's -0.018; g_inf 0.72-1.14). Swept through the adapted map, one verdict changed (r4_from_west seed 10 at
+62.44 s: allowed where the reset map refused); none on the unsafe side.
+
+**The self-filter's shell.** The late box placed 0.14-0.30 m inside the stopping distance (`v2_open_yard_nav`, the
+perceived condition) is struck at every tolerance, by construction. The check records it:
+
+| Self-filter tolerance | Placements recorded (of 0.14, 0.18, 0.22, 0.26, 0.30 m inside) |
+|---|---:|
+| 0.10 m (the configuration) | 1 |
+| 0.08 m | 2 |
+| 0.05 m | 2 |
+| 0.03 m | 5 |
+
+The plant's contact count records every strike at any tolerance; only the check's incident record misses one.
+
+**Rulings (the user, 2026-12-06).** The proposals of the open table above. The room is swept with the transport delay
+alone (0944d9ca); the check keeps the arm's first, qualified stop, so an incident's "no stopping room" means no room
+for it (the hold then relies on its unqualified faster stops); the retreat rule is unchanged. The check follows B5's
+adapted map (8b00976e). The self-filter keeps 0.10 m as a recorded limit.
+
+**The fixes.** `StopCheckConfig::hold_delay_s` (the transport delay; at most the command's delay): a refused command's
+room, `StopCheck::hold` and `hold_path` are swept with it; the room is now always swept (the start's verdict was reused
+when the hold was the start itself). The plant's qualification against the shorter hold path passes (travel beyond the
+sweep at most: base 1.8 mm, turn 3.1, arm 1.5, the fastest swings 0.5, combined 2.0; tolerance 5 mm).
+`StopCheck::set_tracking`: the session gives the check B5's model of each cycle before checking its command.
+
+**The rerun** (`ensembles.sh given g_stop2 --stop-check` and `perceived p_stop2 --stop-check`, the same four sets,
+480 runs each). **Gate: passed.** 0 contact runs in the 960. Given with the check against without: reached equal in
+every cell (statics 100/100, beams 160/160, gaps 155/160, door 54/60); 475 of the 480 logs are byte-identical to
+`base_given` (frames after the Hello), the five that differ are the runs with an episode. Perceived against given:
+statics 99/100 (door then beam seed 9 stalled without a refusal, as at checkpoint 1), beams 160/160, gaps 155/160,
+door 54/60; 0 phantom boxes; perception p99 at most 12.7 ms a scan.
+
+| Cell | Given: Task 7 then now (episodes / with an incident) | Perceived: Task 7 then now | Reached given / perceived |
+|---|---:|---:|---:|
+| v2_door_then_beam_nav | 2 / 2 then 2 / 0 (seeds 2, 14) | 5 / 4 then 5 / 1 (seeds 1, 7, 12, 17; the incident at seed 12, among perceived boxes behind the gate) | 20/20 / 19/20 |
+| e3_beam_straight_3 | 0 then 0 | 4 / 4 then 4 / 4 (intrusions of the voxel-conservative beam boxes) | 20/20 / 20/20 |
+| e3_gap_straight_4 | 3 / 3 then 3 / 3 (seeds 10, 14) | the same | 16/20 / 16/20 |
+| r4_from_east | 3 / 3 then 3 / 1 (seed 4) | the same | 14/20 / 14/20 |
+| r4_from_west | 1 / 1 then 0 | the same | 20/20 / 20/20 |
+| all | 9 / 9 then 8 / 4 | 16 / 15 then 15 / 9 | |
+
+The incidents left are the arm's (no room for its qualified stop: the gap braces, the R4 frame) and the perceived beam
+boxes' intrusions; the gate posts' holds are now plain refusals. Incident cycles now also count allowed cycles and the
+goal manager's holds (review I1, I2): e3_beam_straight_3 seed 4 has 2 refused and 32 incident cycles. In the runs with
+an episode the plant keeps 3.2-5.0 cm at the frames and 17-21 cm on the beam cells.
+
+The check's cost over all 480 perceived runs (the Task 7 ensembles ran before the cull): a run's p99 has a median of
+2.6 ms (11.3 before), 9.0 ms at the 95th percentile of runs (35.1) and 20.2 ms at most (61.8); 2 runs exceed the 20 ms
+period (118 before), both on the beam cells (e3_beam_straight_3 seed 20, e3_beam_turn_3 seed 19: 20.1-20.2 ms), where
+the perceived beam boxes near the panel are measured exactly (p99 15-20 ms there). Single calls are wall time with four
+runs in parallel on the fanless laptop: at most 41 ms perceived; one given call took 147 ms in a run whose p99 is
+1.9 ms (the host, not the check).
 
 ### Problems, causes, resolutions (Task 7)
 
@@ -466,3 +552,7 @@ runs (28 ms at most). Task 10 measures the cost over all perceived runs again.
 | An episode survived a gap without checks (review M1), so a later refusal could re-plan on its first cycle | an episode ended only on an allowed check | 0.5 s after its last flagged cycle, checked or not |
 | The guard allowed the command when the session had no check (review M2) | it failed open | it holds; an error in the check is held, counted (`errors`) and recorded |
 | A late box on the route and the check (step 1's test; review I2: that test passed with the check off) | the route layer invalidates the route in the tick the box is exported; B5 holds while it re-plans | with 0.25 and 0.02 m to spare the check, which now also checks those holds, finds room: no incident, no contact. 0.12 m inside the stopping distance it refuses at the export (no stopping room), the robot strikes the box and the check records the intrusion while it is held against it (`ALateBoxWithoutStoppingRoomIsAnIncident`) |
+| A refusal one cycle after an allowance near the margin was an incident by construction (review I3: 36 of the 121 no-room cycles; the incidents of 5 of the 9 given episodes) | the room was swept with the command's delay (the control period plus the transport delay), though the hold is sent in the cycle that refuses | `StopCheckConfig::hold_delay_s`: the room, `StopCheck::hold` and `hold_path` swept with the transport delay alone; the plant's qualification passes with it (0944d9ca) |
+| The check swept a commanded turn through B5's map of the run's reset while B5 adapts its turn gain (review I4) | the session built the check once a run | `StopCheck::set_tracking` with B5's model of each cycle (8b00976e); measured first: 1 verdict of 155,055 changed, none on the unsafe side |
+| "No stopping room" near the frames read as the check's fault ("false holds") | the check sweeps the arm's first stop, the one the plant's qualification covers; the robot's hold then used its faster, unqualified stops (162 of 169 cycles) | ruled: the check keeps the qualified stop; an incident means no room for it (the measurement above) |
+| The given runs' smallest clearance with an episode was written 0.032-0.041 m | the door then beam runs (0.046-0.047 m) were left out | corrected to 0.032-0.047 m |

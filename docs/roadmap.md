@@ -1840,6 +1840,39 @@ Keep old variant as baseline? the representation and backend options remain in `
 Follow-up: Task 12 (closed loop): motion quality for both arm masks; Phase 6: tilted openings, contact points.
 References: [phase5a.md](experiments/medium-horizon/phase5a.md) "Open-loop bench, solver and seeds".
 
+## 2026-12-06 - Perception checkpoint 2 closed: the hold's room after the transport delay, B5's adapted turn map
+
+Phase: perception (plan Task 7, checkpoint 2)
+Component: `mobile_manipulator_mpc` (`StopCheck`: `StopCheckConfig::hold_delay_s`, `set_tracking`),
+`mobile_manipulator_campaign` (`Session::stop_check_guard`)
+Problem / hypothesis: the Task 7 review's I3 and I4. Why the check found no stopping room near the frames (the arm's
+slowest stop, the room's extra control period or the retreat rule), and whether it must follow B5's online-adapted turn
+map; measured before ruling.
+Variants considered: per I3, the room swept with the transport delay alone; the arm's 2, 4 or 8 times faster stops;
+the retreat rule off for the room. Per I4, the reset map (shown covered) or the adapted map. The self-filter's
+tolerance 0.10, 0.08, 0.05 or 0.03 m.
+Decision (the user, 2026-12-06): the room is swept with the transport delay alone; the check keeps the arm's first,
+qualified stop, so an incident means no room for it; the retreat rule is unchanged; the check follows B5's map of each
+cycle; the self-filter keeps 0.10 m as a recorded limit; the check stays on in the perceived condition (Tasks 9-10).
+Reason: the replay of the 9 given episodes (169 refused cycles, 121 without room): the transport delay gives room on
+36 cycles and clears the incidents of 5 episodes; the arm's stop explains the rest and 167 of the refusals; the retreat
+rule none. The robot's hold near the frames used its faster, unqualified stops (162 of 169 cycles), and a faster stop
+is not always clearer, so the check keeps the qualified one. The adapted map changed 1 verdict of 155,055 (none on the
+unsafe side) and costs nothing to follow. A smaller self-filter tolerance records few more of the struck late boxes
+(0.08 m: 2 of 5; only 0.03 m, where the robot's own returns leak, all 5); the plant's contact count records them all.
+Benchmark scenario(s): the six given runs with the episodes and seeds 1 and 3 of every cell (probe build); the rerun
+`g_stop2`, `p_stop2` (statics, beams, gaps, door) against `base_given`, `g_stop` and `p_stop`.
+Metrics before / after: given episodes / with an incident 9 / 9 -> 8 / 4, perceived 16 / 15 -> 15 / 9; 0 contact runs
+in 960; reached unchanged in every cell; 475 of 480 given logs byte-identical without the check. The qualification
+against the shorter hold path: at most 3.1 mm of the 5 mm tolerance. The check's cost over the 480 perceived runs (now
+with the cull): a run's p99 median 2.6 ms (11.3), worst 20.2 ms (61.8); 2 runs over the 20 ms period (118).
+Trade-offs / regressions: the holds near the frames stay (they cost nothing measured); a box first seen within 0.10 m
+of the robot is struck without an incident record (the contact count has it).
+Keep old variant as baseline? no: without `--stop-check` nothing changed (the given condition runs no check).
+Follow-up: Task 8 only on the user's word. Ensemble reruns from here target the cells a change can affect (user
+2026-12-06); the final baseline run reruns everything.
+References: [perception results](experiments/perception/results.md) "Checkpoint 2".
+
 ## 2026-12-05 - Perception checkpoint 2: the stop check on every command
 
 Phase: perception (plan Task 7)
@@ -1864,7 +1897,7 @@ Trade-offs / regressions: false holds near frames while the arm moves (1-105 ref
 fail the same way without the check); the overhead box in the panel's lidar shadow is struck (the accepted
 payload-occlusion limit; Task 10 counts it).
 Keep old variant as baseline? yes: without `--stop-check` the runs are unchanged (reference logs).
-Follow-up: the checkpoint's rulings (the room model, the adapted turn map, the self-filter's 0.10 m shell, which hides
+Follow-up: the checkpoint's rulings (made 2026-12-06: the entry above; the room model, the adapted turn map, the self-filter's 0.10 m shell, which hides
 the part of a box the robot is already within 0.10 m of when it is confirmed); Tasks 8-9 (workers) only on the user's
 word. The Task 7 review's recording fixes (intrusions on allowed cycles, the goal manager's holds checked) count more
 incidents than these ensembles recorded.
