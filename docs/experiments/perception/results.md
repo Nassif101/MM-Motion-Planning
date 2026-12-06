@@ -556,3 +556,97 @@ runs in parallel on the fanless laptop: at most 41 ms perceived; one given call 
 | The check swept a commanded turn through B5's map of the run's reset while B5 adapts its turn gain (review I4) | the session built the check once a run | `StopCheck::set_tracking` with B5's model of each cycle (8b00976e); measured first: 1 verdict of 155,055 changed, none on the unsafe side |
 | "No stopping room" near the frames read as the check's fault ("false holds") | the check sweeps the arm's first stop, the one the plant's qualification covers; the robot's hold then used its faster, unqualified stops (162 of 169 cycles) | ruled: the check keeps the qualified stop; an incident means no room for it (the measurement above) |
 | The given runs' smallest clearance with an episode was written 0.032-0.041 m | the door then beam runs (0.046-0.047 m) were left out | corrected to 0.032-0.047 m |
+
+## Task 8: workers in time, the check against workers and the tracker (2026-12-06)
+
+Amendment 1 put the mover-time fixes before the tracker; the user ruled their design on 2026-12-06 (D1-D4).
+
+### Movers at the right time (step 1, 55b390e0)
+
+- **D1.** F2's speed schedule samples the route every 0.1 m but placed movers 0.16 s apart per sample, as if the robot
+  drove 0.625 m/s. A sample's movers are now where they are when the robot reaches it at the nominal speed (0.24 m/s).
+- **D2.** The passage logic froze movers where they were (dt 0): a worker on the route looked like a wall. The
+  passage's detection, its room, the passage clearance beyond the plan, the wedge check and the passable check now see
+  the known and perceived boxes alone; the plan's own samples keep their time-indexed rows.
+- **D3.** Constant-velocity extrapolation was unbounded over F2's 8 s (a walking worker 8 m on, through walls). Movers
+  are now followed at most 2 s ahead of now (B5's horizon), then held. The stop check's sweeps lie within it.
+
+The reference logs stay byte-identical (no movers in their cells). The given worker cells, the only ones with movers
+(`g_workers_d` against `base_given/workers`, 20 seeds each):
+
+| Cell | Reached before / after | Smallest clearance before / after (median) | Median time before / after (s) |
+|---|---:|---:|---:|
+| v2_worker_crossing_nav | 20/20 / 20/20 | 0.557 / 0.635 m (0.558 / 0.652) | 36.6 / 37.0 |
+| v2_worker_late_crossing_nav | 20/20 / 20/20 | 0.118 / 0.056 m (0.119 / 0.120) | 38.8 / 39.8 |
+| v2_worker_stops_in_lane_nav | 12/20 / 15/20 | 0.046 / 0.053 m (0.096 / 0.112) | 57.8 / 51.6 |
+
+0 contact runs. The late crossing's 0.056 m is one run (seed 14), above B5's 0.05 m arm margin; the others are
+unchanged. The stopped worker's timeouts are the stopped worker's (5C).
+
+### The stop check against workers (step 2, ef01287f)
+
+- **D4.** A worker walking into the robot fails every command, the hold included. Where a command fails on movers
+  alone, it passes when it brings each failing mover into the margin and into contact no sooner than holding does.
+  Both are judged over the same window, each robot at rest after its stop until the command's sweep ends while the
+  worker walks on.
+- Entry times, not distances: the first version compared the smallest distances, and a command driving at an oncoming
+  worker passed, because a signed distance stops ordering two sweeps that both overlap the worker. Statics and the
+  room keep their rules: holding into a worker's margin stays an incident.
+- On the given worker cells with the check (`g_workers_stop`), 59 of 60 logs are byte-identical to the runs without
+  it, and the 60th has one refused cycle without an incident: B5 keeps workers outside the check's 1 cm. D4 matters
+  where a worker does not yield (Task 9's stress case).
+
+### The tracker (step 3, 83021c91)
+
+- **Detections.** The unexplained returns between 0.10 and 2.0 m are clustered in the horizontal plane (5 cm cells
+  linked within 0.30 m). A cluster at most 0.8 m across and at least 0.8 m tall is a worker detection, its box a 0.5 m
+  axis-aligned square at least 1.8 m tall. Across the sensor's ray the box sits at the silhouette's middle, along it
+  at the nearest return plus the square's support: exact for any viewing direction, so a switch of the visible face
+  injects no velocity. Everything else is static evidence for the voxel layer.
+- **Candidates and tracks.** A candidate's returns stay out of the layer; their rays still clear. It becomes a track
+  at 5 detections that move at least 0.2 m/s, whose centres fit a line within 0.03 m RMS, and whose silhouette edges
+  both move with it, each at least half its speed. A track that stops stays a track, its velocity zeroed after 3
+  still detections. Without detections it coasts at full velocity for 0.5 s, fading to zero at 1.5 s, when it ends.
+- **Static after all.** A candidate that has not moved by confirm_s (2 s), or one unseen whose returns are still there
+  (no longer worker-sized up close), is static evidence. It credits the layer with its detections, so its first box
+  comes at the same scan as without the tracker.
+
+Found in the runs before the commit:
+
+| What | Measured | Rule it gave |
+|---|---|---|
+| A static 0.6 m box ahead of the robot was a candidate; up close only its lower part was in view, the candidate was lost and the box's confirmation restarted (struck in `Session.ALateBox*`) | the first box 2 s late | the unseen candidate's credit |
+| Door then beam: static shapes the passing robot revealed piece by piece made clusters whose centres jumped for 3-4 scans, born as tracks at 3 detections (2 incident episodes against `track/15`) | fit RMS 0.04-0.10 m, a fitted 0.4-1.5 m/s; a crossing worker's RMS 0.005-0.015 m | birth at 5 detections, RMS at most 0.03 m |
+| The gate cell's shelf: a corner revealed smoothly was born at 5 detections (4 of 5 seeds) | 0.24 m/s, RMS 0.01 m; its slower silhouette edge moved 0.0-0.29 of the speed, six real workers' 0.77-1.1 | both edges at least 0.5 of the speed |
+| Clustering the returns themselves | gate cell perception p99 24 ms against 10 ms without the tracker | 5 cm cells: at most 0.4 ms a scan at 27 000 returns |
+
+Perceived runs with the check against `p_stop2` (`p_tracker3`): the static set (100), the beam cells (5 seeds, 40) and
+gap and door controls (6). 0 tracks in all 146 and no event naming one. Reached, contacts, stop episodes, times and
+clearances are unchanged in every cell, and 99 logs are byte-identical. The other 47 are the gate shelf, the pallet
+(worker-sized from its 0.8 m side) and 7 door-then-beam runs, where candidates were held and credited. The static set
+again with the cell clustering (`p_tracker4`): 0 tracks, the same outcomes.
+
+Perception's wall time in that round was inflated by the host: the low-beam cells, where the tracker does nothing, rose
+from 4.1 to 6.5 ms (p99 median), and three gate runs had single scans of 69-94 ms. Task 10 measures it over all
+perceived runs.
+
+### Open for Task 9
+
+- Tracks already reach B5's world and the stop check in the perceived condition: the perception feed hands them over.
+  The ground-truth movers are still given there too; Task 9 takes them out and adds the track errors, the detection
+  delay and the ghost counts.
+- The stress case: a worker that does not yield (a plant option), where D4 acts.
+- The self-filter's 0.10 m shell (checkpoint 2): revisit if workers stepping close show it.
+
+### Problems, causes, resolutions (Task 8)
+
+| Problem | Cause | Resolution |
+|---|---|---|
+| F2's speed schedule placed movers as if the robot drove 0.625 m/s | per-sample stage time collision_dt for samples 0.1 m apart | movers at the robot's arrival at the nominal speed (D1) |
+| A worker standing on the route made the passage look blocked | the passage logic's rows froze movers at now | the passage logic sees the static geometry alone (D2) |
+| A walking worker was predicted 8 m on, through walls | unbounded constant-velocity extrapolation | followed at most 2 s ahead, then held (D3) |
+| An oncoming worker would make the check refuse every command | every command, the hold included, enters a walking worker's margin | against movers, no sooner into the margin or contact than holding (D4) |
+| The first D4 let a command driving at an oncoming worker pass | the penetration depth stops ordering two overlapping sweeps | entry times instead of distances |
+| A static box was struck when its candidate was lost up close | its confirmation restarted when its cluster stopped being worker-sized | the unseen candidate's credit |
+| Phantom tracks from static shapes revealed by the passing robot | 3 detections, a centre's motion alone | 5 detections, the fit's RMS and both silhouette edges |
+| The tracker cost up to 20 ms a scan on dense faces | single linkage over every return | clustering over 5 cm cells |

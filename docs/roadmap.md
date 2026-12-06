@@ -1840,6 +1840,36 @@ Keep old variant as baseline? the representation and backend options remain in `
 Follow-up: Task 12 (closed loop): motion quality for both arm masks; Phase 6: tilted openings, contact points.
 References: [phase5a.md](experiments/medium-horizon/phase5a.md) "Open-loop bench, solver and seeds".
 
+## 2026-12-06 - Perception Task 8: workers in time, the check against workers, the tracker
+
+Phase: perception (plan Task 8)
+Component: `mobile_manipulator_medium` (`MediumProblem::schedule_speed`, the passage logic), `mobile_manipulator_mpc`
+(`CollisionModel::rows_at`/`static_rows`, `World::movers_at`, `StopCheck`), `mobile_manipulator_perception`
+(`Tracker`, `VoxelLayer::credit`, `Perception`), `mobile_manipulator_campaign` (the summary's track count)
+Problem / hypothesis: the mover times in F2 and B5's world had never been tested (no movers in the given sets), and
+perceived workers had no tracker: a worker's returns went into the static voxel layer.
+Variants considered: per D1-D3 (the user's rulings of 2026-12-06) arrival-time movers, the passage logic static-only,
+a 2 s prediction cap (against: static-only speed schedule, movers at arrival time in the passage, a velocity fade, a
+growing box); per D4 a command no worse than holding against a mover (by smallest distance, then by entry times);
+for the tracker's birth 3 or 5 detections, with and without the fit's RMS and the silhouette edges.
+Decision: D1-D3 and D4 as ruled (D4 by entry times); the tracker as plan Task 8 and Amendment 1 describe, with birth
+at 5 detections, fit RMS at most 0.03 m and both silhouette edges moving at least half the speed, and the credit for
+candidates that turn out static or are lost up close.
+Reason: the given worker cells after D1-D3: 0 contacts, the worker stopping in the lane 12/20 -> 15/20, the others
+unchanged; D4 changed none of them (B5 keeps workers outside the check's margin). Comparing smallest distances let a
+command driving at an oncoming worker pass (overlapping sweeps). In the perceived runs the first tracker made phantom
+tracks of static shapes the passing robot revealed; five detections, the fit and the edges removed them (0 tracks in
+146 runs of cells without workers, outcomes unchanged).
+Benchmark scenario(s): the given worker cells (`g_workers_d`, `g_workers_stop` against `base_given/workers`); the
+perceived static, beam, gap and door cells with the check (`p_tracker3`, `p_tracker4` against `p_stop2`).
+Metrics before / after: see Reason; results.md "Task 8".
+Trade-offs / regressions: a track is born at its fifth detection (0.4 s after the first); a static worker-sized shape is
+held out of the layer as a candidate for up to 2 s, credited when it turns static (its first box at the same scan).
+Keep old variant as baseline? no: the given runs without movers are byte-identical (reference logs).
+Follow-up: Task 9 (checkpoint 3): the ground-truth movers out of the perceived condition, track errors, detection
+delay, ghost counts, the non-yielding worker.
+References: [perception results](experiments/perception/results.md) "Task 8".
+
 ## 2026-12-06 - Perception checkpoint 2 closed: the hold's room after the transport delay, B5's adapted turn map
 
 Phase: perception (plan Task 7, checkpoint 2)
