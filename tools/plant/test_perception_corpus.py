@@ -21,7 +21,7 @@ def test_every_cell_names_a_scenario_and_a_set():
     known = scenarios()
     for cell in cells():
         assert cell["scenario"] in known, cell["cell"]
-        assert cell["set"] in ("statics", "beams", "gaps", "workers", "maperror"), cell["cell"]
+        assert cell["set"] in ("statics", "beams", "gaps", "workers", "stress", "maperror"), cell["cell"]
     assert len({c["cell"] for c in cells()}) == len(cells())
 
 

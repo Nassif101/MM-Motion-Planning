@@ -14,6 +14,7 @@
 #   gaps      E3's eight gap cells (braces known: the phantom check), their own scenario routes, 160 runs
 #   door      corpus_door.json (R4's goal after a stop in the hallway), lattice routes, 60 runs (nothing unknown)
 #   workers   the three worker cells, lattice routes, 60 runs
+#   stress    v2_worker_cuts_in_nav with movers that do not yield (--movers-no-yield), lattice routes, 20 runs (Task 9)
 #   maperror  the gap cells with brace_left moved 1, 3, 5, 8, 12 cm into the gap in the plant only, 40 cells
 # given: the planners get every scenario obstacle and mover as ground truth (today's behaviour); no lidar (Task 0: the
 # lidar changes no frame but the Scan frames, and a run's log grows from under 1 MB to about 44 MB with it).
@@ -32,7 +33,7 @@ jobs="${JOBS:-$(sysctl -n hw.perflevel0.physicalcpu 2>/dev/null || nproc)}"
 seeds="${SEEDS:-20}"
 sets="${SETS:-statics,beams,gaps,door,workers}"
 for s in ${sets//,/ }; do
-  case "${s}" in statics|beams|gaps|door|workers|maperror) ;; *) echo "SETS: unknown set ${s}" >&2; exit 2 ;; esac
+  case "${s}" in statics|beams|gaps|door|workers|stress|maperror) ;; *) echo "SETS: unknown set ${s}" >&2; exit 2 ;; esac
 done
 campaign=(python3 tools/plant/plant_campaign.py run)
 supports() { "${campaign[@]}" --help | grep -q -- "$1"; }
@@ -59,6 +60,7 @@ run_set() {  # SET [--routes lattice]
 for s in ${sets//,/ }; do
   case "${s}" in
     statics|workers) run_set "${s}" --routes lattice ;;
+    stress) run_set "${s}" --routes lattice --movers-no-yield ;;
     beams|gaps|maperror) run_set "${s}" ;;
     door)
       echo "== ${name} (${condition}): door =="
