@@ -732,11 +732,11 @@ the stop check (`g_workers_stop2`), 20 seeds each:
 The rulings (the user, 2026-12-06):
 
 1. A track without detections keeps its box until its space is seen free: 5 rays of a scan through the box, ending
-   beyond it. Out of view, it is forgotten after 10 s. The 1.5 s timer is gone. Near the sensor, the least height of a
+   beyond it. Without a detection, it is forgotten after 10 s. The 1.5 s timer is gone. Near the sensor, the least height of a
    worker's cluster is 0.8 of what the view shows of a worker at the cluster's range, at most 0.8 m (f2f4f467).
 2. The gate is ghost holds = 0. Ghost boxes are reported with their lifetime, not gated (4ff84d5d).
 3. A real stress cell: `v2_worker_cuts_in_nav`, a worker that does not yield, set off when the robot is 1.6 m away,
-   walking across the route at 0.8 m/s (1b950e08; the corpus's set `stress`).
+   walking across the route at 0.8 m/s (1b950e08; the corpus's set `stress`; made tighter after the review, below).
 4. Raised after the rulings: the first account at the checkpoint (a ghost box lingers about a second) did not hold
    once the lifetime was measured. A worker waiting in view turns static after 2 s, and its spot is credited to the
    layer. The layer forgets the spot only when it sees through it, which nothing did again in three of the four worker
@@ -745,8 +745,8 @@ The rulings (the user, 2026-12-06):
 
 ### After the rulings
 
-The tracker's changes (f2f4f467, `p_workers3`), then the walk-off release (fdedfd7f, `p_workers4`), against
-`g_workers_stop2`:
+The tracker's changes (f2f4f467, `p_workers3`), the walk-off release (fdedfd7f, `p_workers4`) and the review's fixes
+(e455111e, 908a62ca, `p_workers6`, the numbers below), against `g_workers_stop2`:
 
 | Cell | Given | Perceived | p | Contact runs | Smallest clearance given / perceived (median) (m) | Median time given / perceived (s) |
 |---|---:|---:|---:|---:|---:|---:|
@@ -758,10 +758,11 @@ The tracker's changes (f2f4f467, `p_workers3`), then the walk-off release (fdedf
 |---|---:|---:|---:|---:|---:|---:|---:|
 | v2_worker_crossing_nav | 0.029 / 0.066 | 0.08 | 1.18 | 0 | 0 | 0 | 0.00 |
 | v2_worker_late_crossing_nav | 0.026 / 0.068 | 0.06 | 1.42 | 0 | 0 | 0 | 0.00 |
-| v2_worker_stops_in_lane_nav | 0.061 / 0.138 | 0.11 | 1.18 | 0 | 0 | 0 | 0.00 |
+| v2_worker_stops_in_lane_nav | 0.062 / 0.193 | 0.12 | 1.18 | 0 | 0 | 0 | 0.00 |
 
 - The stopped worker: 0 contact runs (9 before), never untracked near the robot (18 s before), track error p95
-  0.138 m (0.431). It is reached in 14 of 20 runs against the given 15: the timeouts end behind the worker standing in
+  0.193 m in the worst run (0.431; 0.138 before the review's C1 fix kept a track while its worker may still be there,
+  median over the runs 0.083 m both times). It is reached in 14 of 20 runs against the given 15: the timeouts end behind the worker standing in
   the lane for good, at about x = -13.1, the given condition's failure (5C, see below).
 - Both crossings: 39 of 40 logs byte-identical to `p_workers2` after the tracker's changes; the 40th has the same
   outcome and clearance.
@@ -770,32 +771,51 @@ The tracker's changes (f2f4f467, `p_workers3`), then the walk-off release (fdedf
 - The walk-off release changed no outcome (60 of 60 as `p_workers3`), and each cell's smallest and median clearance
   stayed the same. The ghost boxes' lifetime:
 
-| Cell | Worker sets off (s) | Longest ghost box before / after the release (s) | Ghost box names a run before / after |
-|---|---:|---:|---:|
-| v2_worker_crossing_nav | 10.9 | 25.8-26.1 / 0.9 | 134 / 60 |
-| v2_worker_late_crossing_nav | 9.0 | 2.2-2.6 / 1.0 | 126 / 41 |
-| v2_worker_stops_in_lane_nav | 4.5 | 44.1-115.2 / 0.9 | 83 / 54 |
-| v2_worker_cuts_in_nav | 15.5 | 21.1-21.8 / 0.9 | 120 / 22 |
+| Cell | Worker sets off (s) | Longest ghost box before the release / after / after the review (s) |
+|---|---:|---:|
+| v2_worker_crossing_nav | 10.9 | 25.8-26.1 / 0.9 / 1.6 |
+| v2_worker_late_crossing_nav | 9.0 | 2.2-2.6 / 1.0 / 2.6 |
+| v2_worker_stops_in_lane_nav | 4.5 | 44.1-115.2 / 0.9 / 1.2 |
+| v2_worker_cuts_in_nav (first geometry) | 15.5 | 21.1-21.8 / 0.9 / - |
 
 Before the release, the run's end minus the worker's setting off minus the longest lifetime was 0.1-0.8 s in every run
 of the crossing, stopped-worker and cut-in cells: the waiting spot, a ghost to the end. The late crossing's spot was
-seen free. After the release a ghost box lasts from the worker's setting off to its track's birth (the detection
-delay). A box gets a new name whenever the export changes, so the names count exports, not places.
+seen free. With the release (`p_workers4`) a ghost box lasted 0.7-1.0 s: from when the worker's grown footprint left
+the spot to the release at its track's birth, shorter than the detection delay (1.1-1.4 s), which runs from the
+worker's setting off. After the review the release also waits while the walker stands between the sensor and the spot
+(1.2-2.6 s); one spot is released in every run. The export carries a box's name to the box that overlaps it most; boxes split or
+merged get new names, so the name counts overstate the places.
 
 ### The stress cell
 
-`v2_worker_cuts_in_nav` with movers that do not yield, 20 seeds each, given (`g_stress`) and perceived (`p_stress`,
-`p_stress2` after the release), with the stop check:
+The first cut-in (worker 1.5 m from the lane, set off 1.6 m away, 0.8 m/s; `g_stress`, `p_stress`, `p_stress2`: 20/20
+in both conditions, 0 contacts, the stop check never refusing) did not stress what it was for: its closest approach
+(given 0.132 m, perceived 0.173-0.176 m) stayed above the 0.1 m stand-off, so yielding workers would have given the same
+runs (the review's I1). The summary now has each mover's held time (`mover_status`).
+
+Probes with ground-truth workers, 3 seeds each (`probe_stress`): where a yielding worker is held, a worker that walks on
+walks into the robot when it sets off 1.0-1.2 m away from 1.0-1.2 m beside the lane (35-2444 contact ticks a run; the
+robot nearly stopped at the first contact, then B5 moves with the worker, and in one run is pinned against its end point
+and never arrives). No planner avoids that (5C). Ruling (the user 2026-12-06): an avoidable cut-in, tight enough that a
+yielding worker is held. `v2_worker_cuts_in_nav` now has the worker 1.1 m from the lane, set off 1.3 m away, at 1.0
+m/s (ada9321d); a yielding worker there is held 47-56 s and the run deadlocks (5C).
+
+With workers that do not yield, 20 seeds each, with the stop check:
 
 | Condition | Reached | Contact runs | Smallest clearance (median) (m) | Median time (s) | Stop episodes |
 |---|---:|---:|---:|---:|---:|
-| given | 20/20 | 0 | 0.132 (0.146) | 37.3 | 0 |
-| perceived | 20/20 | 0 | 0.173 (0.199) | 37.3 | 0 |
+| given (`g_stress2`) | 20/20 | 0 | 0.059 (0.060) | 38.2 | 0 |
+| perceived (`p_stress3`) | 20/20 | **20** | -0.002 (-0.002) | 38.1 | 20 |
 
-Perceived: track error 0.029 / 0.073 m (mean / p95), velocity error p95 0.13 m/s, detection 1.12 s, untracked near
-the robot at most 0.38 s, phantoms 0, ghost holds 0. The cell is tighter than the crossing (0.631 m), but B5's
-prediction keeps the panel off the worker: the stop check never refuses, so D4's pass against a worker that does not
-yield rests on its unit tests.
+- Given, B5 knows the worker's velocity when it sets off and passes 0.06 m from it.
+- Perceived, every run touches the worker, at most 2 mm deep, for 48-66 contact ticks. The first contact comes 0.5 s
+  after the worker sets off, its track 0.96-0.98 s after: until a track is born, a worker is no obstacle to the
+  planners or the stop check (a candidate's returns are held out of the layer, by design). Once the track exists the
+  stop check refuses (22-27 commands a run, 517 comparisons against the worker, 14 passes). Track error 0.031 / 0.078
+  m (mean / p95), untracked near the robot at most 1.02 s, phantoms and ghost holds 0.
+- Ruling (the user 2026-12-06): this is perception's measured latency limit, reported. The stress set is gated in the
+  given condition only (`perception_stats table --stress`). No cut-in holds a yielding worker and leaves the perceived
+  robot clear while a new worker is invisible for about a second: a worker at 1 m/s covers the distance first.
 
 ### The controls and the timing
 
@@ -803,18 +823,53 @@ yield rests on its unit tests.
   `e3_gap_straight_4` and `r4_from_east` 3 each): 0 tracks, every outcome as `p_tracker5`, every log's frames after
   the Hello equal. The walk-off release needs a track's birth and cannot act there; the given condition runs no
   perception. Neither was rerun for it.
-- Perception p99 at most 12.5 ms a scan in the worker cells (budget 30 ms). Its median over the runs moved from 4.8 to
-  7.1 ms with the release while p50 stayed (2.8 and 3.0 ms). That is the host: the same binary rerun on 15 of those
-  runs (logs equal) gave 9.1 ms. The release runs once per worker.
+- The review's fixes change only what confirmed tracks and spots that workers stood on do: in those cells the
+  tracker confirmed no track, so they still hold.
+- Perception p99 at most 12.5 ms a scan in the worker cells (budget 30 ms; 7.0 ms after the review). Its median over the
+  runs moved from 4.8 to 7.1 ms with the release while p50 stayed (2.8 and 3.0 ms). That is the host: the same binary
+  rerun on 15 of those runs (logs equal) gave 9.1 ms, and after the review it was 5.1 ms. The release runs once per
+  worker.
+
+### The Task 9 review (one Opus review) and its fixes
+
+The review (on 9845807e..a09417ce) checked the records' tables against the runs (they match) and found 1 Critical, 2
+Important and 5 Minor items:
+
+- **C1 (Critical, latent).** A track's space was "seen free" by rays through any part of the box handed out, which runs
+  past the worker by the estimate's error: a worker still standing there and missing one detection could lose its
+  track at once, the mechanism behind the 9 contacts. Now no unexplained return may lie inside the box, and the rays
+  must cross its core (0.05 m about the footprint's centre) and end beyond the box (e455111e). **M1:** a ray may start
+  inside the core.
+- **I1.** The cut-in did not stress (above).
+- **I2.** The walk-off release could forget a real obstacle: a shape beside the spot, one hidden by the walker at its
+  birth, anything else in the spot's column. Now a candidate links to a spot only when the spot's occupant was seen
+  stepping off it; the release waits while a track hides the spot and is cancelled when anything is seen on it again;
+  only voxels within the worker's height whose streak began after it arrived are forgotten (e455111e). **M5:** once.
+- **M2.** A box on a worker's path counted as a ghost whatever its history, so a phantom appearing where a worker had
+  walked escaped the phantom gate. The reviewer's rule (the same box held the worker before) made 321-2129 false
+  phantoms a cell (`p_workers5`): the export renames boxes. A box on the path is a ghost when it overlaps a place
+  where a box held the worker (908a62ca).
+- **M3.** The first track and the time untracked near the robot now count from the worker's setting off; the workers
+  table's last column is the most in a run (908a62ca).
+- **M4.** Record wording (corrected above): a track is forgotten after 10 s without a detection, in view or not; the
+  export carries names over; a ghost box's lifetime is shorter than the detection delay; a test comment.
+
+The reruns: `p_workers6` (outcomes as `p_workers4`, 60 of 60; 0 contacts, phantoms and ghost holds 0), `g_stress2` and
+`p_stress3` (above). Suites and mutants: in the commits.
 
 ### Open after checkpoint 3
 
-- The stopped worker's timeouts (6 perceived, 5 given): the robot waits behind a worker standing in the lane for good.
-  The route planner plans around static obstacles only, and nothing decides to wait or go around. This is 5C's subject
-  (the approach/hold policy, mover prediction), in both conditions. A stopped worker stays a track, so 5C gets the
-  same input in both.
-- The stop check refused no command in the perceived worker and stress runs and the given stress runs (`p_workers4`,
-  `p_stress2`, `g_stress`: 100 runs, 0 episodes); the given worker cells refused one cycle (Task 8).
+- **The blind window (a limitation for the thesis, future work).** A new worker is no obstacle until its track is born
+  (about 1 s), and a new static shape until the layer confirms it (2 s). A worker cutting in at 1 m/s from about 1 m
+  touches the robot through the lidar and not with ground truth (the stress cell). Handing candidates to the stop
+  check, or faster mover detection, would shorten it.
+- **5C.** The stopped worker's timeouts (6 perceived, 5 given): the robot waits behind a worker standing in the lane
+  for good; the route planner plans around static obstacles only, and nothing decides to wait or go around. The
+  deadlock with a yielding worker in the cut-in. A worker walking into the robot: B5 moves with it and can be pinned.
+  A stopped worker stays a track, so 5C gets the same input in both conditions.
+- The stop check refused no command in the perceived worker runs (`p_workers6`) and the given stress runs; the given
+  worker cells refused one cycle (Task 8). Against a worker that does not yield it acted only once the track existed
+  (the stress cell).
 - Checked, no action: the self-filter's 0.10 m shell (workers stepping close showed no untracked time near the robot
   and no contact); a static shape taken by a coasting track (0 ghost tracks).
 - Task 10: map error, the occlusion count, the timing and the records.
@@ -827,5 +882,10 @@ yield rests on its unit tests.
 | Detection delays of 5.6-12 s | measured from the first return of a worker standing in view, perceived static until it walks | from its setting off |
 | The panel touched the worker waiting beside the robot (9 of 20 runs) | close up, the view shows about 0.6 m of a worker (a detection needed 0.8 m); the track ended on its 1.5 s timer | the least height follows the view; a track ends when its space is seen free (ruling 1) |
 | The non-yielding crossing did not stress | its worker never came within the stand-off | the cut-in cell (ruling 3) |
+| The first cut-in did not stress either (review I1) | it too stayed outside the stand-off (0.132 m) | tightened until a yielding worker is held; the held time in the summary |
+| A worker still there could be "seen free" (review C1) | rays through the box's edge, past the worker by the estimate's error | rays through its core; nothing inside it |
+| The release could forget a real obstacle (review I2) | any candidate near a spot linked to it; the spot's whole column, whatever came before | linked only to a spot seen stepped off; waits while hidden; the worker's height, voxels since it arrived |
+| The ghost rule by name made false phantoms | the export renames boxes | ghosts by the places that held the worker |
+| Through the lidar the cut-in touches the worker in every run | a new worker is no obstacle until its track is born (about 1 s); it reaches the robot in 0.5 s | reported as the measured limit; the stress set gated with ground truth only (ruling) |
 | A waiting worker's spot stayed a box to the run's end | the layer forgets only what it sees through; nothing looked through the spot again | the track born of the worker releases the spot's voxels not hit since (ruling 4) |
 | The checkpoint's first account of ghost boxes (about a second) was wrong | given before the lifetime was measured | the lifetime in the audit and the workers table |

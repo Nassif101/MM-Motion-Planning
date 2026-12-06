@@ -1855,30 +1855,41 @@ Variants considered: per ruling 1 a track ending on a timer (before) or when its
 height or one following the view. Per ruling 2 ghost boxes gated or reported with their lifetime. Per ruling 3 the
 crossing cell with movers that do not yield, or a cut-in cell. Per ruling 4 (the leftover spot) keeping and reporting
 it, clearing it when the worker's track is born, or a forget timer for spots a worker made.
-Decision: (the user, 2026-12-06) a track ends when 5 rays of a scan pass through its box and end beyond it, or 10 s
-out of view; near the sensor a worker's cluster needs 0.8 of what the view shows at its range; the gate is ghost holds
-= 0, ghost boxes reported with their lifetime; the stress cell `v2_worker_cuts_in_nav` (a late worker that does not
-yield, cutting across the route); the track born of a worker that stood still releases the spot's voxels not hit
-since (`VoxelLayer::release`).
+Decision: (the user, 2026-12-06) a track ends when its space is seen free (after the task's review: no return inside
+its box and 5 rays through its core, ending beyond it), or after 10 s without a detection; near the sensor a worker's
+cluster needs 0.8 of what the view shows at its range; the gate is ghost holds = 0, ghost boxes reported with their
+lifetime; the track born of a worker that stood still releases the spot's voxels (after the review: only a spot seen
+stepped off, once no track hides it, the worker's height, voxels since it arrived; `VoxelLayer::release`); the stress
+cell `v2_worker_cuts_in_nav`, after the review an avoidable cut-in tight enough that a yielding worker is held, gated
+with ground-truth workers only, its perceived contacts reported as perception's measured latency limit.
 Reason: after the rulings the stopped worker had 0 contact runs (9), no untracked time near the robot (18 s) and track
 error p95 0.138 m (0.431); reached 14/20 against the given 15/20 (p = 0.5), the timeouts the given condition's own
 (5C). A waiting worker's spot had stayed a box from its setting off to the run's end (up to 115 s), because the layer
 forgets only what it sees through; with the release a ghost box lasts at most 1.0 s (setting off to the track's birth)
-and no outcome changed. The crossing with movers that do not yield ran as with yielding ones (its worker never came
-within the stand-off).
-Benchmark scenario(s): the workers set and the stress cell, given (`g_workers_stop2`, `g_stress`) and perceived
-(`p_workers2` -> `p_workers3` -> `p_workers4`, `p_stress` -> `p_stress2`), 20 seeds, with the stop check; the
-perceived cells without workers as controls (`p_tracker6` against `p_tracker5`).
-Metrics before / after: see Reason. Detection 1.12-1.42 s (median per cell), track error mean 0.026-0.061 m, velocity
-error p95 0.06-0.13 m/s, ghost tracks 0, ghost holds 0, phantoms 0, 0 contact runs in 80 perceived worker and stress
-runs; the controls 0 tracks, every log's frames equal; perception p99 at most 12.5 ms a scan.
-Trade-offs / regressions: a track out of view keeps its box (at rest) for up to 10 s; a spot is released only when
-the worker's track is born (about 1 s after it sets off). The stress cell never reaches the stop check (B5's
-prediction keeps 0.13-0.17 m), so D4's pass against a non-yielding worker rests on its unit tests.
+and no outcome changed. The crossing with movers that do not yield ran as with yielding ones, and so did the first
+cut-in (both stayed outside the stand-off). In the tightened cut-in the given condition passes the worker at 0.06 m
+(20/20, 0 contacts); through the lidar every run touches it (at most 2 mm): the first contact comes 0.5 s after the
+worker sets off, its track about 1.0 s after, and until then a worker is no obstacle to the planners or the stop check.
+Benchmark scenario(s): the workers set and the stress cell, given (`g_workers_stop2`, `g_stress`, `g_stress2`) and
+perceived (`p_workers2` -> `p_workers3` -> `p_workers4` -> `p_workers6`, `p_stress` -> `p_stress2`, `p_stress3`), 20
+seeds, with the stop check; the cut-in probes (`probe_stress`); the perceived cells without workers as controls
+(`p_tracker6` against `p_tracker5`).
+Metrics before / after: see Reason. Detection 1.00-1.42 s (median per cell), track error mean 0.026-0.062 m, velocity
+error p95 0.06-0.18 m/s, ghost tracks 0, ghost holds 0, phantoms 0; 0 contact runs in the 60 perceived worker runs and
+the 20 given stress runs, 20 of 20 perceived stress runs touching the worker (reported); the controls 0 tracks, every
+log's frames equal; perception p99 at most 12.5 ms a scan.
+Trade-offs / regressions: a track without detections keeps its box (at rest) for up to 10 s; a spot is released only
+after the worker's track is born and no track hides it (1.2-2.6 s after it sets off). The blind window: a new worker is
+no obstacle until its track is born (about 1 s), a new static shape until the layer confirms it (2 s); a late cut-in at
+1 m/s from about 1 m touches the robot through the lidar (a thesis limitation, future work: candidates to the stop
+check, faster mover detection).
 Keep old variant as baseline? no: the given condition runs no perception; the perceived runs before the rulings stay
 in `p_workers2` and `p_stress`.
-Follow-up: the stopped worker's timeouts go to 5C (the approach/hold policy: wait or go around a worker standing in
-the lane), in both conditions. Task 10 (checkpoint 4): map error, occlusion count, timing, the records and ADR 0022.
+Follow-up: to 5C, in both conditions: the stopped worker's timeouts (wait or go around a worker standing in the lane),
+the deadlock with a yielding worker in the cut-in, and a worker walking into the robot (B5 moves with it and can be
+pinned). The task's review (1 Critical: a worker still there could be seen free; 2 Important: the stress cell, the
+release forgetting a real obstacle) is fixed (e455111e, 908a62ca, ada9321d). Task 10 (checkpoint 4): map error,
+occlusion count, timing, the records and ADR 0022.
 References: [perception results](experiments/perception/results.md) "Task 9".
 
 ## 2026-12-06 - Perception Task 8: workers in time, the check against workers, the tracker
