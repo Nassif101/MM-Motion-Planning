@@ -421,6 +421,82 @@ TEST(Tracker, AWorkerCloseToTheSensorIsStillADetection)
   EXPECT_TRUE(std::all_of(f.static_points.begin(), f.static_points.end(), [](bool b) { return b; })) << "far: static";
 }
 
+TEST(Tracker, AWorkerThatWalksOffReleasesWhereItStood)
+{
+  // checkpoint 3 (the user 2026-12-06): a worker standing in view turns static after confirm_s (its spot credited to
+  // the layer); when it walks off, the track born of it hands the spot back once, at its birth (walked_off: the spot's
+  // square and its returns' box grown by 0.1 m; since: the last scan the spot was seen). Mutant: no release
+  mp::Tracker tracker{mp::PerceptionConfig{}};
+  const Vector3d spot(3.25, -1.0, 0.9), velocity(0.0, 0.8, 0.0);
+  int released = 0;
+  double since = -1.0;
+  bool born = false;
+  for (int k = 1; k <= 60; ++k) {
+    const double t = 0.1 * k;
+    const Vector3d at = t <= 3.0 + 1e-9 ? spot : walking(spot, velocity, t - 3.0);
+    const auto r = tracker.update(scan(faces(at, kWorker), t), t);
+    const bool first = !born && !r.tracks.empty();
+    born = born || !r.tracks.empty();
+    for (const auto & w : r.walked_off) {
+      ++released;
+      EXPECT_TRUE(first) << "at the track's birth, " << t << " s";
+      EXPECT_LE(w.lo.x(), 3.0);
+      EXPECT_GE(w.hi.x(), 3.5);
+      EXPECT_LE(w.lo.y(), -1.25);
+      EXPECT_GE(w.hi.y(), -0.75);
+      EXPECT_LT(w.hi.y(), -0.5) << "the spot, not the walk";
+      since = w.since;
+    }
+  }
+  EXPECT_TRUE(born);
+  EXPECT_EQ(released, 1);
+  EXPECT_GT(since, 3.0 - 1e-9) << "seen there until it stepped off";
+  EXPECT_LT(since, 3.8);
+}
+
+TEST(Tracker, AWorkerSettingOffBesideAShapeStillThereReleasesNothing)
+{
+  // a post the size of a worker stands still (static after confirm_s) and stays; a worker who appears beside it and
+  // walks off is born a track, but the post is seen there after the worker appeared: nothing is released. Mutant: the
+  // post's later sightings not checked
+  mp::Tracker tracker{mp::PerceptionConfig{}};
+  const Vector3d post(3.2, 0.0, 0.75), post_size(0.4, 0.4, 1.5), start(3.2, 0.8, 0.9), velocity(0.0, 0.8, 0.0);
+  bool born = false;
+  for (int k = 1; k <= 50; ++k) {
+    const double t = 0.1 * k;
+    std::vector<Vector3d> points = faces(post, post_size);
+    if (t >= 2.5 - 1e-9) {
+      const auto walker = faces(walking(start, velocity, t - 2.5), kWorker);
+      points.insert(points.end(), walker.begin(), walker.end());
+    }
+    const auto r = tracker.update(scan(points, t), t);
+    born = born || !r.tracks.empty();
+    EXPECT_TRUE(r.walked_off.empty()) << "at " << t << " s";
+  }
+  EXPECT_TRUE(born);
+}
+
+TEST(Tracker, AWaitingWorkersSpotLeavesTheMapWhenItWalksOff)
+{
+  // through the pipeline: a worker waits 3 s in view, nothing behind it (no ray ever passes through where it stood),
+  // and walks off. Its spot was boxes while it stood; once its track is born the spot's voxels are released and no box
+  // stays behind (before: until the run's end). Mutant: no release
+  mp::Perception p = pipeline();
+  const Vector3d spot(3.25, -1.0, 0.9), velocity(0.0, 0.8, 0.0);
+  bool boxes_while_standing = false, tracked = false;
+  mp::PerceptionUpdate last;
+  for (int k = 1; k <= 60; ++k) {
+    const double t = 0.1 * k;
+    const Vector3d where = t <= 3.0 + 1e-9 ? spot : walking(spot, velocity, t - 3.0);
+    last = p.update(at(t, faces(where, kWorker), static_cast<std::uint64_t>(k)));
+    if (t <= 3.0 + 1e-9) boxes_while_standing = boxes_while_standing || !last.boxes.empty();
+    tracked = tracked || !last.tracks.empty();
+  }
+  EXPECT_TRUE(boxes_while_standing);
+  EXPECT_TRUE(tracked);
+  EXPECT_TRUE(last.boxes.empty()) << last.boxes.size() << " box(es) left behind";
+}
+
 TEST(Tracker, AFaceSeenFromAPassingRobotInjectsNoVelocity)
 {
   // Amendment 1: a standing worker seen from a robot driving past (the visible faces switch from its side to its

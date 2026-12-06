@@ -44,6 +44,10 @@ public:
   // `last` is joined to them). Call it before the scan's integrate(), which then counts this scan's hit.
   // std::invalid_argument when last is before since.
   void credit(const ScanPoints & points, double since, double last, int hits);
+  // Checkpoint 3 (the user 2026-12-06, a worker that walked off takes the voxels its standing confirmed along): the
+  // candidate and occupied voxels whose centre lies within [lo, hi] in x and y and whose last hit was no later than
+  // `since` are forgotten (a voxel hit later still holds something).
+  void release(const Eigen::Vector2d & lo, const Eigen::Vector2d & hi, double since);
   void clear();
 
 private:

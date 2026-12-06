@@ -43,6 +43,8 @@ PerceptionUpdate Perception::update(const mobile_manipulator_routing::LidarObser
   // a candidate that turned out static keeps the confirmation it accumulated
   TrackerResult tracked = tracker_.update(points, observation.t_end, &layer_, &clearing);
   for (const StaticCredit & credit : tracked.turned_static) layer_.credit(credit.points, credit.since, credit.last, credit.hits);
+  // checkpoint 3: a worker that stood still and walked off takes its spot's voxels along (nothing may see through it)
+  for (const WalkedOff & spot : tracked.walked_off) layer_.release(spot.lo, spot.hi, spot.since);
   std::vector<bool> held(points.size());
   for (std::size_t i = 0; i < held.size(); ++i) held[i] = !tracked.static_points[i];
   update.tracked = erase_points(points, held);

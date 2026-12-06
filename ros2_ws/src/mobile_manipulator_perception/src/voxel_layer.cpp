@@ -147,6 +147,27 @@ void VoxelLayer::credit(const ScanPoints & points, double since, double last, in
   }
 }
 
+void VoxelLayer::release(const Eigen::Vector2d & lo, const Eigen::Vector2d & hi, double since)
+{
+  bool erased = false, changed = false;
+  for (auto it = cells_.begin(); it != cells_.end();) {
+    const Cell & cell = it->second;
+    const Eigen::Vector2d center = (unkey(it->first).head<2>().cast<double>().array() + 0.5) * config_.voxel_m;
+    if ((cell.state == VoxelState::Candidate || cell.state == VoxelState::Occupied) && cell.last_hit <= since + 1e-9 &&
+        (center.array() >= lo.array()).all() && (center.array() <= hi.array()).all()) {
+      changed |= cell.state == VoxelState::Occupied;
+      erased = true;
+      it = cells_.erase(it);
+      continue;
+    }
+    ++it;
+  }
+  if (changed) ++revision_;
+  if (!erased) return;
+  blocks_.clear();
+  for (const auto & [k, cell] : cells_) blocks_.insert(key(block_of(unkey(k))));
+}
+
 void VoxelLayer::integrate(const ScanPoints & clearing, const ScanPoints & occupied, double t)
 {
   if (any_ && t < last_t_) throw std::invalid_argument("VoxelLayer: a scan earlier than the last one");

@@ -38,6 +38,13 @@ bool overlaps(const Eigen::Vector3d & ca, const Eigen::Vector3d & sa, const Eige
 {
   return std::abs(ca.x() - cb.x()) * 2.0 < sa.x() + sb.x() && std::abs(ca.y() - cb.y()) * 2.0 < sa.y() + sb.y();
 }
+
+// The margin around a shape's square within which its returns count as its own (a voxel and the noise).
+constexpr double kCreditMarginM = 0.1;
+// Checkpoint 3: a new candidate whose detection lies within track_gate_m of a spot where a worker stood, seen there at
+// most kWalkedOffS before, is taken for that worker setting off (its first detection off the spot comes the scan after
+// the last on it).
+constexpr double kWalkedOffS = 0.5;
 }  // namespace
 
 Tracker::Tracker(const PerceptionConfig & config) : config_(config)
@@ -58,7 +65,7 @@ void Tracker::reset()
 {
   objects_.clear();
   statics_.clear();
-  next_id_ = 1;
+  next_id_ = next_static_id_ = 1;
   last_t_ = 0.0;
   any_ = false;
 }
@@ -323,8 +330,19 @@ TrackerResult Tracker::update(const ScanPoints & unexplained, double t, const Vo
     object.velocity = object.still_scans >= c.track_still_scans ? Eigen::Vector3d::Zero() : fitted;
     // birth: the review's M2, as many samples within the fit's window as detections asked for
     if (!object.confirmed && static_cast<int>(object.history.size()) >= c.track_birth_scans &&
-        speed >= c.track_min_speed_mps && body.rms <= c.track_fit_rms_m && edges_move)
+        speed >= c.track_min_speed_mps && body.rms <= c.track_fit_rms_m && edges_move) {
       object.confirmed = true;
+      // checkpoint 3: born of a worker that stood beside it and has not been seen there since: the worker walked off,
+      // its spot goes back to the layer (a shape still there, seen after the candidate appeared, keeps it)
+      if (object.from != 0) {
+        const auto spot = std::find_if(statics_.begin(), statics_.end(), [&](const Static & s) { return s.id == object.from; });
+        if (spot == statics_.end() || spot->last_seen <= object.from_since + 1e-9) {
+          result.walked_off.push_back({object.from_lo, object.from_hi, object.from_since});
+          if (spot != statics_.end()) statics_.erase(spot);
+        }
+        object.from = 0;
+      }
+    }
     if (!object.confirmed && detection.t - object.first_seen >= c.confirm_s - 1e-9) {
       // it did not move: static evidence from now on, with the confirmation its detections accumulated
       StaticCredit credit;
@@ -338,7 +356,13 @@ TrackerResult Tracker::update(const ScanPoints & unexplained, double t, const Vo
         credit.points.batch.push_back(unexplained.batch[i]);
       }
       result.turned_static.push_back(std::move(credit));
-      statics_.push_back({detection.center, detection.size, t});
+      // the spot (checkpoint 3): its footprint square and its returns' box, grown by the margin
+      const Eigen::Vector2d square = 0.5 * detection.size.head<2>(), box = 0.5 * detection.box_size.head<2>();
+      const Eigen::Vector2d box_center = (detection.center + detection.box_offset).head<2>();
+      const Eigen::Vector2d margin = Eigen::Vector2d::Constant(kCreditMarginM);
+      statics_.push_back({detection.center, detection.size, t, next_static_id_++, true,
+                          (detection.center.head<2>() - square).cwiseMin(box_center - box) - margin,
+                          (detection.center.head<2>() + square).cwiseMax(box_center + box) + margin});
       remove[o] = true;
       continue;
     }
@@ -350,7 +374,6 @@ TrackerResult Tracker::update(const ScanPoints & unexplained, double t, const Vo
   // confirmation its detections accumulated (else they would restart it, confirm_s late: a static box ahead of the
   // robot was struck so). Two scans, its own square and not the returns of this scan's new detections (the review's
   // M1: a walking candidate missed once, or beside a new one, is not turned static).
-  constexpr double kCreditMarginM = 0.1;
   std::vector<bool> fresh(unexplained.size(), false);  // the returns of the detections that become new candidates
   for (std::size_t d = 0; d < detections.size(); ++d)
     if (!used[d])
@@ -374,7 +397,12 @@ TrackerResult Tracker::update(const ScanPoints & unexplained, double t, const Vo
     credit.last = object.last_seen;
     credit.hits = object.scans;
     result.turned_static.push_back(std::move(credit));
-    statics_.push_back({object.center, object.size, t});
+    Static lost;
+    lost.center = object.center;
+    lost.size = object.size;
+    lost.last_seen = t;
+    lost.id = next_static_id_++;
+    statics_.push_back(lost);
     remove[o] = true;
   }
 
@@ -413,6 +441,20 @@ TrackerResult Tracker::update(const ScanPoints & unexplained, double t, const Vo
     object.scans = 1;
     object.seen = true;
     object.history.push_back({detections[d].t, detections[d].center, detections[d].left, detections[d].right});
+    // checkpoint 3: beside a spot where a worker stood, seen there until just now: perhaps that worker setting off
+    double nearest = std::numeric_limits<double>::infinity();
+    for (const Static & s : statics_) {
+      const Eigen::Vector2d at = detections[d].center.head<2>();
+      if (!s.stood || t - s.last_seen > kWalkedOffS + 1e-9) continue;
+      if (((at - s.lo).array() < -c.track_gate_m).any() || ((at - s.hi).array() > c.track_gate_m).any()) continue;
+      const double distance = (at - s.center.head<2>()).norm();
+      if (distance >= nearest) continue;
+      nearest = distance;
+      object.from = s.id;
+      object.from_since = s.last_seen;
+      object.from_lo = s.lo;
+      object.from_hi = s.hi;
+    }
     objects_.push_back(std::move(object));
     for (const std::size_t i : detections[d].points) result.static_points[i] = false;
   }

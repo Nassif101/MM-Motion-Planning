@@ -309,6 +309,30 @@ TEST(VoxelLayer, OccupiedIsSortedAndClearEmptiesIt)
   layer.integrate(scan({kA}, 0.0), scan({kA}, 0.0), 0.0);  // a cleared layer starts its clock again
 }
 
+TEST(VoxelLayer, ReleaseForgetsTheVoxelsNotHitSince)
+{
+  // checkpoint 3 (the user 2026-12-06): a worker that walked off takes the voxels its standing confirmed along.
+  // release() forgets the stored voxels within the region (in x and y) whose last hit was no later than `since`: kA, hit
+  // last at 2.0 s, goes; kC beside it, hit again until 2.5 s, stays (something is still there); kB, outside the region,
+  // stays. Nothing to forget leaves the revision. Mutants: `since` ignored (kC forgotten); the region ignored (kB)
+  mp::VoxelLayer layer{mp::PerceptionConfig{}};
+  const Vector3d kC(3.02, 0.22, 1.02);
+  hit(layer, {kA, kB, kC}, 0.0, 2.0);
+  hit(layer, {kB, kC}, 2.1, 2.5);
+  ASSERT_TRUE(is_occupied(layer, kA) && is_occupied(layer, kB) && is_occupied(layer, kC));
+  const auto revision = layer.revision();
+  layer.release(Eigen::Vector2d(2.9, -0.1), Eigen::Vector2d(3.1, 0.3), 2.0);
+  EXPECT_EQ(layer.state(layer.voxel_of(kA)), mp::VoxelState::Unobserved);
+  EXPECT_TRUE(is_occupied(layer, kC));
+  EXPECT_TRUE(is_occupied(layer, kB));
+  EXPECT_GT(layer.revision(), revision);
+  const auto after = layer.revision();
+  layer.release(Eigen::Vector2d(10.0, 10.0), Eigen::Vector2d(11.0, 11.0), 2.5);
+  EXPECT_EQ(layer.revision(), after);
+  hit(layer, {kB, kC}, 2.6, 2.6);  // the layer goes on
+  EXPECT_TRUE(is_occupied(layer, kB) && is_occupied(layer, kC));
+}
+
 TEST(VoxelLayer, SimulationSpeedInvariant)
 {
   mp::VoxelLayer fast{mp::PerceptionConfig{}}, slow{mp::PerceptionConfig{}};

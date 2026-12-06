@@ -3,8 +3,9 @@
 // unexplained returns in the tracker's height band are clustered in the horizontal plane; a cluster of a worker's size
 // is a detection, anything else (a wall, a pallet, a beam) stays static evidence for the voxel layer. A detection that
 // moves becomes a track ("track/<id>") whose points never enter the layer, also when it stops later; one that has not
-// moved by confirm_s becomes static evidence and keeps the confirmation its scans accumulated. A track without
-// detections coasts and ends. Deterministic: the result depends only on the scans given.
+// moved by confirm_s becomes static evidence and keeps the confirmation its scans accumulated; when it walks off later,
+// the track born of it hands the spot back to the layer (checkpoint 3). A track without detections coasts and ends
+// when its space is seen free. Deterministic: the result depends only on the scans given.
 #include <string>
 #include <vector>
 
@@ -23,12 +24,22 @@ struct StaticCredit
   int hits = 0;        // its detections before this scan
 };
 
+// Checkpoint 3 (the user 2026-12-06): where a worker stood still (static evidence, credited to the layer) before it
+// walked off. Nothing may look through the spot again, so the layer forgets its voxels not hit since
+// (VoxelLayer::release) when the track born of the worker appears.
+struct WalkedOff
+{
+  Eigen::Vector2d lo, hi;  // the spot: its footprint square and its returns' box, grown by 0.1 m
+  double since = 0.0;      // the last scan a detection was seen on it
+};
+
 struct TrackerResult
 {
   std::vector<Track> tracks;             // confirmed tracks, coasting included, by name
   std::vector<std::string> ended;        // tracks removed this scan
   std::vector<bool> static_points;       // per unexplained return: it may enter the voxel layer
   std::vector<StaticCredit> turned_static;  // candidates that turned out static this scan
+  std::vector<WalkedOff> walked_off;        // tracks born this scan of a worker that stood still before
 };
 
 class Tracker
@@ -76,11 +87,18 @@ private:
     int scans = 0;        // detections associated
     int still_scans = 0;  // consecutive detections fitted below track_still_speed_mps
     std::vector<Sample> history;  // within track_velocity_window_s
+    // checkpoint 3: the static spot it appeared beside, seen until just before (0: none), and that spot
+    int from = 0;
+    double from_since = 0.0;
+    Eigen::Vector2d from_lo = Eigen::Vector2d::Zero(), from_hi = Eigen::Vector2d::Zero();
   };
   struct Static  // a candidate that turned out static: detections overlapping it are static evidence
   {
     Eigen::Vector3d center, size;
     double last_seen = 0.0;
+    int id = 0;
+    bool stood = false;  // a worker-sized detection that stood still for confirm_s (not a lost candidate's returns)
+    Eigen::Vector2d lo = Eigen::Vector2d::Zero(), hi = Eigen::Vector2d::Zero();  // the spot (WalkedOff)
   };
   std::vector<Detection> detect(const ScanPoints & unexplained) const;
   Eigen::Vector3d predicted(const Object & object, double t) const;
@@ -92,7 +110,7 @@ private:
   PerceptionConfig config_;
   std::vector<Object> objects_;  // by id
   std::vector<Static> statics_;
-  int next_id_ = 1;
+  int next_id_ = 1, next_static_id_ = 1;
   double last_t_ = 0.0;
   bool any_ = false;
 };
