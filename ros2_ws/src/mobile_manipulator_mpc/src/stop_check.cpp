@@ -135,6 +135,12 @@ StopCheck::StopCheck(const CollisionModel & collision, StopCheckConfig config) :
       !(config_.reach_m > 0.0) || !(config_.max_sample_travel_m > 0.0) || !(config_.lever_m > 0.0) ||
       !(config_.retreat_m >= 0.0) || !(config_.arm_hold_min_s >= 0.0))
     throw std::invalid_argument("StopCheck: delay, margin, retreat, hold >= 0; decelerations, step, reach, travel, lever > 0");
+  // the whole-branch review's I4: and finite (an infinite value passed the tests above)
+  for (const double v : {config_.delay_s, config_.hold_delay_s, config_.base_decel, config_.yaw_decel, config_.margin_m,
+                         config_.step_s, config_.reach_m, config_.max_sample_travel_m, config_.lever_m, config_.retreat_m,
+                         config_.arm_hold_min_s})
+    if (!std::isfinite(v)) throw std::invalid_argument("StopCheck: a setting is not finite");
+  if (!config_.arm_decel.allFinite()) throw std::invalid_argument("StopCheck: a setting is not finite");
   if (!(config_.hold_delay_s >= 0.0 && config_.hold_delay_s <= config_.delay_s))
     throw std::invalid_argument("StopCheck: 0 <= hold_delay_s <= delay_s (the hold is sent in the cycle it is decided)");
   set_tracking(config_.tracking);
@@ -144,8 +150,11 @@ StopCheck::StopCheck(const CollisionModel & collision, StopCheckConfig config) :
 void StopCheck::set_tracking(const TrackingModel & tracking)
 {
   // the stop-check-2 review's M-8 (c): executed velocities are taken back through the map's inverse
-  if (!(std::min(1.0 + tracking.turn_delta_zero, 1.0 + tracking.turn_delta_inf) > 0.0))
-    throw std::invalid_argument("StopCheck: the tracking model's turn map must rise (g_0 and g_inf > 0)");
+  if (!std::isfinite(tracking.turn_delta_zero) || !std::isfinite(tracking.turn_delta_inf) ||
+      !(std::min(1.0 + tracking.turn_delta_zero, 1.0 + tracking.turn_delta_inf) > 0.0))
+    throw std::invalid_argument("StopCheck: the tracking model's turn map must rise (g_0 and g_inf > 0, finite)");
+  if ((tracking.turn_delta_zero != 0.0 || tracking.turn_delta_inf != 0.0) && !(tracking.turn_scale > 0.0 && std::isfinite(tracking.turn_scale)))
+    throw std::invalid_argument("StopCheck: the tracking model's turn scale must be > 0 (the whole-branch review's I4)");
   config_.tracking = tracking;
 }
 
@@ -192,7 +201,11 @@ StopCheck::Verdict StopCheck::sweep(const State & x, const Control & start, cons
   };
   const bool moves = (start.array() != 0.0).any();
   auto samples = sweep_path(config_, x, start, delay);
-  const double yaw_travel = std::abs(std::remainder(samples.back().second(2) - x(2), 2.0 * M_PI));
+  // the yaw the sweep turns through, sample by sample (the whole-branch review's I4: one wrapped difference of the ends
+  // under-reports a travel beyond pi)
+  double yaw_travel = 0.0;
+  for (std::size_t k = 1; k < samples.size(); ++k)
+    yaw_travel += std::abs(std::remainder(samples[k].second(2) - samples[k - 1].second(2), 2.0 * M_PI));
   const double stopped = samples.back().first;
   // D4: at rest at its stop until `until`, the movers walking on
   for (double t = stopped + kRestStepS; t < until + kRestStepS - 1e-9; t += kRestStepS)
@@ -201,12 +214,12 @@ StopCheck::Verdict StopCheck::sweep(const State & x, const Control & start, cons
   // above every value of it the result reads: the margin plus the retreat (whether it passes; a box inside the margin
   // must retreat by retreat_m, so a bound above that settles its last), the between-sweeps trigger (sweeps_of compares
   // the world obstacles' distance with it) and the smallest distance measured so far (the closest pair a clear sweep
-  // reports: a bound above it is never that pair). Beyond the threshold its bound is noted as its last value only.
+  // reports: a bound above it is never that pair). Beyond the threshold its bound is noted as its last value only. The
+  // cull applies to the static obstacles; the movers are measured at every sample (below).
   const double keep = config_.cull ? std::max(config_.margin_m + config_.retreat_m,
                                               config_.margin_m + config_.lever_m * std::max(yaw_travel, paired_yaw_travel) / 2.0)
                                    : kInf;
   double measured = kInf;  // the smallest distance measured so far
-  std::vector<ObstacleBox> obstacles = statics;
   const auto look = [&](const State & at, double t, bool present) {
     const double floor = collision_.floor_distance(at);
     if (std::isfinite(floor)) {
@@ -217,10 +230,15 @@ StopCheck::Verdict StopCheck::sweep(const State & x, const Control & start, cons
       note("self", self->distance, self->obstacle, present, t);
       measured = std::min(measured, self->distance);
     }
-    obstacles.erase(obstacles.begin() + static_cast<std::ptrdiff_t>(statics.size()), obstacles.end());  // then the movers at t
-    for (auto & mover : world.movers_at(t, now)) obstacles.push_back(std::move(mover));
     const double below = present ? kInf : std::max(keep, measured);
-    const std::vector<NearestPair> pairs = collision_.nearest_each(at, obstacles, below);
+    std::vector<NearestPair> pairs = collision_.nearest_each(at, statics, below);
+    // the movers at t, measured at every sample (the whole-branch review's C2: D4 reads a mover's entry times and last
+    // distance, which a skipped sample would interpolate across or leave as a lower bound)
+    const std::vector<ObstacleBox> movers = world.movers_at(t, now);
+    if (!movers.empty()) {
+      const std::vector<NearestPair> exact = collision_.nearest_each(at, movers, kInf);
+      pairs.insert(pairs.end(), exact.begin(), exact.end());
+    }
     for (std::size_t i = 0; i < pairs.size(); ++i) {
       const NearestPair & pair = pairs[i];
       if (i >= statics.size()) traces[pair.obstacle].mover = true;
@@ -322,6 +340,9 @@ StopCheck::Verdict StopCheck::sweeps_of(const State & x, const Control & start, 
     best.movers = movers;
     return best;
   };
+  // A sweep that fails ends the search, the hold's included when D4 gathers its movers' entries (the whole-branch
+  // review's I4): the hold's reference then comes from the sweeps run so far, its full turn first. Conservative: an
+  // entry the skipped sweeps would have made later only lets fewer commands pass.
   if (start(1) == 0.0 || !best.clear) return done();
   const Verdict straight = sweep(x, scaled(start, 0.0), world, now, delay, full.yaw_travel, hold_movers, until);
   consider(straight);

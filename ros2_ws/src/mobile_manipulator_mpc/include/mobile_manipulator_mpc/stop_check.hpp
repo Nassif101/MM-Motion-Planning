@@ -53,8 +53,9 @@ struct StopCheckConfig
   int between_sweeps = 3;
   // Perception Task 7 (the check's cost with perceived boxes): an obstacle is measured exactly only where its distance
   // can change the result, elsewhere its lower bound stands in (CollisionModel::nearest_each's exact_below; the
-  // threshold in sweep()). false: every obstacle measured at every sample, the reference the cull is tested against
-  // (the results are the same).
+  // threshold in sweep()). Static obstacles only: movers are measured at every sample (the whole-branch review's C2: the
+  // comparison with the hold, D4, reads their entry times and last distances). false: every obstacle measured at every
+  // sample, the reference the cull is tested against (the results are the same).
   bool cull = true;
   // The base's map from command to motion (B5's own; identity: the unicycle). It must rise (g_0 and g_inf > 0): the
   // check takes executed velocities back through its inverse. B5 adapts its turn gain online (turn_delta_inf, within
@@ -74,7 +75,8 @@ struct StopCheckResult
   double min_distance_m = 0.0;  // that pair's smallest distance over the sweep; +infinity without an obstacle in reach
   double stop_time_s = 0.0;     // the sweep's length
   // the sweeps run for the command: 1 for a start that does not turn, 2 for one that does, 2 + between_sweeps near an
-  // obstacle (stopping at the first that fails); an opposing command adds its reversed start's
+  // obstacle (stopping at the first that fails); an opposing command adds its reversed start's; against movers (D4) the
+  // hold's sweeps and the command's again are counted too
   int sweeps = 0;
   // the hold's sweeps when the command is refused (as a start's, after hold_delay_s). A refused opposing command near
   // an obstacle runs up to 15 in all (the stop-check-2e review's m-2)

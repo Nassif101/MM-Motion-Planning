@@ -362,6 +362,16 @@ TEST(StopCheck, ConfigFromTheProfile)
   StopCheckConfig late_hold;
   late_hold.hold_delay_s = late_hold.delay_s + 0.01;
   EXPECT_THROW(StopCheck(model(), late_hold), std::invalid_argument);
+  // the whole-branch review's I4: values that are not finite are refused (a NaN or an infinite delay, margin or decel
+  // passed the >= 0 tests and reached the sweeps). Mutant caught: the finiteness checks removed
+  for (double StopCheckConfig::*field : {&StopCheckConfig::delay_s, &StopCheckConfig::margin_m, &StopCheckConfig::base_decel,
+                                          &StopCheckConfig::retreat_m, &StopCheckConfig::reach_m}) {
+    StopCheckConfig c = bounds;
+    c.*field = std::numeric_limits<double>::infinity();
+    EXPECT_THROW(StopCheck(model(), c), std::invalid_argument);
+    c.*field = std::numeric_limits<double>::quiet_NaN();
+    EXPECT_THROW(StopCheck(model(), c), std::invalid_argument);
+  }
 }
 
 // --- Task 6a review ---
@@ -480,6 +490,17 @@ TEST(StopCheck, ACommandIsSweptThroughTheMapItIsGiven)
   TrackingModel falling;
   falling.turn_delta_inf = -1.0;
   EXPECT_THROW(check.set_tracking(falling), std::invalid_argument);
+  EXPECT_EQ(check.config().tracking.turn_delta_inf, 0.3);
+  // the whole-branch review's I4: a NaN delta passed std::min's test (min(1, NaN) is 1), and a turn scale <= 0 divides
+  // the map by zero. Mutant caught: finiteness and the scale unchecked
+  TrackingModel nan_delta;
+  nan_delta.turn_delta_inf = std::numeric_limits<double>::quiet_NaN();
+  EXPECT_THROW(check.set_tracking(nan_delta), std::invalid_argument);
+  EXPECT_THROW(turn_command(nan_delta, 0.5), std::invalid_argument);
+  TrackingModel flat_scale;
+  flat_scale.turn_delta_inf = 0.3;
+  flat_scale.turn_scale = 0.0;
+  EXPECT_THROW(check.set_tracking(flat_scale), std::invalid_argument);
   EXPECT_EQ(check.config().tracking.turn_delta_inf, 0.3);
 }
 
@@ -902,6 +923,8 @@ CullCounts compare_cull(const CollisionModel & collision, unsigned seed, int box
     EXPECT_EQ(a.stop_time_s, b.stop_time_s) << n;
     EXPECT_EQ(a.sweeps, b.sweeps) << n;
     EXPECT_EQ(a.room_sweeps, b.room_sweeps) << n;
+    EXPECT_EQ(a.mover_compared, b.mover_compared) << n;  // the whole-branch review's C2
+    EXPECT_EQ(a.mover_passed, b.mover_passed) << n;
     counts.refused += !b.ok;
     counts.clear += b.ok;
     counts.between += b.sweeps > 2;
@@ -937,6 +960,73 @@ TEST(StopCheck, TheCullLeavesEveryResultAsItIs)
   EXPECT_GT(sparse.refused, 20);
   EXPECT_GT(sparse.clear, 20);
   EXPECT_GT(sparse.between, 20);
+}
+
+TEST(StopCheck, TheCullLeavesTheComparisonWithMoversAsItIs)
+{
+  // the whole-branch review's C2: against movers (D4) the result reads the movers' entry times and last distances, so a
+  // mover is measured at every sample. A static box just outside the margin holds the cull's threshold low (a mover's
+  // lower bound above it was noted as its last value and skipped, its entry interpolated across the skipped span);
+  // three families: workers walking at the robot from 0.3-1.2 m; the hold backing away from a worker 1-2 cm ahead while
+  // the command drives at it; a worker inside the margin while the command turns. The check's result, the comparison's
+  // included, is the same as measuring everything. A guard, not a mutant catcher: about 20,000 such comparisons found no
+  // case the skipped samples flipped (the robot's bounding volumes leave a mover near it unculled); the fix removes the
+  // mechanism
+  std::mt19937 rng(21);
+  const auto uniform = [&](double lo, double hi) { return std::uniform_real_distribution<double>(lo, hi)(rng); };
+  StopCheckConfig culled = stop_check_config(config(), limits(), 0.02, 0.03), every = culled;
+  every.cull = false;
+  const CollisionModel collision = model();
+  const StopCheck fast(collision, culled), reference(collision, every);
+  int compared = 0, passed = 0, cases = 0;
+  for (int n = 0; n < 1600 && cases < 600; ++n) {
+    const State x = state(0.0, 0.0, uniform(-M_PI, M_PI), joints(n % 2 ? "carry" : "vertical_carry"));
+    // a box beside the robot, just outside the margin
+    const double a = uniform(-M_PI, M_PI);
+    mmn::Box near{"near", Vector3d(std::cos(a), std::sin(a), 0.0) * (front() + 0.15), Vector3d(0.2, 0.2, 1.0),
+                  uniform(-M_PI, M_PI)};
+    const double d = collision.nearest_each(x, world_of({near}).at(0.0, 0.0))[0].distance;
+    if (!(d > culled.margin_m) || d > 0.1) continue;
+    ++cases;
+    World world = world_of({near});
+    Control u, e = Control::Zero();
+    u << uniform(-0.3, 0.6), uniform(-0.8, 0.8), uniform(-0.5, 0.5), uniform(-0.5, 0.5), uniform(-0.5, 0.5),
+      uniform(-0.5, 0.5), uniform(-0.5, 0.5), uniform(-0.5, 0.5);
+    if (n % 4 >= 2) {
+      // the hold backing away from a worker ahead who walks on after it (the review's two cases): 1-2 cm ahead with the
+      // command driving at it, or inside the margin with the command turning
+      const bool inside = n % 4 == 3;
+      const double gap = inside ? uniform(0.001, 0.009) : uniform(0.0105, 0.02), v = uniform(0.0, 0.6);
+      const double side = uniform(-0.3, 0.3), c = std::cos(x(2)), sn = std::sin(x(2)), along = front() + gap + 0.25;
+      world.update_track("track/1", Vector3d(along * c - side * sn, along * sn + side * c, 0.9), 0.0, Vector3d(0.5, 0.5, 1.8),
+                         Vector3d(-v * c, -v * sn, 0.0), 0.0);
+      e << -uniform(0.05, 0.5), 0.0, uniform(-0.6, 0.6), uniform(-0.6, 0.6), uniform(-0.6, 0.6), uniform(-0.6, 0.6),
+        uniform(-0.6, 0.6), uniform(-0.6, 0.6);
+      u(0) = inside ? uniform(-0.1, 0.2) : uniform(0.0, 0.3);
+      u(1) = inside ? std::copysign(uniform(0.3, 0.8), uniform(-1.0, 1.0)) : 0.0;
+    } else {
+      for (int k = 1; k <= 2; ++k) {
+        const double b = uniform(-M_PI, M_PI), r = uniform(0.3, 1.2) + front(), v = uniform(0.4, 1.5);
+        const Vector3d at(r * std::cos(b), r * std::sin(b), 0.9);
+        world.update_track("track/" + std::to_string(k), at, 0.0, Vector3d(0.5, 0.5, 1.8),
+                           Vector3d(-v * std::cos(b + uniform(-0.4, 0.4)), -v * std::sin(b + uniform(-0.4, 0.4)), 0.0), 0.0);
+      }
+      if (n % 4 == 1) e = u;
+    }
+    const StopCheckResult r1 = fast.check(x, u, e, world, 0.0), r2 = reference.check(x, u, e, world, 0.0);
+    EXPECT_EQ(r1.ok, r2.ok) << n;
+    EXPECT_EQ(r1.reason, r2.reason) << n;
+    EXPECT_EQ(r1.obstacle, r2.obstacle) << n;
+    EXPECT_EQ(r1.min_distance_m, r2.min_distance_m) << n;
+    EXPECT_EQ(r1.mover_compared, r2.mover_compared) << n;
+    EXPECT_EQ(r1.mover_passed, r2.mover_passed) << n;
+    compared += r2.mover_compared;
+    passed += r2.mover_passed;
+  }
+  std::printf("%d cases beside a box with workers walking at the robot: %d compared with the hold, %d passed\n", cases,
+              compared, passed);
+  EXPECT_GT(compared, 20);
+  EXPECT_GT(passed, 5);
 }
 
 // A diagnostic, not a gate (run with --gtest_also_run_disabled_tests; review I7): the check's wall time per call in the

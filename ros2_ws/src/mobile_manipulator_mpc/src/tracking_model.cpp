@@ -21,6 +21,8 @@ double turn_rate(const TrackingModel & model, double omega)
 
 double turn_command(const TrackingModel & model, double yaw_rate)
 {
+  if (!std::isfinite(model.turn_delta_inf) || !std::isfinite(model.turn_delta_zero))
+    throw std::invalid_argument("turn_command: the turn map is not finite (the whole-branch review's I4)");
   if (model.turn_delta_inf == 0.0 && model.turn_delta_zero == 0.0) return yaw_rate;
   if (yaw_rate < 0.0) return -turn_command(model, -yaw_rate);  // the map is odd
   // the map rises at least as steeply as its smaller slope, so the command lies in [0, yaw_rate / that slope]
