@@ -427,7 +427,7 @@ TEST_F(ScenarioSites, ChecksUseTheScenarioSitesMap)
 
 // The V2 scenario set (spec Section 6; Phase 4B-A adds v2_gate_right_swing_nav and removes the two Tier 2 terrain
 // scenarios, user decision 2026-10-22; the Section 10A low passes add two; Phase 5A adds v2_door_then_beam_nav; the
-// perception phase adds v2_unknown_pallet_nav): 23 scenarios named v2_*. resolve() checks the obstacles, movers
+// perception phase adds v2_unknown_pallet_nav and v2_worker_cuts_in_nav): 24 scenarios named v2_*. resolve() checks the obstacles, movers
 // and mission steps and reports start and goal free for the scenario's own footprint profile.
 TEST(ScenarioSet, InstalledV2ScenariosResolve)
 {
@@ -447,7 +447,7 @@ TEST(ScenarioSet, InstalledV2ScenariosResolve)
     // Terrain testing is removed for now (featureless ground): no scenario switches the Tier 2 disturbances on.
     EXPECT_FALSE(resolved.at("disturbances").get<bool>());
   }
-  EXPECT_EQ(count, 23u);
+  EXPECT_EQ(count, 24u);
   EXPECT_NE(std::find(names.begin(), names.end(), "open_space"), names.end());  // V1 stays listed
 }
 
