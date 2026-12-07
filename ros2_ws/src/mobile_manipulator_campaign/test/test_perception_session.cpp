@@ -1090,6 +1090,24 @@ TEST(Session, AGoalThatEndsOnItsRoutesStartPartGivesTheSearchsCellsBack)
   EXPECT_EQ(run.count("route_invalidated"), 0);
 }
 
+TEST(Session, ACanceledGoalGivesTheSearchsCellsBackInAStillScene)
+{
+  // the whole-branch review's I5: with nothing moving no layer comes after a goal is canceled on its route's start part,
+  // and the search's cells stayed cleared for good (a goal onto them was accepted). They are given back when the goal
+  // ends. Mutant caught: only a layer or the start part's end gives them back
+  RobotBesideABody run;
+  run.stir = false;
+  ASSERT_NO_FATAL_FAILURE(run.drive_off());
+  mmc::Session & s = *run.session;
+  ASSERT_LT(run.away(), 0.5);
+  ASSERT_EQ(run.beside_in_map(), 0) << "the search cleared the body's cells";
+  ASSERT_EQ(s.cancel_goal().action, mmc::GoalAction::Applied);
+  const auto layers = run.count("route_layer");
+  for (int i = 0; i < 10; ++i) run.tick();
+  ASSERT_EQ(run.count("route_layer"), layers) << "a layer came: nothing is tested";
+  EXPECT_GT(run.beside_in_map(), 0);
+}
+
 TEST(Session, ABodyThatGrowsByACellBesideTheStartKeepsTheRoute)
 {
   // route-layer-4 review I-1 (a): a route keeps cleared the cells its search cleared and their neighbours in the band

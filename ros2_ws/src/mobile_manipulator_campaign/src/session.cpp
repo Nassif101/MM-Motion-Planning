@@ -1754,9 +1754,20 @@ bool Session::advance()
     // a layer in this tick may have invalidated the route (route-layer-5 review m2: no second map then). A route
     // adopted with kept cells has a start part (route_start_part > 0): the ring holds an Occupied band cell's inward
     // neighbour, which the hull's sweep of the route's first motion overlaps (route-layer-5 review m2)
-    if (part_ended && tracked_start_part_ > 0) end_route_start_part();
+    // (the whole-branch review's I5: not when a re-plan in this tick has made the goal plan again)
+    const bool still_tracking = goal_manager_->current() && goal_manager_->current()->state == GoalState::Tracking;
+    if (part_ended && tracked_start_part_ > 0 && still_tracking) end_route_start_part();
   }
   synchronize_goals();
+  // the whole-branch review's I5: a goal that ends on its route's start part (canceled, failed, out of time, a short
+  // route that never leaves the search's cells) gives those cells back; in a still scene no layer would
+  if (feed_ && tracked_start_part_ > 0 && tracked_index_ < tracked_start_part_) {  // still on it (else it ended above)
+    const auto & goal = goal_manager_->current();
+    if (!goal || (goal->state != GoalState::Tracking && goal->state != GoalState::Planning)) {
+      end_route_start_part();
+      tracked_start_part_ = 0;
+    }
+  }
   return stepped;
 }
 
