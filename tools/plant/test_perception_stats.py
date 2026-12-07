@@ -290,3 +290,15 @@ def test_timing_reports_the_slowest_single_scan(tmp_path):
     t = pst.timing(d)
     assert (t["ms_p99_worst"], t["over_budget_runs"], t["ms_max_worst"], t["slow_scan_runs"]) == (6.0, 0, 59.7, 1)
     assert t["ms_p99_median"] == 5.0
+
+
+def test_a_legacy_run_without_its_log_is_no_crash_and_the_curve_counts_a_script(tmp_path):
+    # the whole-branch review's I8: a run from before the incident split whose log is gone reads as no incident (marked
+    # unknown), not a crash; the map-error curve counts a run whose goal script failed as not reached, as the table does.
+    # Mutants caught: the log read unguarded; r["reached"] in the curve
+    d = tmp_path / "set"
+    write(d, "a_me05-s1", "a_me05", True, stop_check={"episodes": 2, "incidents": 1}, script_success=False)
+    cells = pst.summaries(d)
+    check = cells["a_me05"][0]["stop_check"]
+    assert check["incident_episodes"] == 0 and check["incident_episodes_unknown"]
+    assert pst.map_error_rows({"perceived": d})[0]["reached"] == 0

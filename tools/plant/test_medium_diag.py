@@ -539,3 +539,12 @@ def test_set_summary_reports_the_passable_commit(tmp_path):
     assert out["passable_first_m"] == pytest.approx(2.8)
     assert out["passable_good_m"] == pytest.approx(2.8)
     assert out["passable_never"] == 0 and out["passable_lost"] == 0
+
+
+def test_set_summary_counts_a_contact_between_the_samples(tmp_path):
+    # the whole-branch review's I8: a run touching only between the 50 Hz samples is a contact run. Mutant caught: the
+    # samples' count alone
+    write_run(tmp_path, "r4_from_west-f2-realistic-lattice-s1", door_run(),
+              {"cell": "r4_from_west", "seed": 1, "reached": True, "script_success": True, "plant_contacts": 0,
+               "plant_substep_contacts": 3})
+    assert md.set_summary(tmp_path)["contact_runs"] == 1

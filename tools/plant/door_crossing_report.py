@@ -17,6 +17,7 @@ import sys
 from pathlib import Path
 
 import medium_diag as md
+import plant_campaign as pc
 import plant_stream as ps
 
 AXIS_X, AXIS_YAW = 7.825, math.pi / 2.0
@@ -73,6 +74,7 @@ def run_row(summary, states, routes):
     stopped = md.stop_state(states) if not r4 and states else None
     return {"cell": summary["cell"], "seed": summary.get("seed"), "ok": bool(summary["script_success"]), "r4": r4,
             "contacts": summary.get("plant_contacts", 0), "clearance_m": summary.get("plant_min_clearance_m"),
+            "contact": pc.contact(summary),  # the whole-branch review's I8: a contact between the samples counts too
             "failed_goal": failed, "end": goals[failed - 1]["end_status"] if failed else None,
             "time_s": second.get("duration_s"), "holds": sum(second.get("fallbacks", {}).values()),
             "hold_kinds": dict(second.get("fallbacks", {})), "cycles": second.get("following_cycles"),
@@ -100,7 +102,7 @@ def table(rows):
         part = [r for r in rows if cell in (r["cell"], "all")]
         r4 = [r for r in part if r["r4"]]
         out[cell] = {
-            "runs": len(part), "ok": sum(1 for r in part if r["ok"]), "r4": len(r4), "contact_runs": sum(1 for r in part if r["contacts"]),
+            "runs": len(part), "ok": sum(1 for r in part if r["ok"]), "r4": len(r4), "contact_runs": sum(1 for r in part if r["contact"]),
             "time_s": quantile([r["time_s"] for r in r4], 0.5), "holds": quantile([r["holds"] for r in part], 0.5),
             "holds_sum": sum(r["holds"] for r in part), "replans": sum(r["replans"] or 0 for r in part),
             "run_ins": dict(collections.Counter(r["run_in"] for r in part)),
@@ -123,7 +125,7 @@ def gate(rows):
     east = sum(1 for r in rows if r["ok"] and r["cell"] == "r4_from_east")
     if east < GATE_EAST:
         problems.append(f"{east} by script success from the east, under {GATE_EAST}")
-    contacts = sum(1 for r in rows if r["contacts"])
+    contacts = sum(1 for r in rows if r["contact"])
     if contacts:
         problems.append(f"{contacts} contact runs")
     return problems
@@ -170,7 +172,7 @@ def main(argv=None):
     _print(args.set, rows)
     if args.failures:
         for r in rows:
-            if not r["ok"] or r["contacts"]:
+            if not r["ok"] or r["contact"]:
                 print(f"{r['name']}: R4 {'reached' if r['r4'] else 'not reached'}, goal {r['failed_goal']} {r['end']}, contacts {r['contacts']}, note {r['note']!r}, run-in "
                       f"{r['run_in']}, run-out {r['run_out']}, re-plans {r['replans']}, stopped at (sideways m, y, heading rad) "
                       f"{r['stop'] and tuple(round(v, 3) for v in r['stop'])}, mouth {r['mouth'] and tuple(round(v, 3) for v in r['mouth'])}, "

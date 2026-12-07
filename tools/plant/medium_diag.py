@@ -28,6 +28,7 @@ import zlib
 from collections import Counter, defaultdict
 from pathlib import Path
 
+import plant_campaign
 import plant_stream as ps
 
 
@@ -483,8 +484,8 @@ def set_summary(root):
             rec["reached"] = False
             if rec["class"] == "reached":  # Task 2 review M6: the last goal reached, an earlier one failed
                 rec["class"] = "goal_script_failed"
-        if summary.get("plant_contacts"):
-            contacts.append(summary["plant_contacts"])
+        if plant_campaign.contact(summary):  # the whole-branch review's I8: a contact between the samples counts too
+            contacts.append(summary.get("plant_contacts") or 0)
         b = beam_swing(frames)
         swing_free += 1 if rec["reached"] and not b["side_swing"] else 0
         fb_wins += b["fold_back_wins"]

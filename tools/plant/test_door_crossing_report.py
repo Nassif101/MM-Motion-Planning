@@ -80,7 +80,7 @@ def test_a_failed_run_says_which_goal_and_where_it_stopped():
 def test_table_and_gate():
     def rows(n, ok, cell="r4_from_c1", contacts=0, r4=None):
         r4 = ok if r4 is None else r4
-        return [{"cell": cell, "ok": i < ok, "r4": i < r4, "contacts": contacts, "time_s": 20.0 + (i >= ok), "holds": 5, "run_in": 0.65, "run_out": 0.5,
+        return [{"cell": cell, "ok": i < ok, "r4": i < r4, "contacts": contacts, "contact": contacts > 0, "time_s": 20.0 + (i >= ok), "holds": 5, "run_in": 0.65, "run_out": 0.5,
                  "note": "", "replans": 0, "mouth": (0.01, -0.02, 1.0), "plane": (0.02, 0.03, 2.0), "clearance_m": 0.05}
                 for i in range(n)]
     good = rows(20, 20) + rows(20, 20, "r4_from_west") + rows(20, 19, "r4_from_east")
@@ -116,3 +116,14 @@ def test_load_reads_a_set(tmp_path, monkeypatch):
     assert [r["name"] for r in rows] == ["r4_from_c1-f2-s1"] and rows[0]["run_in"] == 0.65
     (d / "run.mmlog").unlink()  # a run without its log has no crossing
     assert rep.load(tmp_path)[0]["plane"] is None
+
+
+def test_a_contact_between_the_samples_counts():
+    # the whole-branch review's I8: a run touching only between the 50 Hz samples (plant_substep_contacts) is a contact
+    # run in the table and the gate. Mutant caught: the samples' count alone
+    s = summary()
+    s["plant_substep_contacts"] = 4
+    path = states([(7.8, 12.0, NORTH), (7.8, 13.10, NORTH), (7.85, 13.20, NORTH), (7.83, 13.70, NORTH), (7.83, 13.80, NORTH)])
+    row = rep.run_row(s, path, [route(1), route(), route(run_in=0.55, reason="pose blocked")])
+    assert row["contacts"] == 0 and row["contact"]
+    assert rep.table([row])["all"]["contact_runs"] == 1

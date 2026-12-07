@@ -61,7 +61,11 @@ def summaries(directory):
         check = summary.get("stop_check")
         if check is not None and "incident_episodes" not in check:  # a run from before the split (Task 7)
             check["incident_cycles"] = check.pop("incidents", 0)
-            check["incident_episodes"] = incident_episodes(run_dir / "run.mmlog") if check.get("episodes") else 0
+            try:
+                check["incident_episodes"] = incident_episodes(run_dir / "run.mmlog") if check.get("episodes") else 0
+            except (OSError, ValueError):  # the whole-branch review's I8: its log gone, the count unknown (not fatal)
+                check["incident_episodes"] = 0
+                check["incident_episodes_unknown"] = True
         cells.setdefault(summary.get("cell", run_dir.name), []).append(summary)
     return cells
 
@@ -231,7 +235,7 @@ def map_error_rows(conditions, zero=None):
         boxed = None
         if audits:
             boxed = sum(1 for a in audits if any(v is not None for v in (a.get("first_box_s") or {}).values()))
-        out.append({"cm": cm, "condition": label, "runs": len(runs), "reached": sum(1 for r in done if r["reached"]),
+        out.append({"cm": cm, "condition": label, "runs": len(runs), "reached": sum(1 for r in done if ok(r)),
                     "contact_runs": len(touched), "contact_straight": sum(1 for r in touched if "straight" in r["cell"]),
                     "clearance_min": min(clear, default=None),
                     "clearance_median": statistics.median(clear) if clear else None,
