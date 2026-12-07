@@ -208,7 +208,8 @@ def markdown(table):
     p = (sum(r["perceived"][0] for r in table), sum(r["perceived"][1] for r in table))
     stops = [r["stop"] for r in table if r.get("stop") is not None]
     stop_all = f"{sum(x['episodes'] for x in stops)} / {sum(x['incident_episodes'] for x in stops)}" if stops else ""
-    lines.append(f"| **all** | {g[0]}/{g[1]} | {p[0]}/{p[1]} | | {"n/a" if any(any(r["no_substep_count"]) for r in table) else sum(r['contact_runs'] for r in table)} | | | | | | | | | {stop_all} |")
+    contacts_all = "n/a" if any(any(r["no_substep_count"]) for r in table) else sum(r["contact_runs"] for r in table)
+    lines.append(f"| **all** | {g[0]}/{g[1]} | {p[0]}/{p[1]} | | {contacts_all} | | | | | | | | | {stop_all} |")
     worker_rows = [r for r in table if r.get("workers")]
     if worker_rows:  # Task 9: the workers through the lidar
         lines += ["", "| Cell | Track error mean / p95 (m) | Velocity error p95 (m/s) | Detection (s) | Seen, never tracked | "
