@@ -6,6 +6,7 @@
 // moved by confirm_s becomes static evidence and keeps the confirmation its scans accumulated; when it walks off later,
 // the track born of it hands the spot back to the layer (checkpoint 3). A track without detections coasts and ends
 // when its space is seen free. Deterministic: the result depends only on the scans given.
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -59,6 +60,7 @@ private:
   struct Detection
   {
     double t = 0.0;                 // its returns' mean time
+    double top = 0.0;               // its highest return
     Eigen::Vector3d center, size;   // the worker's footprint square
     Eigen::Vector3d box_offset, box_size;  // the box handed out: the square and every return (offset from `center`)
     Eigen::Vector2d left, right;    // its outermost returns across the sensor's ray (the silhouette's edges)
@@ -88,6 +90,8 @@ private:
     int scans = 0;        // detections associated
     int still_scans = 0;  // consecutive detections fitted below track_still_speed_mps
     std::vector<Sample> history;  // within track_velocity_window_s
+    double top = 0.0;     // the highest return of its detections (the whole-branch review's I3: a seen-free core's top)
+    int free_scans = 0;   // scans running in which its space was seen free
     // checkpoint 3: the spot a worker stood on that it stepped off (0: none), and that spot; release_pending: born a
     // track, the spot to be handed back once no track hides it (the Task 9 review's I2)
     int from = 0;
@@ -107,6 +111,9 @@ private:
     // on the spot), and the centre of the farthest detection overlapping it in the last scan it was seen
     double held = 0.0;
     Eigen::Vector2d last_at = Eigen::Vector2d::Zero();
+    // the whole-branch review's I2: the first offset from its centre a detection overlapping it showed after its occupant
+    // was last held there (someone stepping off shows a small one; someone passing by enters at its edge)
+    double first_off = std::numeric_limits<double>::infinity();
   };
   std::vector<Detection> detect(const ScanPoints & unexplained) const;
   Eigen::Vector3d predicted(const Object & object, double t) const;

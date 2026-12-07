@@ -47,6 +47,9 @@ constexpr double kCreditMarginM = 0.1;
 // centre by more than kStepOffM.
 constexpr double kWalkedOffS = 0.5;
 constexpr double kStepOffM = 0.1;
+// The whole-branch review's I2: the occupant stepping off shows its first offset below kFirstOffM (0.8 m/s for 0.1 s
+// past kStepOffM); someone passing by enters the record's square at its edge, 0.3-0.5 m out.
+constexpr double kFirstOffM = 0.2;
 // The Task 9 review's C1: a track's space is seen free by rays through its core, kFreeCoreM about the footprint's
 // centre across. A worker 0.5 m across standing within 0.2 m of where the track has it fills the core, so every such
 // ray would end on it; the box's edge, past the worker by the estimate's error, does not count.
@@ -82,6 +85,7 @@ Tracker::Tracker(const PerceptionConfig & config) : config_(config)
       !(c.track_edge_share >= 0.0 && c.track_edge_share <= 1.0) || c.track_still_scans < 1 || !(c.track_still_speed_mps >= 0.0) ||
       !(c.track_coast_full_s >= 0.0) || !(c.track_coast_s > c.track_coast_full_s) ||
       !(c.track_candidate_lost_s >= 0.0) || !(c.confirm_s >= 0.0) || c.track_free_rays < 1 || !(c.track_forget_s > 0.0) ||
+      c.track_free_scans < 1 || !(c.worker_near_floor_m >= 0.0) ||
       !(c.lidar_fov_down_deg >= 0.0) || !(c.lidar_fov_up_deg >= 0.0) || !(c.worker_near_share >= 0.0 && c.worker_near_share <= 1.0))
     throw std::invalid_argument("Tracker: the tracker's settings are out of range");
 }
@@ -173,7 +177,7 @@ std::vector<Tracker::Detection> Tracker::detect(const ScanPoints & unexplained) 
     constexpr double kDeg = M_PI / 180.0;
     const double shown = std::max(0.0, std::min(c.worker_height_m, sensor.z() + range * std::tan(c.lidar_fov_up_deg * kDeg)) -
                                          std::max(c.track_z_min_m, sensor.z() - range * std::tan(c.lidar_fov_down_deg * kDeg)));
-    const double least = std::min(c.worker_min_height_m, c.worker_near_share * shown);
+    const double least = std::min(c.worker_min_height_m, std::max(c.worker_near_floor_m, c.worker_near_share * shown));
     if (extent.maxCoeff() > c.worker_max_extent_m || hi.z() - lo.z() < least) continue;
     // The worker's footprint, an axis-aligned square as the planners' movers are (Amendment 1: the face seen pushed back
     // along the sensor's ray, so a face switch injects no velocity), axis by axis: where the sensor lies outside the
@@ -207,6 +211,7 @@ std::vector<Tracker::Detection> Tracker::detect(const ScanPoints & unexplained) 
     const double height = std::max(c.worker_height_m, hi.z());
     Detection d;
     d.t = t0 + when / static_cast<double>(members.size());
+    d.top = hi.z();
     d.center = Eigen::Vector3d(center.x(), center.y(), 0.5 * height);
     d.size = Eigen::Vector3d(c.worker_footprint_m, c.worker_footprint_m, height);
     // the box handed out covers every return as well (the review's I4: a cluster up to 0.8 m across stuck out of the
@@ -270,7 +275,9 @@ bool Tracker::seen_free(const Object & object, double t, const ScanPoints & unex
   // rays through the core (the band's floor to the box's top), ending beyond the whole box by the clearing margin; a ray
   // may start inside the box (a box come to rest on the robot, the review's M1)
   const Eigen::Vector3d core_lo(foot.x() - kFreeCoreM, foot.y() - kFreeCoreM, std::max(lo.z(), c.track_z_min_m));
-  const Eigen::Vector3d core_hi(foot.x() + kFreeCoreM, foot.y() + kFreeCoreM, hi.z());
+  // its top: the highest return the object showed (the whole-branch review's I3: the box runs to a worker's height,
+  // above a shorter object, where rays pass over it)
+  const Eigen::Vector3d core_hi(foot.x() + kFreeCoreM, foot.y() + kFreeCoreM, std::min(hi.z(), std::max(object.top, core_lo.z())));
   int through = 0;
   for (std::size_t i = 0; i < clearing.size(); ++i) {
     const Eigen::Vector3d & o = clearing.origins[i];
@@ -316,18 +323,46 @@ TrackerResult Tracker::update(const ScanPoints & unexplained, double t, const Vo
   std::vector<Detection> detections = detect(unexplained);
   std::vector<bool> used(detections.size(), false);
 
+  // the whole-branch review's I2: a confirmed track's nearest detection within its gate is the track's; a static
+  // record's overlap does not take it (a worker brushing past a post would coast), confirmed voxels still do (below)
+  std::vector<bool> claimed(detections.size(), false);
+  {
+    std::vector<std::tuple<double, std::size_t, std::size_t>> near;  // (distance, object, detection)
+    for (std::size_t o = 0; o < objects_.size(); ++o) {
+      if (!objects_[o].confirmed) continue;
+      for (std::size_t d = 0; d < detections.size(); ++d) {
+        const double distance = (detections[d].center.head<2>() - predicted(objects_[o], detections[d].t).head<2>()).norm();
+        if (distance <= c.track_gate_m) near.emplace_back(distance, o, d);
+      }
+    }
+    std::sort(near.begin(), near.end());
+    std::vector<bool> taken(objects_.size(), false);
+    for (const auto & [distance, o, d] : near) {
+      if (taken[o] || claimed[d]) continue;
+      taken[o] = claimed[d] = true;
+    }
+  }
+
   // detections over a static record, or mostly on voxels the layer has confirmed (the Task 8 review's I4: a static
   // shape the layer knows is neither a candidate nor a track's), are static evidence
   for (std::size_t d = 0; d < detections.size(); ++d) {
-    for (Static & s : statics_)
-      if (overlaps(detections[d].center, detections[d].size, s.center, s.size)) {
-        // the Task 9 review's I2: its occupant on the spot, or (the farthest this scan) moving off it
-        const Eigen::Vector2d at = detections[d].center.head<2>(), spot = s.center.head<2>();
-        if (s.last_seen != t || (at - spot).norm() > (s.last_at - spot).norm()) s.last_at = at;
-        if ((at - spot).norm() <= kStepOffM) s.held = t;
-        s.last_seen = t;
-        used[d] = true;
-      }
+    if (!claimed[d])
+      for (Static & s : statics_)
+        if (overlaps(detections[d].center, detections[d].size, s.center, s.size)) {
+          // the Task 9 review's I2: its occupant on the spot, or (the farthest this scan) moving off it; the whole-branch
+          // review's I2: the first offset seen after the occupant was last on the spot
+          const Eigen::Vector2d at = detections[d].center.head<2>(), spot = s.center.head<2>();
+          const double off = (at - spot).norm();
+          if (s.last_seen != t || off > (s.last_at - spot).norm()) s.last_at = at;
+          if (off <= kStepOffM) {
+            s.held = t;
+            s.first_off = std::numeric_limits<double>::infinity();
+          } else if (!std::isfinite(s.first_off)) {
+            s.first_off = off;
+          }
+          s.last_seen = t;
+          used[d] = true;
+        }
     if (used[d] || layer == nullptr) continue;
     std::size_t confirmed = 0;
     for (const std::size_t i : detections[d].points)
@@ -359,9 +394,11 @@ TrackerResult Tracker::update(const ScanPoints & unexplained, double t, const Vo
     object.box_size = detection.box_size;
     object.last_seen = detection.t;
     object.missed = 0;
+    object.free_scans = 0;
+    object.top = std::max(object.top, detection.top);
     ++object.scans;
     object.history.push_back({detection.t, detection.center, detection.left, detection.right});
-    while (object.history.size() > 2 && detection.t - object.history.front().t > c.track_velocity_window_s)
+    while (object.history.size() > 2 && detection.t - object.history.front().t > c.track_velocity_window_s + 1e-9)
       object.history.erase(object.history.begin());
     const Fit body = fit(object.history, [](const Sample & s) { return Eigen::Vector2d(s.center.head<2>()); });
     const Fit left = fit(object.history, [](const Sample & s) { return s.left; });
@@ -464,8 +501,12 @@ TrackerResult Tracker::update(const ScanPoints & unexplained, double t, const Vo
   for (std::size_t o = 0; o < objects_.size(); ++o) {
     if (associated[o] || remove[o]) continue;
     const Object & object = objects_[o];
+    if (object.confirmed) {  // the whole-branch review's I3: seen free in track_free_scans scans running
+      if (clearing != nullptr && seen_free(object, t, unexplained, *clearing)) ++objects_[o].free_scans;
+      else objects_[o].free_scans = 0;
+    }
     const bool gone = object.confirmed
-                        ? t - object.last_seen > c.track_forget_s || (clearing != nullptr && seen_free(object, t, unexplained, *clearing))
+                        ? t - object.last_seen > c.track_forget_s || objects_[o].free_scans >= c.track_free_scans
                         : t - object.last_seen > c.track_candidate_lost_s;
     if (gone) {
       if (object.confirmed) result.ended.push_back("track/" + std::to_string(object.id));
@@ -515,6 +556,7 @@ TrackerResult Tracker::update(const ScanPoints & unexplained, double t, const Vo
     object.box_offset = detections[d].box_offset;
     object.box_size = detections[d].box_size;
     object.first_seen = object.last_seen = detections[d].t;
+    object.top = detections[d].top;
     object.scans = 1;
     object.seen = true;
     object.history.push_back({detections[d].t, detections[d].center, detections[d].left, detections[d].right});
@@ -523,7 +565,8 @@ TrackerResult Tracker::update(const ScanPoints & unexplained, double t, const Vo
     double nearest = std::numeric_limits<double>::infinity();
     for (const Static & s : statics_) {
       const double distance = (detections[d].center.head<2>() - s.last_at).norm();
-      if (!s.stood || t - s.last_seen > kWalkedOffS + 1e-9 || s.held >= s.last_seen - 1e-9) continue;
+      if (!s.stood || t - s.last_seen > kWalkedOffS + 1e-9 || s.held >= s.last_seen - 1e-9 || s.first_off > kFirstOffM)
+        continue;
       if (distance > c.track_gate_m || distance >= nearest) continue;
       nearest = distance;
       object.from = s.id;
@@ -535,8 +578,14 @@ TrackerResult Tracker::update(const ScanPoints & unexplained, double t, const Vo
     objects_.push_back(std::move(object));
     for (const std::size_t i : detections[d].points) result.static_points[i] = false;
   }
+  // a record is forgotten unseen for track_coast_s, unless a candidate or track still refers to it (the whole-branch
+  // review's I2: the release's check that nothing is on the spot again needs the record)
   statics_.erase(std::remove_if(statics_.begin(), statics_.end(),
-                                [&](const Static & s) { return t - s.last_seen > c.track_coast_s; }),
+                                [&](const Static & s) {
+                                  const bool referred = std::any_of(objects_.begin(), objects_.end(),
+                                                                    [&](const Object & o) { return o.from == s.id; });
+                                  return t - s.last_seen > c.track_coast_s && !referred;
+                                }),
                  statics_.end());
 
   // the tracks at the scan's end (the review's I3: from their detections' own times), each box covering its returns

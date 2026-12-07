@@ -381,8 +381,12 @@ TEST(Tracker, ATrackEndsWhenItsSpaceIsSeenFree)
   std::vector<Vector3d> wall;
   for (double y = -0.1; y <= 0.3; y += 0.05)
     for (double z = 0.3; z <= 1.5; z += 0.2) wall.emplace_back(6.0, y, z);
+  // seen free in two scans running (the whole-branch review's I3: one scan's rays are not enough)
   const auto behind = scan(wall, 4.1);
-  const auto r = tracker.update(scan({}, 4.1), 4.1, nullptr, &behind);
+  const auto once = tracker.update(scan({}, 4.1), 4.1, nullptr, &behind);
+  EXPECT_EQ(once.tracks.size(), 1u) << "one scan seen free";
+  const auto again = scan(wall, 4.2);
+  const auto r = tracker.update(scan({}, 4.2), 4.2, nullptr, &again);
   EXPECT_TRUE(r.tracks.empty());
   EXPECT_EQ(std::count(r.ended.begin(), r.ended.end(), name), 1);
 }
@@ -438,7 +442,9 @@ TEST(Tracker, OnlyRaysThroughItsCoreSeeATracksSpaceFree)
   const auto beside = tracker.update(scan({}, 3.1), 3.1, nullptr, &sides);
   EXPECT_EQ(beside.tracks.size(), 1u) << "rays beside the core";
   const auto core = scan(wall_at({0.1, 0.15, 0.2, 0.25}), 3.2);
-  const auto through = tracker.update(scan({}, 3.2), 3.2, nullptr, &core);
+  EXPECT_EQ(tracker.update(scan({}, 3.2), 3.2, nullptr, &core).tracks.size(), 1u) << "one scan through the core";
+  const auto core_again = scan(wall_at({0.1, 0.15, 0.2, 0.25}), 3.3);
+  const auto through = tracker.update(scan({}, 3.3), 3.3, nullptr, &core_again);
   EXPECT_TRUE(through.tracks.empty());
   EXPECT_EQ(std::count(through.ended.begin(), through.ended.end(), name), 1);
 }
@@ -473,7 +479,9 @@ TEST(Tracker, ABoxComeToRestOnTheSensorCanBeSeenFree)
   ASSERT_FALSE(name.empty());
   for (int k = 11; k <= 30; ++k) ASSERT_EQ(tracker.update(scan({}, 0.1 * k), 0.1 * k).tracks.size(), 1u);
   const auto wall = scan(wall_at({-0.03, 0.0, 0.03}), 3.1);
-  const auto r = tracker.update(scan({}, 3.1), 3.1, nullptr, &wall);
+  tracker.update(scan({}, 3.1), 3.1, nullptr, &wall);
+  const auto wall_again = scan(wall_at({-0.03, 0.0, 0.03}), 3.2);
+  const auto r = tracker.update(scan({}, 3.2), 3.2, nullptr, &wall_again);
   EXPECT_TRUE(r.tracks.empty());
   EXPECT_EQ(std::count(r.ended.begin(), r.ended.end(), name), 1);
 }
@@ -630,6 +638,127 @@ TEST(Tracker, AWaitingWorkersSpotLeavesTheMapWhenItWalksOff)
   EXPECT_TRUE(boxes_while_standing);
   EXPECT_TRUE(tracked);
   EXPECT_TRUE(last.boxes.empty()) << last.boxes.size() << " box(es) left behind";
+}
+
+TEST(Tracker, AConfirmedWorkerBrushingPastAPostKeepsItsDetections)
+{
+  // the whole-branch review's I2: a worker's square overlapping a static record (here a 0.4 m post 0.05 m from the worker
+  // as it passes behind it) made the worker's detections static evidence, and its track coasted. A confirmed track's
+  // nearest detection is its own. Mutant caught: the claim not made
+  mp::Tracker tracker{mp::PerceptionConfig{}};
+  const Vector3d post(3.2, 0.0, 0.75), post_size(0.4, 0.4, 1.5), start(3.7, 2.0, 0.9), velocity(0.0, -0.8, 0.0);
+  int beside = 0;
+  for (int k = 1; k <= 70; ++k) {
+    const double t = 0.1 * k;
+    std::vector<Vector3d> points = faces(post, post_size);
+    if (t >= 2.5 - 1e-9) {
+      const auto walker = faces(walking(start, velocity, t - 2.5), kWorker);
+      points.insert(points.end(), walker.begin(), walker.end());
+    }
+    const auto r = tracker.update(scan(points, t), t);
+    const double y = walking(start, velocity, t - 2.5).y();
+    if (t > 3.4 && std::abs(y) < 0.45) {  // a track by then; its square over the post's record
+      ++beside;
+      ASSERT_EQ(r.tracks.size(), 1u) << t;
+      EXPECT_FALSE(r.tracks.front().coasting) << "at " << t << " s, y " << y;
+    }
+  }
+  EXPECT_GT(beside, 5);
+}
+
+TEST(Tracker, SomeoneEnteringAPostsSquareAtItsEdgeTakesNothingAlong)
+{
+  // the whole-branch review's I2: a candidate entering a stood record's square from its edge (here 0.6 m off its centre)
+  // while the post is hidden, then walking on: its detections over the square looked like the occupant stepping off, and
+  // its next candidate's track handed the post's spot back. The occupant shows a first offset below 0.2 m. Mutant caught:
+  // the first offset not checked
+  mp::Tracker tracker{mp::PerceptionConfig{}};
+  const Vector3d post(3.2, 0.0, 0.75), post_size(0.4, 0.4, 1.5), start(3.7, 0.62, 0.9), velocity(0.0, -0.8, 0.0);
+  int released = 0;
+  bool born = false;
+  for (int k = 1; k <= 80; ++k) {
+    const double t = 0.1 * k;
+    std::vector<Vector3d> points;
+    if (t < 2.95) points = faces(post, post_size);  // hidden from 3.0 s
+    if (t >= 2.9 - 1e-9) {
+      const auto walker = faces(walking(start, velocity, t - 2.9), kWorker);
+      points.insert(points.end(), walker.begin(), walker.end());
+    }
+    const auto r = tracker.update(scan(points, t), t);
+    born = born || !r.tracks.empty();
+    released += static_cast<int>(r.walked_off.size());
+  }
+  EXPECT_TRUE(born);
+  EXPECT_EQ(released, 0);
+}
+
+TEST(Tracker, ACartsTrackIsNotSeenFreeOverItsTop)
+{
+  // the whole-branch review's I3: a 1 m cart's track; its box runs to a worker's height, so rays passing over the cart
+  // (still there, hidden below 1 m) crossed the box's core. The core ends at the highest return the cart showed.
+  // Mutant caught: the core to the box's top
+  mp::Tracker tracker{mp::PerceptionConfig{}};
+  const Vector3d cart(0.5, 0.5, 1.0), start(3.25, -1.5, 0.5), velocity(0.0, 0.8, 0.0);
+  std::string name;
+  for (int k = 1; k <= 10; ++k) {
+    const auto r = tracker.update(scan(faces(walking(start, velocity, 0.1 * k), cart), 0.1 * k), 0.1 * k);
+    if (!r.tracks.empty()) name = r.tracks.front().name;
+  }
+  ASSERT_FALSE(name.empty());
+  for (int k = 11; k <= 30; ++k) tracker.update(scan({}, 0.1 * k), 0.1 * k);
+  for (int k = 31; k <= 33; ++k) {  // rays over the cart's top, through the resting box's core, to a wall at x = 6
+    std::vector<Vector3d> over;
+    for (const double y : {0.1, 0.15, 0.2, 0.25})
+      for (double z = 2.1; z <= 2.9; z += 0.2) over.emplace_back(6.0, y, z);
+    const auto rays = scan(over, 0.1 * k);
+    EXPECT_EQ(tracker.update(scan({}, 0.1 * k), 0.1 * k, nullptr, &rays).tracks.size(), 1u) << 0.1 * k;
+  }
+}
+
+TEST(Tracker, ALowShapeBesideTheSensorIsNoWorker)
+{
+  // the whole-branch review's I3: close to the sensor the least height a worker's cluster needs follows the view down to
+  // worker_near_floor_m (0.35 m), no lower: a shape 0.3 m tall a quarter metre from the sensor is static evidence.
+  // Mutant caught: no floor
+  mp::Tracker tracker{mp::PerceptionConfig{}};
+  std::vector<Vector3d> low;
+  for (double y = -0.2; y <= 0.2; y += 0.05)
+    for (double z = 0.125; z < 0.43; z += 0.05) low.emplace_back(kSensor.x() + 0.25, y, z);
+  const auto r = tracker.update(scan(low, 0.1), 0.1);
+  EXPECT_TRUE(std::all_of(r.static_points.begin(), r.static_points.end(), [](bool b) { return b; }));
+}
+
+TEST(Tracker, APostHiddenForAMomentKeepsItsConfirmation)
+{
+  // the whole-branch review's I3: a worker-sized post seen from 0.1 s, hidden from 1.1 to 1.7 s: a candidate is kept as
+  // long as the layer keeps a streak (gap_s), so it turns static confirm_s after its first detection, as unhidden.
+  // Mutant caught: the candidate dropped after 0.5 s (static only 2 s after it is seen again)
+  mp::Tracker tracker{mp::PerceptionConfig{}};
+  const Vector3d post(3.2, 0.0, 0.75), post_size(0.4, 0.4, 1.5);
+  double turned = -1.0;
+  for (int k = 1; k <= 45 && turned < 0.0; ++k) {
+    const double t = 0.1 * k;
+    const bool hidden = t > 1.05 && t < 1.75;
+    const auto r = tracker.update(scan(hidden ? std::vector<Vector3d>{} : faces(post, post_size), t), t);
+    if (!r.turned_static.empty()) turned = t;
+  }
+  EXPECT_NEAR(turned, 0.1 + mp::PerceptionConfig{}.confirm_s, 1e-9);
+}
+
+TEST(Tracker, ABirthWindowKeepsItsEdgeSample)
+{
+  // the whole-branch review's I3: detections at 0.7, 0.9, 1.0, 1.1 and 1.2 s (0.8 s missed; scan times 0.1 k, as
+  // elsewhere) are five within the 0.5 s window, but 0.1 * 12 - 0.1 * 7 > 0.5 in floating point evicted 0.7 s: no birth
+  // at 1.2 s. Mutant caught: the window's tolerance
+  mp::Tracker tracker{mp::PerceptionConfig{}};
+  const Vector3d start(3.25, -1.5, 0.9), velocity(0.0, 0.8, 0.0);
+  bool born_at_end = false;
+  for (const int k : {7, 9, 10, 11, 12}) {
+    const double t = 0.1 * k;
+    const auto r = tracker.update(scan(faces(walking(start, velocity, t), kWorker), t), t);
+    if (k == 12) born_at_end = !r.tracks.empty();
+  }
+  EXPECT_TRUE(born_at_end);
 }
 
 TEST(Tracker, AFaceSeenFromAPassingRobotInjectsNoVelocity)

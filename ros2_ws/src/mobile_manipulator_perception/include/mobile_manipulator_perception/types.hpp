@@ -69,6 +69,9 @@ struct PerceptionConfig
   // stopped worker the robot waits beside stayed no detection and its track ended).
   double lidar_fov_down_deg = 7.0, lidar_fov_up_deg = 52.0;
   double worker_near_share = 0.8;
+  // ... but never below worker_near_floor_m (the whole-branch review's I3: under the sensor the view shows nothing, and a
+  // low shape beside the robot became a worker candidate, held out of the layer)
+  double worker_near_floor_m = 0.35;
   double worker_footprint_m = 0.5, worker_height_m = 1.8;
   // A detection belongs to the object whose predicted centre is nearest, within track_gate_m (greedy, nearest first).
   double track_gate_m = 0.6;
@@ -90,13 +93,15 @@ struct PerceptionConfig
   double track_still_speed_mps = 0.1;
   // Without detections a track coasts: its velocity followed for track_coast_full_s, then fading linearly to zero at
   // track_coast_s, where its box comes to rest. It ends when its space is seen free (checkpoint 3, the user 2026-12-06:
-  // not on a timer): at least track_free_rays rays of a scan pass through its box and end beyond it by clear_margin_m;
-  // else after track_forget_s without a detection (out of view). A candidate unseen for track_candidate_lost_s is
-  // dropped; a static record unseen for track_coast_s is forgotten.
+  // not on a timer): in track_free_scans scans running, at least track_free_rays rays pass through its box's core (to the
+  // highest return it showed) and end beyond the box by clear_margin_m, and no return lies inside it; else after
+  // track_forget_s without a detection (out of view). A candidate unseen for track_candidate_lost_s is dropped (the
+  // whole-branch review's I3: as long as the layer keeps a streak, gap_s, so a static shape hidden for a moment keeps the
+  // confirmation its scans accumulated); a static record unseen for track_coast_s is forgotten.
   double track_coast_full_s = 0.5, track_coast_s = 1.5;
-  int track_free_rays = 5;
+  int track_free_rays = 5, track_free_scans = 2;
   double track_forget_s = 10.0;
-  double track_candidate_lost_s = 0.5;
+  double track_candidate_lost_s = 1.0;
 };
 
 // A scan's returns in the map frame, index-aligned: the point, the sensor's position when it was measured, its
