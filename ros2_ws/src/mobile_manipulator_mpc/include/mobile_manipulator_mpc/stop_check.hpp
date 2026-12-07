@@ -79,7 +79,7 @@ struct StopCheckResult
   // hold's sweeps and the command's again are counted too
   int sweeps = 0;
   // the hold's sweeps when the command is refused (as a start's, after hold_delay_s). A refused opposing command near
-  // an obstacle runs up to 15 in all (the stop-check-2e review's m-2)
+  // an obstacle runs up to 15 in all without movers (the stop-check-2e review's m-2); D4 adds its own, counted in sweeps
   int room_sweeps = 0;
   // perception Task 8 (D4): the comparison with the hold ran (the command failed on movers alone), and it let the
   // command pass

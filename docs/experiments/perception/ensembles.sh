@@ -7,9 +7,10 @@
 #   caffeinate -i bash docs/experiments/perception/ensembles.sh perceived p_stop --stop-check
 #
 # F2, realistic, seeds 1-20 (SEEDS=n overrides), --prediction --seed-detail --diagnostics, into
-# experiment_runs/perception/<NAME>/<set> (a changed setting goes to a NEW name). SETS picks the sets (default: all but
-# maperror):
-#   statics   unknown static obstacles on lattice routes: the two low beams, door then beam, the right-swing gate, 80 runs
+# experiment_runs/perception/<NAME>/<set> (a changed setting goes to a NEW name). SETS picks the sets (default: statics,
+# beams, gaps, door, workers; stress and maperror are named):
+#   statics   unknown static obstacles on lattice routes: the two low beams, door then beam, the right-swing gate, the
+#             pallet, 100 runs
 #   beams     E3's eight beam cells (the beam unknown), their own scenario routes, 160 runs
 #   gaps      E3's eight gap cells (braces known: the phantom check), their own scenario routes, 160 runs
 #   door      corpus_door.json (R4's goal after a stop in the hallway), lattice routes, 60 runs (nothing unknown)
