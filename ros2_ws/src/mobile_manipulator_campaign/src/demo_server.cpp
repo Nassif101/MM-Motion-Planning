@@ -44,6 +44,13 @@ DemoServer::DemoServer(DemoOptions options)
 void DemoServer::serve(const std::atomic<bool> & stop)
 {
   while (!stop) iterate(running_ ? (speed_ > 0.0 ? 2 : 0) : 20);
+  // the whole-branch review's I8: the log closed when the server stops (a signal), its close's error reported, not lost
+  // in the writer's destructor
+  try {
+    session_.close_log();
+  } catch (const std::exception & e) {
+    error(std::string("the log could not be closed: ") + e.what());
+  }
 }
 
 void DemoServer::iterate(int timeout_ms)
@@ -120,21 +127,29 @@ void DemoServer::iterate(int timeout_ms)
   if (!stopped.empty()) run_stopped(stopped);
   // spec 4C (Task 1 review I1): the log on disk at a stop and every few seconds while running
   if (running_) log_dirty_ = true;
-  if (log_dirty_ && (!running_ || now_s() - log_flushed_at_ >= kLogFlushS)) {
-    try {
-      session_.flush_log();
-    } catch (const std::exception & e) {
-      // perception plan Task 6b (the run-evidence review's M-6): a refused log stops the take (its file is short), not
-      // the server
-      error(std::string("the run stopped: ") + e.what());
-      if (running_) {
-        running_ = false;
-        run_stopped("error");
-      }
+  if (log_dirty_ && (!running_ || now_s() - log_flushed_at_ >= kLogFlushS)) flush_log();
+}
+
+void DemoServer::flush_log()
+{
+  try {
+    session_.flush_log();
+  } catch (const std::exception & e) {
+    // perception plan Task 6b (the run-evidence review's M-6): a refused log stops the take (its file is short), not the
+    // server. The whole-branch review's I8: and is dropped, reported once (kept, it failed again at every flush)
+    error(std::string("the run stopped: ") + e.what());
+    if (running_) {
+      running_ = false;
+      run_stopped("error");
     }
-    log_flushed_at_ = now_s();
-    log_dirty_ = false;
+    try {
+      session_.close_log();
+    } catch (const std::exception &) {
+      // the writer is gone either way (Session::close_log); its error was the one just reported
+    }
   }
+  log_flushed_at_ = now_s();
+  log_dirty_ = false;
 }
 
 // A generated-route session runs on while idle (scheduled goals arrive, the plant holds); a recorded one ends.
@@ -222,7 +237,7 @@ void DemoServer::handle(const json & c)
     sim0_ = session_.time();
   } else if (cmd == "pause") {
     running_ = false;
-    session_.flush_log();  // spec 4C: a paused take's log is on disk
+    flush_log();  // spec 4C: a paused take's log is on disk (the whole-branch review's I8: as the periodic flush)
   } else if (cmd == "step") {
     running_ = false;
     const int n = c.value("n", 1);

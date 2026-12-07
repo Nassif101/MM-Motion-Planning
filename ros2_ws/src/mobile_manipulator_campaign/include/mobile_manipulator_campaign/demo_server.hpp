@@ -31,6 +31,8 @@ public:
   long dropped() const { return server_.dropped(); }
 
 private:
+  // the log to disk; a refused log is reported once, the take stopped and the log dropped (the whole-branch review's I8)
+  void flush_log();
   void handle(const nlohmann::json & command);
   void error(const std::string & reason);
   void send_event(const nlohmann::json & event);
