@@ -431,12 +431,13 @@ TEST(StopCheckQualification, CombinedBrakingWhileTheArmPushesTheBase)
   // first moment a joint is at 0.4 rad/s or more and the base above 0.30 m/s; and the strongest moments of the given
   // lattice runs (run-evidence review I-2), each in a time window: seed 5 at 46.32 s (0.459 m/s, yaw -0.235 rad/s, arm
   // 0.42: the fastest base), seed 6 at 41.80 s (0.381 m/s, yaw 0.190, arm 0.50), seed 14 at 31.86 s (0.314 m/s, a
-  // joint at its 0.6 rad/s limit). A joint at 0.55 rad/s or more while turning at 0.15 rad/s or more happens in the
-  // lattice runs only with the base nearly at rest (3 runs, at most 0.061 m/s): the worker cell's seed 15 at 74.62 s (a
-  // joint at 0.6, yaw 0.165, 0.006 m/s), the one of the three a cancel can hold (the two r4 runs follow goal scripts).
-  // The review's other moment, e3_gap_straight_4 seed 14 at 97.1 s (0.399 m/s, yaw 0.207, a joint at 0.6) is on a
-  // recorded route, which a cancel cannot hold; that combination at that speed is not
-  // qualified (the stop-check-2 review's M-4).
+  // joint at its 0.6 rad/s limit). A joint at 0.55 rad/s or more while turning at 0.15 rad/s or more happened in the
+  // lattice runs only with the base nearly at rest (3 runs, at most 0.061 m/s), and the worker cell's seed 15 at
+  // 74.62 s was the one a cancel can hold (the two r4 runs follow goal scripts). Since perception Task 8 (D1-D3: the
+  // movers' times in F2) that moment is gone: no given worker run (g_workers_d) has the combination, and the given
+  // lattice runs keep it only in the two r4 runs (stack_extremes.py, perception Task 10's full suites). That
+  // combination is not qualified now, as the review's other moment, e3_gap_straight_4 seed 14 at 97.1 s (0.399 m/s, yaw
+  // 0.207, a joint at 0.6), on a recorded route, which a cancel cannot hold (the stop-check-2 review's M-4).
   struct Case
   {
     const char * cell;
@@ -447,8 +448,7 @@ TEST(StopCheckQualification, CombinedBrakingWhileTheArmPushesTheBase)
   const std::vector<Case> chosen{{door, 1, 0.0, 50.0, 0.30, 0.4, 0.0},          {door, 6, 0.0, 50.0, 0.30, 0.4, 0.0},
                                  {door, 7, 0.0, 50.0, 0.30, 0.4, 0.0},          {door, 17, 0.0, 50.0, 0.30, 0.4, 0.0},
                                  {door, 5, 46.0, 46.6, 0.45, 0.0, 0.0},         {door, 6, 41.5, 42.0, 0.37, 0.45, 0.0},
-                                 {door, 14, 31.5, 32.0, 0.30, 0.595, 0.0},
-                                 {"v2_worker_stops_in_lane_nav", 15, 74.0, 75.0, -1.0, 0.55, 0.15}};
+                                 {door, 14, 31.5, 32.0, 0.30, 0.595, 0.0}};
   std::vector<Qualified> cases;
   for (const auto & c : chosen) {
     mmc::Session s(realistic_cell());
