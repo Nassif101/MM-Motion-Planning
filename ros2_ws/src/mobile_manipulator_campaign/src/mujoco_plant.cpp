@@ -58,8 +58,11 @@ void MujocoPlant::step(const mmm::Control & command, const mmm::CycleOutput & cy
 void MujocoPlant::update_world(mmm::World & world, double t)
 {
   world_ = &world;  // valid while run_closed_loop runs (the only caller of step); reset clears it
-  if (perception_feed_) perception_feed_->apply(world, t);  // the perceived condition: what the lidar found
-  if (!feed_movers_) return;  // ... and no ground truth into the planners' world
+  if (perception_feed_) {  // the perceived condition: what the lidar found, and nothing else (the whole-branch review's M1)
+    perception_feed_->apply(world, t);
+    return;
+  }
+  if (!feed_movers_) return;  // no ground truth into the planners' world
   for (const auto & [name, position] : plant_.mover_positions()) {
     for (const auto & spec : scenario_.movers)
       if (spec.name == name) world.update_mover(name, position, spec.size, t);

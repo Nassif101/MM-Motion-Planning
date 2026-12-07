@@ -100,6 +100,20 @@ TEST(Session, PerceivedWithholdsTheMovers)
   }
 }
 
+TEST(Session, WithAPerceptionFeedThePlantWritesNoGroundTruth)
+{
+  // the whole-branch review's M1: with a perception feed, update_world writes what the perception gave the planners and
+  // nothing else, whatever set_feed_movers says (the session sets both; a caller that sets only the feed leaked the
+  // movers' ground truth). Mutant caught: the movers written after the feed
+  mmc::Session s(config(PerceptionCondition::Perceived));
+  s.reset("v2_worker_crossing_nav", "", std::nullopt, 1);
+  for (int k = 0; k < 5; ++k) ASSERT_TRUE(s.step_cycle());
+  s.plant().set_feed_movers(true);
+  mobile_manipulator_mpc::World fresh;
+  s.plant().update_world(fresh, s.time());
+  EXPECT_TRUE(fresh.movers_at(0.0, s.time()).empty());
+}
+
 TEST(Session, GivenPassesScenarioBoxesToTheRouteMap)
 {
   // v2_unknown_pallet_nav: a pallet on the ground (inside the route planner's 0.02-0.60 m band) flagged unknown
