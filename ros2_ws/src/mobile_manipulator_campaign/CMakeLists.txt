@@ -127,5 +127,5 @@ endif()
 
 ament_export_targets(export_${PROJECT_NAME} HAS_LIBRARY_TARGET)
 ament_export_dependencies(mobile_manipulator_plant mobile_manipulator_medium mobile_manipulator_mpc mobile_manipulator_routing
-                          mobile_manipulator_geometry yaml-cpp OpenSSL)
+                          mobile_manipulator_geometry mobile_manipulator_perception yaml-cpp OpenSSL)
 ament_package()
