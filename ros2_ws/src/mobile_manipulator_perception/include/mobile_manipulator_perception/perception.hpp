@@ -23,6 +23,7 @@ public:
   // std::invalid_argument for an observation that does not end after the previous one.
   PerceptionUpdate update(const mobile_manipulator_routing::LidarObservation & observation);
   const VoxelLayer & layer() const { return layer_; }
+  const PerceptionConfig & config() const { return config_; }
   void reset();
 
 private:

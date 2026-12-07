@@ -241,12 +241,14 @@ TEST(Occlusion, PointBehindThePanelIsShadowed)
 
 TEST(Occlusion, PointBesideThePanelIsNot)
 {
-  // beside the plate, above it, and (the plate turned 90 degrees, thin across y) a ray passing 0.24 m beside it
+  // beside the plate, above it, parallel to it outside its slab (the parallel-ray branch, the Task 10 review's M11), and
+  // (the plate turned 90 degrees, thin across y) a ray passing 0.075 m beside it
   Eigen::Isometry3d panel = Eigen::Isometry3d::Identity();
   panel.translation() = Vector3d(1.0, 0.0, 1.0);
   const Vector3d sensor(0.0, 0.0, 1.0), plate(0.1, 1.0, 1.0);
   EXPECT_FALSE(mmc::in_panel_shadow(sensor, panel, plate, Vector3d(2.0, 2.0, 1.0)));
   EXPECT_FALSE(mmc::in_panel_shadow(sensor, panel, plate, Vector3d(2.0, 0.0, 3.0)));
+  EXPECT_FALSE(mmc::in_panel_shadow(Vector3d(0.0, 0.8, 1.0), panel, plate, Vector3d(2.0, 0.8, 1.0)));
   panel.linear() = Eigen::AngleAxisd(M_PI / 2.0, Vector3d::UnitZ()).toRotationMatrix();
   EXPECT_FALSE(mmc::in_panel_shadow(sensor, panel, plate, Vector3d(2.0, 0.5, 1.0)));
 }

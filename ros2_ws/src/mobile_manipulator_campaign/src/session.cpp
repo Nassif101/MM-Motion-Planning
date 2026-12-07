@@ -1186,7 +1186,7 @@ bool Session::execute_cycle(bool holding)
           std::vector<std::pair<std::string, Eigen::Vector2d>> movers;
           for (const auto & m : plant_->plant().mover_status()) movers.emplace_back(m.name, m.position);
           audit_->on_occlusion(Eigen::Vector3d(o[0], o[1], o[2]), plant_->plant().true_state().panel, panel_size, movers,
-                               mobile_manipulator_perception::PerceptionConfig{}.range_m);
+                               perception_->config().range_m);  // the pipeline's own range (Task 10 review M12)
         }
         observations_.push(std::move(adapted));
         observations_.take();  // counted, and consumed here

@@ -41,7 +41,8 @@ struct TrueMover
 
 // Perception plan Task 10: the segment from `sensor` to `point` passes through the panel box (`panel_pose`: its centre and
 // orientation in the map frame; `panel_size`: its full extent) and leaves it before the point: the point lies in the
-// panel's shadow. A point on the panel itself, or short of it, is not.
+// panel's shadow. A point on the panel itself, or short of it, is not. A sensor inside the box (not reachable: the lidar
+// is below the carried panel) shadows every point beyond the box (the Task 10 review's M11).
 bool in_panel_shadow(const Eigen::Vector3d & sensor, const Eigen::Isometry3d & panel_pose, const Eigen::Vector3d & panel_size,
                      const Eigen::Vector3d & point);
 
@@ -87,7 +88,9 @@ public:
   // cycle) and their names (at most 16); ghost_boxes and names; ghost_holds; untracked_near_s (the time a mover within
   // kNearM of the robot's base had no track after it set off: a waiting worker is static evidence by design, M3).
   // Task 10: occlusion (per mover and unknown obstacle: scans in range, any_corner, all_corners), occluded_scans_any and
-  // occluded_scans_all (their sums).
+  // occluded_scans_all (their sums: object-scans, one per object in range per scan, the review's M13). Every corner
+  // in the shadow cannot happen to an object standing on the floor while the panel is above the sensor: its bottom
+  // corners lie below the sensor (the review's M10).
   nlohmann::json summary() const;
 
 private:
