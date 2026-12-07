@@ -181,6 +181,9 @@ public:
   // The panel against the closest of collision.self_links at `x` (link "panel", obstacle the arm link); empty without
   // self links or a payload. The arm-link clearance a recording is scored with.
   std::optional<NearestPair> nearest_self(const State & x) const;
+  // The panel's exact distance to the closest base body at `x` (the pair B5's self row keeps apart); +infinity without a
+  // panel. For the stop check (the whole-branch review's I1); B5's rows do not use it.
+  double panel_base_distance(const State & x) const;
 
   const CollisionConfig & config() const;
   // The arm and panel margin (margin_m) from now on, base_margin_m kept (medium diagnosis Task 4, the fork); this

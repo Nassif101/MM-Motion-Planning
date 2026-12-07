@@ -420,6 +420,21 @@ std::vector<std::pair<std::string, double>> CollisionModel::self_distances(const
   return {by_link.begin(), by_link.end()};
 }
 
+double CollisionModel::panel_base_distance(const State & x) const
+{
+  const Impl & m = *impl_;
+  if (m.panel < 0) return kInf;
+  Placed panel, base;
+  m.place(m.bodies[static_cast<size_t>(m.panel)], x, panel);
+  double best = kInf;
+  for (const Body & body : m.bodies) {
+    if (!body.base) continue;
+    m.place(body, x, base);
+    best = std::min(best, exact(*m.bodies[static_cast<size_t>(m.panel)].geometry, panel.solid, *body.geometry, base.solid).distance);
+  }
+  return best;
+}
+
 std::optional<NearestPair> CollisionModel::nearest_self(const State & x) const
 {
   const Impl & m = *impl_;

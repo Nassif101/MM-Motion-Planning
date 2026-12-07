@@ -84,7 +84,7 @@ TEST(StopCheck, FreeSweepPasses)
   EXPECT_FALSE(result.incident);
   EXPECT_TRUE(result.reason.empty());
   // nothing in the world: the closest things are the floor under the panel or the robot's own links, well clear
-  EXPECT_TRUE(result.obstacle == "floor" || result.obstacle == "self") << result.obstacle;
+  EXPECT_TRUE(result.obstacle == "floor" || result.obstacle.rfind("self/", 0) == 0) << result.obstacle;
   EXPECT_GT(result.min_distance_m, 0.05);
   EXPECT_NEAR(result.stop_time_s, 0.05 + 0.5 / 0.5, 0.021);  // the delay, then 0.5 m/s at 0.5 m/s^2
 }
@@ -772,9 +772,43 @@ TEST(StopCheck, TheSweepIsSampledFinelyWhateverTheStep)
   }
 }
 
+TEST(StopCheck, ThePanelDrivenIntoTheBaseIsRefused)
+{
+  // the whole-branch review's I1: B5 keeps the panel off its own base (a self row); the stop check did not look. One arm
+  // joint bent until the panel is 1.2-2.5 cm above the base (the floor farther than 5 cm), then driven on: refused
+  // against "self/base"; driven back: allowed. Mutant caught: the panel-base pair not swept
+  const CollisionModel m = model();
+  const StopCheck check(m, bounds());
+  bool found = false;
+  for (int j = 4; j <= 8 && !found; ++j)  // the state's q1..q5
+    for (const double sign : {1.0, -1.0}) {
+      State at = kStart;
+      double previous = m.panel_base_distance(at);
+      for (int k = 0; k < 400 && previous >= 0.025; ++k) {
+        State trial = at;
+        trial(j) += sign * 0.005;
+        const double d = m.panel_base_distance(trial);
+        if (!(d < previous)) break;  // this way the panel moves off the base
+        at = trial;
+        previous = d;
+      }
+      if (!(previous > 0.012 && previous < 0.025) || !(m.floor_distance(at) > 0.05)) continue;
+      Control toward = Control::Zero(), back = Control::Zero();
+      toward(j - 1) = sign * 0.5;  // the control's joint rate for the state's joint
+      back(j - 1) = -sign * 0.5;
+      const auto refused = check.check(at, toward, Control::Zero(), World{}, 0.0);
+      EXPECT_FALSE(refused.ok) << "joint " << j - 3;
+      EXPECT_EQ(refused.obstacle, "self/base") << "joint " << j - 3;
+      EXPECT_TRUE(check.check(at, back, Control::Zero(), World{}, 0.0).ok) << "joint " << j - 3;
+      found = true;
+      break;
+    }
+  ASSERT_TRUE(found) << "no single arm joint brings the panel within 2.5 cm of the base";
+}
+
 TEST(StopCheck, TheFloorAndTheRobotItselfAreObstaclesToo)
 {
-  // review I5: the arm's braking sweep can put the panel into the floor or into the robot's own base
+  // review I5: the arm's braking sweep can put the panel into the floor (here; the base: ThePanelDrivenIntoTheBaseIsRefused)
   const StopCheck check(model(), bounds());
   // lower the panel towards the ground until the collision model's floor distance is 0.02 m
   State low = kStart;

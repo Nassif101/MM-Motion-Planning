@@ -175,7 +175,7 @@ StopCheck::Verdict StopCheck::sweep(const State & x, const Control & start, cons
     statics.push_back(boxes[i]);
   }
 
-  std::map<std::string, Trace> traces;  // by obstacle name; "floor" and "self" beside the world's
+  std::map<std::string, Trace> traces;  // by obstacle name; "floor" and "self/<link>" beside the world's
   const auto note = [&](const std::string & name, double distance, const std::string & link, bool present, double t) {
     Trace & trace = traces[name];
     if (present) {
@@ -226,9 +226,18 @@ StopCheck::Verdict StopCheck::sweep(const State & x, const Control & start, cons
       note("floor", floor, "panel", present, t);
       measured = std::min(measured, floor);
     }
-    if (const auto self = collision_.nearest_self(at)) {
-      note("self", self->distance, self->obstacle, present, t);
-      measured = std::min(measured, self->distance);
+    // the robot itself, each pair on its own trace (the whole-branch review's I1: one trace for every link let a link
+    // retreating inside the margin mask another entering it): the panel against the self links, and against the base
+    const std::vector<std::string> & self_links = collision_.config().self_links;
+    for (const auto & [link, d] : collision_.self_distances(at)) {
+      if (std::find(self_links.begin(), self_links.end(), link) == self_links.end()) continue;
+      note("self/" + link, d, "panel", present, t);
+      measured = std::min(measured, d);
+    }
+    const double base = collision_.panel_base_distance(at);
+    if (std::isfinite(base)) {
+      note("self/base", base, "panel", present, t);
+      measured = std::min(measured, base);
     }
     const double below = present ? kInf : std::max(keep, measured);
     std::vector<NearestPair> pairs = collision_.nearest_each(at, statics, below);
@@ -259,7 +268,8 @@ StopCheck::Verdict StopCheck::sweep(const State & x, const Control & start, cons
   verdict.obstacle_distance = kInf;
   double worst = kInf;  // of the failing obstacles: the one deepest below what it must keep
   for (const auto & [name, trace] : traces) {
-    if (name != "floor" && name != "self") verdict.obstacle_distance = std::min(verdict.obstacle_distance, trace.smallest);
+    if (name != "floor" && name.rfind("self/", 0) != 0)
+      verdict.obstacle_distance = std::min(verdict.obstacle_distance, trace.smallest);
     if (trace.at_present && trace.present < 0.0) verdict.intrusion = true;
     bool passes;
     if (trace.smallest >= config_.margin_m) {

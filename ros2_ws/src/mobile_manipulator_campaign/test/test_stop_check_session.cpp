@@ -193,7 +193,7 @@ TEST(Session, StopCheckHoldsAndReplansWhenAKnownBoxIsInItsMargin)
 TEST(Session, StopCheckDoesNotReplanForWhatARouteCannotAvoid)
 {
   // the check's margin widened to 0.30 m: the robot's own panel is 0.16 m from its wrist, so every moving command is
-  // refused from the start, with no room ("self"); a re-plan cannot route around the robot itself, so none is
+  // refused from the start, with no room ("self/<link>"); a re-plan cannot route around the robot itself, so none is
   // requested (Amendment 1). Mutant: any blocking obstacle requesting the re-plan
   mmc::SessionConfig c = cell(true);
   c.stop_check_margin_m = 0.30;
@@ -202,7 +202,7 @@ TEST(Session, StopCheckDoesNotReplanForWhatARouteCannotAvoid)
   const auto events = run(s, 5.0);
   const auto first = std::find_if(events.begin(), events.end(), [](const json & e) { return e.at("event") == "stop_check"; });
   ASSERT_NE(first, events.end());
-  EXPECT_EQ(first->at("obstacle"), "self");
+  EXPECT_EQ(first->at("obstacle").get<std::string>().rfind("self/", 0), 0u) << first->at("obstacle");
   EXPECT_TRUE(first->at("incident").get<bool>());
   EXPECT_EQ(count(events, "replan_requested"), 0);
   EXPECT_EQ(s.summary().at("stop_check").at("replans").get<long>(), 0);
