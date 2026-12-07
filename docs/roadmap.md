@@ -1944,7 +1944,7 @@ no obstacle until its track is born (about 1 s), a new static shape until the la
 1 m/s from about 1 m touches the robot through the lidar (a thesis limitation, future work: candidates to the stop
 check, faster mover detection).
 Keep old variant as baseline? no: the given condition runs no perception; the perceived runs before the rulings stay
-in `p_workers2` and `p_stress`.
+in `p_workers2` and `p_stress` (raw logs deleted 2026-12-07; the numbers are in results.md).
 Follow-up: to 5C, in both conditions: the stopped worker's timeouts (wait or go around a worker standing in the lane),
 the deadlock with a yielding worker in the cut-in, and a worker walking into the robot (B5 moves with it and can be
 pinned). The task's review (1 Critical: a worker still there could be seen free; 2 Important: the stress cell, the

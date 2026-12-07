@@ -3,7 +3,11 @@
 Design: [docs/superpowers/specs/2026-11-28-perception-design.md](../../superpowers/specs/2026-11-28-perception-design.md).
 Plan: [docs/superpowers/plans/2026-12-01-perception.md](../../superpowers/plans/2026-12-01-perception.md).
 Corpus: [corpus_perception.json](corpus_perception.json); runner: [ensembles.sh](ensembles.sh). Run directories are
-git-ignored and local (`experiment_runs/perception/<NAME>/<set>`).
+git-ignored and local (`experiment_runs/perception/<NAME>/<set>`). Kept since 2026-12-07 (disk space): the final sets
+`p_final`, `g_stop2`, `g_workers_stop2`, `g_stress2`, the map-error sets `p_maperr`, `p_maperr_nocheck`, `g_maperr`, the
+whole-branch review's reruns and controls (`g_workers_stop3`, `g_stress3`, `p_workers7`, `p_stress4`, `p_control`,
+`g_control`) and `refcheck_wbr`. The raw logs of the other directories named below were deleted; their numbers are
+the ones recorded here.
 
 All runs: MuJoCo plant, realistic mode, F2 + B5 at 5B's shipped defaults (`tilt_w200`), the 2.5 Hz profile, seeds 1-20
 per cell, `--prediction --seed-detail --diagnostics`. "Reached" is the whole goal script where a cell has one (the

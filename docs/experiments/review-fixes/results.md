@@ -1,7 +1,9 @@
 # Passage approach, slice 1: results
 
 Design: docs/superpowers/specs/2026-12-03-passage-approach-design.md. Plan:
-docs/superpowers/plans/2026-12-03-passage-approach-slice1.md. Branch `review-fixes`.
+docs/superpowers/plans/2026-12-03-passage-approach-slice1.md. Branch `review-fixes`. The raw logs under
+`experiment_runs/review_fixes/` and `experiment_runs/perception/base_given/` were deleted on 2026-12-07 (disk space);
+the numbers are the ones recorded here.
 
 ## Task 5: the offline gate (2026-12-03)
 
