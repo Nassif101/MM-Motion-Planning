@@ -734,12 +734,27 @@ thesis statistics, not as products. Campaign A showed the 3D clearance shortfall
      here. They build on spec 2 Task 10's acquisition-time observations (`LidarObservation`, the session's
      `ObservationQueue`), which have no consumer until then. Until this step, generated routes plan on the static map
      plus declared obstacles only.
-   - **Payload occlusion (user decision 2026-11-03).** The carried panel shadows part of the lidar's field of view,
-     often where the panel is going. Handle it explicitly: filter the panel's own returns (self-filter with the panel
-     box), track the shadowed volume as unobserved rather than free, and plan so that the robot's and panel's swept
-     volume lies in observed space (visibility-aware planning, Goretkin et al. 2020; arXiv 2605.02487 does it for a
-     limited-view camera, not for a carried occluder); the medium layer may prefer configurations that keep the lidar's
-     view ahead clear. Campaign cells where the panel hides an obstacle or a worker are part of the perception run.
+   - **Built (perception phase, 2026-12-01 to 2026-12-07; [ADR 0022](adr/0022-perceived-space-as-merged-voxel-boxes.md),
+     [results](experiments/perception/results.md)).** A voxel layer exported as merged axis-aligned boxes into B5's and
+     F2's `World` (approach A; the ESDF stays possible from the same layer), in the known world plus the obstacles
+     flagged unknown; workers as tracks through the same mover interface as the given ones; one whole-body stop check on
+     every command, replacing the base-only guard and the 3D safety check beside the collision monitor. Open: the blind
+     window (a new worker is no obstacle for about 1 s, a new static shape for 2 s).
+   - **Payload occlusion: deferred (user decision 2026-11-03, later the same day; ported from the 2026-11-03 note on
+     the thesis-introduction branch).** Dropped for now; whether it is a real problem is judged once perception and 5C
+     exist. Feasibility notes: in the level `carry` pose the shadow lies above the panel's plane (ahead at panel height
+     stays visible), so it matters mainly for vertical or tilted panels; a plate's shadow from the sensor is a convex
+     frustum computable from the two poses; the risk is overcaution and cells where occlusion matters only by
+     construction. Li et al. 2024 already state the problem and avoid it by not rotating the panel. The perception
+     phase kept the minimum (user decision 2026-11-27): the panel's own returns are filtered, its shadow is unobserved,
+     never free, and the runs count who stood in it (perception plan Task 10: per worker and unknown obstacle, scans
+     with any corner and with every corner in the shadow). The original plan follows. The carried panel shadows part of
+     the lidar's field of view, often where the panel is going. Handle it explicitly: filter the panel's own returns
+     (self-filter with the panel box), track the shadowed volume as unobserved rather than free, and plan so that the
+     robot's and panel's swept volume lies in observed space (visibility-aware planning, Goretkin et al. 2020; arXiv
+     2605.02487 does it for a limited-view camera, not for a carried occluder); the medium layer may prefer
+     configurations that keep the lidar's view ahead clear. Campaign cells where the panel hides an obstacle or a
+     worker are part of the perception run.
 7. **Campaign revision (user decision 2026-11-03), before the final baseline run.** Revise the campaign sets for what
    steps 3-6 add (execution fixes, worker stop/reverse prediction, perception and payload occlusion) and add
    **irregular passages that need a tilted panel**: openings with roll or pitch, an inclined beam, a skewed gap, where
@@ -1561,6 +1576,9 @@ like-for-like numbers; the entries stay as the record of what changed.
 | 2026-11-19 | Generated routes on the plant (spec 2): the session plans with the Smac Lattice port (`plant_campaign --routes lattice`, run names `-lattice`, summary `routes`) instead of replaying a bag's recorded Nav2 route. A new condition: the recorded routes came from the same planner with Nav2's costmap timing (map updates, TF, start-pose quantization), and the wrapper's conservative swept validation (geometric padding only, Amendment 3) can still reject a plan Nav2 would execute ([Task 13](experiments/plant-routing/implementation.md): campaign B at `e2ff548`: 91/95 recorded, 90/95 lattice; rerun complete at `a1de482` after spec 2 Amendment 3 (a smaller footprint for the conservative sweep check): 91/95 recorded (unchanged), 91/95 lattice, 14 lattice runs with changed times; the conditions also differ in `v2_open_yard_nav`'s goal heading, 3.4 degrees) | every plant run with generated routes against recorded-route runs; tables group by route condition and never pool them | separate condition |
 | 2026-11-28 | Phase 5B fixes ([ADR 0021](adr/0021-medium-b5-hand-over.md)): slice 1 (checkpoint 1, 2026-11-26) B5 follows F2's plan by time (`medium_speed_index: trajectory`) and F2 plans skid-steer (skid 5000) with time samples (`sample_dt` 0.2); slice 3 (checkpoint 3) `passage.commitment: true` in F2's shipped profiles | every F2 (medium) plant run after 2026-11-26 against Phase 5A and the medium diagnosis (gap stalls 74 -> 31 -> 5 of 160; door and beam reached about equal; arrivals about 1.25x slower; the door turn earlier); B5-only runs are unchanged | provisional |
 | 2026-11-29 | Phase 5B close ([ADR 0021](adr/0021-medium-b5-hand-over.md)): F2's shipped profiles turn on the passage clearance term (`weights.passage_clearance: 200`, `passage.clearance_m: 0.15`, capped per passage) and the inside side rule (`passage.inside_side_rule: true`) | every F2 (medium) plant run after it against checkpoint 3 (`c7d`): the panel passes R4's frame at 0.100 m instead of 0.053 m and the beam at 0.122 m instead of 0.060 m; R4 57 against 59 of 60; gap 155/160 both; `docs/experiments/phase5b/medium_c7d.yaml` reproduces checkpoint 3; B5-only runs are unchanged | provisional |
+| 2026-12-01 | Perception Task 1: with generated (lattice) routes the route planner's map includes the scenario's obstacles inside its 0.02-0.60 m band (given: all; perceived: the known ones); scenario obstacles may carry `known: false` (ignored by the given condition, the ROS nodes and Unity) | lattice runs of scenarios with obstacles in that band (`v2_gate_right_swing_nav`, `v2_door_then_beam_nav`, `v2_unknown_pallet_nav` given); other runs and the reference logs byte for byte unchanged ([perception results](experiments/perception/results.md) "Comparability log") | provisional |
+| 2026-12-05/06 | Perception Task 7 and checkpoint 2: the whole-body stop check on every command (`plant_campaign --stop-check`, off unless passed; the hold's room after the transport delay, B5's adapted turn map) | runs with the switch; given with it against without: reached equal in every cell of statics, beams, gaps and door; runs without it unchanged | provisional |
+| 2026-12-06 | Perception Task 8 (D1-D3): F2 places movers where they are when the robot arrives at the nominal speed; F2's passage logic sees the static geometry only; movers are predicted at most 2 s ahead, then held | every run with movers (the given worker cells: the stopping worker 12/20 -> 15/20, 0 contacts); runs without movers and the reference logs byte for byte unchanged | provisional |
 
 # 11. Decision/benchmark log template
 
@@ -1839,6 +1857,44 @@ Trade-offs / regressions: a same-goal route update no longer solves every seed a
 Keep old variant as baseline? the representation and backend options remain in `medium.yaml` and `medium_bench`.
 Follow-up: Task 12 (closed loop): motion quality for both arm masks; Phase 6: tilted openings, contact points.
 References: [phase5a.md](experiments/medium-horizon/phase5a.md) "Open-loop bench, solver and seeds".
+
+## 2026-12-07 - Perception Task 10 (checkpoint 4): map error, the panel's shadow, timing; the phase's summary
+
+Phase: perception (plan Task 10)
+Component: `mobile_manipulator_campaign` (`in_panel_shadow`, `PerceptionAudit::on_occlusion`, the session's scan
+hook), `tools/plant/perception_stats.py`; records: [ADR 0022](adr/0022-perceived-space-as-merged-voxel-boxes.md),
+roadmap step 6
+Problem / hypothesis: how far perception protects against a map that is wrong (the 0.06 m subtraction tolerance keeps
+known gaps at their exact room but hides smaller errors); whether the carried panel hides workers and unknown obstacles
+often enough to matter; whether perception holds its time budget; and the phase's answer to RQ3 on one code version.
+Variants considered: the map error measured with and without the stop check and against the given condition (planners
+on the map position, no perception); the shadow counted as any corner or every corner and the centre (Amendment 1:
+both); the final perceived sets at 20 seeds against the 20-seed given baselines; the map error at 10 seeds (the user,
+2026-12-06).
+Decision: report, no gate (map error is a measurement, plan anti-goal 2); occlusion-aware planning stays deferred
+(2026-11-03); ADR 0022 records the phase's design.
+Reason: the map-error curve (8 gap cells, 10 seeds): up to 3 cm the three conditions match (0 contacts); at 5 cm the
+moved brace is perceived partly and late (45 of 80 runs) and both conditions touch (given 10, perceived 8 of 80, at
+most 2 mm); from 8 cm the perceived condition sees it in every run and touches in 1 of 160 where the given one touches
+in 54 and 77 of 80 (up to 5.6 cm deep), arriving less often where the gap is too narrow (the planners stall in front of
+it, with or without the check). The shadow: workers and unknown obstacles had a corner in it in 0.7-6.5% of the scans in range, never whole;
+the moved gap brace beside the edge-on panel in 20% and whole in 6 of 400 runs, none touching. Perception p99 at most
+13.7 ms in 1,360 runs. The final sets (perceived against given, both with the check): statics 99/100 against 100/100,
+beams 160/160, gaps 155/160, door 54/60, workers 54/60 against 55/60, 0 contact runs and 0 phantom boxes in every gated
+set; the stress cut-in 20/20 with contact in every perceived run (reported, checkpoint 3).
+Benchmark scenario(s): `g_maperr`, `p_maperr`, `p_maperr_nocheck` (maperror set, 10 seeds); `p_final` (statics, beams,
+gaps, door, workers, stress, 20 seeds) against `g_stop2`, `g_workers_stop2`, `g_stress2`.
+Metrics before / after: see Reason; results.md "Task 10" and "Phase summary".
+Trade-offs / regressions: the map tolerance's band (a known box off by less than 0.06 m is corrected only partly and
+late); the blind window (about 1 s for a new worker, 2 s for a new static shape). The task's review (0 Critical, 4
+Important: the records' 5 cm and 8 cm claims, the stop check's touches, the tables' reproducibility) is fixed in the
+records and `perception_stats.py`.
+Keep old variant as baseline? n/a (measurements; the given condition's reference logs EQUAL).
+Follow-up: 5C (the stopped worker's timeouts, the yielding worker's deadlock in the cut-in, a worker walking into the
+robot); future work: the blind window, occlusion-aware planning, an ESDF from the same layer. Thesis claim I-18 is
+built and validated on the plant; its status stays PLANNED for the author to move. The whole-branch review is the
+user's (another agent), then the merge on the user's word.
+References: [perception results](experiments/perception/results.md) "Task 10", "Phase summary"; ADR 0022.
 
 ## 2026-12-06 - Perception Task 9 (checkpoint 3): workers through the lidar
 
@@ -2240,6 +2296,31 @@ the best 5B setting for the turn.
 Follow-up: the whole-route posture profile ([spec](superpowers/specs/2026-11-29-posture-profile-design.md)); later
 Task 10's measurement, the side rule's fallback, reverse motion, the 0.90 m core doors.
 References: [results.md](experiments/phase5b/results.md), [ADR 0021](adr/0021-medium-b5-hand-over.md).
+
+## 2026-11-28 - Perception design: perceived space as merged voxel boxes, one stop check, both worker sources
+
+Phase: perception (design, approved 2026-12-01)
+Component: the perception design ([spec](superpowers/specs/2026-11-28-perception-design.md)); recorded as
+[ADR 0022](adr/0022-perceived-space-as-merged-voxel-boxes.md)
+Problem / hypothesis: RQ3 needs the planners' losses under perception, not under a new collision model; safety needs a
+check outside B5's optimizer; workers and the carried panel's shadow need a stance.
+Variants considered: perceived space as merged voxel boxes into `World` (A), an ESDF with sphere rows (B), one box per
+object; no separate check, one whole-body stop check, a base-only guard; given or lidar worker tracks or both; payload
+occlusion handled, deferred, or kept at its minimum; perceiving everything or only obstacles flagged unknown.
+Decision: (the user, 2026-11-27 and 2026-11-28) A; one whole-body stop check (replacing spec 2 Task 12's guard and the
+3D safety check); both worker sources through one interface; payload occlusion at its minimum (filtered returns, the
+shadow unobserved, a count); the known map plus obstacles flagged `known: false`; a map-error condition, measured not
+gated; losing tight cells in the perceived condition accepted as perception's cost.
+Reason: every given/perceived difference is perception's; B5, F2 and the stop check need no new collision code; the
+panel's thin geometry would lose the tightest gaps' room as spheres.
+Benchmark scenario(s): the perception corpus (statics, beams, gaps, door, workers, maperror; stress added at checkpoint
+3).
+Metrics before / after: n/a at the design; results in results.md and the Task 10 entry.
+Trade-offs / regressions: boxes conservative to the voxel; a second collision model avoided at the cost of the ESDF's
+gradients.
+Keep old variant as baseline? n/a.
+Follow-up: plan [2026-12-01-perception](superpowers/plans/2026-12-01-perception.md), Tasks 0-10.
+References: the design's "Approaches considered"; ADR 0022.
 
 ## 2026-11-28 - Phase 5B fixes, slice 3: passage commitment (checkpoint 3)
 

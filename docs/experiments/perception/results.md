@@ -889,3 +889,143 @@ The reruns: `p_workers6` (outcomes as `p_workers4`, 60 of 60; 0 contacts, phanto
 | Through the lidar the cut-in touches the worker in every run | a new worker is no obstacle until its track is born (about 1 s); it reaches the robot in 0.5 s | reported as the measured limit; the stress set gated with ground truth only (ruling) |
 | A waiting worker's spot stayed a box to the run's end | the layer forgets only what it sees through; nothing looked through the spot again | the track born of the worker releases the spot's voxels not hit since (ruling 4) |
 | The checkpoint's first account of ghost boxes (about a second) was wrong | given before the lifetime was measured | the lifetime in the audit and the workers table |
+
+## Task 10: map error, the panel's shadow, timing (checkpoint 4, 2026-12-07)
+
+### The panel's shadow (step 1, 08642bd8)
+
+Every drained scan in the perceived condition counts, per worker and unknown obstacle whose centre lies within the
+perception range (6 m), whether any of its 8 corners lies in the carried panel's shadow and whether every corner and
+its centre do (the true panel from the plant, the sensor where the scan ended). The count is in the summary only; the
+given condition and the logs are unchanged.
+
+### The map error (step 2)
+
+The plant moves the known `brace_left` 1, 3, 5, 8 or 12 cm into the gap (-y in the straight cells, +x in the turn
+cells) while the planners keep its map position; 8 gap cells, 10 seeds, three conditions (`g_maperr`: given, with the
+stop check, no perception; `p_maperr`: perceived, with the check; `p_maperr_nocheck`: perceived, without it). At 0 cm:
+the gap set, 20 seeds (`g_stop2`, `p_final`; without the check `p1`, checkpoint 1's runs on an older build without the
+substep contact count). Tables: `perception_stats.py maperror`, `occlusion` and `timing` (Task 10 review I4).
+
+| Offset | Given: reached / contact runs | Perceived with the check | Perceived without it | Smallest clearance given / perceived with the check (m) | Moved brace perceived (runs, with the check) |
+|---:|---:|---:|---:|---:|---:|
+| 0 cm | 155/160 / 0 | 155/160 / 0 | 155/160 / 0 | 0.032 / 0.032 | - |
+| 1 cm | 77/80 / 0 | 77/80 / 0 | 77/80 / 0 | 0.033 / 0.033 | 0 |
+| 3 cm | 77/80 / 0 | 77/80 / 0 | 77/80 / 0 | 0.017 / 0.017 | 2 |
+| 5 cm | 77/80 / 10 | 71/80 / 8 | 70/80 / 8 | -0.002 / -0.001 | 45 |
+| 8 cm | 60/80 / **54** | 39/80 / 0 | 38/80 / 0 | -0.007 / 0.020 | 80 |
+| 12 cm | 45/80 / **77** | 21/80 / 1 | 20/80 / 0 | -0.056 / -0.000 | 80 |
+
+- **Within the map tolerance (0.06 m) perception sees the error partly and late.** The moved brace's returns lie
+  mostly within the tolerance of its mapped box and are subtracted as known geometry. Up to 3 cm the three conditions
+  give the same counts and clearances (the brace perceived in 2 of 80 runs at 3 cm, after 48 and 75 s), and the gaps'
+  room (0.056-0.086 m in the tightest) absorbs the error. At 5 cm the brace got a box in 45 of 80 runs, late (13 of the
+  40 straight runs, median 21.5 s; 32 of the 40 turn runs, median 19.9 s, the earliest 6.1 s). Both conditions touch it
+  (at most 2 mm): given 10 runs, perceived 8. In the 5 straight contact runs it was never perceived; in the 3 turn
+  ones it was perceived late (about 23 s), and two of them touched only between the 50 Hz samples. Perceived, 6 more
+  runs fail to arrive than given (71 against 77): all 9 failures had the brace perceived, so the gap looked narrower.
+- **Beyond the tolerance perception corrects the map.** From 8 cm the moved brace is perceived in every run: 1 contact
+  run in 160 (12 cm, 0.2 mm) where the given condition touches in 54 of 80 (8 cm) and 77 of 80 (12 cm, up to 5.6 cm
+  deep). Fewer runs arrive (39 and 21 of 80 with the check, 38 and 20 without): the gap is narrower than the robot
+  needs and the planners stall or time out in front of it (driving on the map, the given condition fails 20 and 35 of
+  80 as well).
+- **The perceived contact at 12 cm** (`e3_gap_straight_4_me12` seed 7): the upper arm's collision geom touched the
+  brace (0.19 mm, at 77.3 s), just after the stop check found no room to stop for the upper arm against the brace. The
+  robot had barely moved since about 26 s (F2 infeasible), the check refused 257 cycles (about 5 s) between 63.9 and
+  80.1 s, and from about 88 s the robot stood until the timeout. The check's closest obstacle was the known brace at its
+  mapped position; the likely contact point is the part of the moved brace still within 0.06 m of its mapped box,
+  hidden by the same tolerance (not confirmed: the logs do not keep the perceived boxes' extents).
+- **The stop check** changes the curves little (with and without it they match) and does not in general shorten a
+  touch: contact samples with / without it in the five straight 5 cm contact runs were 58/29, 52/2260, 0/0 (substeps
+  only), 50/15 and 11/10.
+
+The map tolerance is a design value (about 3 sigma of the lidar's range noise, keeping known gaps at their exact room).
+The curve shows its price: a known box that is off by less than the tolerance is not corrected, so known geometry near
+tight passages must be accurate to within the passage's room. A measurement, not a gate (plan anti-goal 2).
+
+### The panel's shadow over the perceived runs (step 3)
+
+The final perceived sets (`p_final`, 20 seeds, with the check) and the map-error sets:
+
+| Set | Runs | Objects counted | Object-scans in range | Any corner in the shadow | Every corner and the centre |
+|---|---:|---:|---:|---:|---:|
+| statics | 100 | 120 | 53,336 | 396 (0.7%) | 0 |
+| beams | 160 | 160 | 61,984 | 509 (0.8%) | 0 |
+| workers | 60 | 60 | 30,046 | 520 (1.7%) | 0 |
+| stress (cut-in) | 20 | 20 | 7,618 | 494 (6.5%) | 0 |
+| maperror, with the check | 400 | 400 | 244,864 | 49,281 (20.1%) | 119 |
+| maperror, without it | 400 | 400 | 243,334 | 49,885 (20.5%) | 119 |
+
+An object-scan is one object in range in one scan. (The gap and door cells have no unknown obstacle and no worker.)
+In the level carry pose the shadow lies above the panel's plane: workers and unknown obstacles are rarely in it. An
+object standing on the floor cannot be hidden whole while the panel is above the sensor (the lidar sits about 0.39 m
+up, so the segments to its bottom corners pass below the panel): "never whole" holds by construction there. The moved gap brace stands at panel
+height beside the edge-on panel: one of its corners is in the shadow in a fifth of the scans, and it is hidden whole in
+6 of 400 runs per condition (2-95 scans), the 2026-11-03 deferral's case. None of those runs touched the brace, and
+no contact run had it hidden whole. Occlusion-aware planning stays deferred.
+
+### Timing and determinism
+
+- Perception p99 over all 1,360 perceived runs of this task: at most 13.7 ms a scan (budget 30 ms); the median of the
+  runs' p99 per set 3.3-7.0 ms; no run's p99 over the budget. Single scans: two went over 30 ms (59.7 and 31.8 ms, two
+  runs of `e3_gap_turn_2_me12` with the check); the slowest in the final sets was 27.9 ms.
+- The final perceived runs repeat the latest earlier runs of the same code paths frame for frame: the worker cells
+  (`p_workers6`, 60 of 60), the stress cell (`p_stress3`, 20 of 20) and the controls (`p_tracker6`, 146 of 146). In
+  those 146 control runs (of the 480 non-worker runs) the shadow count and the Task 9 review's fixes changed nothing.
+
+### Verification (step 5)
+
+- The full suites of the packages the phase touched (perception, routing, plant, mpc, medium, campaign) and the tools'
+  tests (468 passed, 2 skipped): one failure, `StopCheckQualification.CombinedBrakingWhileTheArmPushesTheBase`. Its
+  worker case (`v2_worker_stops_in_lane_nav` seed 15 at 74.62 s: a joint at 0.6 rad/s while turning at 0.165 rad/s,
+  the base nearly at rest) went stale with Task 8's D1-D3: no given worker run has that combination now
+  (`stack_extremes.py` on `g_workers_d`), and the given lattice runs keep it only in two r4 runs, which follow goal
+  scripts a cancel cannot hold. The case is dropped; that combination is not qualified now. The qualification keeps 7
+  cases, the plant's travel beyond the check's sweep at most 2.0 mm (tolerance 5 mm; Task 6b's table above lists the 8
+  measured then, 2.9 mm at most). The task-level suite runs since Task 8 had not included the
+  qualification binary.
+- The reference logs (the given condition): EQUAL x3 (`refcheck_t10`).
+
+### Problems, causes, resolutions (Task 10)
+
+| Problem | Cause | Resolution |
+|---|---|---|
+| The table tool failed on the host | a nested-quote f-string, which needs Python 3.12 (the host's python3 is 3.9) | f862e050 |
+| The map-error, shadow and timing tables came from a script outside the repository (review I4) | the analysis was written for the session | `perception_stats.py maperror`, `occlusion`, `timing` |
+| The records called perception as blind as the map at 5 cm and claimed 0 contacts from 8 cm (review I1, I2) | written before the per-run boxes and the 12 cm run were counted | corrected with the counts above |
+| The stop check was credited with shorter touches (review I3) | one pair of runs | all five pairs reported |
+| Two single scans over 30 ms went unreported (review M7) | only the runs' p99 was reported | the slowest scan in `timing` |
+| A stop-check qualification case failed in the full suites | Task 8's D1-D3 removed its moment from the worker cell; the task-level runs since did not include the qualification | the case dropped, the combination recorded as not qualified now |
+
+## Phase summary: RQ3 on the plant (2026-12-07)
+
+What the pipeline loses when the obstacles it was not told about come through the lidar. The given condition gets
+every scenario obstacle and mover as ground truth; the perceived condition gets the known map and the lidar
+([ADR 0022](../adr/0022-perceived-space-as-merged-voxel-boxes.md)). Both with the stop check, 20 seeds, realistic plant,
+5B's shipped defaults; perceived `p_final`, given `g_stop2`, `g_workers_stop2`, `g_stress2`.
+
+| Set | Given reached | Perceived reached | Contact runs given / perceived | Phantom boxes | Perception p99, worst (ms) |
+|---|---:|---:|---:|---:|---:|
+| statics (unknown static obstacles) | 100/100 | 99/100 | 0 / 0 | 0 | 13.7 |
+| beams (unknown overhead beams) | 160/160 | 160/160 | 0 / 0 | 0 | 5.2 |
+| gaps (nothing unknown) | 155/160 | 155/160 | 0 / 0 | 0 | 4.8 |
+| door (nothing unknown) | 54/60 | 54/60 | 0 / 0 | 0 | 7.6 |
+| workers (through the lidar) | 55/60 | 54/60 | 0 / 0 | 0 | 3.7 |
+| stress cut-in (reported) | 20/20 | 20/20 | 0 / **20** | 0 | 4.6 |
+
+- **The gates hold** (anti-goals 1-5): 0 contact runs in every gated set in both conditions, 0 phantom boxes, no set
+  significantly worse than given (Fisher's exact, one-sided), no ghost hold, the given condition's reference logs
+  EQUAL, perception's p99 within its budget.
+- **What perception costs:** one statics run (door then beam seed 9, a stall), one stopped-worker run (a timeout behind the
+  worker, the given condition's failure), and in the stress cell contact in every run: a worker cutting in at 1 m/s from
+  about 1 m reaches the robot before its track is born (the blind window: about 1 s for a new worker, 2 s for a new
+  static shape; checkpoint 3 ruling: reported as the measured limit).
+- **What perception gives:** obstacles the planners were not told about are avoided as if they had been (statics,
+  beams); a map that is wrong by more than its tolerance is corrected (map error from 8 cm: 1 contact run in 160, 0.2
+  mm, where the map alone touches in 54 and 77 of 80 runs); within the tolerance only partly and late.
+- **Open, for 5C:** the stopped worker's timeouts, the yielding worker's deadlock in the cut-in, a worker walking into
+  the robot. **Future work:** the blind window (candidates to the stop check, faster mover detection), occlusion-aware
+  planning, an ESDF from the same layer.
+- Thesis claim I-18 ("onboard lidar perception feeds whole-body collision avoidance in a known site with perceived
+  obstacles") is built and validated here on the plant; its status in `thesis/evidence/claims.csv` stays PLANNED for
+  the author to move.
