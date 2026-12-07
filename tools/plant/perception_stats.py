@@ -12,7 +12,18 @@ routes found blocked, and the validation audit's phantom boxes and detection del
 the stop check on (Task 7), its refusal episodes and those with an incident (no room to stop, or an intrusion).
 --gate prints what fails the phase's anti-goals (a contact run; a significant loss, p < 0.05; a phantom box) and exits
 1 when anything does. A contact run has a robot contact at a 50 Hz sample (plant_contacts) or at a physics substep
-between them (plant_substep_contacts, Task 6b); a run that did not record the substep count fails the gate.
+between them (plant_substep_contacts, Task 6b); a run that did not record the substep count fails the gate. --stress
+(the stress set): the perceived condition's contacts and losses are reported, not gated.
+
+Task 10:
+  python3 tools/plant/perception_stats.py maperror --condition LABEL=DIR ... [--zero LABEL=DIR ...]
+  python3 tools/plant/perception_stats.py occlusion --set LABEL=DIR ...
+  python3 tools/plant/perception_stats.py timing --set LABEL=DIR ...
+
+maperror: the map-error curve per offset (the maperror cells' _me<cm> suffix) and condition; --zero gives a
+condition's runs at 0 cm (the gap set). occlusion: per set, the object-scans with any corner and with every corner and
+the centre in the panel's shadow (the audit's occlusion counts) and the objects hidden whole. timing: per set, the
+worst and median run p99 and the slowest single scan, against the budget.
 """
 import argparse
 import json
@@ -182,10 +193,96 @@ def gate(table, stress=False):
 
 
 def timing(perceived_dir):
-    """The timing gate's numbers over a set's perceived runs: the worst run's p99 and the runs over the budget."""
-    stats = [r["perception_stats"] for runs in summaries(perceived_dir).values() for r in runs if "perception_stats" in r]
+    """The timing gate's numbers over a set's perceived runs: the worst run's p99, the runs over the budget, the median
+    of the runs' p99, and (Task 10 review M7) the slowest single scan and the runs with any scan over the budget."""
+    stats = [r["perception_stats"] for runs in summaries(perceived_dir).values() for r in runs if r and "perception_stats" in r]
     return {"runs": len(stats), "ms_p99_worst": max((s["ms_p99"] for s in stats), default=None),
-            "over_budget_runs": sum(s["ms_p99"] > BUDGET_MS for s in stats)}
+            "over_budget_runs": sum(s["ms_p99"] > BUDGET_MS for s in stats),
+            "ms_p99_median": statistics.median(s["ms_p99"] for s in stats) if stats else None,
+            "ms_max_worst": max((s.get("ms_max", 0.0) for s in stats), default=None),
+            "slow_scan_runs": sum(s.get("ms_max", 0.0) > BUDGET_MS for s in stats)}
+
+
+MAP_ERROR_CELL = re.compile(r"_me(?P<cm>\d+)$")
+
+
+def map_error_rows(conditions, zero=None):
+    """Perception plan Task 10, the map-error curve. `conditions`: {label: a maperror set's directory}, whose cells end in
+    _me<cm> (the known box moved that many centimetres); `zero`: {label: directory} at 0 cm (the gap set). Per offset and
+    condition, in the labels' order: runs, reached, contact runs (and those in straight cells), the smallest plant
+    clearance and its median, the stop episodes, and the runs in which the moved box got a perceived box (None: no audit,
+    the given condition). A run without a summary counts, not reached."""
+    order = list(conditions) + [label for label in (zero or {}) if label not in conditions]
+    groups = {}
+    for label, directory in (zero or {}).items():
+        groups[(0, label)] = [r for runs in summaries(directory).values() for r in runs]
+    for label, directory in conditions.items():
+        for cell, runs in summaries(directory).items():
+            m = MAP_ERROR_CELL.search(cell)
+            if m:
+                groups.setdefault((int(m.group("cm")), label), []).extend(runs)
+    out = []
+    for (cm, label) in sorted(groups, key=lambda k: (k[0], order.index(k[1]))):
+        runs = groups[(cm, label)]
+        done = [r for r in runs if r]
+        touched = [r for r in done if contact(r)]
+        clear = [r["plant_min_clearance_m"] for r in done if r.get("plant_min_clearance_m") is not None]
+        audits = [r["perception_audit"] for r in done if "perception_audit" in r]
+        boxed = None
+        if audits:
+            boxed = sum(1 for a in audits if any(v is not None for v in (a.get("first_box_s") or {}).values()))
+        out.append({"cm": cm, "condition": label, "runs": len(runs), "reached": sum(1 for r in done if r["reached"]),
+                    "contact_runs": len(touched), "contact_straight": sum(1 for r in touched if "straight" in r["cell"]),
+                    "clearance_min": min(clear, default=None),
+                    "clearance_median": statistics.median(clear) if clear else None,
+                    "stop_episodes": sum((r.get("stop_check") or {}).get("episodes", 0) for r in done), "boxed": boxed})
+    return out
+
+
+def map_error_markdown(rows):
+    fmt = lambda x: "-" if x is None else f"{x:.3f}"
+    lines = ["| Offset (cm) | Condition | Reached | Contact runs (straight cells) | Smallest clearance, median (m) | "
+             "Stop episodes | Moved box perceived (runs) |", "|---:|---|---:|---:|---:|---:|---:|"]
+    for r in rows:
+        lines.append(f"| {r['cm']} | {r['condition']} | {r['reached']}/{r['runs']} | {r['contact_runs']} "
+                     f"({r['contact_straight']}) | {fmt(r['clearance_min'])}, {fmt(r['clearance_median'])} | "
+                     f"{r['stop_episodes']} | {'-' if r['boxed'] is None else r['boxed']} |")
+    return "\n".join(lines)
+
+
+def occlusion_rows(sets):
+    """Perception plan Task 10, the panel's shadow per set ({label: directory}): runs, objects counted, object-scans in
+    range, those with any corner and with every corner and the centre in the shadow (summed over the runs' audits), and
+    the objects hidden whole: [(cell, object, runs, object-scans)]."""
+    out = []
+    for label, directory in sets.items():
+        runs = [r for rs in summaries(directory).values() for r in rs if r and "perception_audit" in r]
+        row = {"set": label, "runs": len(runs), "objects": 0, "scans": 0, "any": 0, "all": 0, "whole": {}}
+        for r in runs:
+            for name, o in r["perception_audit"].get("occlusion", {}).items():
+                row["objects"] += 1
+                row["scans"] += o["scans"]
+                row["any"] += o["any_corner"]
+                row["all"] += o["all_corners"]
+                if o["all_corners"]:
+                    runs_scans = row["whole"].setdefault((r["cell"], name), [0, 0])
+                    runs_scans[0] += 1
+                    runs_scans[1] += o["all_corners"]
+        row["whole"] = [(cell, name, n, k) for (cell, name), (n, k) in sorted(row["whole"].items())]
+        out.append(row)
+    return out
+
+
+def occlusion_markdown(rows):
+    share = lambda k, n: f"{k} ({100.0 * k / n:.1f}%)" if n else str(k)
+    lines = ["| Set | Runs | Objects counted | Object-scans in range | Any corner in the shadow | Every corner and the centre |",
+             "|---|---:|---:|---:|---:|---:|"]
+    for r in rows:
+        lines.append(f"| {r['set']} | {r['runs']} | {r['objects']} | {r['scans']} | {share(r['any'], r['scans'])} | {r['all']} |")
+    for r in rows:
+        for cell, name, n, k in r["whole"]:
+            lines.append(f"hidden whole ({r['set']}): {cell} {name}: {n} run(s), {k} object-scans")
+    return "\n".join(lines)
 
 
 def markdown(table):
@@ -232,7 +329,27 @@ def main(argv=None):
     t.add_argument("--gate", action="store_true")
     t.add_argument("--stress", action="store_true",
                    help="the stress set: the perceived condition's contacts and losses are reported, not gated")
+    pair = lambda text: tuple(text.split("=", 1)) if "=" in text else (text, text)
+    m = sub.add_parser("maperror", help="the map-error curve (plan Task 10)")
+    m.add_argument("--condition", action="append", type=pair, required=True, metavar="LABEL=DIR")
+    m.add_argument("--zero", action="append", type=pair, default=[], metavar="LABEL=DIR",
+                   help="a condition's runs at 0 cm (the gap set)")
+    o = sub.add_parser("occlusion", help="the panel's shadow per set (plan Task 10)")
+    o.add_argument("--set", action="append", type=pair, required=True, metavar="LABEL=DIR")
+    tm = sub.add_parser("timing", help="perception time per set (plan Task 10)")
+    tm.add_argument("--set", action="append", type=pair, required=True, metavar="LABEL=DIR")
     args = ap.parse_args(argv)
+    if args.step == "maperror":
+        print(map_error_markdown(map_error_rows({k: ROOT / v for k, v in args.condition},
+                                                {k: ROOT / v for k, v in args.zero})))
+        return 0
+    if args.step == "occlusion":
+        print(occlusion_markdown(occlusion_rows({k: ROOT / v for k, v in args.set})))
+        return 0
+    if args.step == "timing":
+        for label, directory in args.set:
+            print(f"{label}: {timing(ROOT / directory)}")
+        return 0
     table = rows(ROOT / args.given, ROOT / args.perceived)
     print(markdown(table))
     print(f"\ntiming: {timing(ROOT / args.perceived)} (budget {BUDGET_MS} ms a scan)")

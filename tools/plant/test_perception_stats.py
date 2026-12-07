@@ -8,11 +8,11 @@ import plant_stream as ps
 
 
 def write(root, name, cell, reached, contacts=0, stalled=False, timed_out=False, time_s=40.0, stats=None, audit=None,
-          script_success=None, substep_contacts=0, stop_check=None):
+          script_success=None, substep_contacts=0, stop_check=None, clearance=0.05):
     d = root / name
     d.mkdir(parents=True)
     summary = {"cell": cell, "reached": reached, "plant_contacts": contacts, "stalled": stalled, "timed_out": timed_out,
-               "time_s": time_s, "plant_min_clearance_m": 0.05}
+               "time_s": time_s, "plant_min_clearance_m": clearance}
     if substep_contacts is not None:  # None: a run from before the substep count (perception plan Task 6b)
         summary["plant_substep_contacts"] = substep_contacts
     if script_success is not None:
@@ -91,7 +91,8 @@ def test_p99_over_scans_and_the_script_counts(tmp_path):
     write(perceived, "d-s1", "d", True, script_success=False, stats={"scans": 10, "ms_p99": 31.5, "boxes_max": 0})
     row = pst.rows(given, perceived)[0]
     assert row["perceived"] == (0, 1) and row["not_reached"] == {"script": 1}
-    assert pst.timing(perceived) == {"runs": 1, "ms_p99_worst": 31.5, "over_budget_runs": 1}
+    t = pst.timing(perceived)
+    assert (t["runs"], t["ms_p99_worst"], t["over_budget_runs"]) == (1, 31.5, 1)
 
 
 def test_a_cell_missing_on_one_side_is_reported(tmp_path):
@@ -239,3 +240,53 @@ def test_the_workers_table_and_the_ghost_gate(tmp_path):
     assert "| w | 0.050 / 0.110 | 0.12 | 0.60 | 1 | 1 | 2, 0.80 | 1 | 1.20 |" in pst.markdown([row])
     write(perceived / "static", "s-s1", "s", True, audit={"phantom_boxes": 0})
     assert pst.rows(given, perceived / "static")[0]["workers"] is None
+
+
+def test_the_map_error_curve_by_offset_and_condition(tmp_path):
+    # perception plan Task 10: per offset (the cells' _me<cm>) and condition, in the labels' order, with the 0 cm runs
+    # of the gap set; a contact between the samples counts; the runs where the moved box got a perceived box (none for
+    # the given condition, which has no audit). Mutants: substep contacts not counted; offsets mixed; the boxed count
+    # from any run
+    given, perceived, zero = tmp_path / "given", tmp_path / "perceived", tmp_path / "zero"
+    write(zero, "gap_straight_1-s1", "gap_straight_1", True, clearance=0.03)
+    write(given, "gap_straight_1_me05-s1", "gap_straight_1_me05", True, contacts=4, clearance=-0.002)
+    write(given, "gap_turn_1_me05-s1", "gap_turn_1_me05", True, substep_contacts=2, clearance=0.0)
+    write(given, "gap_straight_1_me08-s1", "gap_straight_1_me08", False, contacts=9, clearance=-0.007)
+    write(perceived, "gap_straight_1_me05-s1", "gap_straight_1_me05", True, contacts=1, clearance=-0.001,
+          audit={"first_box_s": {"brace_left": None}}, stop_check={"episodes": 1, "incident_episodes": 0})
+    write(perceived, "gap_turn_1_me05-s1", "gap_turn_1_me05", False, clearance=0.021,
+          audit={"first_box_s": {"brace_left": 19.9}}, stop_check={"episodes": 3, "incident_episodes": 0})
+    write(perceived, "gap_straight_1_me08-s1", "gap_straight_1_me08", False, clearance=0.02,
+          audit={"first_box_s": {"brace_left": 2.3}}, stop_check={"episodes": 5, "incident_episodes": 0})
+    rows = pst.map_error_rows({"given": given, "perceived": perceived}, {"given": zero})
+    assert [(r["cm"], r["condition"]) for r in rows] == [(0, "given"), (5, "given"), (5, "perceived"), (8, "given"),
+                                                        (8, "perceived")]
+    five_given, five_perceived = rows[1], rows[2]
+    assert (five_given["contact_runs"], five_given["contact_straight"], five_given["boxed"]) == (2, 1, None)
+    assert (five_perceived["reached"], five_perceived["contact_runs"], five_perceived["boxed"]) == (1, 1, 1)
+    assert five_perceived["clearance_min"] == -0.001 and five_perceived["stop_episodes"] == 4
+    assert "| 5 | perceived | 1/2 | 1 (1) | -0.001, 0.010 | 4 | 1 |" in pst.map_error_markdown(rows)
+
+
+def test_the_shadow_counts_per_set_and_the_objects_hidden_whole(tmp_path):
+    # Task 10: object-scans summed over the runs' audits, and per (cell, object) the runs and object-scans hidden whole.
+    # Mutants: the every-corner count from the any-corner one; the whole list not per object
+    d = tmp_path / "set"
+    write(d, "a-s1", "a", True, audit={"occlusion": {"brace": {"scans": 100, "any_corner": 20, "all_corners": 3},
+                                                     "worker": {"scans": 50, "any_corner": 5, "all_corners": 1}}})
+    write(d, "a-s2", "a", True, audit={"occlusion": {"brace": {"scans": 100, "any_corner": 10, "all_corners": 0}}})
+    row = pst.occlusion_rows({"maperror": d})[0]
+    assert (row["runs"], row["objects"], row["scans"], row["any"], row["all"]) == (2, 3, 250, 35, 4)
+    assert row["whole"] == [("a", "brace", 1, 3), ("a", "worker", 1, 1)]
+    text = pst.occlusion_markdown([row])
+    assert "| maperror | 2 | 3 | 250 | 35 (14.0%) | 4 |" in text and "hidden whole (maperror): a brace: 1 run(s), 3" in text
+
+
+def test_timing_reports_the_slowest_single_scan(tmp_path):
+    # Task 10 review M7: a run whose p99 is in budget can still have single scans over it. Mutant: ms_max not read
+    d = tmp_path / "set"
+    write(d, "a-s1", "a", True, stats={"ms_p99": 4.0, "ms_max": 59.7})
+    write(d, "a-s2", "a", True, stats={"ms_p99": 6.0, "ms_max": 9.0})
+    t = pst.timing(d)
+    assert (t["ms_p99_worst"], t["over_budget_runs"], t["ms_max_worst"], t["slow_scan_runs"]) == (6.0, 0, 59.7, 1)
+    assert t["ms_p99_median"] == 5.0
