@@ -1579,6 +1579,8 @@ like-for-like numbers; the entries stay as the record of what changed.
 | 2026-12-01 | Perception Task 1: with generated (lattice) routes the route planner's map includes the scenario's obstacles inside its 0.02-0.60 m band (given: all; perceived: the known ones); scenario obstacles may carry `known: false` (ignored by the given condition, the ROS nodes and Unity) | lattice runs of scenarios with obstacles in that band (`v2_gate_right_swing_nav`, `v2_door_then_beam_nav`, `v2_unknown_pallet_nav` given); other runs and the reference logs byte for byte unchanged ([perception results](experiments/perception/results.md) "Comparability log") | provisional |
 | 2026-12-05/06 | Perception Task 7 and checkpoint 2: the whole-body stop check on every command (`plant_campaign --stop-check`, off unless passed; the hold's room after the transport delay, B5's adapted turn map) | runs with the switch; given with it against without: reached equal in every cell of statics, beams, gaps and door; runs without it unchanged | provisional |
 | 2026-12-06 | Perception Task 8 (D1-D3): F2 places movers where they are when the robot arrives at the nominal speed; F2's passage logic sees the static geometry only; movers are predicted at most 2 s ahead, then held | every run with movers (the given worker cells: the stopping worker 12/20 -> 15/20, 0 contacts); runs without movers and the reference logs byte for byte unchanged | provisional |
+| 2026-12-04 | Perception Task 6b step 3a (29e12b73): the robot model's self-contact pairs (the panel and the arm links against the arm and the base, in robot.xml and robot_wheels.xml) | every plant run: a self-contact now collides and counts in plant_contacts and plant_substep_contacts (none in the recorded runs: the smallest self clearance 4.9 cm); added after the whole-branch review's I7 | provisional |
+| 2026-12-04/05 | Perception Task 6b steps 1b-1e (d65b6f50, a485a155, cff3c27d): the route search's refusal retries spare the start's marks (Leg::retry), the adoption connector is checked directly within 1 mm, the blocked connectors capped | lattice runs with a refusal retry or a connector, given and perceived; the reference logs EQUAL; added after the whole-branch review's I7 | provisional |
 
 # 11. Decision/benchmark log template
 
@@ -1891,9 +1893,11 @@ Important: the records' 5 cm and 8 cm claims, the stop check's touches, the tabl
 records and `perception_stats.py`.
 Keep old variant as baseline? n/a (measurements; the given condition's reference logs EQUAL).
 Follow-up: 5C (the stopped worker's timeouts, the yielding worker's deadlock in the cut-in, a worker walking into the
-robot); future work: the blind window, occlusion-aware planning, an ESDF from the same layer. Thesis claim I-18 is
-built and validated on the plant; its status stays PLANNED for the author to move. The whole-branch review is the
-user's (another agent), then the merge on the user's word.
+robot); future work: the blind window, occlusion-aware planning, an ESDF from the same layer, the stop check's worst
+calls against the 20 ms period. Thesis claim I-18 is built and validated on the plant; its status stays PLANNED for the
+author to move. The whole-branch review (2 Critical, 8 Important, 10 Minor) is fixed (2655631c..9ff1b968; results.md
+"The whole-branch review"): the reruns change no outcome and the controls repeat frame for frame. The merge on the
+user's word.
 References: [perception results](experiments/perception/results.md) "Task 10", "Phase summary"; ADR 0022.
 
 ## 2026-12-06 - Perception Task 9 (checkpoint 3): workers through the lidar

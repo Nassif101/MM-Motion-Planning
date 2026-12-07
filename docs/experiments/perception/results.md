@@ -975,8 +975,9 @@ no contact run had it hidden whole. Occlusion-aware planning stays deferred.
 
 ### Verification (step 5)
 
-- The full suites of the packages the phase touched (perception, routing, plant, mpc, medium, campaign) and the tools'
-  tests (468 passed, 2 skipped): one failure, `StopCheckQualification.CombinedBrakingWhileTheArmPushesTheBase`. Its
+- The full suites of the packages the phase touched (perception, routing, plant, mpc, medium, campaign; the navigation
+  package, whose scenario test failed, was left out: the whole-branch review's C1, below) and the tools' tests (468
+  passed, 2 skipped): one failure, `StopCheckQualification.CombinedBrakingWhileTheArmPushesTheBase`. Its
   worker case (`v2_worker_stops_in_lane_nav` seed 15 at 74.62 s: a joint at 0.6 rad/s while turning at 0.165 rad/s,
   the base nearly at rest) went stale with Task 8's D1-D3: no given worker run has that combination now
   (`stack_extremes.py` on `g_workers_d`), and the given lattice runs keep it only in two r4 runs, which follow goal
@@ -1029,3 +1030,46 @@ every scenario obstacle and mover as ground truth; the perceived condition gets 
 - Thesis claim I-18 ("onboard lidar perception feeds whole-body collision avoidance in a known site with perceived
   obstacles") is built and validated here on the plant; its status in `thesis/evidence/claims.csv` stays PLANNED for
   the author to move.
+
+## The whole-branch review (2026-12-07)
+
+An independent review of the whole branch (`6bc7f2f7..53b81264`) found 2 Critical, 8 Important and 10 Minor items and
+checked the records' numbers against the runs (they match). Re-graded by effect and fixed test-first (each fix's test
+fails on its mutant unless said):
+
+| Item | Finding | Resolution |
+|---|---|---|
+| C1 | The navigation suite failed (24 V2 scenarios, the test expected 23); `plan-expectations.yaml` missed the two new scenarios; Task 10's verification had left the navigation package out | 2655631c |
+| C2 (re-graded Important, latent) | The stop check's cull skipped a mover's samples, so D4's entry times were interpolated across the skipped span and its last distance was a bound | movers measured at every sample (a25d8a70); not reproduced in about 20,000 targeted D4 comparisons, so the new test guards the invariance without catching the old mechanism |
+| I1 | The stop check never swept the panel against the base; one trace for every self link | the panel-base pair and a trace per pair (0c29d002); the arm links against the base deferred (not in B5's model; the smallest self clearance in every run 4.9 cm) |
+| I2 | A static record's overlap could take a confirmed track's detection; a passer-by could link to a post's spot and hand it back | claims before the records; the link needs a first offset below 0.2 m; records kept while referred to (0ee63a2f) |
+| I3 | Seen free in one scan, over a short object's top; the near-field height fell to 0; a candidate hidden 0.6 s lost its confirmation; the window's rounding | two scans, the core to the highest return, a 0.35 m floor, candidates kept 1.0 s, the tolerance (0ee63a2f) |
+| I4 | Settings that are not finite passed the checks | refused; the yaw travel summed per sample (a25d8a70); the hold's early exit documented as conservative |
+| I5 | A goal ending on its route's start part left the search's cells cleared in a still scene | given back when the goal ends (8522028a) |
+| I6 | The campaign package did not export its perception dependency | b8341c70 |
+| I7 | Default-path changes missing from the comparability log; the stop check's time not reported | the rows added (roadmap); the time below |
+| I8 | Three tools missed contacts between the samples; the stats tool's legacy and script edges; the demo server's refused-log handling | 41583bd6 (tools), f3e0b26d (the demo server; untested: its logs are numbered, so a refusing path cannot be named) |
+| M1 | With a perception feed the plant could still write the movers' ground truth | 2ec3a8fe |
+| M2-M10 | The self-filter's corner shape (not changed: it would change the 0.10 m ruling's geometry), edges unreachable from the session, the Hello's condition keys, stale tests and comments, dead code | recorded with the reasons; stale comments corrected (9ff1b968); dead code: the user's call |
+
+**The reruns** (the cells the fixes can change, and a control):
+
+| Set | Runs | Logs equal to before the fixes | Outcome changes |
+|---|---:|---:|---:|
+| Given worker cells and the stress cell, with the check (`g_workers_stop3`, `g_stress3`) | 80 | 80 | 0 |
+| Perceived worker cells and the stress cell (`p_workers7`, `p_stress4`) | 80 | 54 | 0 |
+| Perceived control: statics 100, beams 40, gaps 3, door 3 (`p_control`, against `p_final`) | 146 | 146 | 0 |
+| Given control with the check: statics 25, beams 24, gaps 6, door 6 (`g_control`, against `g_stop2`) | 61 | 61 | 0 |
+
+- The stop check's fixes change no given run; the tracker's change 26 perceived runs with workers in their details, no
+  outcome. The controls repeat frame for frame, so the other sets' runs and the phase summary stand.
+- The rerun worker and stress cells: the same reached counts, clearances and gates as the phase summary; the stopped
+  worker's track error p95 is 0.333 m in one run (seed 17; 0.193 before, its mean 0.069 m unchanged), the median over
+  the runs 0.087 m (0.083).
+- The reference logs: EQUAL x3 (`refcheck_wbr`). The full suites of the packages the phase touched, navigation included:
+  perception 95 (1 skipped), routing 7, plant 142, mpc 589 (6 skipped), medium 306, campaign 346 (18 skipped),
+  navigation 207, the tools 471 (2 skipped); no failure.
+- **The stop check's time** (the review's I7; not reported before): its p99 a run in the final perceived sets is at
+  most 20.05 ms (the beam cells; median 1.7-5.3 ms per set), its slowest single call 38.35 ms; in the given beam cells
+  (`g_stop2`) the slowest call was 67 ms. B5's control period is 20 ms: the check's worst calls exceed it on this
+  laptop. Phase 6 measures timing; the cull and a cheaper sweep are the levers.
