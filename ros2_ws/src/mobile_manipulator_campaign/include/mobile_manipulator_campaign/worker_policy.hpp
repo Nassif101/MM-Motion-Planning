@@ -49,6 +49,7 @@ struct PolicyOutput
   std::set<std::string> still;     // the standing workers, in the way or not (F2: stop boxes and slow zones)
   bool blocks_changed = false;     // the session rebuilds the worker layer and re-plans
   bool blocked_event = false;      // once per blocked episode: wait_s passed and the search found no route
+  bool resume = false;             // the workers a long way round was taken for have all left (detour_taken)
 };
 
 // True when the axis-aligned box (centre, half extents) meets the band of half-width `band_half_m` around `route`
@@ -68,6 +69,10 @@ public:
   bool may_adopt(double route_length_m, double blocked_remainder_m, double t) const;
   void no_route(double t);  // the search found nothing: "blocked" at wait_s (cleared when the blocks change)
   void route_found();       // a later search found a route: no "blocked" for it
+  // The session took a long way round because of the blocks there are now. PolicyOutput::resume is set in the update
+  // in which the last of their workers is seen clear of the place it stood (it left: the short way may be open again,
+  // design G2). A worker that only shifts, or is reported no more (out of the lidar's view), has not been seen to leave.
+  void detour_taken();
   void new_goal();          // blocks, timers and episodes restart; the stillness history stays
   void reset();             // everything clears
   // A standing worker is in the way of the route the robot is on, as of the last update.
@@ -77,6 +82,7 @@ private:
   struct State
   {
     bool still = false, blocking = false;
+    bool in_way = false;  // in the way of the route ahead at the last update (blocking: at any update since it stood)
     double slow_since = -1.0, fast_since = -1.0;  // -1: not running
     Eigen::Vector2d spot = Eigen::Vector2d::Zero();  // where it came to stand
     Eigen::Vector2d half = Eigen::Vector2d::Zero();
@@ -89,9 +95,29 @@ private:
   mobile_manipulator_medium::WorkerConfig config_;
   std::map<std::string, State> workers_;
   std::set<std::string> last_blocks_;
+  std::map<std::string, RouteBlock> detour_blocks_;  // the blocks a long way round was taken for (empty: none)
   double blocked_since_ = -1.0;  // the blocked episode's start (-1: none)
   double last_active_ = -1.0;    // the last update with a block in the way
   double last_t_ = -std::numeric_limits<double>::infinity();
   bool active_ = false, no_route_ = false, event_sent_ = false;
+};
+
+// The whole-branch review's I2: one "blocked" report per wait. Two things ask for one: the policy (no route for
+// wait_s while a worker blocks the way) and a hold for a worker in the stepper that has lasted wait_s (a route still
+// tracked: the search has nothing to say). A hold, or a wait, interrupted for no longer than grace_s is one and the
+// same (a hold given up for a cycle restarted the count before, and two reports could follow each other).
+class BlockedReport
+{
+public:
+  BlockedReport(double wait_s, double grace_s) : wait_s_(wait_s), grace_s_(grace_s) {}
+  // Each cycle. held: the stepper held for a worker; waiting: that, or the policy has a worker in the way;
+  // policy_event: the policy's own report came this cycle. True: report "blocked" now.
+  bool update(double t, bool held, bool waiting, bool policy_event);
+  void reset() { *this = BlockedReport(wait_s_, grace_s_); }
+
+private:
+  double wait_s_, grace_s_;
+  double hold_since_ = -1.0, hold_last_ = -1.0, waiting_last_ = -1.0;  // -1: none
+  bool reported_ = false;
 };
 }  // namespace mobile_manipulator_campaign

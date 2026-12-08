@@ -127,6 +127,7 @@ PolicyOutput WorkerPolicy::update(const PolicyInput & in)
     const bool meets = ahead_of_start(in.route_ahead, s.spot) &&
                        meets_route_band(in.route_ahead, s.spot, s.half + Eigen::Vector2d::Constant(c.clearance_m), c.band_half_m, c.reach_m);
     s.blocking = s.blocking || meets;
+    s.in_way = meets;
     active = active || meets;
   }
   // a worker absent from the input (a track ended, a standing detection withdrawn, a mover gone stale) is forgotten:
@@ -140,6 +141,26 @@ PolicyOutput WorkerPolicy::update(const PolicyInput & in)
     out.blocks.push_back({name, s.spot, s.half + Eigen::Vector2d::Constant(c.clearance_m)});
   }
   out.blocks_changed = names != last_blocks_;
+  // the whole-branch review's I3 (design G2): the robot is on a long way round because of these blocks; when the last
+  // of their workers is seen clear of the place it stood (outside its block's box), the short way may be open again:
+  // the session plans again from where the robot is. Not for less: a worker half hidden once the robot has turned
+  // away shifts by its visible part (its block lifts and comes back), and one that is reported no more (out of the
+  // lidar's view) was not seen to leave: then the long way is kept, for good
+  if (!detour_blocks_.empty()) {
+    bool unseen = false;
+    for (auto it = detour_blocks_.begin(); it != detour_blocks_.end();) {
+      const auto w = std::find_if(in.workers.begin(), in.workers.end(),
+                                  [&](const mobile_manipulator_medium::Worker & worker) { return worker.name == it->first; });
+      if (w == in.workers.end()) {
+        unseen = true;
+        break;
+      }
+      const bool clear = ((w->center - it->second.center).cwiseAbs().array() > it->second.half.array()).any();
+      it = clear && !names.count(it->first) ? detour_blocks_.erase(it) : std::next(it);
+    }
+    if (unseen) detour_blocks_.clear();
+    else out.resume = detour_blocks_.empty();
+  }
   last_blocks_ = std::move(names);
   if (out.blocks_changed) no_route_ = false;  // the session searches again on the changed map
   // The blocked episode: from the first cycle a block is in the robot's way to the first gap longer than still_s
@@ -172,11 +193,20 @@ void WorkerPolicy::no_route(double) { no_route_ = active_; }
 
 void WorkerPolicy::route_found() { no_route_ = false; }
 
+void WorkerPolicy::detour_taken()
+{
+  detour_blocks_.clear();
+  // the workers in the way now, not one passed beside earlier on this goal that still stands (the review of the fix)
+  for (const auto & [name, s] : workers_)
+    if (s.blocking && s.in_way) detour_blocks_[name] = {name, s.spot, s.half + Eigen::Vector2d::Constant(config_.clearance_m)};
+}
+
 void WorkerPolicy::new_goal()
 {
   // the blocks are made anew for the new goal's route on the next update; last_blocks_ stays, so that update reports
   // a block the new route no longer meets as a change (the session's worker layer drops it)
   for (auto & [name, s] : workers_) s.blocking = false;
+  detour_blocks_.clear();
   active_ = false;
   blocked_since_ = last_active_ = -1.0;
   no_route_ = event_sent_ = false;
@@ -188,5 +218,23 @@ void WorkerPolicy::reset()
   last_blocks_.clear();
   last_t_ = -std::numeric_limits<double>::infinity();
   new_goal();
+}
+
+bool BlockedReport::update(double t, bool held, bool waiting, bool policy_event)
+{
+  constexpr double kEps = 1e-9;
+  if (held) {
+    if (hold_since_ < 0.0) hold_since_ = t;
+    hold_last_ = t;
+  } else if (hold_since_ >= 0.0 && t - hold_last_ > grace_s_ + kEps) {
+    hold_since_ = -1.0;
+  }
+  if (waiting) waiting_last_ = t;
+  else if (reported_ && t - waiting_last_ > grace_s_ + kEps) reported_ = false;  // that wait is over
+  const bool due = policy_event || (held && t - hold_since_ >= wait_s_ - kEps);
+  if (!due || reported_) return false;
+  reported_ = true;
+  waiting_last_ = t;
+  return true;
 }
 }  // namespace mobile_manipulator_campaign

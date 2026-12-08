@@ -2150,12 +2150,14 @@ struct WorkerRun
     return std::numeric_limits<double>::quiet_NaN();
   }
 };
-// Runs `s` until its goal ends or `limit_s`; every event.
+// Runs `s` until its goal ends or `limit_s`; every event. (advance() is false for the one tick in which the executor
+// ends a leg of the route: the plant did not step, the next tick drives on. Three such ticks running: nothing runs.)
 void run_until(mmc::Session & s, double limit_s, std::vector<json> & events)
 {
-  bool ended = false, more = true;
-  while (s.time() < limit_s && !ended && more) {
-    more = s.advance();
+  bool ended = false;
+  int idle = 0;
+  while (s.time() < limit_s && !ended && idle < 3) {
+    idle = s.advance() ? 0 : idle + 1;
     for (auto & e : s.take_events()) {
       const std::string name = e.at("event");
       ended |= name == "goal_reached" || name == "failed" || name == "timeout";
@@ -2225,6 +2227,42 @@ TEST(Session, HallwayWorkerWhoStaysDetoursOrReportsBlocked)
   if (blocked == 1) EXPECT_GE(r.first("blocked"), first_block + 10.0 - 0.05);
   if (detours >= 1) EXPECT_GE(p.at("first_detour_s").get<double>(), first_block + 10.0 - 0.05);
   EXPECT_GE(r.summary.at("worker_stats").front().at("min_robot_m").get<double>(), 0.3);
+}
+
+TEST(Session, HallwayWorkerClearOfTheDoorIsPassedTheLongWay)
+{
+  // The whole-branch review's I7: G1 step 3 driven to its end. The worker stands for good at the C1 junction, clear of
+  // R4's door (the stays cell's worker closes the door with its clearance, so no long way exists there). After the
+  // 10 s the robot turns back down C1, takes the spine, door B and the east bay, and reaches R4 from the east: the long
+  // way, nothing before the 10 s, no contact, never closer to the worker than its clearance allows
+  const WorkerRun r = run_worker_goal("v2_worker_hallway_detour_nav", 420.0);
+  const json & p = r.summary.at("worker_policy");
+  EXPECT_GE(p.at("detours").get<long>(), 1) << p.dump();
+  EXPECT_EQ(r.count("goal_reached"), 1) << (r.events.empty() ? std::string("no event") : r.events.back().dump());
+  EXPECT_EQ(r.count("failed"), 0);
+  EXPECT_EQ(r.summary.at("plant_contacts").get<long>(), 0);
+  EXPECT_GE(p.at("first_detour_s").get<double>(), p.at("first_block_s").get<double>() + 10.0 - 0.05);
+  EXPECT_GE(r.summary.at("worker_stats").front().at("min_robot_m").get<double>(), 0.3);
+}
+
+TEST(Session, OnTheLongWayAPerceivedWorkerBehindTheRobotIsNoReasonToTurnBack)
+{
+  // The same cell through the lidar. Once the robot has turned away, the track of the worker (standing for good) is
+  // half hidden behind the robot and wanders up to 0.8 m: no evidence that the worker left. The long way is kept: one
+  // long way, no turning back, the goal reached, no contact. Seen failing with the re-plan of G2 acted on in this
+  // condition too: the robot turned back to the worker twice (3 long ways, 2 re-plans, 35 s later at the goal)
+  auto c = worker_cell(true);
+  c.lidar = true;
+  c.perception = mmc::PerceptionCondition::Perceived;
+  mmc::Session s(c);
+  s.reset("v2_worker_hallway_detour_nav", "", std::nullopt, 1);
+  WorkerRun r;
+  run_until(s, 420.0, r.events);
+  const json p = s.summary().at("worker_policy");
+  EXPECT_EQ(p.at("detours").get<long>(), 1) << p.dump();
+  EXPECT_EQ(p.at("resumes").get<long>(), 0) << p.dump();
+  EXPECT_EQ(r.count("goal_reached"), 1) << (r.events.empty() ? std::string("no event") : r.events.back().dump());
+  EXPECT_EQ(s.summary().at("plant_contacts").get<long>(), 0);
 }
 
 TEST(Session, WorkerOnTheGoalHoldsAndReportsBlocked)
@@ -2311,4 +2349,90 @@ TEST(Session, TheLongWayIsHeldBackUntilTheWaitEnds)
   EXPECT_EQ(p.at("blocked_events").get<long>(), 0);
   EXPECT_GE(p.at("first_detour_s").get<double>(), p.at("first_block_s").get<double>() + 10.0 - 0.05);
   EXPECT_LT(p.at("first_detour_s").get<double>(), p.at("first_block_s").get<double>() + 16.0);
+}
+
+// ---- Phase 5C, the whole-branch review ----
+namespace
+{
+// The installed medium.yaml with `from` replaced by `to`, as a file of its own.
+std::string medium_config_with(const std::string & name, const std::string & from, const std::string & to)
+{
+  std::ifstream in(ament_index_cpp::get_package_share_directory("mobile_manipulator_medium") + "/config/medium.yaml");
+  std::stringstream text;
+  text << in.rdbuf();
+  std::string yaml = text.str();
+  const auto at = yaml.find(from);
+  EXPECT_NE(at, std::string::npos) << from;
+  if (at != std::string::npos) yaml.replace(at, from.size(), to);
+  const std::string path = ::testing::TempDir() + name;
+  std::ofstream(path) << yaml;
+  return path;
+}
+}  // namespace
+
+TEST(Session, TheWorkerPolicyCanBeSwitchedOffAgainstTheConfig)
+{
+  // C4: with workers.policy true in the medium config (the shipped default after the closing runs), a session asked
+  // for none runs without it (the baselines, the comparison with and without); one that says nothing follows the
+  // config; one asked for it has it whatever the config says
+  const std::string on = medium_config_with("workers_on.yaml", "\n  policy: false", "\n  policy: true");
+  const auto policy_on = [](const std::string & medium_config, std::optional<bool> asked) {
+    auto c = ideal();
+    c.medium_config = medium_config;
+    c.worker_policy = asked;
+    mmc::Session s(c);
+    s.reset("v2_open_yard_nav", "", std::nullopt, 1);
+    return s.summary().contains("worker_policy");
+  };
+  EXPECT_TRUE(policy_on(on, std::nullopt));
+  EXPECT_FALSE(policy_on(on, false));
+  EXPECT_TRUE(policy_on(on, true));
+  EXPECT_FALSE(policy_on("", std::nullopt));
+  EXPECT_TRUE(policy_on("", true));
+}
+
+TEST(Session, AGoalThatEndsLeavesNoWorkerBlockBehind)
+{
+  // I1 (anti-goal 4): the goal waiting behind the hallway's worker is canceled. Its block leaves the route map with
+  // it (before: the ended goal's route went on making the block, so a later destination near the worker was refused
+  // as occupied for as long as the worker stood there)
+  auto c = worker_cell(true);
+  c.auto_goal = false;
+  mmc::Session s(c);
+  s.reset("v2_worker_hallway_stays_nav", "", std::nullopt, 1);
+  s.set_goal({7.825, 15.2, 1.570796});
+  std::vector<json> events;
+  while (s.worker_blocks().empty() && s.time() < 100.0) run_until(s, s.time() + 0.5, events);
+  ASSERT_FALSE(s.worker_blocks().empty());
+  run_until(s, s.time() + 2.0, events);
+  s.cancel_goal();
+  run_until(s, s.time() + 1.0, events);
+  EXPECT_TRUE(s.worker_blocks().empty());
+}
+
+TEST(Session, ANewGoalAwayFromTheWorkerIsNotHeldBack)
+{
+  // I1: waiting behind the hallway's worker, the robot is sent back down corridor C1, away from the worker. The new
+  // goal's route is none of the worker's business: taken as soon as it is found, and no block is left (before: the
+  // old goal's route went on blocking, and the new route was judged against what was left of the old one)
+  auto c = worker_cell(true);
+  c.auto_goal = false;
+  mmc::Session s(c);
+  s.reset("v2_worker_hallway_stays_nav", "", std::nullopt, 1);
+  s.set_goal({7.825, 15.2, 1.570796});
+  std::vector<json> events;
+  while (s.worker_blocks().empty() && s.time() < 100.0) run_until(s, s.time() + 0.5, events);
+  ASSERT_FALSE(s.worker_blocks().empty());
+  run_until(s, s.time() + 3.0, events);
+  events.clear();
+  s.set_goal({5.275, 7.0, -1.570796});
+  const double asked = s.time();
+  run_until(s, asked + 6.0, events);
+  const auto count = [&](const std::string & name) {
+    return std::count_if(events.begin(), events.end(), [&](const json & e) { return e.at("event") == name; });
+  };
+  EXPECT_EQ(count("goal_accepted"), 1);
+  EXPECT_GE(count("route_accepted"), 1);
+  EXPECT_EQ(count("failed"), 0);
+  EXPECT_TRUE(s.worker_blocks().empty());
 }

@@ -421,3 +421,184 @@ TEST(WorkerPolicy, AStandingDetectionThatWalksIsNotStillAgainAtOnce)
   mmc::WorkerPolicy fresh{mmd::WorkerConfig{}};
   EXPECT_EQ(step(fresh, 5.0, {worker("stood/7", 3.0, 0.0, 0.0, 0.0, true)}, kRoute).blocks.size(), 1u);
 }
+
+// ---- the whole-branch review's I3 (design G2): the worker leaves while the robot is on the long way round ----
+TEST(WorkerPolicy, TheWorkersOfALongWayRoundWalkingOnAsksToPlanAgain)
+{
+  // two workers block the way; the long way is taken for both. One walking on changes nothing (the way is clear only
+  // when every one of them has left); the other walking on asks for a new plan, once, when it is clear of the place
+  // it stood (its box with the clearance: 0.65 m)
+  mmc::WorkerPolicy policy{mmd::WorkerConfig{}};
+  mmc::PolicyOutput out;
+  for (int k = 0; k <= 30; ++k) out = step(policy, 0.1 * k, {worker("a", 3.0, 0.0), worker("b", 5.0, 0.2)});
+  ASSERT_EQ(out.blocks.size(), 2u);
+  EXPECT_FALSE(out.resume);
+  policy.detour_taken();
+  const std::vector<Vector2d> away{{0.0, 0.0}, {0.0, -4.0}, {0.0, -8.0}};  // the long way: neither worker on it
+  out = step(policy, 13.0, {worker("a", 3.0, 0.0), worker("b", 5.0, 0.2)}, away);
+  EXPECT_EQ(out.blocks.size(), 2u);  // they still stand: the blocks stay
+  EXPECT_FALSE(out.resume);
+  out = step(policy, 13.1, {worker("a", 3.0, 1.0, 0.0, 1.0), worker("b", 5.0, 0.2)}, away);  // a has walked on
+  EXPECT_EQ(out.blocks.size(), 1u);
+  EXPECT_FALSE(out.resume);
+  out = step(policy, 13.2, {worker("a", 3.0, 1.1, 0.0, 1.0), worker("b", 5.0, 0.7, 0.0, 1.0)}, away);  // b sets off:
+  EXPECT_TRUE(out.blocks.empty());                                                                    // its block lifts,
+  EXPECT_FALSE(out.resume);                                                                           // it is still there
+  out = step(policy, 13.3, {worker("a", 3.0, 1.2, 0.0, 1.0), worker("b", 5.0, 0.9, 0.0, 1.0)}, away);  // clear of its place
+  EXPECT_TRUE(out.resume);
+  out = step(policy, 13.4, {worker("a", 3.0, 1.3, 0.0, 1.0), worker("b", 5.0, 1.0, 0.0, 1.0)}, away);
+  EXPECT_FALSE(out.resume);  // once
+}
+
+TEST(WorkerPolicy, ADetoursWorkerWhoOnlyShiftsAsksForNothing)
+{
+  // the perceived condition (the detour cell's second smoke): the robot turns away, the standing worker is half hidden
+  // by the wall's corner and its box shifts 0.3 to 0.5 m as its visible part shrinks. Its block lifts and comes back
+  // (it "walked", it stands again), but it never left the place: no new plan. Before: the robot turned back to the
+  // short way twice. Mutant: a detour's block that lifts because its worker moved asks for a plan
+  const std::vector<Vector2d> away{{0.0, 0.0}, {0.0, -4.0}, {0.0, -8.0}};
+  mmc::WorkerPolicy policy{mmd::WorkerConfig{}};
+  stand(policy, 0.0, 5.0);
+  policy.detour_taken();
+  bool lifted = false;
+  for (int k = 1; k <= 60; ++k) {  // 0.5 m aside in one step, then standing there
+    const auto out = step(policy, 5.0 + 0.1 * k, {worker("w", 3.0, 0.5)}, away);
+    lifted = lifted || out.blocks.empty();
+    EXPECT_FALSE(out.resume) << k;
+  }
+  EXPECT_TRUE(lifted);
+}
+
+TEST(WorkerPolicy, ADetoursWorkerOutOfSightAsksForNothing)
+{
+  // the perceived condition (the detour cell's first smoke): on the long way the robot turns away and the standing
+  // worker leaves the lidar's view; perception reports it no more. Its block lifts (no block without a worker behind
+  // it), but nobody saw it leave: no new plan. Before: the robot turned back to the short way, met the worker again,
+  // three times over, until a search from the middle of a turn failed the goal. Nor when one of two walked on and the
+  // other went out of sight. Mutant: any lifted block of the long way asks for a plan
+  const std::vector<Vector2d> away{{0.0, 0.0}, {0.0, -4.0}, {0.0, -8.0}};
+  {
+    mmc::WorkerPolicy policy{mmd::WorkerConfig{}};
+    stand(policy, 0.0, 5.0);
+    policy.detour_taken();
+    auto out = step(policy, 5.1, {}, away);
+    EXPECT_TRUE(out.blocks.empty());
+    EXPECT_TRUE(out.blocks_changed);
+    EXPECT_FALSE(out.resume);
+    for (int k = 2; k <= 40; ++k) EXPECT_FALSE(step(policy, 5.0 + 0.1 * k, {}, away).resume) << k;
+  }
+  {
+    mmc::WorkerPolicy policy{mmd::WorkerConfig{}};
+    mmc::PolicyOutput out;
+    for (int k = 0; k <= 30; ++k) out = step(policy, 0.1 * k, {worker("a", 3.0, 0.0), worker("b", 5.0, 0.2)});
+    ASSERT_EQ(out.blocks.size(), 2u);
+    policy.detour_taken();
+    out = step(policy, 13.0, {worker("a", 3.0, 1.0, 0.0, 1.0), worker("b", 5.0, 0.2)}, away);  // a has walked on
+    EXPECT_FALSE(out.resume);
+    out = step(policy, 13.1, {worker("a", 3.0, 1.1, 0.0, 1.0)}, away);  // b is reported no more
+    EXPECT_TRUE(out.blocks.empty());
+    EXPECT_FALSE(out.resume);
+    for (int k = 2; k <= 40; ++k) EXPECT_FALSE(step(policy, 13.0 + 0.1 * k, {}, away).resume) << k;
+  }
+}
+
+TEST(WorkerPolicy, ABlockLiftingWithoutALongWayAsksForNothing)
+{
+  // no long way was taken (the robot waits, or passed beside): a block that lifts is the session's map change alone.
+  // Nor after a new goal: the long way was the old goal's
+  mmc::WorkerPolicy policy{mmd::WorkerConfig{}};
+  stand(policy, 0.0, 5.0);
+  auto out = step(policy, 5.1, {});
+  EXPECT_TRUE(out.blocks_changed);
+  EXPECT_FALSE(out.resume);
+  stand(policy, 6.0, 11.0);
+  policy.detour_taken();
+  policy.new_goal();
+  out = step(policy, 11.1, {worker("w", 3.0, 1.0, 0.0, 1.0)});  // seen clear of its place: the old goal's long way
+  EXPECT_FALSE(out.resume);
+}
+
+TEST(WorkerPolicy, ALongWayIsTakenForTheWorkersInTheWayNotForOnePassedBefore)
+{
+  // the review of the I3 fix: worker a was passed beside earlier on this goal and still stands (its block stays in the
+  // map, behind the robot); worker b then blocks the way and the long way is taken. When b walks on, the short way may
+  // be open: a new plan, although a still stands. Before: the long way was recorded for a too, and no plan followed
+  mmc::WorkerPolicy policy{mmd::WorkerConfig{}};
+  mmc::PolicyOutput out;
+  for (int k = 0; k <= 30; ++k) out = step(policy, 0.1 * k, {worker("a", 3.0, 0.0)});
+  ASSERT_EQ(out.blocks.size(), 1u);
+  const std::vector<Vector2d> beyond{{4.5, 1.2}, {7.0, 1.2}, {7.0, 0.0}, {12.0, 0.0}};  // past a, back to the line
+  for (int k = 0; k <= 30; ++k) out = step(policy, 4.0 + 0.1 * k, {worker("a", 3.0, 0.0), worker("b", 9.0, 0.0)}, beyond);
+  ASSERT_EQ(out.blocks.size(), 2u);  // a's block stays while it stands; b blocks the way now
+  policy.detour_taken();
+  const std::vector<Vector2d> away{{4.5, 1.2}, {4.5, 5.0}, {4.5, 9.0}};
+  out = step(policy, 8.0, {worker("a", 3.0, 0.0), worker("b", 9.0, 0.0)}, away);
+  EXPECT_FALSE(out.resume);
+  out = step(policy, 8.1, {worker("a", 3.0, 0.0), worker("b", 9.0, 1.0, 0.0, 1.0)}, away);  // b walks clear of its place
+  EXPECT_TRUE(out.resume);
+}
+
+// ---- the whole-branch review's I2: one "blocked" report per wait, whichever of the two asks for it ----
+TEST(BlockedReport, AHoldThatLastsTheWaitIsReportedOnce)
+{
+  mmc::BlockedReport r(10.0, 2.0);
+  int reports = 0;
+  double first = -1.0;
+  for (int k = 0; k <= 1500; ++k) {  // 30 s held
+    const double t = 0.02 * k;
+    if (r.update(t, true, true, false)) {
+      ++reports;
+      if (first < 0.0) first = t;
+    }
+  }
+  EXPECT_EQ(reports, 1);
+  EXPECT_NEAR(first, 10.0, 0.021);
+}
+
+TEST(BlockedReport, AHoldThatFlickersStillCountsAsOne)
+{
+  // a hold given up for a cycle now and then (the robot closing the last centimetres) restarted the 10 s every time:
+  // no report, and no stall either. Gaps up to the grace are part of the hold
+  mmc::BlockedReport r(10.0, 2.0);
+  int reports = 0;
+  double first = -1.0;
+  for (int k = 0; k <= 1500; ++k) {
+    const double t = 0.02 * k;
+    const bool held = k % 50 != 0;  // one cycle in fifty not held
+    if (r.update(t, held, held, false)) {
+      ++reports;
+      if (first < 0.0) first = t;
+    }
+  }
+  EXPECT_EQ(reports, 1);
+  EXPECT_LT(first, 10.1);
+}
+
+TEST(BlockedReport, ThePolicysReportAndTheHoldsAreOne)
+{
+  // the policy reports at 4 s (no route for the wait); the hold's own 10 s end at 10 s in the same wait: one report
+  mmc::BlockedReport r(10.0, 2.0);
+  int reports = 0;
+  for (int k = 0; k <= 1000; ++k) reports += r.update(0.02 * k, true, true, k == 200);
+  EXPECT_EQ(reports, 1);
+  // the hold first, then the policy's: one as well
+  mmc::BlockedReport q(10.0, 2.0);
+  reports = 0;
+  for (int k = 0; k <= 1000; ++k) reports += q.update(0.02 * k, true, true, k == 700);
+  EXPECT_EQ(reports, 1);
+}
+
+TEST(BlockedReport, ANewWaitIsReportedAgain)
+{
+  mmc::BlockedReport r(10.0, 2.0);
+  int reports = 0;
+  for (int k = 0; k <= 600; ++k) reports += r.update(0.02 * k, true, true, false);        // 12 s held: reported
+  for (int k = 601; k <= 800; ++k) reports += r.update(0.02 * k, false, false, false);    // 4 s free (over the grace)
+  EXPECT_EQ(reports, 1);
+  for (int k = 801; k <= 1400; ++k) reports += r.update(0.02 * k, true, true, false);     // held again for 12 s
+  EXPECT_EQ(reports, 2);
+  r.reset();
+  for (int k = 1401; k <= 1500; ++k) reports += r.update(0.02 * k, true, true, false);    // 2 s after a reset: nothing yet
+  EXPECT_EQ(reports, 2);
+}
+

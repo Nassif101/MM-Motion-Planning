@@ -68,12 +68,11 @@ struct SlowZone
 std::vector<SlowZone> slow_zones(const std::vector<Worker> & workers, const std::set<std::string> & still, const WorkerConfig & config);
 
 // What the session hands F2 for its next plans (ClosedLoopStepper::set_worker_inputs): the reserved boxes, the slow
-// zones, the workers (Task 6's panel term), and how far the boxes were grown beyond the workers' own boxes.
+// zones, and how far the boxes were grown beyond the workers' own boxes.
 struct WorkerPlanInputs
 {
   std::vector<mobile_manipulator_mpc::ObstacleBox> reserved;
   std::vector<SlowZone> slow;
-  std::vector<Worker> workers;
   double grown_m = 0.0;
 };
 }  // namespace mobile_manipulator_medium

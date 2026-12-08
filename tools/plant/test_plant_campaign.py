@@ -626,8 +626,11 @@ def test_the_worker_policy_switch_reaches_every_run():
     # phase 5C Task 4: --worker-policy; off by default (no argument: the runs as before)
     on = pc.runs_of(PERCEPTION_CELLS, seeds=2, mode="realistic", kinds=("f2",), worker_policy=True)
     assert len(on) == 4 and all("--worker-policy" in run["args"] for run in on)
-    off = pc.runs_of(PERCEPTION_CELLS, seeds=2, mode="realistic", kinds=("f2",))
-    assert not any("--worker-policy" in run["args"] for run in off)
+    unset = pc.runs_of(PERCEPTION_CELLS, seeds=2, mode="realistic", kinds=("f2",))
+    assert not any("worker-policy" in arg for run in unset for arg in run["args"])  # the medium config decides
+    # the whole-branch review: off against the config too (the baselines once workers.policy is true by default)
+    off = pc.runs_of(PERCEPTION_CELLS, seeds=2, mode="realistic", kinds=("f2",), worker_policy=False)
+    assert all("--no-worker-policy" in run["args"] and "--worker-policy" not in run["args"] for run in off)
 
 
 def test_a_cells_map_error_becomes_an_argument():

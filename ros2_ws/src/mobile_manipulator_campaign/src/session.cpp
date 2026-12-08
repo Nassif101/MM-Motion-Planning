@@ -256,7 +256,16 @@ void Session::plan_for_workers(double t, mmd::ClosedLoopStepper & stepper)
   in.workers = mmd::workers_of(stepper.world(), t);
   // the route the robot is on: the drive leg's while it turns onto it; the last one tracked while a new one is planned
   const mmm::Route & route = drive_leg_ ? drive_leg_->route : stepper.route();
-  if (!route.is_stationary()) {  // the route ahead of the robot, to the policy's reach and a little beyond
+  // (the whole-branch review's I1) only the route of the goal the stepper executes: a goal that has ended, or a new
+  // one that has no route yet, has no way a worker could stand in (the old goal's route went on making its blocks,
+  // and the new goal's first route was judged against what was left of the old one)
+  bool own_route = true;
+  if (config_.generated_routes && goal_manager_) {
+    const auto & goal = goal_manager_->current();
+    own_route = goal && goal->search_token.goal == executing_goal_id_ &&
+                (goal->state == GoalState::Planning || goal->state == GoalState::Tracking);
+  }
+  if (own_route && !route.is_stationary()) {  // the route ahead of the robot, to the policy's reach and a little beyond
     const double s0 = route.project_range(plant_->state().head<2>(), 0.0, route.length()).s;
     const double s1 = std::min(route.length(), s0 + mc.workers.reach_m + 1.0);
     for (double at = s0; at < s1; at += 0.25) in.route_ahead.push_back(route.at(at));
@@ -267,7 +276,6 @@ void Session::plan_for_workers(double t, mmd::ClosedLoopStepper & stepper)
   inputs.grown_m = std::max(0.0, mc.workers.clearance_m - mc.arm_margin_m);
   inputs.reserved = mmd::reservations(in.workers, out.still, mc.workers, mc.arm_margin_m);
   inputs.slow = mmd::slow_zones(in.workers, out.still, mc.workers);
-  inputs.workers = std::move(in.workers);
   stepper.set_worker_inputs(std::move(inputs));
   ++worker_plan_cycles_;
   worker_still_cycles_ += !out.still.empty();
@@ -280,10 +288,15 @@ void Session::plan_for_workers(double t, mmd::ClosedLoopStepper & stepper)
     worker_blocks_ = out.blocks;
     worker_layer_dirty_ = true;
   }
-  if (out.blocked_event) worker_blocked_pending_ = true;
+  worker_policy_event_ = out.blocked_event;
+  // I3 (design G2): the workers the long way was taken for have left: plan again, the short way may be open. Given
+  // condition only: with perception the robot has turned away from the worker, and what it then sees of it is no
+  // evidence that it left (the detour cell's smokes: the track of a worker standing for good, half hidden behind the
+  // robot, wandered 0.8 m; the robot turned back to it twice). There the long way is kept
+  if (out.resume && !feed_) worker_replan_pending_ = true;
   // what is left of the blocked route from where the robot is (the policy's "not much longer"); the robot holds
   // while the way is blocked, so this stands still. Infinite without such a route: whatever is found is taken.
-  if (worker_policy_->blocked() && !route.is_stationary())
+  if (own_route && worker_policy_->blocked() && !route.is_stationary())
     blocked_remainder_m_ = std::max(0.0, route.length() - route.project_range(plant_->state().head<2>(), 0.0, route.length()).s);
 }
 
@@ -383,7 +396,7 @@ void Session::reset(const std::string & scenario, const std::string & bag, std::
   ClosedLoopCase c = make_case(scenario, bag, config_.medium_config, config_.b5_config);
   // phase 5C Task 4: the worker policy, on by the session's switch or the medium config's
   std::unique_ptr<WorkerPolicy> worker_policy;
-  if (config_.medium && (config_.worker_policy || c.bench->config().workers.policy))
+  if (config_.medium && config_.worker_policy.value_or(c.bench->config().workers.policy))
     worker_policy = std::make_unique<WorkerPolicy>(c.bench->config().workers);
   // Phase 5B Task 2a review I3: B5's trajectory index reads F2's plan by time and needs its time samples (sample_dt);
   // the arc (and time) index must not get them (index_at would pick among timed samples at one arc position). The
@@ -652,12 +665,13 @@ void Session::reset(const std::string & scenario, const std::string & bag, std::
   clearing_footprint_ = std::move(clearing_footprint);
   worker_blocks_.clear();
   perception_layer_.clear();
-  worker_layer_dirty_ = worker_blocked_pending_ = worker_hold_reported_ = false;
+  worker_layer_dirty_ = worker_blocked_pending_ = worker_policy_event_ = worker_replan_pending_ = false;
   blocked_remainder_m_ = std::numeric_limits<double>::infinity();
   worker_search_retry_at_ = -std::numeric_limits<double>::infinity();
   worker_search_failed_revision_ = 0;
-  worker_hold_since_ = first_block_s_ = first_blocked_s_ = first_detour_s_ = std::numeric_limits<double>::quiet_NaN();
+  first_block_s_ = first_blocked_s_ = first_detour_s_ = std::numeric_limits<double>::quiet_NaN();
   worker_block_count_ = worker_replans_ = worker_passes_beside_ = worker_detours_ = worker_blocked_events_ = worker_no_route_ = 0;
+  worker_resumes_ = 0;
   perception_note_.reset();
   perception_ms_.clear();
   perception_boxes_max_ = perception_unexplained_ = route_layers_ = routes_invalidated_ = route_refusal_retries_ = 0;
@@ -682,6 +696,7 @@ void Session::reset(const std::string & scenario, const std::string & bag, std::
   seed_ = seed;
   case_ = std::move(c);
   worker_policy_ = std::move(worker_policy);
+  if (worker_policy_) blocked_report_ = BlockedReport(case_.bench->config().workers.wait_s, case_.bench->config().workers.still_s);
   worker_hold_cycles_ = worker_plan_cycles_ = worker_still_cycles_ = 0;
   planner_world_ = std::move(planner_world);
   perception_ = std::move(perception);
@@ -1308,14 +1323,20 @@ bool Session::execute_cycle(bool holding)
     accumulate_worker_stats();
     worker_hold_cycles_ += stepper_->last_worker_hold();
     // Task 5: a hold for a worker that lasts wait_s is reported "blocked" too (a worker stopped in front of the robot
-    // with a route still tracked: the search has nothing to say), once per hold
-    if (worker_policy_ && stepper_->last_worker_hold()) {
-      if (std::isnan(worker_hold_since_)) worker_hold_since_ = time();
-      if (!worker_hold_reported_ && time() - worker_hold_since_ >= case_.bench->config().workers.wait_s - 1e-9)
-        worker_blocked_pending_ = worker_hold_reported_ = true;
-    } else {
-      worker_hold_since_ = std::numeric_limits<double>::quiet_NaN();
-      worker_hold_reported_ = false;
+    // with a route still tracked: the search has nothing to say). One report per wait, the policy's or the hold's
+    // (the whole-branch review's I2: BlockedReport)
+    if (worker_policy_) {
+      const bool held = stepper_->last_worker_hold();
+      if (blocked_report_.update(time(), held, held || worker_policy_->blocked(), worker_policy_event_))
+        worker_blocked_pending_ = true;
+      worker_policy_event_ = false;
+      // with recorded routes no goal manager takes the report (advance() does it otherwise): an event of the run
+      if (worker_blocked_pending_ && !config_.generated_routes) {
+        worker_blocked_pending_ = false;
+        ++worker_blocked_events_;
+        if (std::isnan(first_blocked_s_)) first_blocked_s_ = time();
+        event("blocked", {{"reason", "a worker stands in the way"}});
+      }
     }
     const std::string & fallback = stepper_->last_fallback();
     if (!fallback.empty() && fallback != last_fallback_) event("fallback", {{"reason", fallback}});
@@ -1652,8 +1673,15 @@ void Session::publish_goal_events()
 {
   for (const auto & item : goal_manager_->take_events()) {
     const char * name = goal_event_name(item.kind);
-    if (item.kind == GoalEventKind::Accepted && worker_policy_) {  // phase 5C Task 5: a new goal: the wait starts anew
+    // phase 5C Task 5: a new goal: the wait starts anew. The whole-branch review's I1: also when a goal ends (reached,
+    // failed, out of time, canceled, superseded): its blocks, its wait and its long way end with it (the next cycle's
+    // policy update, with no route to judge, takes the blocks out of the route map)
+    if (worker_policy_ && (item.kind == GoalEventKind::Accepted || item.kind == GoalEventKind::Reached ||
+                           item.kind == GoalEventKind::Failed || item.kind == GoalEventKind::TimedOut ||
+                           item.kind == GoalEventKind::Superseded || item.kind == GoalEventKind::Canceled)) {
       worker_policy_->new_goal();
+      blocked_report_.reset();
+      worker_blocked_pending_ = worker_policy_event_ = worker_replan_pending_ = false;
       blocked_remainder_m_ = std::numeric_limits<double>::infinity();
       worker_search_retry_at_ = -std::numeric_limits<double>::infinity();
     }
@@ -1857,6 +1885,7 @@ void Session::advance_search()
                           result.length_m > blocked_remainder_m_ + w.detour_m + 1e-9;
       ++(detour ? worker_detours_ : worker_passes_beside_);
       if (detour && std::isnan(first_detour_s_)) first_detour_s_ = time();
+      if (detour) worker_policy_->detour_taken();  // I3: when these blocks lift, the robot plans again (G2)
     }
     worker_policy_->route_found();
     worker_search_retry_at_ = -std::numeric_limits<double>::infinity();
@@ -1936,6 +1965,13 @@ bool Session::advance()
     if (goal_manager_->current() && goal_manager_->current()->state == GoalState::Tracking &&
         goal_manager_->request_replan().action == GoalAction::Applied)
       ++stop_record_.replans;
+    publish_goal_events();
+  }
+  if (worker_replan_pending_) {  // I3 (design G2): the worker left while the robot was on the long way round
+    worker_replan_pending_ = false;
+    if (goal_manager_->current() && goal_manager_->current()->state == GoalState::Tracking &&
+        goal_manager_->request_replan().action == GoalAction::Applied)
+      ++worker_resumes_;
     publish_goal_events();
   }
   if (worker_blocked_pending_) {  // phase 5C Task 5: "blocked", a report: the goal stays as it is
@@ -2413,6 +2449,7 @@ json Session::summary() const
                           {"blocks", worker_block_count_}, {"replans", worker_replans_},
                           {"passes_beside", worker_passes_beside_}, {"detours", worker_detours_},
                           {"no_route", worker_no_route_}, {"blocked_events", worker_blocked_events_},
+                          {"resumes", worker_resumes_},  // re-plans because a long way's blocks lifted
                           {"first_block_s", finite_or_null(first_block_s_)},
                           {"first_blocked_s", finite_or_null(first_blocked_s_)},
                           {"first_detour_s", finite_or_null(first_detour_s_)}};

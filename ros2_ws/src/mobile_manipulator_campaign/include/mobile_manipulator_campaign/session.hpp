@@ -103,9 +103,10 @@ struct SessionConfig
   PerceptionCondition perception = PerceptionCondition::Given;  // plant_campaign --perception given|perceived
   std::vector<MapErrorOffset> map_error;  // plant_campaign --map-error BOX:DX,DY (scenario boxes only)
   bool stop_check = false;  // perception plan Task 7: the whole-body stop check on every command (--stop-check)
-  // Phase 5C: the worker policy on (plant_campaign --worker-policy); also on when the medium config's workers.policy
-  // is. Off: no worker is treated specially, every frame as before.
-  bool worker_policy = false;
+  // Phase 5C: the worker policy. Unset: as the medium config's workers.policy says; true or false: that, whatever
+  // the config says (plant_campaign --worker-policy, --no-worker-policy). Off: no worker is treated specially, every
+  // frame as before.
+  std::optional<bool> worker_policy;
   bool movers_yield = true;  // perception plan Task 9: false, movers walk on whatever the robot does (--movers-no-yield)
   // the stop check's clearance margin; below 0 the check's own (StopCheckConfig::margin_m, 0.01 m). For tests and
   // margin studies (perception plan Task 7)
@@ -535,17 +536,18 @@ private:
   std::vector<RouteBlock> worker_blocks_;
   std::vector<mobile_manipulator_routing::Cell> base_observed_, perception_layer_;  // the map's own; the feed's latest
   bool worker_layer_dirty_ = false;     // the blocks changed: the layer is composed and applied again this tick
-  bool worker_blocked_pending_ = false; // the policy (or a long worker hold) asks for a "blocked" report
+  bool worker_blocked_pending_ = false; // "blocked" is to be reported after this cycle (blocked_report_ said so)
+  bool worker_policy_event_ = false;    // the policy's own "blocked" this cycle
+  bool worker_replan_pending_ = false;  // the blocks a long way round was taken for have lifted: plan again (G2)
+  BlockedReport blocked_report_{10.0, 2.0};  // one report per wait (the config's wait_s and still_s at reset)
   double blocked_remainder_m_ = std::numeric_limits<double>::infinity();  // left of the route a block invalidated
   // a search that found nothing with a block in the map: not started again before this time on the same map revision
   double worker_search_retry_at_ = -std::numeric_limits<double>::infinity();
   std::uint64_t worker_search_failed_revision_ = 0;
-  double worker_hold_since_ = std::numeric_limits<double>::quiet_NaN();  // the running worker hold's first cycle
-  bool worker_hold_reported_ = false;
   bool search_counted_ = false;         // this search's statistics are in the counters (once per search)
   bool applying_worker_layer_ = false;  // apply_route_layer runs because the blocks changed
   long worker_block_count_ = 0, worker_replans_ = 0, worker_passes_beside_ = 0, worker_detours_ = 0,
-       worker_blocked_events_ = 0, worker_no_route_ = 0;
+       worker_blocked_events_ = 0, worker_no_route_ = 0, worker_resumes_ = 0;
   double first_block_s_ = std::numeric_limits<double>::quiet_NaN(), first_blocked_s_ = first_block_s_,
          first_detour_s_ = first_block_s_;
   std::vector<mobile_manipulator_routing::Cell> composed_route_layer() const;

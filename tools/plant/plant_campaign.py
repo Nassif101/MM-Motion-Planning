@@ -34,7 +34,7 @@ def runs_of(cells, seeds, mode, kinds=("f2", "b5"), lidar=False, timeout_s=None,
             b5_config=None, start_nudge=None, seed_list=None, cells_only=None, diagnostics=False,
             tracking_model=None, tracking_adaptation=None, profile_timing=False, row_trace=False, medium_config=None,
             routes="recorded", prediction=False, seed_detail=False, iteration_budget=None, perception="given",
-            stop_check=False, scan_decimation=None, route_approach=None, row_trace_all=False, movers_no_yield=False, worker_policy=False):
+            stop_check=False, scan_decimation=None, route_approach=None, row_trace_all=False, movers_no_yield=False, worker_policy=None):
     """One run per cell, seed (1..seeds) and kind: its directory name and the binary's arguments (but --out). A
     `profile` variant (the grip ensemble) or a `b5_config` variant (E1) is passed to every run, its `tag` in the run
     names; `start_nudge` (rad, E1's twins) is added to every run's start yaw and marks the runs `twin` (name suffix
@@ -159,8 +159,8 @@ def runs_of(cells, seeds, mode, kinds=("f2", "b5"), lidar=False, timeout_s=None,
                     args.append("--stop-check")
                 if movers_no_yield:
                     args.append("--movers-no-yield")
-                if worker_policy:  # phase 5C: the worker policy on
-                    args.append("--worker-policy")
+                if worker_policy is not None:  # phase 5C: the worker policy on or off; None: the medium config's
+                    args.append("--worker-policy" if worker_policy else "--no-worker-policy")
                 for offset in cell.get("map_error", []):
                     args += ["--map-error", f"{offset['box']}:{float(offset['dx'])},{float(offset['dy'])}"]
                 name = (f"{cell['cell']}-{kind}-{mode}" + ("-lattice" if routes == "lattice" else "") + (f"-{tag}" if tag else "")
@@ -483,7 +483,10 @@ def main():
                    help="perceived: unknown obstacles and movers through the lidar only (needs --lidar; perception phase)")
     r.add_argument("--stop-check", action="store_true", help="the whole-body stop check on every command (perception phase)")
     r.add_argument("--scan-decimation", type=int, help="every N-th scan into the run log (perception phase)")
-    r.add_argument("--worker-policy", action="store_true", help="the worker policy on (phase 5C: people first, 0.4 m)")
+    r.add_argument("--worker-policy", dest="worker_policy", action="store_true", default=None,
+                   help="the worker policy on (phase 5C: people first, 0.4 m); neither flag: as the medium config says")
+    r.add_argument("--no-worker-policy", dest="worker_policy", action="store_false",
+                   help="the worker policy off, whatever the medium config says (baselines)")
     r.add_argument("--movers-no-yield", action="store_true",
                    help="movers walk on whatever the robot does (perception Task 9's stress case)")
     r.add_argument("--out", required=True)
