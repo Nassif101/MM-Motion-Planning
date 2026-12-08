@@ -48,6 +48,25 @@ struct YawedBox
 };
 YawedBox yawed_box(const Eigen::Vector3d & center, const Eigen::Quaterniond & orientation, const Eigen::Vector3d & size);
 
+// Phase 5C Task 2 (who is a worker): a mover as the planners' world holds it now. Kind says where it came from: a
+// scenario mover (update_mover), a perceived track (update_track) or a box with a full pose (update_box: the demo's
+// draggable obstacles, F2's reserved boxes), which is never a worker.
+struct MoverState
+{
+  std::string name;
+  enum class Kind { Mover, Track, Box } kind;
+  Eigen::Vector3d center, velocity, size;  // the centre predicted to `now`
+  double stamp;
+};
+// A person-sized object perception found standing (design G7): an annotation for the worker policy. Its obstacle is
+// the perceived static box the same detection exports; this entry is never an obstacle and never in at().
+struct StandingWorker
+{
+  std::string name;
+  Eigen::Vector3d center, size;
+  double since;  // when it was first seen standing (s)
+};
+
 class World
 {
 public:
@@ -87,6 +106,15 @@ public:
   const std::vector<Bounds> & static_bounds() const { return static_bounds_; }
   std::vector<ObstacleBox> movers_at(double t_ahead, double now) const;
 
+  // Phase 5C Task 2: the movers movers_at keeps (stale ones left out), by name, with their kind and velocity.
+  std::vector<MoverState> mover_states(double now) const;
+  // The standing workers perception reports (replaced whole; empty without perception). Annotations only.
+  void set_standing_workers(std::vector<StandingWorker> workers) { standing_ = std::move(workers); }
+  const std::vector<StandingWorker> & standing_workers() const { return standing_; }
+  // A copy of this world with `boxes` added as zero-velocity movers (kind Box) stamped `stamp`: F2's planning world
+  // with its reserved boxes. This world is unchanged.
+  World with_extra_movers(const std::vector<ObstacleBox> & boxes, double stamp) const;
+
 private:
   struct Mover
   {
@@ -95,11 +123,13 @@ private:
     double yaw;
     Eigen::Vector3d size;
     double stamp;
+    MoverState::Kind kind = MoverState::Kind::Box;
   };
   void forget_stale(double stamp);
   std::vector<ObstacleBox> static_;  // the known boxes [0, known_), then the perceived ones
   std::vector<Bounds> static_bounds_;
   std::size_t known_ = 0;
   std::map<std::string, Mover> movers_;
+  std::vector<StandingWorker> standing_;
 };
 }  // namespace mobile_manipulator_mpc

@@ -138,3 +138,28 @@ long way and failed at 176-177 s in the first version of the cell).
   changed files 70 passed. Unchanged since the perception phase's last full run and not rerun then: perception 95 (1
   skipped), routing 7, mpc 589 (6 skipped), medium 306. These are the phase's starting counts.
 - After the review fixes (run together with Tasks 2 and 3, below): every suite green.
+
+## Task 2: who is a worker (2026-12-08)
+
+No run behaves differently yet: nothing reads the worker view, and `workers.policy` is off.
+
+- **The planners' world** (`World`) now says what each mover is: a scenario mover, a perceived track, or a box with a
+  full pose (the demo's dragged obstacles, F2's own reserved boxes). `mover_states(now)` lists them with their
+  velocity. Standing workers are kept as annotations (`set_standing_workers`): never obstacles, never in `at()`.
+  `with_extra_movers` gives a copy of the world with extra zero-velocity boxes (F2's planning world in Task 4).
+- **Perception** exports the workers it found standing (`PerceptionUpdate::standing`): a worker-sized detection that
+  stood still for `confirm_s`, for as long as it stands there. The feed writes them into the world at the latency.
+- **The worker view** (`workers_of`): scenario movers and tracks, then the standing workers. A dragged box is never a
+  worker, whatever its size (`Workers.DemoBoxesAreNotWorkers`).
+- **The `workers:` block** of `medium.yaml` and `medium_5hz.yaml`: the switch (off) and the policy's values; an unknown
+  key is rejected.
+
+| Problem | Cause | Resolution |
+|---|---|---|
+| A standing worker hidden for a few scans (the panel's shadow, someone passing in front) would drop out of the export and come back | The plan's rule was "still holds returns this scan" | Exported while its occupant was on the spot within `track_coast_s` (1.5 s) and nobody has stepped off it (`Tracker.AStandingWorkerHiddenForAMomentStaysStanding`); a worker who leaves unseen stays "standing" up to 1.5 s longer |
+| Any worker-sized shape that never moves is exported as standing (a post, a bollard) | The tracker cannot tell a person standing from a post of the same size | Accepted by the design (G7): such a shape gets the person's 0.4 m. A cell where it changes the outcome is named in the results |
+
+Verification: tests first (`World.*` 3 new, `Tracker.*` 3 new, `PerceptionFeed.AppliesStandingAtLatency`,
+`Workers.*` 3, `MediumConfig.*` 2 new). Reference logs EQUAL x3 (`refcheck_t23`); control `ctl_t12` 12 of 12
+frame-equal. Suites: mpc 592 (6 skipped), perception 98 (1 skipped), medium 312, plant 147, navigation 209, campaign
+365 (18 skipped), the tools 477 (2 skipped); no failure.

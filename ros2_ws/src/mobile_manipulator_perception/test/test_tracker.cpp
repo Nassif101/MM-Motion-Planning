@@ -775,6 +775,62 @@ TEST(Tracker, AFaceSeenFromAPassingRobotInjectsNoVelocity)
   }
 }
 
+// Phase 5C Task 2 (design G7): a worker-sized detection that stood still for confirm_s is exported as a standing worker
+// (the worker policy's input in the perceived condition) for as long as it stands there; a pallet never is; once it
+// walks off it is not. Mutants: every static record exported; exported after it stepped off
+TEST(Tracker, ExportsStandingWorkerSizedStatics)
+{
+  mp::Tracker tracker{mp::PerceptionConfig{}};
+  const Vector3d spot(3.25, -1.0, 0.9), velocity(0.0, 0.8, 0.0), pallet(3.4, 1.5, 0.5), pallet_size(1.2, 0.8, 1.0);
+  bool born = false;
+  for (int k = 1; k <= 60; ++k) {
+    const double t = 0.1 * k;
+    const Vector3d at = t <= 3.0 + 1e-9 ? spot : walking(spot, velocity, t - 3.0);
+    std::vector<Vector3d> points = faces(at, kWorker);
+    const auto low = faces(pallet, pallet_size);
+    points.insert(points.end(), low.begin(), low.end());
+    const auto r = tracker.update(scan(points, t), t);
+    born = born || !r.tracks.empty();
+    if (t < 0.1 + mp::PerceptionConfig{}.confirm_s - 1e-9) {
+      EXPECT_TRUE(r.standing.empty()) << "a candidate until confirm_s, at " << t;
+    } else if (t <= 3.0 + 1e-9) {
+      ASSERT_EQ(r.standing.size(), 1u) << t;  // the worker; never the pallet
+      EXPECT_EQ(r.standing.front().name, "stood/1");
+      EXPECT_LT((r.standing.front().center.head<2>() - spot.head<2>()).norm(), 0.1);
+      EXPECT_NEAR(r.standing.front().size.x(), 0.5, 1e-9);
+      EXPECT_NEAR(r.standing.front().size.z(), 1.8, 1e-9);
+      EXPECT_NEAR(r.standing.front().since, 0.1, 1e-9);
+    } else if (born) {
+      EXPECT_TRUE(r.standing.empty()) << "it walked off, at " << t;
+    }
+  }
+  EXPECT_TRUE(born);
+}
+
+TEST(Tracker, AStandingWorkerHiddenForAMomentStaysStanding)
+{
+  // hidden for 0.5 s (the panel's shadow, another worker passing in front): still standing, no flicker for the policy;
+  // unseen for track_coast_s its record is forgotten and it is exported no more
+  mp::Tracker tracker{mp::PerceptionConfig{}};
+  const Vector3d spot(3.25, -1.0, 0.9);
+  for (int k = 1; k <= 60; ++k) {
+    const double t = 0.1 * k;
+    const bool hidden = (t > 3.0 + 1e-9 && t < 3.5 + 1e-9) || t > 4.0 + 1e-9;
+    const auto r = tracker.update(scan(hidden ? std::vector<Vector3d>{} : faces(spot, kWorker), t), t);
+    if (t > 2.2 && t < 4.0 + 1e-9) EXPECT_EQ(r.standing.size(), 1u) << t;
+    if (t > 4.0 + mp::PerceptionConfig{}.track_coast_s + 0.1 + 1e-9) EXPECT_TRUE(r.standing.empty()) << t;
+  }
+}
+
+TEST(Tracker, ThePipelineHandsStandingWorkersOn)
+{
+  auto p = pipeline();
+  const Vector3d spot(3.25, -1.0, 0.9);
+  std::size_t standing = 0;
+  for (int k = 1; k <= 30; ++k) standing = p.update(at(0.1 * k, faces(spot, kWorker), static_cast<std::uint64_t>(k))).standing.size();
+  EXPECT_EQ(standing, 1u);
+}
+
 TEST(Tracker, IsDeterministic)
 {
   // two trackers given the same scans give the same tracks, bit for bit

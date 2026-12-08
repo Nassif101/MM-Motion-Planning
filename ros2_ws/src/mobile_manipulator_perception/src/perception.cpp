@@ -51,6 +51,7 @@ PerceptionUpdate Perception::update(const mobile_manipulator_routing::LidarObser
   update.tracked = erase_points(points, held);
   update.tracks = std::move(tracked.tracks);
   update.ended_tracks = std::move(tracked.ended);
+  update.standing = std::move(tracked.standing);  // phase 5C Task 2
   layer_.integrate(clearing, points, observation.t_end);
 
   if (layer_.revision() != boxes_revision_) {

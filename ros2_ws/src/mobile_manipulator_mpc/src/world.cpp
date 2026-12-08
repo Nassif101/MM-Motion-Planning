@@ -59,6 +59,7 @@ void World::update_mover(const std::string & name, const Eigen::Vector2d & posit
                          double stamp)
 {
   update_box(name, Eigen::Vector3d(position.x(), position.y(), size.z() / 2.0), 0.0, size, stamp);
+  if (const auto it = movers_.find(name); it != movers_.end()) it->second.kind = MoverState::Kind::Mover;
 }
 
 void World::update_box(const std::string & name, const Eigen::Vector3d & center, double yaw,
@@ -66,6 +67,7 @@ void World::update_box(const std::string & name, const Eigen::Vector3d & center,
 {
   auto [it, inserted] = movers_.try_emplace(name, Mover{center, Eigen::Vector3d::Zero(), yaw, size, stamp});
   Mover & mover = it->second;
+  mover.kind = MoverState::Kind::Box;
   if (!inserted) {
     const double elapsed = stamp - mover.stamp;
     const double jump = (center - mover.center).norm();
@@ -85,7 +87,7 @@ void World::update_box(const std::string & name, const Eigen::Vector3d & center,
 void World::update_track(const std::string & name, const Eigen::Vector3d & center, double yaw,
                          const Eigen::Vector3d & size, const Eigen::Vector3d & velocity, double stamp)
 {
-  movers_[name] = Mover{center, velocity, yaw, size, stamp};
+  movers_[name] = Mover{center, velocity, yaw, size, stamp, MoverState::Kind::Track};
   forget_stale(stamp);
 }
 
@@ -120,5 +122,28 @@ std::vector<ObstacleBox> World::movers_at(double t_ahead, double now) const
     boxes.push_back({name, pose, mover.size});
   }
   return boxes;
+}
+
+std::vector<MoverState> World::mover_states(double now) const
+{
+  std::vector<MoverState> states;
+  states.reserve(movers_.size());
+  for (const auto & [name, mover] : movers_) {
+    if (now - mover.stamp > kMoverStaleS) continue;
+    states.push_back({name, mover.kind, mover.center + mover.velocity * (now - mover.stamp), mover.velocity, mover.size,
+                      mover.stamp});
+  }
+  return states;
+}
+
+World World::with_extra_movers(const std::vector<ObstacleBox> & boxes, double stamp) const
+{
+  World copy(*this);
+  for (const ObstacleBox & box : boxes) {
+    const Eigen::Matrix3d & r = box.pose.linear();
+    copy.movers_[box.name] =
+      Mover{box.pose.translation(), Eigen::Vector3d::Zero(), std::atan2(r(1, 0), r(0, 0)), box.size, stamp, MoverState::Kind::Box};
+  }
+  return copy;
 }
 }  // namespace mobile_manipulator_mpc

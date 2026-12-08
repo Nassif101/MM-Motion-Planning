@@ -42,6 +42,9 @@ struct TrackerResult
   std::vector<bool> static_points;       // per unexplained return: it may enter the voxel layer
   std::vector<StaticCredit> turned_static;  // candidates that turned out static this scan
   std::vector<WalkedOff> walked_off;        // spots handed back this scan by tracks of workers that stood still there
+  // phase 5C Task 2 (G7): the stood records whose occupant was on the spot within track_coast_s and that no candidate
+  // or track has stepped off (hidden for a moment, it stays; walked off, it goes)
+  std::vector<StandingDetection> standing;
 };
 
 class Tracker

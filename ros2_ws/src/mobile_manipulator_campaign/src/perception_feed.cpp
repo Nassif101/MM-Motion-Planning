@@ -35,6 +35,7 @@ void PerceptionFeed::apply(mmm::World & world, double t)
     }
     boxes_ = std::move(update.boxes);
     tracks_ = std::move(update.tracks);
+    standing_ = std::move(update.standing);
     if (update.route) route_ = std::move(update.route);
     applied_scan_end_ = update.t_scan_end;
     ++applied_;
@@ -51,6 +52,10 @@ void PerceptionFeed::apply(mmm::World & world, double t)
   for (const std::string & name : ended_) world.remove_mover(name);
   ended_.clear();
   for (const mper::Track & track : tracks_) world.update_track(track.name, track.center, 0.0, track.size, track.velocity, track.stamp);
+  std::vector<mmm::StandingWorker> standing;  // phase 5C Task 2: annotations for the worker policy, never obstacles
+  standing.reserve(standing_.size());
+  for (const mper::StandingDetection & s : standing_) standing.push_back({s.name, s.center, s.size, s.since});
+  world.set_standing_workers(std::move(standing));
 }
 
 std::optional<std::vector<mobile_manipulator_routing::Cell>> PerceptionFeed::take_route()
@@ -65,6 +70,7 @@ void PerceptionFeed::reset()
   pending_.clear();
   boxes_.clear();
   tracks_.clear();
+  standing_.clear();
   ended_.clear();
   route_.reset();
   last_pushed_ = 0.0;

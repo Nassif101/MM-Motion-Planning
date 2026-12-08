@@ -141,12 +141,22 @@ struct Track
 };
 
 // What one observation produced. `route` is set at most every route_period_s, when the confirmed voxels changed.
+// Phase 5C Task 2 (design G7): a worker-sized detection that stood still for confirm_s and still stands there (its
+// obstacle is the perceived box its returns make; this says "a person may be standing here" to the worker policy).
+struct StandingDetection
+{
+  std::string name;              // "stood/<id>", stable while it stands
+  Eigen::Vector3d center, size;  // the worker's footprint square, on the ground
+  double since = 0.0;            // its first detection there (s)
+};
+
 struct PerceptionUpdate
 {
   double t_scan_end = 0.0;
   std::vector<PerceivedBox> boxes;
   std::vector<Track> tracks;               // confirmed tracks, coasting included (plan Task 8)
   std::vector<std::string> ended_tracks;  // tracks the tracker removed with this observation
+  std::vector<StandingDetection> standing;  // phase 5C Task 2: the workers found standing, by name
   std::optional<std::vector<mobile_manipulator_routing::Cell>> route;
   std::size_t self_removed = 0, known_removed = 0, unexplained = 0;
   std::size_t tracked = 0;  // unexplained returns held out of the voxel layer (tracks' and candidates')

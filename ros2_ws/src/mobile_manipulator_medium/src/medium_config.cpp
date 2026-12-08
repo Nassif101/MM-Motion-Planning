@@ -69,7 +69,7 @@ MediumConfig load_medium_config(const std::string & yaml_path)
   only(root, {"rate_hz", "bezier", "arm_joints", "collision_dt", "torque_dt", "margins", "contact_points",
               "contact_band_m", "clearance_target_m", "speed_fraction", "tight_speed_scale", "weights", "scp", "slack_feasible_m", "homotopy_hysteresis", "side_hysteresis", "solve_cap_s",
               "full_multistart_period_s", "seeds_per_cycle", "parallel_seeds", "sample_ds", "sample_dyaw", "sample_dt", "torque_limits_nm", "seeds", "qp_backend",
-              "qp_tolerance", "passage", "goal_taper", "goal_taper_decel_share", "pan_limit_rad"},
+              "qp_tolerance", "passage", "goal_taper", "goal_taper_decel_share", "pan_limit_rad", "workers"},
        where);
   c.rate_hz = number(root, "rate_hz", c.rate_hz, where);
   if (root.contains("bezier")) {
@@ -209,6 +209,41 @@ MediumConfig load_medium_config(const std::string & yaml_path)
   c.pan_limit_rad = number(root, "pan_limit_rad", c.pan_limit_rad, where);  // Phase 5B Task 14
   if (!(std::isfinite(c.pan_limit_rad) && c.pan_limit_rad >= 0.0))
     throw std::runtime_error(where + ": pan_limit_rad must be finite and >= 0 (0: off)");
+  if (root.contains("workers")) {  // Phase 5C Task 2: the worker policy
+    const auto & m = root.at("workers");
+    const std::string in = where + ": workers";
+    only(m, {"policy", "clearance_m", "still_s", "wait_s", "detour_ratio", "detour_m", "reserve_ahead_s", "reserve_back_s",
+             "panel_range_m", "still_speed_mps", "walk_speed_mps", "walk_s", "walk_m", "band_half_m", "reach_m",
+             "slow_pass_scale", "slow_pass_m", "panel_weight"},
+         in);
+    WorkerConfig & w = c.workers;
+    w.policy = boolean(m, "policy", w.policy, in);
+    w.clearance_m = number(m, "clearance_m", w.clearance_m, in);
+    w.still_s = number(m, "still_s", w.still_s, in);
+    w.wait_s = number(m, "wait_s", w.wait_s, in);
+    w.detour_ratio = number(m, "detour_ratio", w.detour_ratio, in);
+    w.detour_m = number(m, "detour_m", w.detour_m, in);
+    w.reserve_ahead_s = number(m, "reserve_ahead_s", w.reserve_ahead_s, in);
+    w.reserve_back_s = number(m, "reserve_back_s", w.reserve_back_s, in);
+    w.panel_range_m = number(m, "panel_range_m", w.panel_range_m, in);
+    w.still_speed_mps = number(m, "still_speed_mps", w.still_speed_mps, in);
+    w.walk_speed_mps = number(m, "walk_speed_mps", w.walk_speed_mps, in);
+    w.walk_s = number(m, "walk_s", w.walk_s, in);
+    w.walk_m = number(m, "walk_m", w.walk_m, in);
+    w.band_half_m = number(m, "band_half_m", w.band_half_m, in);
+    w.reach_m = number(m, "reach_m", w.reach_m, in);
+    w.slow_pass_scale = number(m, "slow_pass_scale", w.slow_pass_scale, in);
+    w.slow_pass_m = number(m, "slow_pass_m", w.slow_pass_m, in);
+    w.panel_weight = number(m, "panel_weight", w.panel_weight, in);
+    for (const double v : {w.clearance_m, w.still_s, w.wait_s, w.detour_ratio, w.detour_m, w.reserve_ahead_s, w.reserve_back_s,
+                           w.panel_range_m, w.still_speed_mps, w.walk_speed_mps, w.walk_s, w.walk_m, w.band_half_m, w.reach_m,
+                           w.slow_pass_scale, w.slow_pass_m, w.panel_weight})
+      if (!(std::isfinite(v) && v >= 0.0)) throw std::runtime_error(in + ": values must be finite and >= 0");
+    if (!(w.clearance_m >= c.arm_margin_m)) throw std::runtime_error(in + ": clearance_m must not be below margins.arm");
+    if (!(w.slow_pass_scale > 0.0 && w.slow_pass_scale <= 1.0)) throw std::runtime_error(in + ": slow_pass_scale must be in (0, 1]");
+    if (!(w.walk_speed_mps > w.still_speed_mps)) throw std::runtime_error(in + ": walk_speed_mps must be above still_speed_mps");
+    if (!(w.band_half_m > 0.0 && w.reach_m > 0.0)) throw std::runtime_error(in + ": band_half_m and reach_m must be > 0");
+  }
   if (!(c.rate_hz > 0.0) || !(c.collision_dt > 0.0) || !(c.torque_dt > 0.0) || !(c.solve_cap_s > 0.0) ||
       !(c.sample_ds > 0.0) || !(c.sample_dyaw > 0.0) || !(c.qp_tolerance > 0.0))
     throw std::runtime_error(where + ": rates, sample times, the solve cap and the QP tolerance must be positive");

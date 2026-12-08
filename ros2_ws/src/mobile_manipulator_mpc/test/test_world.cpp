@@ -309,3 +309,74 @@ TEST(World, ATrackSampleForgetsStaleMovers)
   ASSERT_EQ(movers.size(), 1u);
   EXPECT_EQ(movers[0].name, "track/1");
 }
+
+// Phase 5C Task 2: who is a worker. The world says what each mover is (a scenario mover, a perceived track, a box a
+// demo user placed) and how fast it moves; standing workers are annotations, never obstacles.
+TEST(World, MoverStatesCarryKindAndVelocity)
+{
+  World world;
+  world.update_mover("worker", Vector2d(3.0, 0.0), Vector3d(0.5, 0.5, 1.8), 10.0);
+  world.update_mover("worker", Vector2d(3.0, -0.08), Vector3d(0.5, 0.5, 1.8), 10.1);
+  world.update_track("track_1", Vector3d(5.0, 1.0, 0.9), 0.0, Vector3d(0.5, 0.5, 1.8), Vector3d(0.0, 0.6, 0.0), 10.1);
+  world.update_box("crate", Vector3d(8.0, 0.0, 0.5), 0.0, Vector3d(1.0, 1.0, 1.0), 10.1);
+  const auto states = world.mover_states(10.1);
+  ASSERT_EQ(states.size(), 3u);  // by name: crate, track_1, worker
+  EXPECT_EQ(states[0].name, "crate");
+  EXPECT_EQ(states[0].kind, MoverState::Kind::Box);
+  EXPECT_EQ(states[1].name, "track_1");
+  EXPECT_EQ(states[1].kind, MoverState::Kind::Track);
+  EXPECT_LT((states[1].velocity - Vector3d(0.0, 0.6, 0.0)).norm(), 1e-12);  // the tracker's own
+  EXPECT_EQ(states[2].name, "worker");
+  EXPECT_EQ(states[2].kind, MoverState::Kind::Mover);
+  EXPECT_NEAR(states[2].velocity.y(), -0.8, 1e-9);
+  EXPECT_LT((states[2].center - Vector3d(3.0, -0.08, 0.9)).norm(), 1e-12);
+  EXPECT_LT((states[2].size - Vector3d(0.5, 0.5, 1.8)).norm(), 1e-12);
+  EXPECT_DOUBLE_EQ(states[2].stamp, 10.1);
+  // a stale one is left out, as in movers_at
+  world.update_mover("worker", Vector2d(3.0, -0.16), Vector3d(0.5, 0.5, 1.8), 10.2);
+  const auto later = world.mover_states(10.2 + kMoverStaleS - 0.05);
+  ASSERT_EQ(later.size(), 1u);
+  EXPECT_EQ(later[0].name, "worker");
+  EXPECT_TRUE(world.mover_states(10.2 + kMoverStaleS + 0.05).empty());
+}
+
+TEST(World, StandingWorkersAreNoObstacles)
+{
+  World world = world_with_one_static();
+  world.update_mover("worker", Vector2d(3.0, 0.0), Vector3d(0.5, 0.5, 1.8), 1.0);
+  const auto before = world.at(0.5, 1.0);
+  world.set_standing_workers({StandingWorker{"stood_1", Vector3d(6.0, 0.0, 0.9), Vector3d(0.5, 0.5, 1.8), 0.4}});
+  ASSERT_EQ(world.standing_workers().size(), 1u);
+  EXPECT_EQ(world.standing_workers().front().name, "stood_1");
+  EXPECT_DOUBLE_EQ(world.standing_workers().front().since, 0.4);
+  const auto after = world.at(0.5, 1.0);
+  ASSERT_EQ(after.size(), before.size());
+  for (std::size_t i = 0; i < before.size(); ++i) {
+    EXPECT_EQ(after[i].name, before[i].name);
+    EXPECT_TRUE(after[i].pose.isApprox(before[i].pose));
+  }
+  EXPECT_EQ(world.statics().size(), 1u);
+  EXPECT_EQ(world.mover_states(1.0).size(), 1u);
+  world.set_standing_workers({});
+  EXPECT_TRUE(world.standing_workers().empty());
+}
+
+TEST(World, ExtraMoversOnlyInTheCopy)
+{
+  World world = world_with_one_static();
+  world.update_mover("worker", Vector2d(3.0, 0.0), Vector3d(0.5, 0.5, 1.8), 1.0);
+  ObstacleBox reserved{"reserve/worker/ahead", Eigen::Isometry3d::Identity(), Vector3d(1.2, 3.0, 1.8)};
+  reserved.pose.translation() = Vector3d(3.0, -1.5, 0.9);
+  const World planning = world.with_extra_movers({reserved}, 1.0);
+  EXPECT_EQ(world.movers_at(0.0, 1.0).size(), 1u);  // the original is untouched
+  const auto movers = planning.movers_at(1.5, 1.0);
+  ASSERT_EQ(movers.size(), 2u);
+  const ObstacleBox * box = find(movers, "reserve/worker/ahead");
+  ASSERT_NE(box, nullptr);
+  EXPECT_LT((box->pose.translation() - Vector3d(3.0, -1.5, 0.9)).norm(), 1e-12);  // zero velocity: where it was put
+  EXPECT_LT((box->size - Vector3d(1.2, 3.0, 1.8)).norm(), 1e-12);
+  EXPECT_EQ(planning.statics().size(), 1u);
+  // an extra box is a Box kind: never a worker
+  for (const auto & s : planning.mover_states(1.0))
+    if (s.name == "reserve/worker/ahead") EXPECT_EQ(s.kind, MoverState::Kind::Box);
+}

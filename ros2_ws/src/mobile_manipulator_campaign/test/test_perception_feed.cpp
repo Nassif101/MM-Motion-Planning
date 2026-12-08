@@ -189,3 +189,37 @@ TEST(PerceptionFeed, EndedTracksAreRemoved)
   EXPECT_EQ(mover(world.movers_at(0.0, 2.2), "track/3"), nullptr);
   EXPECT_TRUE(feed.tracks().empty());
 }
+
+// Phase 5C Task 2 (design G7): the workers perception found standing reach the planners' world as annotations, at the
+// latency like the boxes; a later update without them clears them; a fresh world gets them; reset forgets them.
+TEST(PerceptionFeed, AppliesStandingAtLatency)
+{
+  mmc::PerceptionFeed feed(0.1);
+  mmm::World world = with_wall();
+  auto u = update(2.0, {"perceived/1"});
+  u.standing.push_back({"stood/1", Vector3d(3.2, 0.0, 0.9), Vector3d(0.5, 0.5, 1.8), 0.1});
+  feed.push(std::move(u));
+  feed.apply(world, 2.08);
+  EXPECT_TRUE(world.standing_workers().empty());
+  feed.apply(world, 2.10);
+  ASSERT_EQ(world.standing_workers().size(), 1u);
+  EXPECT_EQ(world.standing_workers().front().name, "stood/1");
+  EXPECT_LT((world.standing_workers().front().center - Vector3d(3.2, 0.0, 0.9)).norm(), 1e-12);
+  EXPECT_LT((world.standing_workers().front().size - Vector3d(0.5, 0.5, 1.8)).norm(), 1e-12);
+  EXPECT_DOUBLE_EQ(world.standing_workers().front().since, 0.1);
+  EXPECT_EQ(world.movers_at(0.0, 2.1).size(), 0u);  // an annotation, not a mover
+  mmm::World fresh = with_wall();  // a new goal's executor
+  feed.apply(fresh, 2.12);
+  EXPECT_EQ(fresh.standing_workers().size(), 1u);
+  feed.push(update(2.1, {"perceived/1"}));  // it walked off: the next update has none
+  feed.apply(world, 2.2);
+  EXPECT_TRUE(world.standing_workers().empty());
+  auto again = update(2.2, {});
+  again.standing.push_back({"stood/2", Vector3d(4.0, 0.0, 0.9), Vector3d(0.5, 0.5, 1.8), 2.0});
+  feed.push(std::move(again));
+  feed.apply(world, 2.3);
+  EXPECT_EQ(world.standing_workers().size(), 1u);
+  feed.reset();
+  feed.apply(world, 2.4);
+  EXPECT_TRUE(world.standing_workers().empty());
+}

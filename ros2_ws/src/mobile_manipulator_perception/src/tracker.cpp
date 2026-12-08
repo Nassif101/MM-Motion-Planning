@@ -588,6 +588,14 @@ TrackerResult Tracker::update(const ScanPoints & unexplained, double t, const Vo
                                 }),
                  statics_.end());
 
+  // phase 5C Task 2 (design G7): who stands now. A stood record whose occupant was on the spot within track_coast_s
+  // (hidden for a moment, it is still standing: no flicker for the worker policy) and that nobody has stepped off
+  for (const Static & s : statics_) {
+    if (!s.stood || t - s.held > c.track_coast_s + 1e-9) continue;
+    if (std::any_of(objects_.begin(), objects_.end(), [&](const Object & o) { return o.from == s.id; })) continue;
+    result.standing.push_back({"stood/" + std::to_string(s.id), s.center, s.size, s.began});
+  }
+
   // the tracks at the scan's end (the review's I3: from their detections' own times), each box covering its returns
   for (const Object & object : objects_) {
     if (!object.confirmed) continue;

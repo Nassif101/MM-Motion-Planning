@@ -23,6 +23,7 @@
 
 #include "mobile_manipulator_medium/bezier.hpp"
 #include "mobile_manipulator_medium/dense_qp.hpp"
+#include "mobile_manipulator_medium/workers.hpp"
 #include "mobile_manipulator_geometry/robot_model.hpp"
 #include "mobile_manipulator_mpc/collision.hpp"
 #include "mobile_manipulator_mpc/formulation.hpp"
@@ -166,6 +167,8 @@ struct MediumConfig
   int parallel_seeds = 1;
   // Phase 5B Task 14 (yaml pan_limit_rad): F2's own range of the shoulder pan, +- this (rad; 0: the URDF's range)
   double pan_limit_rad = 0.0;
+  // Phase 5C (yaml workers): the worker policy's switch and values (workers.hpp); policy false: today's behaviour
+  WorkerConfig workers;
   double qp_tolerance = 1e-6;
 };
 MediumConfig load_medium_config(const std::string & yaml_path);

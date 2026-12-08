@@ -2,7 +2,8 @@
 // Perception plan Task 4: what the perception produced, handed to the planners after the simulated latency. The
 // session pushes each scan's PerceptionUpdate; every control cycle the plant adapter applies the latest update that is
 // due (t_scan_end + latency <= t) to the planners' world: its perceived boxes replace the world's perceived set, its
-// tracks become movers with their own velocity (Task 9). The route layer of a due update waits for the session
+// tracks become movers with their own velocity (Task 9), its standing workers the world's annotations (phase 5C Task 2).
+// The route layer of a due update waits for the session
 // (take_route), which owns the route planner.
 #include <cstdint>
 #include <deque>
@@ -31,6 +32,7 @@ public:
   // What the planners have now, and when its scan ended (nothing applied yet: empty, -1).
   const std::vector<mobile_manipulator_perception::PerceivedBox> & boxes() const { return boxes_; }
   const std::vector<mobile_manipulator_perception::Track> & tracks() const { return tracks_; }
+  const std::vector<mobile_manipulator_perception::StandingDetection> & standing() const { return standing_; }
   double applied_scan_end() const { return applied_scan_end_; }
   std::uint64_t applied() const { return applied_; }  // updates that took effect
   void reset();
@@ -40,6 +42,7 @@ private:
   std::deque<mobile_manipulator_perception::PerceptionUpdate> pending_;
   std::vector<mobile_manipulator_perception::PerceivedBox> boxes_;
   std::vector<mobile_manipulator_perception::Track> tracks_;
+  std::vector<mobile_manipulator_perception::StandingDetection> standing_;  // phase 5C Task 2
   std::vector<std::string> ended_;  // tracks of the previous applied update that the current one no longer has
   std::optional<std::vector<mobile_manipulator_routing::Cell>> route_;
   double last_pushed_ = 0.0, applied_scan_end_ = -1.0;

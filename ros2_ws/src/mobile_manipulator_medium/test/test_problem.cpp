@@ -180,6 +180,69 @@ TEST(MediumConfig, ParallelSeedsLoadsAndRefusesBadValues)
   EXPECT_EQ(load("medium_serial_osqp", "parallel_seeds: 1\nqp_backend: osqp\n").parallel_seeds, 1);
 }
 
+// Phase 5C Task 2: the workers block (the worker policy's switch and values; off by default: today's behaviour).
+TEST(MediumConfig, LoadsTheWorkersBlock)
+{
+  const mmd::WorkerConfig d = mmd::MediumConfig{}.workers;
+  EXPECT_FALSE(d.policy);
+  EXPECT_DOUBLE_EQ(d.clearance_m, 0.4);
+  EXPECT_DOUBLE_EQ(d.still_s, 2.0);
+  EXPECT_DOUBLE_EQ(d.wait_s, 10.0);
+  EXPECT_DOUBLE_EQ(d.detour_ratio, 0.25);
+  EXPECT_DOUBLE_EQ(d.detour_m, 5.0);
+  EXPECT_DOUBLE_EQ(d.reserve_ahead_s, 3.0);
+  EXPECT_DOUBLE_EQ(d.reserve_back_s, 1.0);
+  EXPECT_DOUBLE_EQ(d.panel_range_m, 1.0);
+  EXPECT_DOUBLE_EQ(d.still_speed_mps, 0.15);
+  EXPECT_DOUBLE_EQ(d.walk_speed_mps, 0.3);
+  EXPECT_DOUBLE_EQ(d.walk_s, 0.5);
+  EXPECT_DOUBLE_EQ(d.walk_m, 0.3);
+  EXPECT_DOUBLE_EQ(d.band_half_m, 0.385);
+  EXPECT_DOUBLE_EQ(d.reach_m, 6.0);
+  EXPECT_DOUBLE_EQ(d.slow_pass_scale, 0.5);
+  EXPECT_DOUBLE_EQ(d.slow_pass_m, 1.0);
+  EXPECT_DOUBLE_EQ(d.panel_weight, 0.0);
+  for (const char * name : {"medium.yaml", "medium_5hz.yaml"}) {  // the shipped profiles name the block, off
+    const std::string path = share("mobile_manipulator_medium") + "/config/" + name;
+    const mmd::WorkerConfig w = mmd::load_medium_config(path).workers;
+    EXPECT_FALSE(w.policy) << name;
+    EXPECT_DOUBLE_EQ(w.clearance_m, 0.4) << name;
+    EXPECT_DOUBLE_EQ(w.wait_s, 10.0) << name;
+    std::stringstream text;
+    text << std::ifstream(path).rdbuf();
+    EXPECT_NE(text.str().find("\nworkers:\n  policy: false"), std::string::npos) << name;
+  }
+  const auto dir = std::filesystem::temp_directory_path();
+  auto load = [&](const std::string & name, const std::string & text) {
+    const auto path = dir / (name + "_" + std::to_string(::getpid()) + ".yaml");
+    std::ofstream(path) << text;
+    return mmd::load_medium_config(path.string());
+  };
+  const mmd::WorkerConfig w = load("medium_workers", "workers:\n  policy: true\n  clearance_m: 0.5\n  wait_s: 12.0\n  reach_m: 4.0\n").workers;
+  EXPECT_TRUE(w.policy);
+  EXPECT_DOUBLE_EQ(w.clearance_m, 0.5);
+  EXPECT_DOUBLE_EQ(w.wait_s, 12.0);
+  EXPECT_DOUBLE_EQ(w.reach_m, 4.0);
+  EXPECT_DOUBLE_EQ(w.still_s, 2.0);  // the others keep their defaults
+  // values that make no sense: a clearance below F2's arm margin, a slow pass that speeds up, walking slower than still
+  EXPECT_THROW(load("medium_workers_c", "workers:\n  clearance_m: 0.01\n"), std::runtime_error);
+  EXPECT_THROW(load("medium_workers_s", "workers:\n  slow_pass_scale: 1.5\n"), std::runtime_error);
+  EXPECT_THROW(load("medium_workers_w", "workers:\n  walk_speed_mps: 0.1\n"), std::runtime_error);
+  EXPECT_THROW(load("medium_workers_t", "workers:\n  still_s: -1.0\n"), std::runtime_error);
+}
+
+TEST(MediumConfig, RejectsAnUnknownWorkersKey)
+{
+  const auto path = std::filesystem::temp_directory_path() / ("medium_workers_unknown_" + std::to_string(::getpid()) + ".yaml");
+  std::ofstream(path) << "workers:\n  clearence_m: 0.4\n";
+  try {
+    mmd::load_medium_config(path.string());
+    FAIL() << "no exception";
+  } catch (const std::runtime_error & e) {
+    EXPECT_NE(std::string(e.what()).find("clearence_m"), std::string::npos) << e.what();
+  }
+}
+
 TEST(MediumConfig, UnknownKeyThrows)
 {
   const auto path = std::filesystem::temp_directory_path() / ("medium_unknown_key_" + std::to_string(::getpid()) + ".yaml");
