@@ -72,7 +72,11 @@ ClosedLoopStepper::ClosedLoopStepper(mmm::Controller & b5, MediumPlanner & mediu
 
 void ClosedLoopStepper::set_worker_inputs(std::optional<WorkerPlanInputs> inputs)
 {
-  if (!inputs && worker_inputs_) medium_.set_slow_zones({});  // the planner outlives the stepper
+  if (!inputs && worker_inputs_) {
+    medium_.set_slow_zones({});  // the planner outlives the stepper
+    worker_plan_stops_.clear();
+    followed_stop_.reset();
+  }
   worker_inputs_ = std::move(inputs);
 }
 
@@ -84,7 +88,11 @@ bool ClosedLoopStepper::worker_hold(double t)
   if (!worker_inputs_) return false;
   if (fit_reservations(medium_.problem(), plant_.state(), worker_inputs_->reserved, worker_inputs_->grown_m, t).stop)
     worker_hold_until_ = t + kWorkerHoldS;
-  return t < worker_hold_until_ - 1e-9;
+  // at (within 2 cm of) or past the end of a followed plan that stops at a reserved box: B5 would drive on from there
+  constexpr double kPlanEndM = 0.02;
+  const bool at_plan_stop =
+    followed_stop_ && (plant_.state().head<2>() - followed_stop_->at).dot(followed_stop_->direction) > -kPlanEndM;
+  return at_plan_stop || t < worker_hold_until_ - 1e-9;
 }
 
 bool ClosedLoopStepper::step()
@@ -149,6 +157,20 @@ bool ClosedLoopStepper::step()
       planning = &with_reservations;
     }
     const PlanOutput & out = medium_.plan(t, plant_.state(), rate, *planning);
+    if (worker_inputs_ && out.samples.size() >= 2) {
+      // phase 5C Task 4: does this plan end at a reserved box (its last state within 3 cm of F2's margin of one)? Such
+      // a plan goes no further because of a worker; it need not end at rest (F2 crawls up to the margin)
+      const PlanSample & last = out.samples.back();
+      mmm::State end = plant_.state();
+      end.head<3>() << last.x, last.y, last.yaw;
+      end.tail<6>() = last.q;
+      const auto & reserved = with_reservations.movers_at(0.0, t);
+      const bool at_a_box = std::any_of(reserved.begin(), reserved.end(), [&](const mmm::ObstacleBox & box) {
+        return box.name.rfind("reserve/", 0) == 0 && medium_.problem().margin_violation(end, box, t) > -0.03;
+      });
+      const Eigen::Vector2d travel(last.x - out.samples.front().x, last.y - out.samples.front().y);
+      if (at_a_box && travel.norm() > 1e-6) worker_plan_stops_[out.plan_id] = {Eigen::Vector2d(last.x, last.y), travel.normalized()};
+    }
     if (o_.on_plan) o_.on_plan(t, plant_.state(), out);
     ++r_.medium_cycles;
     r_.medium_solve_s.push_back(out.solve_s);
@@ -171,6 +193,10 @@ bool ClosedLoopStepper::step()
       sw_.set_plan(mmm::MediumReference(std::move(d.samples), active_, d.splice_s, posture_.comfort,
                                          b5_config_.medium_speed_index), d.plan_id,
                    d.route_id, d.stamp, d.feasible);
+      // phase 5C Task 4: the plan B5 follows now, and whether it stops at a reserved box (older plans' entries go)
+      const auto stop = worker_plan_stops_.find(d.plan_id);
+      followed_stop_ = stop != worker_plan_stops_.end() ? std::optional<PlanStop>(stop->second) : std::nullopt;
+      worker_plan_stops_.erase(worker_plan_stops_.begin(), worker_plan_stops_.upper_bound(d.plan_id));
     } catch (const std::invalid_argument &) {
     }
     pending_.pop_front();
@@ -383,6 +409,8 @@ void ClosedLoopStepper::adopt_route(const mmm::Route & route, const mobile_manip
   }
   b5_.start(active_, goal_, {}, posture_);  // clears B5's pointer into the switch's plan before the switch is replaced
   sw_ = mmm::MediumSwitch(b5_config_);
+  worker_plan_stops_.clear();  // phase 5C: no plan is followed any more
+  followed_stop_.reset();
   pending_.clear();
   infeasible_.clear();
   followed_infeasible_.clear();
@@ -423,6 +451,8 @@ void ClosedLoopStepper::continue_with(const mmm::Route & route, const mobile_man
   b5_.start(active_, goal_, {}, posture_);
   b5_.record_external_command(t, last_command_);  // the command in effect, not the leg's unsent goal-reached output
   sw_ = mmm::MediumSwitch(b5_config_);
+  worker_plan_stops_.clear();  // phase 5C: no plan is followed any more
+  followed_stop_.reset();
   pending_.clear();
   if (o_.medium) medium_.set_route(active_, goal_, route_id_, true);
   next_medium_ = t;

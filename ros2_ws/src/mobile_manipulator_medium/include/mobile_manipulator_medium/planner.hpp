@@ -154,12 +154,14 @@ std::vector<Eigen::Vector3d> paced_route(const mmm::Route & route, double s0, do
                                          double hold_s = 0.0);
 
 // Phase 5C Task 4 (design D3: "when the robot already stands inside a reservation, F2 must not become infeasible
-// because of it"): the reserved boxes as a plan from `x` can use them. A walking worker's strip ("…/ahead", "…/back")
-// the start is inside (F2's margins) is dropped and `stop` set: the robot stops as soon as it can (G3; the stepper
-// refuses the commands and brakes while it is in a strip). A stop box
-// ("…/stop") the start is inside is shrunk about its centre until the start is clear of it by 5 mm, at most by
-// `grown_m` (back to the worker's own box): the robot never plans closer to the worker than it is, and a few
-// centimetres of tracking error beside a standing worker do not stop it for good.
+// because of it"): the reserved boxes as a plan from `x` can use them, and whether the robot must stop (`stop`: the
+// stepper refuses the commands and brakes, G3).
+// - A walking worker's strip ("…/ahead", "…/back") the start is inside (F2's margins): left out, and stop.
+// - A stop box ("…/stop") the start is inside by up to 5 cm (tracking error while passing a standing worker): shrunk
+//   about its centre until the start is clear of it by 5 mm.
+// - A stop box the start is deeper inside: back to the worker's own box (shrunk by `grown_m`), and stop when the
+//   worker is ahead of the robot (G8: it does not creep up to a worker who stopped in front of it); a worker behind
+//   the robot's centre lets it drive on, away from the worker.
 struct FittedReservations
 {
   std::vector<mmm::ObstacleBox> boxes;

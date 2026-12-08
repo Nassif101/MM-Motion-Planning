@@ -535,6 +535,15 @@ TEST(ClosedLoop, F2KeepsOutOfAReservedBoxB5DoesNotKnow)
   }
   EXPECT_GT(plant.state()(0), 1.5);   // it drove up to the box
   EXPECT_LT(plant.state()(0), 2.55);  // and held with its front (0.45 m) short of x 3.0
+  // checkpoint 1's finding: it does not creep on while it waits (a box shrunk to wherever the robot is, every cycle,
+  // let it gain millimetres each plan)
+  const double x_waiting = plant.state()(0);
+  for (int k = 0; k < 3000 && stepper.step(); ++k) {  // 60 s more
+  }
+  EXPECT_LT(plant.state()(0) - x_waiting, 0.15);  // it may close the last centimetres to F2's margin, no more
+  // ... and it stands at F2's margin of the box (0.12 m for the base), within 3 cm (the stepper holds 2 cm before the
+  // plan's end, and the base brakes from a crawl)
+  EXPECT_LE(rig.medium->problem().margin_violation(plant.state(), inputs.reserved.front(), stepper.time()), 0.03);
   EXPECT_TRUE(stepper.world().movers_at(0.0, stepper.time()).empty());  // B5's world never had it
   stepper.set_worker_inputs(std::nullopt);  // the worker left
   for (int k = 0; k < 1000 && stepper.step(); ++k) {

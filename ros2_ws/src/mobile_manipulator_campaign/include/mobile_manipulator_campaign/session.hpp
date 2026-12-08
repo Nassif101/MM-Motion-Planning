@@ -524,7 +524,7 @@ private:
   // Phase 5C Task 4: the worker policy (null: off) and what the summary says of it
   std::unique_ptr<WorkerPolicy> worker_policy_;
   long worker_hold_cycles_ = 0;       // cycles held inside a walking worker's strip
-  long worker_plan_cycles_ = 0;       // medium cycles planned with worker inputs
+  long worker_plan_cycles_ = 0;       // cycles the policy ran
   long worker_still_cycles_ = 0;      // ... of them, with a worker standing
   void plan_for_workers(double t, mobile_manipulator_medium::ClosedLoopStepper & stepper);
   std::vector<WorkerStat> worker_stats_;

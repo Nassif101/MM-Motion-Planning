@@ -206,7 +206,8 @@ public:
   // in a copy of the world with the reserved boxes as zero-velocity movers (fit_reservations: a strip the robot is
   // already in is left out; a stop box it is in is shrunk) and with the slow zones. B5, the stop check and the arm
   // hold keep the stepper's own world. While the robot is inside a walking worker's strip (too late to stop short of
-  // it, G3) and for kWorkerHoldS after, the stepper refuses B5's commands and brakes at the envelope's limits, as for
+  // it, G3) or deep inside the clearance of a standing worker ahead of it (G8), and for kWorkerHoldS after, or has
+  // reached the end of a plan that stops at a reserved box, the stepper refuses B5's commands and brakes at the envelope's limits, as for
   // a refusal of the command guard (status Blocked): it stops as soon as it can. nullopt (the default): as before.
   void set_worker_inputs(std::optional<WorkerPlanInputs> inputs);
   // The route B5 follows now (the given one, then each re-plan's).
@@ -242,6 +243,17 @@ private:
   bool last_worker_hold_ = false;
   double worker_hold_until_ = -std::numeric_limits<double>::infinity();
   bool worker_hold(double t);  // the robot is in a walking worker's strip now, or was within kWorkerHoldS
+  // A medium plan that ends at a worker's reserved box (it goes no further because of it): where, and the direction
+  // it arrives in. B5 reads the
+  // end of a medium plan as "continue on the route" (MediumReference::beyond_samples), so a robot that inches past the
+  // end of such a plan would drive on into a box only F2 knows: once it reaches the end of the plan it follows, the
+  // stepper holds (checkpoint 1's finding). Per plan id until delivered; the one of the plan followed now.
+  struct PlanStop
+  {
+    Eigen::Vector2d at, direction;
+  };
+  std::map<uint64_t, PlanStop> worker_plan_stops_;
+  std::optional<PlanStop> followed_stop_;
   ClosedLoopOptions o_;
   double dt_, medium_period_;
   Joints torque_limits_;

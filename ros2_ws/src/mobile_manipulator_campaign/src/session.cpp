@@ -245,9 +245,11 @@ Session::ForkSettings Session::parse_fork(const ForkConfig & fork)
 
 void Session::plan_for_workers(double t, mmd::ClosedLoopStepper & stepper)
 {
-  // Phase 5C Task 4 (design D1, D3): before each medium plan, who the workers are and which of them stand still (the
-  // policy), then what F2 keeps clear for them: a walking worker's strips and box, a standing worker's box, the slow
-  // zones. B5 and the stop check keep the stepper's own world.
+  // Phase 5C Task 4 (design D1, D3): every cycle, who the workers are and which of them stand still (the policy),
+  // then what F2 keeps clear for them: a walking worker's strips and box, a standing worker's box, the slow zones. B5
+  // and the stop check keep the stepper's own world. Every cycle, not only before a medium plan: the stepper's hold
+  // (a worker's strip over the robot, a worker stopped in front of it) reads these boxes each cycle. The world is the
+  // stepper's as of the cycle before (its movers and the perception's update are applied inside the step).
   const mmd::MediumConfig & mc = case_.bench->config();
   PolicyInput in;
   in.t = t;
@@ -272,7 +274,6 @@ void Session::plan_for_workers(double t, mmd::ClosedLoopStepper & stepper)
 
 void Session::before_medium_plan(double t, mmd::ClosedLoopStepper & stepper)
 {
-  if (worker_policy_) plan_for_workers(t, stepper);
   if (!config_.fork.active() || t < config_.fork.at - 1e-9) return;
   if (!fork_applied_t_) {  // once, on the objects that persist across steppers
     fork_applied_t_ = t;
@@ -840,9 +841,9 @@ mmd::ClosedLoopOptions Session::loop_options()
   }
   co.medium = config_.medium;
   co.start_time_s = std::round(time() / kCycleS) * kCycleS;  // the plant's clock: its commands are stamped with it
-  // the fork's settings and (phase 5C) the worker policy, each checked when the plan is made: the policy of a reset
-  // is committed after the idle stepper is built
-  co.before_plan = [this](double t, mmd::ClosedLoopStepper & stepper) { before_medium_plan(t, stepper); };
+  if (config_.fork.active()) {
+    co.before_plan = [this](double t, mmd::ClosedLoopStepper & stepper) { before_medium_plan(t, stepper); };
+  }
   co.on_plan = [this](double t, const mmm::State &, const mmd::PlanOutput & out) {
     if (config_.fork.active()) after_medium_plan(t, out);
     std::vector<float> samples;
@@ -1141,6 +1142,7 @@ bool Session::execute_cycle(bool holding)
   if (!stepper_ || fork_done_) return false;  // medium diagnosis Task 4: a one-cycle fork ends the run
   const double wall0 = now_s();
   const long b5_before = stepper_->b5_cycles_stepped();
+  if (worker_policy_ && !holding) plan_for_workers(time(), *stepper_);  // phase 5C Task 4
   const bool stepped = holding ? stepper_->step_holding() : stepper_->step();
   const double executed = now_s() - wall0;
   wall_s_ += executed;
@@ -2272,8 +2274,8 @@ json Session::summary() const
       route_planner_ms_.empty() ? 0.0 : *std::max_element(route_planner_ms_.begin(), route_planner_ms_.end());
     s["perception_audit"] = audit_->summary();
   }
-  if (worker_policy_)  // phase 5C Task 4: the policy was on; how often it planned, saw someone standing, and held
-    s["worker_policy"] = {{"on", true}, {"plan_cycles", worker_plan_cycles_}, {"still_cycles", worker_still_cycles_},
+  if (worker_policy_)  // phase 5C Task 4: the policy was on; the cycles it ran, saw someone standing, and held
+    s["worker_policy"] = {{"on", true}, {"cycles", worker_plan_cycles_}, {"still_cycles", worker_still_cycles_},
                           {"hold_cycles", worker_hold_cycles_}};
   if (!worker_stats_.empty()) {  // phase 5C Task 1
     json stats = json::array();
