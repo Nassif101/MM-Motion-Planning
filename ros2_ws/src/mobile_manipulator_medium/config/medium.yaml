@@ -86,10 +86,11 @@ seeds: [previous, vertical_carry, vertical_carry_right, fold, fold_back, level_e
 qp_backend: daqp         # hpipm | osqp | daqp (Task 9 stage A: daqp p99 1.18 s vs hpipm 1.36 s; gap to its 1e-8 <= 7e-8)
 pan_limit_rad: 0.0       # Phase 5B Task 14: F2's own range of the shoulder pan, +- this (rad; 0: the URDF's range)
 qp_tolerance: 1.0e-6
-# Phase 5C (workers in the robot's way): the worker policy. policy false: no worker is treated specially (the behaviour
-# before 5C); plant_campaign --worker-policy switches it on for a run.
+# Phase 5C (workers in the robot's way): the worker policy, the default since the phase's closing runs (2026-12-08).
+# policy false: no worker is treated specially (the behaviour before 5C); plant_campaign --no-worker-policy switches it
+# off for a run, --worker-policy on.
 workers:
-  policy: false
+  policy: true
   clearance_m: 0.4        # the person clearance the planners keep (B5's margins and the stop check are unchanged)
   still_s: 2.0            # a worker slower than still_speed_mps this long is standing: the route is re-planned
   wait_s: 10.0            # blocked this long: a longer way round is taken, or "blocked" is reported

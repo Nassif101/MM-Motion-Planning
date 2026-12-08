@@ -200,17 +200,17 @@ TEST(MediumConfig, LoadsTheWorkersBlock)
   EXPECT_DOUBLE_EQ(d.reach_m, 6.0);
   EXPECT_DOUBLE_EQ(d.slow_pass_scale, 0.5);
   EXPECT_DOUBLE_EQ(d.slow_pass_m, 1.0);
-  // every shipped profile names the block, off (the whole-branch review: the 4-joint profile too, so that the three
-  // stay in step when the default changes)
+  // every shipped profile names the block, on since the phase's closing runs (the whole-branch review: the 4-joint
+  // profile too, so that the three stay in step); a config that does not name it has the policy off (above)
   for (const char * name : {"medium.yaml", "medium_5hz.yaml", "medium_4joint.yaml"}) {
     const std::string path = share("mobile_manipulator_medium") + "/config/" + name;
     const mmd::WorkerConfig w = mmd::load_medium_config(path).workers;
-    EXPECT_FALSE(w.policy) << name;
+    EXPECT_TRUE(w.policy) << name;
     EXPECT_DOUBLE_EQ(w.clearance_m, 0.4) << name;
     EXPECT_DOUBLE_EQ(w.wait_s, 10.0) << name;
     std::stringstream text;
     text << std::ifstream(path).rdbuf();
-    EXPECT_NE(text.str().find("\nworkers:\n  policy: false"), std::string::npos) << name;
+    EXPECT_NE(text.str().find("\nworkers:\n  policy: true"), std::string::npos) << name;
   }
   const auto dir = std::filesystem::temp_directory_path();
   auto load = [&](const std::string & name, const std::string & text) {

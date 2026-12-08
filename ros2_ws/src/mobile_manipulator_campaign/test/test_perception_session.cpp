@@ -38,6 +38,9 @@ mmc::SessionConfig perceived(bool generated = false)
   c.lidar = true;
   c.generated_routes = generated;
   c.auto_goal = generated;
+  // these tests pin the perception phase's behaviour, without the worker policy (the default since Phase 5C; its
+  // perceived tests are in test_session.cpp): a worker-sized part of an unknown shape is no standing worker here
+  c.worker_policy = false;
   return c;
 }
 

@@ -34,6 +34,7 @@ mmc::SessionConfig cell(bool stop_check, bool perceived = false)
     c.perception = mmc::PerceptionCondition::Perceived;
     c.lidar = true;
   }
+  c.worker_policy = false;  // the stop check as the perception phase qualified it, without Phase 5C's worker policy
   return c;
 }
 // Advances until the goal ends or `limit_s`; the events

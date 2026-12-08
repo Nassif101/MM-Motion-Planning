@@ -5,6 +5,9 @@
 #
 #   caffeinate -i bash docs/experiments/phase5c/ensembles.sh given b_given
 #   caffeinate -i bash docs/experiments/phase5c/ensembles.sh perceived c1_perc --worker-policy
+#   caffeinate -i bash docs/experiments/phase5c/ensembles.sh given final_off_given --no-worker-policy
+# (the worker policy is the shipped default since the closing runs: no flag = on; the sets before them ran with the
+# default off and named --worker-policy)
 #
 # F2, realistic, lattice routes, seeds 1-20 (SEEDS=n overrides), the stop check, --prediction --seed-detail
 # --diagnostics, into experiment_runs/phase5c/<NAME>/<set> (a changed setting goes to a NEW name). SETS picks the sets
@@ -17,7 +20,7 @@
 #   detour    the third of them alone (its policy-off baseline), 20 runs
 #   controls  perception's statics cells (100 runs) and corpus_door.json (60 runs): no worker
 # given: the planners get every scenario obstacle and mover as ground truth; no lidar. perceived: --perception
-# perceived --lidar --scan-decimation 100. Further options (--worker-policy, --medium-config F) go to every run.
+# perceived --lidar --scan-decimation 100. Further options (--worker-policy, --no-worker-policy, --medium-config F) go to every run.
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
 condition="${1:?condition: given | perceived}"

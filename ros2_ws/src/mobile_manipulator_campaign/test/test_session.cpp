@@ -1996,6 +1996,7 @@ TEST(Session, WorkerStatsSplitContactsMovingAndStopped)
   c.auto_goal = true;
   c.stop_check = true;
   c.movers_yield = false;
+  c.worker_policy = false;  // the walk-in as it was before the policy (with it the robot is out of the worker's path)
   c.log_path = (std::filesystem::temp_directory_path() / "test_session_walk_in.mmlog").string();
   json r;
   {
@@ -2372,10 +2373,10 @@ std::string medium_config_with(const std::string & name, const std::string & fro
 
 TEST(Session, TheWorkerPolicyCanBeSwitchedOffAgainstTheConfig)
 {
-  // C4: with workers.policy true in the medium config (the shipped default after the closing runs), a session asked
+  // C4: with workers.policy true in the medium config (the shipped default since the closing runs), a session asked
   // for none runs without it (the baselines, the comparison with and without); one that says nothing follows the
-  // config; one asked for it has it whatever the config says
-  const std::string on = medium_config_with("workers_on.yaml", "\n  policy: false", "\n  policy: true");
+  // config; one asked for it has it whatever the config says (here a copy of the shipped config with the policy off)
+  const std::string off = medium_config_with("workers_off.yaml", "\n  policy: true", "\n  policy: false");
   const auto policy_on = [](const std::string & medium_config, std::optional<bool> asked) {
     auto c = ideal();
     c.medium_config = medium_config;
@@ -2384,11 +2385,11 @@ TEST(Session, TheWorkerPolicyCanBeSwitchedOffAgainstTheConfig)
     s.reset("v2_open_yard_nav", "", std::nullopt, 1);
     return s.summary().contains("worker_policy");
   };
-  EXPECT_TRUE(policy_on(on, std::nullopt));
-  EXPECT_FALSE(policy_on(on, false));
-  EXPECT_TRUE(policy_on(on, true));
-  EXPECT_FALSE(policy_on("", std::nullopt));
+  EXPECT_TRUE(policy_on("", std::nullopt));  // the shipped default
+  EXPECT_FALSE(policy_on("", false));
   EXPECT_TRUE(policy_on("", true));
+  EXPECT_FALSE(policy_on(off, std::nullopt));
+  EXPECT_TRUE(policy_on(off, true));
 }
 
 TEST(Session, AGoalThatEndsLeavesNoWorkerBlockBehind)
