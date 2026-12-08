@@ -485,12 +485,32 @@ TrackerResult Tracker::update(const ScanPoints & unexplained, double t, const Vo
     credit.since = object.first_seen;
     credit.last = object.last_seen;
     credit.hits = object.scans;
-    result.turned_static.push_back(std::move(credit));
     Static lost;
     lost.center = object.center;
     lost.size = object.size;
     lost.last_seen = t;
     lost.id = next_static_id_++;
+    // Phase 5C, the whole-branch review's I6: a candidate born of a standing worker's record is that worker, stepped
+    // aside and now seen only partly. Its record is a standing worker's too (exported, and a spot to hand back when
+    // it walks off); else the worker was an ordinary obstacle once its first record was forgotten
+    const auto origin = std::find_if(statics_.begin(), statics_.end(), [&](const Static & s) { return s.id == object.from; });
+    if (object.from != 0 && origin != statics_.end() && origin->stood) {
+      lost.stood = true;
+      lost.began = object.first_seen;
+      lost.held = t;
+      lost.last_at = object.center.head<2>();
+      double z_lo = std::numeric_limits<double>::infinity(), z_hi = -z_lo;
+      for (const Eigen::Vector3d & point : credit.points.points) {
+        z_lo = std::min(z_lo, point.z());
+        z_hi = std::max(z_hi, point.z());
+      }
+      // its height is the worker's as it was known standing, not this partial view's (the review of this fix: seen
+      // whole again and walking off, it handed back only the part below the partial view's top)
+      lost.size = lost.size.cwiseMax(origin->size);
+      lost.lo << object.center.head<2>() - half, std::min(z_lo - kCreditMarginM, origin->lo.z());
+      lost.hi << object.center.head<2>() + half, std::max(z_hi + kCreditMarginM, origin->hi.z());
+    }
+    result.turned_static.push_back(std::move(credit));
     statics_.push_back(lost);
     remove[o] = true;
   }

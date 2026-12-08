@@ -887,6 +887,57 @@ TEST(Tracker, AStandingWorkerWhoStepsAsideAndStopsStaysExported)
   }
 }
 
+TEST(Tracker, AStandingWorkerWhoStepsAsideAndIsSeenPartlyStaysAWorker)
+{
+  // Phase 5C, the whole-branch review's I6: a worker known standing steps 0.6 m aside (a candidate born of its record)
+  // and is then seen only partly for three scans (up close, behind the panel): the candidate is dropped and its returns
+  // become static evidence. That record is still the worker's: seen whole again it is exported as standing, where it
+  // stands now. Before: a record that "never stood", so the worker was an ordinary obstacle (0.05 m, no clearance) once
+  // its first record was forgotten. Mutant: the record made as for any lost candidate
+  mp::Tracker tracker{mp::PerceptionConfig{}};
+  const Vector3d spot(3.25, -1.0, 0.9), aside(3.25, -0.4, 0.9), low_size(0.5, 0.5, 0.5);
+  for (int k = 1; k <= 90; ++k) {
+    const double t = 0.1 * k;
+    const double u = std::clamp((t - 3.0) / 0.6, 0.0, 1.0);  // 1 m/s for 0.6 s
+    const Vector3d at = spot + u * (aside - spot);
+    const bool partly = k >= 37 && k <= 39;
+    const Vector3d low(at.x(), at.y(), 0.25);
+    const auto r = tracker.update(scan(partly ? faces(low, low_size) : faces(at, kWorker), t), t);
+    EXPECT_TRUE(r.tracks.empty()) << t;
+    if (t > 2.2) {
+      ASSERT_FALSE(r.standing.empty()) << t;
+      double nearest = 1e9;
+      for (const auto & w : r.standing) nearest = std::min(nearest, (w.center.head<2>() - at.head<2>()).norm());
+      EXPECT_LT(nearest, 0.15) << t;
+    }
+  }
+}
+
+TEST(Tracker, AWorkerSeenPartlyAsideHandsBackItsWholeHeightWhenItWalksOff)
+{
+  // the review of the I6 fix: the record made while the worker was seen only up to 0.5 m took its spot's height from
+  // those returns. Seen whole there, and then walking off, it handed back the voxels up to 0.6 m only: what it left
+  // above (to 1.8 m, the panel's height) stayed in the map. The spot has the height the worker was known to have
+  mp::Tracker tracker{mp::PerceptionConfig{}};
+  const Vector3d spot(3.25, -1.0, 0.9), aside(3.25, -0.4, 0.9), low_size(0.5, 0.5, 0.5), velocity(0.0, 0.8, 0.0);
+  double top = -1.0, bottom = 1e9;
+  for (int k = 1; k <= 110; ++k) {
+    const double t = 0.1 * k;
+    const double u = std::clamp((t - 3.0) / 0.6, 0.0, 1.0);
+    const Vector3d at = t <= 7.0 + 1e-9 ? Vector3d(spot + u * (aside - spot)) : walking(aside, velocity, t - 7.0);
+    const bool partly = k >= 37 && k <= 39;
+    const Vector3d low(at.x(), at.y(), 0.25);
+    const auto r = tracker.update(scan(partly ? faces(low, low_size) : faces(at, kWorker), t), t);
+    for (const auto & w : r.walked_off)
+      if (std::abs(0.5 * (w.lo.y() + w.hi.y()) - aside.y()) < 0.2) {
+        top = std::max(top, w.hi.z());
+        bottom = std::min(bottom, w.lo.z());
+      }
+  }
+  EXPECT_GT(top, 1.7);
+  EXPECT_LT(bottom, 0.2);
+}
+
 TEST(Tracker, ALostCandidatesRecordIsNotAStandingWorker)
 {
   // a worker-sized shape seen for 1 s, then only its lowest half metre for three scans (no worker's cluster: the
