@@ -395,13 +395,13 @@ Against the design's "done when" lines:
 - **Indoor, the worker leaves: met.** 20 of 20 in both conditions: the robot waits, the block lifts, and it reaches R4
   by the short way, with no long way and no "blocked". It keeps 0.64 m or more from the worker (before: 0.22 m) and
   takes about 4 s longer.
-- **Indoor, the worker stays: met as "blocked".** In all 40 runs the goal reports "blocked" 10 s after the block
+- **Indoor, the worker stays: met as "blocked"** (a departure from the design's D5; see "Task 7"). In all 40 runs the goal reports "blocked" 10 s after the block
   began, is not failed, and the robot waits 2.3 m from the worker without contact until the goal's 480 s deadline.
   The long way is never taken: with the 0.4 m clearance the worker also closes R4's door to it (above). Before, the
   robot crept to 0.04 m (given) or the goal failed at once (perceived, 18 of 20).
 - **Cut-in, the worker gives way, given: met** (20 of 20, no deadlock). **Perceived: reported** (design G8): 14 of
   20 reach; 6 end in a standstill without contact (the worker stopped 0.1 m in front of the robot, the robot does not
-  pass it), each reported "blocked". The loss against the 20 of 20 without the policy is significant (Fisher
+  pass it), each reported "blocked" (how these six runs come to a stand is corrected under "Task 7"). The loss against the 20 of 20 without the policy is significant (Fisher
   p = 0.010); without the policy the robot crept past the worker at 0.03 m.
 - **Cut-in, the worker does not give way: given met** (no contact). **Perceived:** contact runs fall from 20 to 6 of
   20 (the lidar's blind window; reported).
@@ -412,7 +412,8 @@ Against the design's "done when" lines:
   (as at checkpoint 1).
 
 **Cells without workers, policy on** (`ctl2_on_given`, `ctl2_on_perc`: the statics cells and the door corpus, seeds
-1-3, against the perception phase's control logs): given 21 of 21 frame-equal. Perceived 14 of 18 frame-equal; the
+1-3, 24 runs each, against the perception phase's control logs; 21 given and 18 perceived runs have such a log, the
+door corpus' other runs have none and were not compared): given 21 of 21 frame-equal. Perceived 14 of 18 frame-equal; the
 four that differ are `v2_unknown_pallet_nav` (seeds 1-3) and `v2_gate_right_swing_nav` (seed 3), where part of the
 unknown obstacle is seen as a worker-sized shape standing still (the design's named exception, G7): all four reach
 without contact, within 0.5 s of their times without the policy, with no route block made.
@@ -472,3 +473,115 @@ What follows from the cut:
 | The thesis introduction, contribution 3 ("including a preference for payload configurations that keep the object away from the predicted path of a worker") | To be reworded to what is built: the planner keeps the robot and the carried object clear of a worker's predicted path and 0.4 m from a standing worker. Done with the pending edits of the introduction (branch `thesis-introduction`) |
 | The roadmap's "worker-aware panel positioning" item under 5C | Marked not built; future work |
 | The closing ensembles (Task 8) | Run without a panel term; no `c3_*` sets exist |
+
+## Task 7: the whole-branch review (2026-12-08)
+
+One review of the whole branch (ee65ed95 to a8b72d04) by a separate agent, before the closing ensembles. It
+reproduced every row of checkpoint 2's table, the baselines, the Fisher test and the controls from the run logs, and
+found the anti-goals kept in the gated cells: no contact while the robot moves, and no run in which the robot waits
+0.1 s or longer in a walking worker's path. F2's longest solve in the 368 runs is 225 ms (limit 400 ms). It reported
+4 Critical and 7 Important findings. Each was checked against the code and the logs before anything was changed, and
+graded again by what it does to a run. No ensemble ran during the fixes; smokes only.
+
+### Findings and what was done
+
+| Finding | Checked | Resolution |
+|---|---|---|
+| C1. The stop at the end of a followed plan (in front of a worker's reserved box) was lost when the route changed for the same goal | Real, smaller than graded: the planner carries the plan on under a new plan number, the stop was kept by plan number, so each such route change let the robot creep about 2 mm | The stop is carried to the new plan number at both places a same-goal route is set. `ClosedLoop.ASameGoalRouteChangeKeepsThePlanEndHold` (three route changes while held: the robot moves less than 0.1 mm) |
+| C2. The margin check against a worker's box reads only the 8 closest pairs of a stage and could miss a link | Not reproduced: over 13608 placements of a box around the robot (3 arm poses, 72 directions, 7 distances, 3 box sizes, 3 turns of the box), wherever the box is within 0.1 m of a margin the result with 8 pairs equals the result with all of them | No change. `Problem.MarginViolationCountsEveryLinkAgainstTheBox` stays as a guard |
+| C3. The six perceived cut-in runs that stand still are not only "too late" cases (below) | Real as a description; the outcome is the design's (G1, G8) | Record corrected (below). No code change; a ruling asked of the user |
+| C4. Making the policy the default would have left no way to switch it off, the 4-joint profile behind, and the site plan check broken | Real | `SessionConfig::worker_policy` is unset / on / off; `plant_campaign --no-worker-policy`; the Python runner passes either flag or none. `medium_4joint.yaml` names the workers block. `plan-expectations.yaml` names every scenario again (three worker cells were missing and `check_site_plans.py` exited); a test keeps the two files in step. The tests that need the policy off are pinned at the flip (Task 8) |
+| I1. Blocks and waits outlived their goal | Real: a canceled goal left its worker's block in the route map; a new goal was judged against what was left of the old goal's route | The policy and the report restart at every goal's end, not only at a new goal; only the route of the goal being driven makes blocks. `Session.AGoalThatEndsLeavesNoWorkerBlockBehind` (seen failing); `Session.ANewGoalAwayFromTheWorkerIsNotHeldBack` (a guard: it passed before too) |
+| I2. Two timers could report "blocked" twice for one wait, or not at all when a hold flickered | Real | One report per wait (`BlockedReport`): a hold counts through gaps of up to 2 s, and the policy's report and the hold's are one. Four tests |
+| I3. A worker leaving while the robot is on the long way re-planned nothing (design G2) | Real | When the workers a long way was taken for are seen clear of the place they stood, the route is planned again. In the given condition only (below) |
+| I4. Thresholds of the policy, F2 and the hold that disagree | (a), (c): by design (the hysteresis keeps a jittering track from flickering; the "closer" check covers tight arcs). (b): a plan that ends where it starts has no stop of its own; never seen in a run | No change. A stop for (b) was written and taken out again by the review of the fixes: F2's plan for a turn in place is such a plan, and the stop would have refused the turn. (d) deferred |
+| I5. The arm stop of a worker hold did not always know the worker's box; the command guard ran before the hold | Real | A box that was deep in the last 0.5 s stays in the arm stop's world; the hold is decided before the command guard (no stop-check refusal is logged for a command the hold replaces). `ClosedLoop.ALatchedDeepBoxStaysInTheArmStopsWorld`, `ClosedLoop.AWorkerHoldIsDecidedBeforeTheCommandGuard` |
+| I6. Perception: a worker known standing who steps aside and is then seen only partly lost its status and became an ordinary obstacle (0.05 m, no clearance) | Real | The record made from such a lost candidate is a standing worker's too. `Tracker.AStandingWorkerWhoStepsAsideAndIsSeenPartlyStaysAWorker` |
+| I7. The long way was never driven to its end; with recorded routes "blocked" was never sent | Real: the "stays" cell's worker closes R4's door, against the design's D5 | A third indoor cell (below). With recorded routes the report is sent as an event. Keeping a held-back search over map changes that do not concern it: deferred |
+
+Minor findings fixed on the way: a field left from the cut Task 6 (`WorkerPlanInputs::workers`) removed; two lines of
+the plan no longer name files outside the repository's tracked files.
+
+### Corrections to the records above
+
+- **The perceived cut-in's six standstills** (seeds 4, 5, 13, 14, 15, 20; checkpoint 2). They were described as the
+  worker stopping 0.1 m in front of a robot that then does not pass. The logs show more: at 20.22 s a 4 m route beside
+  the worker is found and accepted. At 20.24 s the worker's block (its box with the 0.4 m clearance, about 740 cells)
+  enters the route map and covers the robot's own first motion. Every later search then ends with "no valid first
+  motion from the start", the robot stands, reports "blocked" at 30.2 s, and the goal runs to its deadline. So the
+  robot is not only too late; it also has no route out of a clearance it is already inside. The result (a standstill
+  without contact, reported) is unchanged.
+- **The "stays" cell** closes R4's door with the worker's clearance. The design's D5 asked for a worker that does not.
+  The cell stays as the evidence for "blocked"; the long way has its own cell now.
+- **The policy-on controls** ran 24 runs per condition; 21 (given) and 18 (perceived) have a reference log.
+
+### The third indoor cell: `v2_worker_hallway_detour_nav`
+
+The worker walks west along hallway H and stands for good at the C1 junction (x 6.2), clear of R4's door. Smokes,
+seeds 1 and 2, policy on:
+
+| Condition | Outcome |
+|---|---|
+| Given | 2 of 2 reach R4 by the long way (door B, the east bay, hallway H from the east) at 229.5 and 231.0 s: the block at 42.9 s, the long way taken 10.0 s later, no contact, 0.65 m or more from the worker |
+| Perceived, first version of I3 | 0 of 2: 3 long ways and 3 turns back in 50 s, then a search from the middle of a turn failed the goal |
+| Perceived, final | 2 of 2 at 234.2 and 231.0 s, one long way, no turning back, no contact, 0.71 m or more |
+
+`Session.HallwayWorkerClearOfTheDoorIsPassedTheLongWay` (given) and
+`Session.OnTheLongWayAPerceivedWorkerBehindTheRobotIsNoReasonToTurnBack` (perceived) drive the cell to its end.
+
+### Problems and decisions
+
+| Problem | Cause | Resolution |
+|---|---|---|
+| Perceived: on the long way the robot turned back to the worker, again and again | Once the robot has turned away, perception reports a standing worker no more (out of view), or its track shifts by 0.3 to 0.8 m while half hidden behind the robot. The first version of I3 took a lifted block for "the worker left" | The re-plan needs the worker seen clear of the place it stood (outside its block's box), and is acted on in the given condition only. With perception the long way is kept once taken. `WorkerPolicy.ADetoursWorkerOutOfSightAsksForNothing`, `WorkerPolicy.ADetoursWorkerWhoOnlyShiftsAsksForNothing` |
+| Perceived: the track of a worker standing for good wandered 1.4 m (from x 6.2 to 7.6) while half hidden, and stood there as a second "worker" for 8 s | The tracker fits a velocity to the centres of partial views | Not fixed (a change to the tracker needs its own ensembles). Recorded as a limit of the perceived condition |
+| The session test of the long way ended at the first turn | The test's loop stopped at the first tick in which the plant does not step; that tick also occurs when one leg of a route ends and the next begins | The loop stops after three such ticks running |
+
+### The review of the fixes (before the closing ensembles)
+
+One Opus review of the fix diff, read-only. No Critical, one Important, five Minor:
+
+| Problem | Cause | Resolution |
+|---|---|---|
+| A turn in place next to a worker's box would never have been driven (Important; reached by no test or smoke) | The stop written for I4 (b) also fell on F2's plan for a turn in place, at the robot's own place: every command refused, the turn included | That stop is taken out again; I4 (b) stays as it was |
+| A worker seen partly aside (I6), then whole, then walking off, handed back only the part of its spot below 0.6 m; what it left above stayed in the map at the panel's height | The new record took its height from the partial view's returns | The record has the height and size the worker was known to have. `Tracker.AWorkerSeenPartlyAsideHandsBackItsWholeHeightWhenItWalksOff` (seen failing: top 0.58 m) |
+| A long way was recorded for every standing worker with a block, also one passed beside earlier: when the worker in the way left, no plan followed while the other still stood | The record took all blocks | Only the workers in the way at that moment. `WorkerPolicy.ALongWayIsTakenForTheWorkersInTheWayNotForOnePassedBefore` |
+| One test of the policy passed without the code it names | Its step had no worker, so another rule cleared the record | The step shows the worker walking clear |
+
+Two notes on comparability, no code change:
+
+- **The tracker fix (I6) is not behind the policy switch.** Perceived runs with the policy off can differ from the
+  perception phase's logs where a worker known standing steps aside and is seen partly. A difference in the perceived
+  policy-off controls is therefore not by itself the policy leaking; each differing run is looked at.
+- **Cycles held for a worker are decided before the stop check's guard** (I5). The stop check's refusal and
+  ghost-hold counts in worker cells are not comparable with checkpoint 2's. The tables of this phase read neither.
+
+### Limits recorded, not fixed
+
+- A worker who stops within the robot's clearance leaves the robot standing until the worker moves (the cut-in,
+  perceived; C3). A ruling is asked of the user.
+- G2's re-plan on the long way is not acted on with perception, and no run exercises it in the given condition
+  (unit tests of the policy only; no cell has a worker who leaves during the long way).
+- Deferred minor findings: the hold latch and the followed stop are not cleared at every change of goal or leg (no
+  effect found); a worker beyond a sharp turn of the route is not "ahead" (I4 d); the arm stop is not checked again
+  in the cycle after a guard's refusal (I5 b); a held-back search is restarted by every perceived map change (I7 b);
+  constants in code that could be configuration, and the three places that read the reserved boxes' names (M3); the
+  gate of `phase5c_stats.py` does not separate a wall contact from a stopped worker's contact in one run (M5).
+- The ROS 2 medium node and Unity do not have the worker policy or a mover's dwell; the cells of this phase are the
+  plant's.
+
+### Verification
+
+On the fixes and the new default together (commits 829eac6e, 8e52db78, 3b2f1352, 2fbccaa0, db7c7e24):
+
+| Check | Result |
+|---|---|
+| Perception suite | 104 tests, 1 skipped, no failure |
+| Navigation suite | 209 tests, no failure |
+| Medium suite | 328 tests, no failure |
+| Campaign suite | 397 tests, 18 skipped, no failure |
+| Tools (pytest) | 642 passed, 2 skipped |
+| Reference logs (`refcheck_wbr2`, the policy on by default) | EQUAL in all three repetitions of the three runs |
+| The switch, one run each (`smoke_final_on`, `smoke_final_off`) | No flag: the policy on. `--no-worker-policy`: off |
+
+No ensemble ran between checkpoint 2 and the closing runs.

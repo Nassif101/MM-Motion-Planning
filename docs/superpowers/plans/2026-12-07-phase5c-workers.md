@@ -55,8 +55,8 @@ container; Python 3 + pytest for tools; the MuJoCo plant's `plant_campaign`; log
 - Suites by the diff per task; all suites at each checkpoint and at the end (counts recorded at Task 1).
 - Host: ensembles under `caffeinate -i`, one at a time, never with Unity Play; a new output directory per changed
   setting under `experiment_runs/phase5c/`.
-- After each task: commit; one Opus review (prompt, review, response in `docs/reviews/phase5c/`, git-ignored, never
-  cited); ledger `.superpowers/sdd/2026-12-07-phase5c-workers/progress.md`. Stop for the user at checkpoints and for
+- After each task: commit; one Opus review (prompt, review and response kept outside the repository's tracked files);
+  ledger `.superpowers/sdd/2026-12-07-phase5c-workers/progress.md`. Stop for the user at checkpoints and for
   rulings. The whole-branch review (Task 7) goes before the closing ensembles (Task 8).
 - **Reviews before long runs** (user, 2026-12-08, after checkpoint 1 ran three times): within a task the order is
   code and tests, smokes of a few seeds, commit, the task's review and its fixes, and only then the task's ensembles,
@@ -340,7 +340,7 @@ container; Python 3 + pytest for tools; the MuJoCo plant's `plant_campaign`; log
 
 ### Task 7: The whole-branch review (before the closing ensembles)
 
-- [ ] **Step 1:** Write the review prompt in `docs/reviews/phase5c/` (the spec, this plan, the diff from ee65ed95, the
+- [ ] **Step 1:** Write the review prompt (the spec, this plan, the diff from ee65ed95, the
   ledger, the anti-goals and Review Focus); the user's agent runs it.
 - [ ] **Step 2:** Fix each finding (one commit each, tests first), rerun only the cells each fix can affect plus a
   control; record the review and the resolutions in results.md "The whole-branch review".
@@ -351,6 +351,9 @@ container; Python 3 + pytest for tools; the MuJoCo plant's `plant_campaign`; log
   if the defaults change a reference run (recorded as a comparability row).
 - [ ] **Step 2:** Closing ensembles: `given final_given`, `perceived final_perc` for
   `workers,cutin,stress,walkin,indoor,controls`. The design's D6 table, filled: each "Done when" met or the reason.
+  Since the whole-branch review: `indoor` has a third cell (`v2_worker_hallway_detour_nav`, the long way driven to
+  its end), which needs its own policy-off baseline (`SETS=detour ... --no-worker-policy`, both conditions); the
+  worker cells' policy-off controls run with `--no-worker-policy` (seeds 1-3), now that the policy is the default.
 - [ ] **Step 3:** Records: results.md "Phase summary", the roadmap (step 5 marked built, the decision log, the
   comparability rows: F2's planning world with reservations, the route map's worker layer, `GoalEventKind::Blocked`,
   the new cells), ADR 0023 (workers in the medium and route layers: people first, no backing up, standing people as
