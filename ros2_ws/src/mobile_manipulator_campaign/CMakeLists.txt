@@ -37,7 +37,7 @@ set_target_properties(campaign PROPERTIES POSITION_INDEPENDENT_CODE ON)
 # projected base footprint, pinned primitives) for the session's generated routes.
 add_library(campaign_cases STATIC src/closed_loop_case.cpp src/session.cpp src/stream_server.cpp src/demo_server.cpp
             src/lidar_fixture.cpp src/goal_manager.cpp src/routing_inputs.cpp src/goal_script.cpp src/goal_records.cpp
-            src/observation_adapter.cpp src/perception_metrics.cpp)
+            src/observation_adapter.cpp src/perception_metrics.cpp src/worker_policy.cpp)
 target_link_libraries(campaign_cases PUBLIC campaign mobile_manipulator_medium::bench_setup mobile_manipulator_mpc::replay_bag
                       mobile_manipulator_routing::routing mobile_manipulator_geometry::geometry
                       ament_index_cpp::ament_index_cpp yaml-cpp OpenSSL::Crypto)
@@ -111,6 +111,8 @@ if(BUILD_TESTING)
   target_link_libraries(test_run_evidence campaign_cases campaign)
   target_compile_definitions(test_run_evidence PRIVATE PLANT_CAMPAIGN_BIN="$<TARGET_FILE:plant_campaign>")
   add_dependencies(test_run_evidence plant_campaign)
+  ament_add_gtest(test_worker_policy test/test_worker_policy.cpp)
+  target_link_libraries(test_worker_policy campaign_cases)
   ament_add_gtest(test_perception_feed test/test_perception_feed.cpp)
   target_link_libraries(test_perception_feed campaign)
   ament_add_gtest(test_perception_frames test/test_perception_frames.cpp TIMEOUT 900)

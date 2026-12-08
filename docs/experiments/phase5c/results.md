@@ -163,3 +163,26 @@ Verification: tests first (`World.*` 3 new, `Tracker.*` 3 new, `PerceptionFeed.A
 `Workers.*` 3, `MediumConfig.*` 2 new). Reference logs EQUAL x3 (`refcheck_t23`); control `ctl_t12` 12 of 12
 frame-equal. Suites: mpc 592 (6 skipped), perception 98 (1 skipped), medium 312, plant 147, navigation 209, campaign
 365 (18 skipped), the tools 477 (2 skipped); no failure.
+
+## Task 3: the worker policy (2026-12-08)
+
+Pure logic (`WorkerPolicy`), not yet called by a run. Once per medium cycle it takes the workers and the route ahead
+and says:
+
+- **Who stands still:** slower than 0.15 m/s for 2 s, or found standing by perception. A standing worker counts as
+  walking again only above 0.3 m/s for 0.5 s, or 0.3 m from where it stood, so a speed that flickers does not make
+  the block come and go.
+- **Who is in the way:** a standing worker whose box grown by 0.4 m meets the route's band (0.385 m to each side)
+  within 6 m ahead. It blocks the route for as long as it stands there, whatever route the robot takes meanwhile;
+  otherwise the next re-plan would choose the blocked way again. A worker no longer reported loses its block at once.
+- **The wait:** while blocked, a route at most 25 % and 5 m longer than what was left may be taken at once; a longer
+  way round only 10 s after the block began. A search that finds nothing gives one "blocked" event at 10 s.
+- **A new goal** makes the blocks anew and restarts the wait; a reset forgets everything.
+
+| Problem | Cause | Resolution |
+|---|---|---|
+| A worker standing just behind the robot would have blocked the route | A band rounded at the robot's end reaches 0.385 m behind it | The band ends flat at the robot and where the 6 m reach cuts it; it is rounded at the route's own corners |
+| The tests and the code were written together (the build tree was busy with the baseline runs), so no test was seen failing first | | Three mutants run against the tests, all caught: no hysteresis (2 tests fail), a vanished worker keeps its block (2), the block follows the current route (1) |
+
+Verification: `test_worker_policy` 14 tests (the plan's eleven, the route band, a worker found standing, a block that
+stays whatever the route); campaign suite 365 (18 skipped), no failure.
