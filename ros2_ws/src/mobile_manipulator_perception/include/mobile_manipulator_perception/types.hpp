@@ -141,8 +141,9 @@ struct Track
 };
 
 // What one observation produced. `route` is set at most every route_period_s, when the confirmed voxels changed.
-// Phase 5C Task 2 (design G7): a worker-sized detection that stood still for confirm_s and still stands there (its
-// obstacle is the perceived box its returns make; this says "a person may be standing here" to the worker policy).
+// Phase 5C Task 2 (design G7): a worker-sized detection that stood still for confirm_s, where it is seen now: on the
+// spot, moved over a little, or stepped off and not yet a track. (Its obstacle is the perceived box its returns make;
+// this says "a person is here" to the worker policy.)
 struct StandingDetection
 {
   std::string name;              // "stood/<id>", stable while it stands

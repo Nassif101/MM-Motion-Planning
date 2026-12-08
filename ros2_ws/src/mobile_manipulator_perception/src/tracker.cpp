@@ -360,7 +360,6 @@ TrackerResult Tracker::update(const ScanPoints & unexplained, double t, const Vo
           } else if (!std::isfinite(s.first_off)) {
             s.first_off = off;
           }
-          if (off <= 0.5 * c.worker_footprint_m) s.occupied = t;  // phase 5C: the standing export's clock
           s.last_seen = t;
           used[d] = true;
         }
@@ -443,7 +442,7 @@ TrackerResult Tracker::update(const ScanPoints & unexplained, double t, const Vo
       Static stood;
       stood.center = detection.center;
       stood.size = detection.size;
-      stood.last_seen = stood.held = stood.occupied = t;
+      stood.last_seen = stood.held = t;
       stood.last_at = detection.center.head<2>();
       stood.id = next_static_id_++;
       stood.stood = true;
@@ -589,12 +588,24 @@ TrackerResult Tracker::update(const ScanPoints & unexplained, double t, const Vo
                                 }),
                  statics_.end());
 
-  // phase 5C Task 2 (design G7): who stands now. A stood record with someone on the spot within track_coast_s
-  // (hidden for a moment, it is still standing: no flicker for the worker policy) and that nobody has stepped off
+  // phase 5C Task 2 (design G7): who stands now, and where. A stood record seen within track_coast_s (hidden for a
+  // moment, it is still standing: no flicker for the worker policy), at the place its occupant was last seen on it (a
+  // step sideways, a partial first view). Checkpoint 1: one whose occupant has stepped off it and is not yet a track
+  // (a candidate born of it: the track's birth takes about a second, and a worker who stops again never gets one) is
+  // exported where that candidate is now, so the planners do not lose a worker they knew of. Once the track is born
+  // it speaks for the worker.
   for (const Static & s : statics_) {
-    if (!s.stood || t - s.occupied > c.track_coast_s + 1e-9) continue;
-    if (std::any_of(objects_.begin(), objects_.end(), [&](const Object & o) { return o.from == s.id; })) continue;
-    result.standing.push_back({"stood/" + std::to_string(s.id), s.center, s.size, s.began});
+    if (!s.stood) continue;
+    const auto stepped = std::find_if(objects_.begin(), objects_.end(), [&](const Object & o) { return o.from == s.id; });
+    Eigen::Vector3d center = s.center;
+    if (stepped != objects_.end()) {
+      if (stepped->confirmed) continue;
+      center.head<2>() = stepped->center.head<2>();
+    } else {
+      if (t - s.last_seen > c.track_coast_s + 1e-9) continue;
+      center.head<2>() = s.last_at;
+    }
+    result.standing.push_back({"stood/" + std::to_string(s.id), center, s.size, s.began});
   }
 
   // the tracks at the scan's end (the review's I3: from their detections' own times), each box covering its returns

@@ -800,10 +800,15 @@ TEST(Tracker, ExportsStandingWorkerSizedStatics)
       EXPECT_NEAR(r.standing.front().size.x(), 0.5, 1e-9);
       EXPECT_NEAR(r.standing.front().size.z(), 1.8, 1e-9);
       EXPECT_NEAR(r.standing.front().since, 0.1, 1e-9);
-    } else if (t > 3.65) {
-      // the Task 2 review's I2: from the scan its first detection off the spot makes a candidate (3.7 s, before the
-      // track's birth) nobody stands there. Mutant: no check that a candidate has stepped off the record
-      EXPECT_TRUE(r.standing.empty()) << "it stepped off, at " << t;
+    } else if (!born) {
+      // checkpoint 1's finding: from the moment it steps off until its track is born (about a second) the planners
+      // would know nothing of a worker they knew was there. It stays exported, at the place it is seen now. Mutants:
+      // withdrawn when a candidate steps off the record; kept at the record's centre
+      ASSERT_EQ(r.standing.size(), 1u) << "stepping off, at " << t;
+      EXPECT_EQ(r.standing.front().name, "stood/1");
+      EXPECT_LT((r.standing.front().center.head<2>() - at.head<2>()).norm(), 0.12) << t;
+    } else {
+      EXPECT_TRUE(r.standing.empty()) << "a track now, at " << t;  // the track speaks for it
     }
   }
   EXPECT_TRUE(born);
@@ -842,18 +847,43 @@ TEST(Tracker, AStandingWorkerWhoShiftsALittleStaysStanding)
   }
 }
 
-TEST(Tracker, AStandingRecordWithoutItsOccupantStopsBeingExported)
+TEST(Tracker, AStandingWorkerWhoMovesOverIsExportedWhereItIs)
 {
-  // the record is kept alive by something at its edge (0.4 m from its centre: someone else, or the worker moved over),
-  // but nobody is on the spot: after track_coast_s it is no standing worker any more. Mutant: exported while the
-  // record lives
+  // the worker shuffles 0.4 m (still on its record's square, so no new candidate) and stands there: exported at the
+  // place it is seen, for as long as it is seen. Mutants: the record's centre; dropped after track_coast_s
   mp::Tracker tracker{mp::PerceptionConfig{}};
   const Vector3d spot(3.25, -1.0, 0.9), edge(3.25, -0.6, 0.9);
   for (int k = 1; k <= 70; ++k) {
     const double t = 0.1 * k;
-    const auto r = tracker.update(scan(faces(t <= 3.0 + 1e-9 ? spot : edge, kWorker), t), t);
-    if (t > 2.2 && t < 4.4) EXPECT_EQ(r.standing.size(), 1u) << t;
-    if (t > 3.0 + mp::PerceptionConfig{}.track_coast_s + 0.15) EXPECT_TRUE(r.standing.empty()) << t;
+    const Vector3d at = t <= 3.0 + 1e-9 ? spot : edge;
+    const auto r = tracker.update(scan(faces(at, kWorker), t), t);
+    if (t > 2.2) {
+      ASSERT_EQ(r.standing.size(), 1u) << t;
+      EXPECT_LT((r.standing.front().center.head<2>() - at.head<2>()).norm(), 0.12) << t;
+    }
+  }
+}
+
+TEST(Tracker, AStandingWorkerWhoStepsAsideAndStopsStaysExported)
+{
+  // the cut-in's worker in the perceived condition (checkpoint 1): it stands, steps 0.6 m into the robot's way and is
+  // held there. It never becomes a track (it is not walking) and turns static only after confirm_s: without the
+  // export the planners know nothing of it for two seconds. It is exported throughout, where it is. Mutant: withdrawn
+  // while it is a candidate
+  mp::Tracker tracker{mp::PerceptionConfig{}};
+  const Vector3d spot(3.25, -1.0, 0.9), aside(3.25, -0.4, 0.9);
+  for (int k = 1; k <= 80; ++k) {
+    const double t = 0.1 * k;
+    const double u = std::clamp((t - 3.0) / 0.6, 0.0, 1.0);  // 1 m/s for 0.6 s
+    const Vector3d at = spot + u * (aside - spot);
+    const auto r = tracker.update(scan(faces(at, kWorker), t), t);
+    EXPECT_TRUE(r.tracks.empty()) << t;
+    if (t > 2.2) {
+      ASSERT_FALSE(r.standing.empty()) << t;
+      double nearest = 1e9;
+      for (const auto & w : r.standing) nearest = std::min(nearest, (w.center.head<2>() - at.head<2>()).norm());
+      EXPECT_LT(nearest, 0.15) << t;
+    }
   }
 }
 
