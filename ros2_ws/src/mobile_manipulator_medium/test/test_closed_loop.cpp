@@ -592,9 +592,9 @@ TEST(ClosedLoop, ReservationTheRobotIsInIsDroppedAndThePlanStops)
 TEST(ClosedLoop, DeepInAWorkersClearanceOnlyComingCloserIsRefused)
 {
   // the Task 4 review's I1: a worker stopped 0.1 m in front of the robot (deep inside its clearance): the robot does
-  // not come closer (G8). The same worker beside it, or behind it: the robot drives on, since that does not bring it
-  // closer. Mutant: every command refused while deep (held for good beside a standing worker, and no re-route could
-  // release it)
+  // not come closer (G8). The same worker level with its side, or behind it: the robot drives on, since one robot
+  // length straight on takes it away from the worker. Mutant: every command refused while deep (held for good beside
+  // a standing worker, and no re-route could release it)
   const mmm::Route route = straight_route(0.0, 8.0);
   const mmm::State start = state(0.0, 0.0, 0.0, pose("carry"));
   const auto drive = [&](const mmm::ObstacleBox & box, int cycles) {
@@ -616,6 +616,11 @@ TEST(ClosedLoop, DeepInAWorkersClearanceOnlyComingCloserIsRefused)
     return plant.state()(0);
   };
   EXPECT_LT(drive(reserved_box("reserve/front/stop", 0.48, 1.68, -0.6, 0.6), 500), 0.05);   // in front: it stays
+  // the cut-in's worker (the rerun after the Task 4 review): stopped beside the robot's front, the whole robot still
+  // to slide past it at arm's length. Sliding along does not come closer, but it is passing a worker who stopped for
+  // the robot (G8): refused. Mutant: only commands that come closer refused (6 contact runs of 20 in the perceived
+  // cut-in)
+  EXPECT_LT(drive(reserved_box("reserve/front_side/stop", 0.2, 1.4, 0.56, 1.76), 500), 0.05);
   EXPECT_GT(drive(reserved_box("reserve/beside/stop", -0.59, 0.61, 0.56, 1.76), 600), 1.0);  // level with its side
   EXPECT_GT(drive(reserved_box("reserve/behind/stop", -1.68, -0.48, -0.6, 0.6), 600), 1.0);  // behind it
 }

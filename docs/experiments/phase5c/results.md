@@ -260,14 +260,19 @@ Against the design's "done when" lines for this checkpoint:
   worker walks into the robot after it has stopped; these are counted and reported. In the perceived condition the
   robot learns of the worker later and is still braking when it is touched (20 runs, as before): reported.
 - **Crossing and late crossing: success as today** (20 of 20 in both conditions). The people-first wait and the slow
-  pass cost 3.0 to 4.4 s of the run's median time; the panel stays 0.83 to 0.96 m from the crossing worker.
+  pass cost 2.9 to 4.4 s of the run's median time. In the crossing the panel stays 0.83 to 0.96 m from the worker; in
+  the late crossing the robot's smallest distance is 0.39 m (given) and 0.56 m (perceived), and in 4 of the 20 given
+  runs the robot held for about 6 s.
 - **Stopped worker in the lane: not met yet, as expected.** The robot waits 0.43 m from the worker and never passes:
   the route is re-planned around a standing worker only in Task 5. Before, 14 to 15 of 20 runs squeezed past at B5's
-  margins.
+  margins. The loss is significant in both conditions (Fisher p < 0.001); 18 of the 20 given runs end by the stall
+  detector, 2 by the deadline.
 - **Perceived cut-in with a worker who gives way: reported, not gated** (design G8). No contact, but 6 of 20 runs end
-  in a standstill: the worker stopped 0.1 m in front of the robot, the robot does not creep past (G8), and neither
-  moves until the run ends. Without the policy all 20 reached, by creeping past the worker at 0.03 m. Task 5 turns the
-  standstill into a "blocked" report.
+  in a standstill (a significant loss against the 20 of 20 without the policy, Fisher p = 0.010): the worker stopped
+  0.1 m in front of the robot, the robot does not creep past (G8), and neither moves until the run ends. In these
+  runs the robot stands in the path of a worker who gave way, which anti-goal 3 forbids in a gated cell; G8 accepts
+  it here. Without the policy all 20 reached, by creeping past the worker at 0.03 m. Task 5 turns the standstill into
+  a "blocked" report.
 - **Perceived cut-in with a worker who does not give way:** contact runs fall from 20 of 20 to 6 of 20.
 
 Controls, policy off: 12 runs of the earlier worker cells in each condition (`ctl_t4b`, `ctl_t4b_perc`), 12 of 12
@@ -285,8 +290,34 @@ frame-equal to the perception phase's logs in both.
 The first checkpoint run (`c1_given`, `c1_perc`) is superseded by the rerun above; its numbers are in the two rows
 that describe it.
 
+### After the task's review
+
+The review (no Critical, one Important, minors) found that the hold for a robot deep inside a standing worker's
+clearance had no way out: it refused every command, a turn away included, and counted a worker level with the
+robot's side as "ahead". No re-route could have released it.
+
+| Problem | Cause | Resolution |
+|---|---|---|
+| The hold near a standing worker could never be released (review) | Every command was refused while the robot was more than 5 cm inside the worker's clearance with the worker's centre ahead of its own | Only two kinds of command are refused: one that brings the robot closer to the worker, and driving forward while the worker is still to be passed (one robot length straight on does not take the robot away from it). A turn away, and driving on from a worker level with the robot's side or behind it, pass |
+| The review's fix as first written made the perceived cut-in worse again: 2/20 reached, 6 contact runs; the perceived stress cell 15 contact runs (`c1c_perc`) | It refused only commands that come closer. Sliding along a worker who stopped 0.1 m beside the robot's front comes no closer, so the robot drove on past it | The second kind of refusal above. Smoke, 4 seeds, perceived: cut-in 4/4 reached without contact, stress 3/4 without contact |
+| The plan-end hold could drop after a same-goal route change (review) | The followed plan's record was erased at its first delivery; a route change delivers the same plan again | The record stays while that plan is followed |
+| A crossing test could not fail (review) | It asked 0.3 m of the panel; without the policy the panel already keeps 0.66 m | It asks 0.85 m (0.96 m with the policy) |
+| Three checkpoint runs of about 1.5 h each | The ensembles ran before the task's review, and again after each fix | From here the order is: code, smokes of a few seeds, the task's review and its fixes, then the ensembles, once (user, 2026-12-08). The cut-in, stress and walk-in cells are measured again in checkpoint 2's run, not rerun now |
+
+The given cells of the third run (`c1c_given`: cut-in 20/20 without deadlock, stress without contact, the walk-in's
+contacts all into a stopped robot) equal the table above. The perceived rows of the table for the cut-in, the stress
+cell and the walk-in are from before the review's fix; checkpoint 2 replaces them.
+
+**The policy on in cells without workers** (`ctl_on_given`, `ctl_on_perc`: the statics cells and the door corpus,
+seeds 1-2, against the perception phase's control logs):
+
+- Given: 14 of 14 runs frame-equal.
+- Perceived: 10 of 12 frame-equal. The two that differ are `v2_unknown_pallet_nav` (seeds 1 and 2), the exception the
+  design names (G7): part of the unknown pallet is seen as a worker-sized shape standing still, so it gets a person's
+  0.4 m. Both runs reach without contact, in 43.0 and 43.2 s (without the policy 43.5 and 42.7 s).
+
 ### Verification
 
 Tests first for each piece; the two stepper tests found the plan-end behaviour. Reference logs EQUAL x3
-(`refcheck_t4`, and `refcheck_t4b` after the fixes). Suites: perception 102 (1 skipped), medium 320, campaign 375 (18
-skipped), the tools 478 (2 skipped); no failure.
+(`refcheck_t4`, `refcheck_t4b` after the checkpoint's fixes, `refcheck_t4c` and `refcheck_t4d` after the review's).
+Suites: perception 102 (1 skipped), medium 321, campaign 375 (18 skipped), the tools 478 (2 skipped); no failure.

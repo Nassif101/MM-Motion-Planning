@@ -93,22 +93,39 @@ bool ClosedLoopStepper::worker_hold(double t, const mmm::Control & command)
   constexpr double kPlanEndM = 0.02;
   const bool at_plan_stop =
     followed_stop_ && (x.head<2>() - followed_stop_->at).dot(followed_stop_->direction) > -kPlanEndM;
-  // deep inside a standing worker's clearance (G8, the Task 4 review's I1): a command that would bring the robot
-  // closer to the worker is refused, any other passes. Judged on the command held for kLookS (one cycle's motion is
-  // below the distance's resolution): the base on its arc, the joints at their rates.
-  constexpr double kLookS = 0.5, kCloserM = 1e-3;
-  bool closer = false;
+  // deep inside a standing worker's clearance (G8, the Task 4 review's I1). Refused: a command that would bring the
+  // robot closer to the worker (judged on the command held for kLookS: one cycle's motion is below the distance's
+  // resolution; the base on its arc, the joints at their rates); and any driving forward while the worker is still to
+  // be passed (one robot length straight on does not take the robot away from it: sliding along a worker who stopped
+  // beside the robot's front comes no closer, but is passing it at arm's length). Passed: everything else (a turn
+  // away, driving on from a worker level with the robot's side or behind it).
+  constexpr double kLookS = 0.5, kCloserM = 1e-3, kRobotLengthM = 1.3, kDrivingMps = 0.01;
+  bool refused = false;
   if (!fitted.deep.empty()) {
+    const MediumProblem & problem = medium_.problem();
     mmm::State ahead = x;
     const double yaw_mid = x(2) + 0.5 * command(1) * kLookS;
     ahead(0) += command(0) * std::cos(yaw_mid) * kLookS;
     ahead(1) += command(0) * std::sin(yaw_mid) * kLookS;
     ahead(2) += command(1) * kLookS;
     ahead.tail<6>() += command.tail<6>() * kLookS;
-    for (const mmm::ObstacleBox & box : fitted.deep)
-      closer = closer || medium_.problem().margin_violation(ahead, box, t) > medium_.problem().margin_violation(x, box, t) + kCloserM;
+    for (const mmm::ObstacleBox & box : fitted.deep) {
+      const double depth = problem.margin_violation(x, box, t);
+      if (problem.margin_violation(ahead, box, t) > depth + kCloserM) refused = true;
+      if (command(0) <= kDrivingMps) continue;
+      // straight on by a quarter, a half and a whole robot length: never deeper, and clear of the depth at the end
+      bool leaving = true;
+      for (const double share : {0.25, 0.5, 1.0}) {
+        mmm::State on = x;
+        on(0) += share * kRobotLengthM * std::cos(x(2));
+        on(1) += share * kRobotLengthM * std::sin(x(2));
+        const double there = problem.margin_violation(on, box, t);
+        leaving = leaving && there <= depth + kCloserM && (share < 1.0 || there < depth - kCloserM);
+      }
+      if (!leaving) refused = true;
+    }
   }
-  return at_plan_stop || closer || t < worker_hold_until_ - 1e-9;
+  return at_plan_stop || refused || t < worker_hold_until_ - 1e-9;
 }
 
 bool ClosedLoopStepper::step()

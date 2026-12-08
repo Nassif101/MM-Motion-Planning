@@ -56,8 +56,12 @@ container; Python 3 + pytest for tools; the MuJoCo plant's `plant_campaign`; log
 - Host: ensembles under `caffeinate -i`, one at a time, never with Unity Play; a new output directory per changed
   setting under `experiment_runs/phase5c/`.
 - After each task: commit; one Opus review (prompt, review, response in `docs/reviews/phase5c/`, git-ignored, never
-  cited); ledger `.superpowers/sdd/2026-12-07-phase5c/progress.md`. Stop for the user at checkpoints and for rulings.
-  The whole-branch review (Task 7) goes before the closing ensembles (Task 8).
+  cited); ledger `.superpowers/sdd/2026-12-07-phase5c-workers/progress.md`. Stop for the user at checkpoints and for
+  rulings. The whole-branch review (Task 7) goes before the closing ensembles (Task 8).
+- **Reviews before long runs** (user, 2026-12-08, after checkpoint 1 ran three times): within a task the order is
+  code and tests, smokes of a few seeds, commit, the task's review and its fixes, and only then the task's ensembles,
+  once. The steps of Tasks 5 and 6 below are read in that order (their "Commit; review" step comes before their
+  ensembles step).
 - Records: `docs/experiments/phase5c/results.md` (a problem/cause/resolution table per task), a roadmap decision-log
   entry per checkpoint and comparability rows, ADR 0023 at the end.
 

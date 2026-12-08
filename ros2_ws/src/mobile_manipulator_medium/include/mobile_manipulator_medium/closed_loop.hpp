@@ -209,8 +209,8 @@ public:
   // of the command guard (status Blocked), while the robot is inside a walking worker's strip (too late to stop
   // short of it, G3) and for kWorkerHoldS after; when it has reached the end of a plan that stops at a reserved box;
   // and, deep inside the clearance of a standing worker (G8), for every command that would bring it closer to that
-  // worker (the others pass: a turn away, driving on past a worker beside or behind it). nullopt (the default): as
-  // before.
+  // worker or drive forward while the worker is still to be passed (the others pass: a turn away, driving on from a
+  // worker level with the robot's side or behind it). nullopt (the default): as before.
   void set_worker_inputs(std::optional<WorkerPlanInputs> inputs);
   // The route B5 follows now (the given one, then each re-plan's).
   const mmm::Route & route() const { return active_; }
@@ -246,7 +246,7 @@ private:
   double worker_hold_until_ = -std::numeric_limits<double>::infinity();
   // The command must not be sent: the robot is in a walking worker's strip (or was within kWorkerHoldS), or at the
   // end of a plan that stops at a reserved box, or deep inside a standing worker's clearance and `command` would
-  // bring it closer.
+  // bring it closer or drive on past it.
   bool worker_hold(double t, const mmm::Control & command);
   // A medium plan that ends at a worker's reserved box (it goes no further because of it): where, and the direction
   // it arrives in. B5 reads the
