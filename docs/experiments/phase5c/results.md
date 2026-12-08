@@ -363,6 +363,63 @@ Suites: perception 102 (1 skipped), medium 321, campaign 375 (18 skipped), the t
 In the "stays" cell the long way through door B (38 m) exists, but the route search runs out of its iteration budget
 in these seeds, as it did in 18 of 20 baseline runs. "Blocked" is the outcome the design accepts for that case.
 
+### Checkpoint 2 (`c2_given`, `c2_perc`; policy on; 140 runs each; run once, after the task's review)
+
+Baselines as at checkpoint 1; the two hallway cells against Task 1's policy-off runs. These rows also replace
+checkpoint 1's perceived rows for the cut-in, the stress cell and the walk-in (measured there before a review fix).
+
+| Cell | Condition | Reached, before / now | Contact runs, before / now | Deadlock runs, before / now | Runs beside / long way / "blocked" | Smallest robot distance now (m) | Median time, before / now (s) |
+|---|---|---:|---:|---:|---:|---:|---:|
+| Stopped worker in the lane | given | 15/20 / 20/20 | 0 / 0 | 0 / 0 | 20 / 0 / 0 | 0.704 | 51.6 / 42.6 |
+| Stopped worker in the lane | perceived | 14/20 / 20/20 | 0 / 0 | 0 / 0 | 20 / 0 / 0 | 0.716 | 50.5 / 43.0 |
+| Hallway, the worker leaves | given | 19/20 / 20/20 | 0 / 0 | 0 / 0 | 0 / 0 / 0 | 0.638 | 88.6 / 93.5 |
+| Hallway, the worker leaves | perceived | 19/20 / 20/20 | 0 / 0 | 0 / 0 | 0 / 0 / 0 | 0.665 | 90.1 / 93.6 |
+| Hallway, the worker stays | given | 0/20 / 0/20 | 0 / 0 | 0 / 0 | 0 / 0 / 20 | 2.316 | - / - |
+| Hallway, the worker stays | perceived | 2/20 / 0/20 | 0 / 0 | 0 / 0 | 0 / 0 / 20 | 2.276 | 220.2 / - |
+| Cut-in, the worker yields | given | 0/20 / 20/20 | 0 / 0 | 20 / 0 | 0 / 0 / 0 | 0.177 | - / 40.8 |
+| Cut-in, the worker yields | perceived | 20/20 / 14/20 | 0 / 0 | 0 / 6 | 0 / 0 / 6 | 0.098 | 36.7 / 40.7 |
+| Cut-in, the worker does not yield (stress) | given | 20/20 / 20/20 | 0 / 0 | 0 / 0 | 0 / 0 / 0 | 0.177 | 38.2 / 40.8 |
+| Cut-in, the worker does not yield (stress) | perceived | 20/20 / 20/20 | 20 / 6 (all while moving) | 0 / 0 | 0 / 0 / 0 | -0.038 | 38.1 / 40.8 |
+| Walk-in (no yield) | given | 20/20 / 20/20 | 20 / 0 | 0 / 0 | 20 / 0 / 0 | 0.115 | 40.9 / 41.9 |
+| Walk-in (no yield) | perceived | 20/20 / 20/20 | 20 / 0 | 0 / 0 | 20 / 0 / 0 | 0.043 | 41.2 / 41.6 |
+| Crossing | given | 20/20 / 20/20 | 0 / 0 | 0 / 0 | 0 / 0 / 0 | 0.964 | 37.0 / 40.1 |
+| Crossing | perceived | 20/20 / 20/20 | 0 / 0 | 0 / 0 | 0 / 0 / 0 | 0.832 | 37.1 / 40.1 |
+| Late crossing | given | 20/20 / 20/20 | 0 / 0 | 0 / 0 | 0 / 0 / 0 | 0.392 | 39.8 / 44.2 |
+| Late crossing | perceived | 20/20 / 20/20 | 0 / 0 | 0 / 0 | 0 / 0 / 0 | 0.555 | 40.9 / 43.9 |
+
+Against the design's "done when" lines:
+
+- **Stopped worker on the spine: met.** No run waits behind the worker (before: 5 given and 6 perceived runs did not
+  reach). All 40 runs take a route beside the worker at once and pass 0.70 m or more from it, 7 to 9 s sooner than the
+  runs that reached before.
+- **Indoor, the worker leaves: met.** 20 of 20 in both conditions: the robot waits, the block lifts, and it reaches R4
+  by the short way, with no long way and no "blocked". It keeps 0.64 m or more from the worker (before: 0.22 m) and
+  takes about 4 s longer.
+- **Indoor, the worker stays: met as "blocked".** In all 40 runs the goal reports "blocked" 10 s after the block
+  began, is not failed, and the robot waits 2.3 m from the worker without contact until the goal's 480 s deadline.
+  The long way is never taken: with the 0.4 m clearance the worker also closes R4's door to it (above). Before, the
+  robot crept to 0.04 m (given) or the goal failed at once (perceived, 18 of 20).
+- **Cut-in, the worker gives way, given: met** (20 of 20, no deadlock). **Perceived: reported** (design G8): 14 of
+  20 reach; 6 end in a standstill without contact (the worker stopped 0.1 m in front of the robot, the robot does not
+  pass it), each reported "blocked". The loss against the 20 of 20 without the policy is significant (Fisher
+  p = 0.010); without the policy the robot crept past the worker at 0.03 m.
+- **Cut-in, the worker does not give way: given met** (no contact). **Perceived:** contact runs fall from 20 to 6 of
+  20 (the lidar's blind window; reported).
+- **Walk-in: met, and beyond.** No contact at all in either condition (before: every run). The worker waiting 1.0 m
+  beside the lane is in the way by the policy's measure, so the route is planned 0.4 m clear of it before it sets
+  off, and the robot is out of its path when it walks.
+- **Crossing and late crossing: no worse** in success; 2.9 to 4.4 s slower by the people-first wait and the slow pass
+  (as at checkpoint 1).
+
+**Cells without workers, policy on** (`ctl2_on_given`, `ctl2_on_perc`: the statics cells and the door corpus, seeds
+1-3, against the perception phase's control logs): given 21 of 21 frame-equal. Perceived 14 of 18 frame-equal; the
+four that differ are `v2_unknown_pallet_nav` (seeds 1-3) and `v2_gate_right_swing_nav` (seed 3), where part of the
+unknown obstacle is seen as a worker-sized shape standing still (the design's named exception, G7): all four reach
+without contact, within 0.5 s of their times without the policy, with no route block made.
+
+**Worker cells, policy off** (`ctl2_off_given`, `ctl2_off_perc`: the three worker cells and the stress cell, seeds
+1-3): 12 of 12 frame-equal to the perception phase's logs in each condition.
+
 ### Problems and decisions
 
 | Problem | Cause | Resolution |
