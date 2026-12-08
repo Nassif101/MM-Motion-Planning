@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <string>
 #include <vector>
@@ -332,6 +333,11 @@ TEST(World, MoverStatesCarryKindAndVelocity)
   EXPECT_LT((states[2].center - Vector3d(3.0, -0.08, 0.9)).norm(), 1e-12);
   EXPECT_LT((states[2].size - Vector3d(0.5, 0.5, 1.8)).norm(), 1e-12);
   EXPECT_DOUBLE_EQ(states[2].stamp, 10.1);
+  // between samples: the centre where the mover is now (the Task 2 review's M1). Mutant: the last sample's centre
+  const auto between = world.mover_states(10.15);
+  ASSERT_EQ(between.size(), 3u);
+  EXPECT_LT((between[2].center - Vector3d(3.0, -0.12, 0.9)).norm(), 1e-9);
+  EXPECT_LT((between[1].center - Vector3d(5.0, 1.03, 0.9)).norm(), 1e-9);
   // a stale one is left out, as in movers_at
   world.update_mover("worker", Vector2d(3.0, -0.16), Vector3d(0.5, 0.5, 1.8), 10.2);
   const auto later = world.mover_states(10.2 + kMoverStaleS - 0.05);
@@ -377,6 +383,8 @@ TEST(World, ExtraMoversOnlyInTheCopy)
   EXPECT_LT((box->size - Vector3d(1.2, 3.0, 1.8)).norm(), 1e-12);
   EXPECT_EQ(planning.statics().size(), 1u);
   // an extra box is a Box kind: never a worker
-  for (const auto & s : planning.mover_states(1.0))
-    if (s.name == "reserve/worker/ahead") EXPECT_EQ(s.kind, MoverState::Kind::Box);
+  const auto states = planning.mover_states(1.0);
+  const auto extra = std::find_if(states.begin(), states.end(), [](const MoverState & s) { return s.name == "reserve/worker/ahead"; });
+  ASSERT_NE(extra, states.end());
+  EXPECT_EQ(extra->kind, MoverState::Kind::Box);
 }

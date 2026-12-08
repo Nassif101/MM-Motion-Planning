@@ -42,8 +42,8 @@ struct TrackerResult
   std::vector<bool> static_points;       // per unexplained return: it may enter the voxel layer
   std::vector<StaticCredit> turned_static;  // candidates that turned out static this scan
   std::vector<WalkedOff> walked_off;        // spots handed back this scan by tracks of workers that stood still there
-  // phase 5C Task 2 (G7): the stood records whose occupant was on the spot within track_coast_s and that no candidate
-  // or track has stepped off (hidden for a moment, it stays; walked off, it goes)
+  // phase 5C Task 2 (G7): the stood records with someone on the spot (within half a footprint of its centre) within
+  // track_coast_s and that no candidate or track has stepped off (hidden for a moment, it stays; walked off, it goes)
   std::vector<StandingDetection> standing;
 };
 
@@ -117,6 +117,10 @@ private:
     // the whole-branch review's I2: the first offset from its centre a detection overlapping it showed after its occupant
     // was last held there (someone stepping off shows a small one; someone passing by enters at its edge)
     double first_off = std::numeric_limits<double>::infinity();
+    // phase 5C Task 2 (its review's I1): the last scan a detection overlapping it lay within half a footprint of its
+    // centre (someone standing on the spot, also after a small step or a partial first view). The standing export's
+    // clock; `held` (0.1 m) stays the walk-off's.
+    double occupied = 0.0;
   };
   std::vector<Detection> detect(const ScanPoints & unexplained) const;
   Eigen::Vector3d predicted(const Object & object, double t) const;

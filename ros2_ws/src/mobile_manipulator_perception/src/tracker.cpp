@@ -360,6 +360,7 @@ TrackerResult Tracker::update(const ScanPoints & unexplained, double t, const Vo
           } else if (!std::isfinite(s.first_off)) {
             s.first_off = off;
           }
+          if (off <= 0.5 * c.worker_footprint_m) s.occupied = t;  // phase 5C: the standing export's clock
           s.last_seen = t;
           used[d] = true;
         }
@@ -442,7 +443,7 @@ TrackerResult Tracker::update(const ScanPoints & unexplained, double t, const Vo
       Static stood;
       stood.center = detection.center;
       stood.size = detection.size;
-      stood.last_seen = stood.held = t;
+      stood.last_seen = stood.held = stood.occupied = t;
       stood.last_at = detection.center.head<2>();
       stood.id = next_static_id_++;
       stood.stood = true;
@@ -588,10 +589,10 @@ TrackerResult Tracker::update(const ScanPoints & unexplained, double t, const Vo
                                 }),
                  statics_.end());
 
-  // phase 5C Task 2 (design G7): who stands now. A stood record whose occupant was on the spot within track_coast_s
+  // phase 5C Task 2 (design G7): who stands now. A stood record with someone on the spot within track_coast_s
   // (hidden for a moment, it is still standing: no flicker for the worker policy) and that nobody has stepped off
   for (const Static & s : statics_) {
-    if (!s.stood || t - s.held > c.track_coast_s + 1e-9) continue;
+    if (!s.stood || t - s.occupied > c.track_coast_s + 1e-9) continue;
     if (std::any_of(objects_.begin(), objects_.end(), [&](const Object & o) { return o.from == s.id; })) continue;
     result.standing.push_back({"stood/" + std::to_string(s.id), s.center, s.size, s.began});
   }

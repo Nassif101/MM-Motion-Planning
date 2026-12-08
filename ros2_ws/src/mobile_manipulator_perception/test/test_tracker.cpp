@@ -800,8 +800,10 @@ TEST(Tracker, ExportsStandingWorkerSizedStatics)
       EXPECT_NEAR(r.standing.front().size.x(), 0.5, 1e-9);
       EXPECT_NEAR(r.standing.front().size.z(), 1.8, 1e-9);
       EXPECT_NEAR(r.standing.front().since, 0.1, 1e-9);
-    } else if (born) {
-      EXPECT_TRUE(r.standing.empty()) << "it walked off, at " << t;
+    } else if (t > 3.65) {
+      // the Task 2 review's I2: from the scan its first detection off the spot makes a candidate (3.7 s, before the
+      // track's birth) nobody stands there. Mutant: no check that a candidate has stepped off the record
+      EXPECT_TRUE(r.standing.empty()) << "it stepped off, at " << t;
     }
   }
   EXPECT_TRUE(born);
@@ -819,6 +821,56 @@ TEST(Tracker, AStandingWorkerHiddenForAMomentStaysStanding)
     const auto r = tracker.update(scan(hidden ? std::vector<Vector3d>{} : faces(spot, kWorker), t), t);
     if (t > 2.2 && t < 4.0 + 1e-9) EXPECT_EQ(r.standing.size(), 1u) << t;
     if (t > 4.0 + mp::PerceptionConfig{}.track_coast_s + 0.1 + 1e-9) EXPECT_TRUE(r.standing.empty()) << t;
+  }
+}
+
+TEST(Tracker, AStandingWorkerWhoShiftsALittleStaysStanding)
+{
+  // the Task 2 review's I1: the worker settles 0.15 m from where its record was made (a step sideways, a partial view
+  // when it was first seen): the same standing worker, exported for as long as it stands. Mutant: the export tied to
+  // the walk-off's 0.1 m radius (it drops out after track_coast_s and never comes back)
+  mp::Tracker tracker{mp::PerceptionConfig{}};
+  const Vector3d spot(3.25, -1.0, 0.9), shifted(3.25, -0.85, 0.9);
+  for (int k = 1; k <= 70; ++k) {
+    const double t = 0.1 * k;
+    const auto r = tracker.update(scan(faces(t <= 3.0 + 1e-9 ? spot : shifted, kWorker), t), t);
+    EXPECT_TRUE(r.tracks.empty()) << t;
+    if (t > 2.2) {
+      ASSERT_EQ(r.standing.size(), 1u) << t;
+      EXPECT_EQ(r.standing.front().name, "stood/1") << t;
+    }
+  }
+}
+
+TEST(Tracker, AStandingRecordWithoutItsOccupantStopsBeingExported)
+{
+  // the record is kept alive by something at its edge (0.4 m from its centre: someone else, or the worker moved over),
+  // but nobody is on the spot: after track_coast_s it is no standing worker any more. Mutant: exported while the
+  // record lives
+  mp::Tracker tracker{mp::PerceptionConfig{}};
+  const Vector3d spot(3.25, -1.0, 0.9), edge(3.25, -0.6, 0.9);
+  for (int k = 1; k <= 70; ++k) {
+    const double t = 0.1 * k;
+    const auto r = tracker.update(scan(faces(t <= 3.0 + 1e-9 ? spot : edge, kWorker), t), t);
+    if (t > 2.2 && t < 4.4) EXPECT_EQ(r.standing.size(), 1u) << t;
+    if (t > 3.0 + mp::PerceptionConfig{}.track_coast_s + 0.15) EXPECT_TRUE(r.standing.empty()) << t;
+  }
+}
+
+TEST(Tracker, ALostCandidatesRecordIsNotAStandingWorker)
+{
+  // a worker-sized shape seen for 1 s, then only its lowest half metre for three scans (no worker's cluster: the
+  // candidate is dropped and its returns become static evidence, a record that never stood for confirm_s), then whole
+  // again: detections on that record are static evidence and it is not exported (a limit: such a person is an
+  // ordinary obstacle until it moves). Mutant: every static record exported
+  mp::Tracker tracker{mp::PerceptionConfig{}};
+  const Vector3d spot(3.25, -1.0, 0.9), low(3.25, -1.0, 0.25), low_size(0.5, 0.5, 0.5);
+  for (int k = 1; k <= 70; ++k) {
+    const double t = 0.1 * k;
+    const bool partly = k >= 11 && k <= 13;
+    const auto r = tracker.update(scan(partly ? faces(low, low_size) : faces(spot, kWorker), t), t);
+    EXPECT_TRUE(r.standing.empty()) << t;
+    EXPECT_TRUE(r.tracks.empty()) << t;
   }
 }
 

@@ -146,7 +146,7 @@ struct Track
 struct StandingDetection
 {
   std::string name;              // "stood/<id>", stable while it stands
-  Eigen::Vector3d center, size;  // the worker's footprint square, on the ground
+  Eigen::Vector3d center, size;  // the worker's footprint square and height; the box's centre (z: half the height)
   double since = 0.0;            // its first detection there (s)
 };
 
