@@ -363,7 +363,7 @@ Suites: perception 102 (1 skipped), medium 321, campaign 375 (18 skipped), the t
 In the "stays" cell the long way through door B (38 m) exists, but the route search runs out of its iteration budget
 in these seeds, as it did in 18 of 20 baseline runs. "Blocked" is the outcome the design accepts for that case.
 
-### Checkpoint 2 (`c2_given`, `c2_perc`; policy on; 140 runs each; run once, after the task's review)
+### Checkpoint 2 (`c2_given`, `c2_perc`; policy on; 160 runs each; run once, after the task's review)
 
 Baselines as at checkpoint 1; the two hallway cells against Task 1's policy-off runs. These rows also replace
 checkpoint 1's perceived rows for the cut-in, the stress cell and the walk-in (measured there before a review fix).
@@ -446,3 +446,29 @@ asks that the route beside is taken within a second.
 In the "stays" cell the worker's 0.4 m clearance also covers the approach to R4's 1.05 m door from the east (the door
 spans x 7.30 to 8.35; the clearance reaches x 7.65; the robot is 0.77 m wide), so no route to R4 exists while the
 worker stands there, and "blocked" is the cell's outcome in the given condition by construction.
+
+## Task 6: the panel kept away from workers: cut (2026-12-08)
+
+Not built. The user cut it at checkpoint 2 (the design's D4: "cutting it is the user's call"). G5 and D4 are not
+met: F2 has no cost term for the panel's distance to workers and no preference for the side pose away from a worker.
+
+Reasons:
+
+- No "done when" line of the design's D6 depends on it.
+- Where the planner has a choice, the robot and the panel already stay well clear with Tasks 4 and 5: in the crossing
+  the panel stays 0.83 to 0.96 m from the worker (0.66 m without the policy); the robot passes the stopped worker at
+  0.70 m or more and waits 0.64 m or more from the hallway's worker.
+- The close cases are the too-late ones (the robot's smallest distance in the cut-in: 0.18 m given, 0.10 m
+  perceived; in the late crossing: 0.39 m).
+  There the worker comes to a robot that is already held, so a preference among arm poses has nothing to act on.
+- The cost: the term, its review and one more round of ensembles, and a new cost term in F2 could disturb cells that
+  now pass.
+
+What follows from the cut:
+
+| Item | Change |
+|---|---|
+| `workers.panel_range_m`, `workers.panel_weight` (named in `medium.yaml` since Task 2, never read by a planner) | Removed from `WorkerConfig`, the loader and both profiles; either key is now refused as unknown (`MediumConfig.LoadsTheWorkersBlock`) |
+| The thesis introduction, contribution 3 ("including a preference for payload configurations that keep the object away from the predicted path of a worker") | To be reworded to what is built: the planner keeps the robot and the carried object clear of a worker's predicted path and 0.4 m from a standing worker. Done with the pending edits of the introduction (branch `thesis-introduction`) |
+| The roadmap's "worker-aware panel positioning" item under 5C | Marked not built; future work |
+| The closing ensembles (Task 8) | Run without a panel term; no `c3_*` sets exist |

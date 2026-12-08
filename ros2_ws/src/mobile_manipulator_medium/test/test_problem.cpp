@@ -192,7 +192,6 @@ TEST(MediumConfig, LoadsTheWorkersBlock)
   EXPECT_DOUBLE_EQ(d.detour_m, 5.0);
   EXPECT_DOUBLE_EQ(d.reserve_ahead_s, 3.0);
   EXPECT_DOUBLE_EQ(d.reserve_back_s, 1.0);
-  EXPECT_DOUBLE_EQ(d.panel_range_m, 1.0);
   EXPECT_DOUBLE_EQ(d.still_speed_mps, 0.15);
   EXPECT_DOUBLE_EQ(d.walk_speed_mps, 0.3);
   EXPECT_DOUBLE_EQ(d.walk_s, 0.5);
@@ -201,7 +200,6 @@ TEST(MediumConfig, LoadsTheWorkersBlock)
   EXPECT_DOUBLE_EQ(d.reach_m, 6.0);
   EXPECT_DOUBLE_EQ(d.slow_pass_scale, 0.5);
   EXPECT_DOUBLE_EQ(d.slow_pass_m, 1.0);
-  EXPECT_DOUBLE_EQ(d.panel_weight, 0.0);
   for (const char * name : {"medium.yaml", "medium_5hz.yaml"}) {  // the shipped profiles name the block, off
     const std::string path = share("mobile_manipulator_medium") + "/config/" + name;
     const mmd::WorkerConfig w = mmd::load_medium_config(path).workers;
@@ -227,6 +225,9 @@ TEST(MediumConfig, LoadsTheWorkersBlock)
   // values that make no sense: a clearance below F2's arm margin, a slow pass that speeds up, walking slower than still
   EXPECT_THROW(load("medium_workers_c", "workers:\n  clearance_m: 0.01\n"), std::runtime_error);
   EXPECT_THROW(load("medium_workers_s", "workers:\n  slow_pass_scale: 1.5\n"), std::runtime_error);
+  // Task 6 (the panel-distance term) was cut: its keys are unknown, as any other unknown key
+  EXPECT_THROW(load("medium_workers_pr", "workers:\n  panel_range_m: 1.0\n"), std::runtime_error);
+  EXPECT_THROW(load("medium_workers_pw", "workers:\n  panel_weight: 0.0\n"), std::runtime_error);
   EXPECT_THROW(load("medium_workers_w", "workers:\n  walk_speed_mps: 0.1\n"), std::runtime_error);
   EXPECT_THROW(load("medium_workers_t", "workers:\n  still_s: -1.0\n"), std::runtime_error);
 }

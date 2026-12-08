@@ -32,7 +32,7 @@ container; Python 3 + pytest for tools; the MuJoCo plant's `plant_campaign`; log
 - Values the spec fixes (my calls in the spec marked there), in `workers:` of `medium.yaml`:
   `clearance_m: 0.4` (person clearance); `still_s: 2.0`; `wait_s: 10.0` (another route, and "blocked" without one);
   `detour_ratio: 0.25`, `detour_m: 5.0` (a route longer than the blocked remainder by more than either is "another
-  way"); `reserve_ahead_s: 3.0`; `reserve_back_s: 1.0`; `panel_range_m: 1.0`.
+  way"); `reserve_ahead_s: 3.0`; `reserve_back_s: 1.0`. (`panel_range_m: 1.0` went with Task 6, cut.)
 - Values this plan fixes (the spec leaves them to the builder; tune only with ensembles, record any change):
   still = speed below `still_speed_mps: 0.15` for `still_s`; walking again = above `walk_speed_mps: 0.3` for
   `walk_s: 0.5` or `walk_m: 0.3` from the still spot; "in the way" = the worker's box grown by `clearance_m` meets the
@@ -311,6 +311,10 @@ container; Python 3 + pytest for tools; the MuJoCo plant's `plant_campaign`; log
 
 ### Task 6: The panel kept away from workers (G5, D4)
 
+> **Cut by the user, 2026-12-08, at checkpoint 2** (D4: "cutting it is the user's call"). Not built; the reasons
+> and what follows are in results.md "Task 6". The unused keys `workers.panel_range_m` and `workers.panel_weight`
+> were removed. Task 8 runs without a panel term; contribution 3 of the thesis introduction is reworded.
+
 **Files:**
 - Modify: `mobile_manipulator_medium/{include,src}/{problem,planner,workers}.*`, `test/test_problem.cpp`,
   `test/test_planner.cpp`; `config/medium.yaml` (`workers.panel_weight`, `workers.far_side_seed`)
@@ -343,7 +347,7 @@ container; Python 3 + pytest for tools; the MuJoCo plant's `plant_campaign`; log
 
 ### Task 8: The closing ensembles and the records
 
-- [ ] **Step 1:** Set the shipped defaults (`workers.policy: true`, Task 6's outcome); reference logs regenerated only
+- [ ] **Step 1:** Set the shipped defaults (`workers.policy: true`; Task 6 was cut); reference logs regenerated only
   if the defaults change a reference run (recorded as a comparability row).
 - [ ] **Step 2:** Closing ensembles: `given final_given`, `perceived final_perc` for
   `workers,cutin,stress,walkin,indoor,controls`. The design's D6 table, filled: each "Done when" met or the reason.

@@ -24,7 +24,6 @@ struct WorkerConfig
   double detour_m = 5.0;          // ... or this length is "another way" (taken only after wait_s)
   double reserve_ahead_s = 3.0;   // a walking worker's path kept clear this far ahead (it walks on) ...
   double reserve_back_s = 1.0;    // ... and this far back (it turns back); where it is: it stops
-  double panel_range_m = 1.0;     // the panel is kept this far from workers where there is room (Task 6)
   double still_speed_mps = 0.15;  // below this a worker counts as not walking
   double walk_speed_mps = 0.3;    // a standing worker walks again: above this for walk_s ...
   double walk_s = 0.5;
@@ -34,7 +33,6 @@ struct WorkerConfig
   double reach_m = 6.0;           // ... within this distance along the route
   double slow_pass_scale = 0.5;   // the speed share at most this where the route band comes within ...
   double slow_pass_m = 1.0;       // ... this distance of a standing worker's box
-  double panel_weight = 0.0;      // the panel-distance cost (0: off; Task 6)
 };
 
 // A worker as the policy and F2 use it: its box's centre and half extents on the ground plane, its velocity, its

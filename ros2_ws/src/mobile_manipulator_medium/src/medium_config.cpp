@@ -213,8 +213,8 @@ MediumConfig load_medium_config(const std::string & yaml_path)
     const auto & m = root.at("workers");
     const std::string in = where + ": workers";
     only(m, {"policy", "clearance_m", "still_s", "wait_s", "detour_ratio", "detour_m", "reserve_ahead_s", "reserve_back_s",
-             "panel_range_m", "still_speed_mps", "walk_speed_mps", "walk_s", "walk_m", "band_half_m", "reach_m",
-             "slow_pass_scale", "slow_pass_m", "panel_weight"},
+             "still_speed_mps", "walk_speed_mps", "walk_s", "walk_m", "band_half_m", "reach_m", "slow_pass_scale",
+             "slow_pass_m"},
          in);
     WorkerConfig & w = c.workers;
     w.policy = boolean(m, "policy", w.policy, in);
@@ -225,7 +225,6 @@ MediumConfig load_medium_config(const std::string & yaml_path)
     w.detour_m = number(m, "detour_m", w.detour_m, in);
     w.reserve_ahead_s = number(m, "reserve_ahead_s", w.reserve_ahead_s, in);
     w.reserve_back_s = number(m, "reserve_back_s", w.reserve_back_s, in);
-    w.panel_range_m = number(m, "panel_range_m", w.panel_range_m, in);
     w.still_speed_mps = number(m, "still_speed_mps", w.still_speed_mps, in);
     w.walk_speed_mps = number(m, "walk_speed_mps", w.walk_speed_mps, in);
     w.walk_s = number(m, "walk_s", w.walk_s, in);
@@ -234,10 +233,9 @@ MediumConfig load_medium_config(const std::string & yaml_path)
     w.reach_m = number(m, "reach_m", w.reach_m, in);
     w.slow_pass_scale = number(m, "slow_pass_scale", w.slow_pass_scale, in);
     w.slow_pass_m = number(m, "slow_pass_m", w.slow_pass_m, in);
-    w.panel_weight = number(m, "panel_weight", w.panel_weight, in);
     for (const double v : {w.clearance_m, w.still_s, w.wait_s, w.detour_ratio, w.detour_m, w.reserve_ahead_s, w.reserve_back_s,
-                           w.panel_range_m, w.still_speed_mps, w.walk_speed_mps, w.walk_s, w.walk_m, w.band_half_m, w.reach_m,
-                           w.slow_pass_scale, w.slow_pass_m, w.panel_weight})
+                           w.still_speed_mps, w.walk_speed_mps, w.walk_s, w.walk_m, w.band_half_m, w.reach_m,
+                           w.slow_pass_scale, w.slow_pass_m})
       if (!(std::isfinite(v) && v >= 0.0)) throw std::runtime_error(in + ": values must be finite and >= 0");
     if (!(w.clearance_m >= c.arm_margin_m)) throw std::runtime_error(in + ": clearance_m must not be below margins.arm");
     if (!(w.slow_pass_scale > 0.0 && w.slow_pass_scale <= 1.0)) throw std::runtime_error(in + ": slow_pass_scale must be in (0, 1]");

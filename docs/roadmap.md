@@ -722,6 +722,10 @@ thesis statistics, not as products. Campaign A showed the 3D clearance shortfall
      predicted worker motion, not only the obstacles: prefer the swing side, fold or orientation that keeps the panel
      away from the worker's predicted path. An application of human-aware manipulation costs (Sisbot and Alami 2012;
      Mainprice et al. 2011) to the carried object; a 5C feature, not a headline contribution.
+     *Not built (user decision 2026-12-08, Phase 5C checkpoint 2; results.md "Task 6"):* with people first and the
+     0.4 m clearance the panel already stays 0.83 m or more from a crossing worker, and the close cases are the
+     too-late ones, where a pose preference cannot act. Future work; contribution 3 of the thesis introduction is
+     reworded to what is built.
 6. **Perception:** lidar to a local distance field (ESDF or voxel map) in C++ inside the framework, feeding B5's
    whole-body collision rows (base, arm, panel) and the medium layer's persistent part, in the **known world plus
    perceived obstacles** (the known boxes stay the map; perception adds what it does not know); a 3D safety check beside
