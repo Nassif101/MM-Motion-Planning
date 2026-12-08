@@ -200,7 +200,9 @@ TEST(MediumConfig, LoadsTheWorkersBlock)
   EXPECT_DOUBLE_EQ(d.reach_m, 6.0);
   EXPECT_DOUBLE_EQ(d.slow_pass_scale, 0.5);
   EXPECT_DOUBLE_EQ(d.slow_pass_m, 1.0);
-  for (const char * name : {"medium.yaml", "medium_5hz.yaml"}) {  // the shipped profiles name the block, off
+  // every shipped profile names the block, off (the whole-branch review: the 4-joint profile too, so that the three
+  // stay in step when the default changes)
+  for (const char * name : {"medium.yaml", "medium_5hz.yaml", "medium_4joint.yaml"}) {
     const std::string path = share("mobile_manipulator_medium") + "/config/" + name;
     const mmd::WorkerConfig w = mmd::load_medium_config(path).workers;
     EXPECT_FALSE(w.policy) << name;
@@ -1197,6 +1199,58 @@ TEST(Problem, DecelTaperIsTheTargetSpeedNearTheGoal)
     EXPECT_NEAR(p0.target_speed(10.0 - d, task), mmm::goal_taper_speed(mmm::GoalTaper::Linear, v_nom, d, 0.0, floor), 1e-12)
       << "linear unchanged at " << d;
   }
+}
+
+TEST(Problem, MarginViolationCountsEveryLinkAgainstTheBox)
+{
+  // Phase 5C whole-branch review C2: how deep the robot is inside F2's margins of a worker's box is the largest margin
+  // less distance over ALL its links. The collision rows keep the 8 closest pairs of a stage by distance (floor and
+  // self pairs among them), and the base's margin (0.12 m) is larger than the arm's (0.05 m): a base link a little
+  // farther from the box than eight arm, panel and floor pairs was left out, and the depth came out too small (the
+  // stepper's holds and fit_reservations read it). Against a model that keeps every pair: worker-sized boxes all
+  // round the robot, at 3 to 15 cm from its hull, in three arm poses.
+  const mmd::MediumConfig c = mmd::load_medium_config(share("mobile_manipulator_medium") + "/config/medium.yaml");
+  const auto p = problem(c);
+  mmm::CollisionConfig cc;
+  cc.margin_m = c.arm_margin_m + c.plan_extra_arm_m;
+  cc.base_margin_m = c.base_margin_m;
+  cc.contact_points = c.contact_points;
+  cc.contact_band_m = c.contact_band_m;
+  cc.pairs_per_stage = 1000;
+  const mmm::CollisionModel every(primitives(), cc);
+  int compared = 0, differ = 0;
+  double worst = 0.0;
+  for (const char * name : {"carry", "vertical_carry", "fold"}) {
+    const mmm::State x = state(0.0, 0.0, 0.0, pose(name));
+    for (int k = 0; k < 72; ++k) {
+      const double a = k * M_PI / 36.0;
+      for (const double r : {0.55, 0.65, 0.75, 0.85, 0.95, 1.05, 1.15}) {
+        for (const Eigen::Vector2d & size : {Eigen::Vector2d(0.5, 0.5), Eigen::Vector2d(1.2, 1.2), Eigen::Vector2d(4.2, 1.2)}) {
+          for (const double turn : {0.0, M_PI / 4, M_PI / 2}) {
+            // (the worker's own box, its box with the clearance, a walking worker's strip; the far ones pushed out so
+            // that their near face stays at the same distances)
+            mmm::ObstacleBox box{"reserve/w/stop", Eigen::Isometry3d::Identity(), Eigen::Vector3d(size.x(), size.y(), 1.8)};
+            const double out = r + 0.5 * size.y() - 0.25;
+            box.pose.translation() = Eigen::Vector3d(out * std::cos(a), out * std::sin(a), 0.9);
+            box.pose.linear() = Eigen::AngleAxisd(a + M_PI / 2 + turn, Eigen::Vector3d::UnitZ()).toRotationMatrix();
+            const mmm::World world = mmm::World().with_extra_movers({box}, 0.0);
+            double reference = -std::numeric_limits<double>::infinity();
+            for (const auto & row : every.rows_at({x}, {0.0}, 0.0, world, nullptr))
+              if (!row.midstage && row.obstacle == box.name) reference = std::max(reference, row.margin - row.distance);
+            if (!(reference > -0.1)) continue;  // only where the box is near a margin
+            const double got = p.margin_violation(x, box, 0.0);
+            ++compared;
+            if (std::abs(got - reference) > 1e-9) {
+              ++differ;
+              worst = std::max(worst, reference - got);
+            }
+          }
+        }
+      }
+    }
+  }
+  EXPECT_GT(compared, 200);
+  EXPECT_EQ(differ, 0) << "largest depth missed: " << worst << " m";
 }
 
 TEST(Problem, ClearanceIsKeptOverB5sMarginWithAPlanningExtra)

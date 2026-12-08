@@ -82,6 +82,14 @@ void ClosedLoopStepper::set_worker_inputs(std::optional<WorkerPlanInputs> inputs
   worker_inputs_ = std::move(inputs);
 }
 
+void ClosedLoopStepper::carry_plan_stop(uint64_t from, uint64_t to)
+{
+  // the whole-branch review's C1: MediumPlanner::set_route gives the plan it carries on a new plan id. Its stop at a
+  // worker's box goes with it, or the hold at the plan's end would lapse until the next medium plan is delivered
+  const auto stop = worker_plan_stops_.find(from);
+  if (stop != worker_plan_stops_.end()) worker_plan_stops_[to] = stop->second;
+}
+
 bool ClosedLoopStepper::worker_hold(double t, const mmm::Control & command)
 {
   // phase 5C Task 4 (G3): in a walking worker's path there is no stopping short any more: stop as soon as it can.
@@ -111,6 +119,15 @@ bool ClosedLoopStepper::worker_hold(double t, const mmm::Control & command)
     if (box.name.size() >= 5 && box.name.compare(box.name.size() - 5, 5, "/stop") == 0) hold_boxes_.push_back(box);
   for (const mmm::ObstacleBox & box : fitted.deep) deep_latched_[box.name] = {box, t + kWorkerHoldS};
   for (auto it = deep_latched_.begin(); it != deep_latched_.end();) it = it->second.second > t + 1e-9 ? std::next(it) : deep_latched_.erase(it);
+  // (the whole-branch review's I5) a box still counted as deep that is not reported this cycle: the worker's own box,
+  // as fit_reservations hands F2 a deep one, in the world the hold's arm stop is checked in
+  for (const auto & [name, latched] : deep_latched_) {
+    if (std::any_of(hold_boxes_.begin(), hold_boxes_.end(), [&](const mmm::ObstacleBox & b) { return b.name == name; })) continue;
+    mmm::ObstacleBox own = latched.first;
+    own.size.x() = std::max(0.0, own.size.x() - 2.0 * worker_inputs_->grown_m);
+    own.size.y() = std::max(0.0, own.size.y() - 2.0 * worker_inputs_->grown_m);
+    hold_boxes_.push_back(std::move(own));
+  }
   bool refused = false;
   if (!deep_latched_.empty()) {
     const MediumProblem & problem = medium_.problem();
@@ -174,8 +191,10 @@ bool ClosedLoopStepper::step()
         sw_.route_changed(b5_);
         // the published plan carried on under the new route_id: the node publishes it once a cycle in flight has
         // published (its executor runs the route callback between cycles), B5 sees it the next cycle (no solve)
+        const uint64_t carried_from = medium_.last_plan().plan_id;
         if (medium_.set_route(active_, goal_, route_id_)) {
           const PlanOutput & carried = medium_.last_plan();
+          carry_plan_stop(carried_from, carried.plan_id);
           const double at = std::max(t + dt_, pending_.empty() ? 0.0 : pending_.back().at);
           Delivery d{at, {}, carried.splice_s, carried.planned_at, carried.plan_id, carried.route_id,
                      mmm::medium_plan_feasibility(carried.status, carried.feasible_b5, b5_config_.medium_feasibility)};
@@ -213,6 +232,8 @@ bool ClosedLoopStepper::step()
       const bool at_a_box = std::any_of(reserved.begin(), reserved.end(), [&](const mmm::ObstacleBox & box) {
         return box.name.rfind("reserve/", 0) == 0 && medium_.problem().margin_violation(end, box, t) > -0.03;
       });
+      // (a plan that goes nowhere gets no stop: F2's plan for a turn in place is one, and a stop at the robot's own
+      // place would refuse the turn itself)
       const Eigen::Vector2d travel(last.x - out.samples.front().x, last.y - out.samples.front().y);
       if (at_a_box && travel.norm() > 1e-6) worker_plan_stops_[out.plan_id] = {Eigen::Vector2d(last.x, last.y), travel.normalized()};
     }
@@ -241,7 +262,8 @@ bool ClosedLoopStepper::step()
       // phase 5C Task 4: the plan B5 follows now, and whether it stops at a reserved box (older plans' entries go)
       const auto stop = worker_plan_stops_.find(d.plan_id);
       followed_stop_ = stop != worker_plan_stops_.end() ? std::optional<PlanStop>(stop->second) : std::nullopt;
-      // (its own entry stays: a same-goal route change delivers the carried plan again under the same id)
+      // (its own entry stays: a same-goal route change carries the plan on under a new id, and its stop with it:
+      // carry_plan_stop)
       worker_plan_stops_.erase(worker_plan_stops_.begin(), worker_plan_stops_.lower_bound(d.plan_id));
     } catch (const std::invalid_argument &) {
     }
@@ -296,18 +318,21 @@ bool ClosedLoopStepper::step()
   last_planned_ = out.plan.u.empty() ? mmm::Control::Zero() : out.plan.u.front();
   // Spec 2 Task 7: the command-boundary hook. `out` aliases B5's output: a refusal sends a separate hold (never a
   // zeroed base under an Ok/Fallback status, whose plan the realistic arm path would still stream).
+  // phase 5C Task 4: a command refused for a worker is sent as a hold, like a refusal of the guard. Decided first
+  // (the whole-branch review's I5): such a command is never sent, so the guard is not asked about it (its refusal
+  // would be counted and ask for a re-plan); the hold is shown to the hold observer, as the goal manager's holds are.
   bool allowed = true;
-  if (o_.command_guard) {
+  last_worker_hold_ = worker_hold(t, out.command);
+  if (last_worker_hold_) {
+    allowed = false;
+    ++worker_hold_cycles_;
+    if (o_.hold_observer) o_.hold_observer(t, plant_.state());
+  } else if (o_.command_guard) {
     try {
       allowed = o_.command_guard(t, plant_.state(), out);
     } catch (...) {
       allowed = false;
     }
-  }
-  last_worker_hold_ = worker_hold(t, out.command);
-  if (last_worker_hold_) {  // phase 5C Task 4: sent as a hold, like a refusal of the guard
-    allowed = false;
-    ++worker_hold_cycles_;
   }
   // Execution evidence describes what was sent (Task 7 review I4): a refused proposal's status and slack are not
   // executed; the result's end status is the sent output's.
@@ -451,8 +476,10 @@ void ClosedLoopStepper::adopt_route(const mmm::Route & route, const mobile_manip
     ++r_.route_updates;
     if (o_.medium) {
       sw_.route_changed(b5_);
+      const uint64_t carried_from = medium_.last_plan().plan_id;
       if (medium_.set_route(active_, goal_, route_id_)) {  // the incumbent carries on under the new route_id
         const PlanOutput & carried = medium_.last_plan();
+        carry_plan_stop(carried_from, carried.plan_id);
         const double at = std::max(t + dt_, pending_.empty() ? 0.0 : pending_.back().at);
         Delivery d{at, {}, carried.splice_s, carried.planned_at, carried.plan_id, carried.route_id,
                    mmm::medium_plan_feasibility(carried.status, carried.feasible_b5, b5_config_.medium_feasibility)};

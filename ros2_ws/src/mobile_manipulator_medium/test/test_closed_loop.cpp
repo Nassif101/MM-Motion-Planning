@@ -732,6 +732,118 @@ TEST(ClosedLoop, AWorkerHoldsArmStopKnowsTheWorkersBox)
   EXPECT_TRUE(stepper.world().movers_at(0.0, stepper.time()).empty());  // B5's world: without it again
 }
 
+TEST(ClosedLoop, ASameGoalRouteChangeKeepsThePlanEndHold)
+{
+  // Phase 5C whole-branch review C1: the robot stands at the end of a plan that stops at a worker's box. A same-goal
+  // route change (a re-plan of the route, as the worker's own block asks for) carries that plan on under a NEW plan
+  // id: the stop went with the old id, and until the next medium plan arrived B5 drove on from the plan's end at
+  // cruise (its reading of a plan's end), towards the worker. The carried plan keeps its stop: the hold has no gap.
+  const mmm::Route route = straight_route(0.0, 8.0);
+  const mmm::State start = state(0.0, 0.0, 0.0, pose("carry"));
+  Rig rig(mmd::load_medium_config(share("mobile_manipulator_medium") + "/config/medium.yaml"));
+  rig.medium->set_solve_cap_s(10.0);
+  mmd::ClosedLoopOptions o;
+  o.timeout_s = 120.0;
+  o.fixed_latency_s = 0.14;
+  mmm::KinematicClosedLoop plant(start, rig.medium->problem().limits().breakaway);
+  mmd::ClosedLoopStepper stepper(*rig.b5, *rig.medium, rig.b5_config, rig.posture, route, {8.0, 0.0, 0.0}, plant, mmm::World{},
+                                 primitives(), o);
+  mmd::WorkerPlanInputs inputs;
+  inputs.reserved = {reserved_box("reserve/w/stop", 3.0, 4.2, -4.0, 4.0)};
+  inputs.grown_m = 0.35;
+  stepper.set_worker_inputs(inputs);
+  for (int k = 0; k < 3000 && stepper.step(); ++k) {  // 60 s: it stands at the box (the last centimetres at a crawl)
+  }
+  ASSERT_TRUE(stepper.last_worker_hold());
+  const double x_held = plant.state()(0);
+  uint64_t route_id = 1;
+  for (int round = 0; round < 3; ++round) {  // at three phases of the medium period
+    for (int k = 0; k < 7 * round; ++k) ASSERT_TRUE(stepper.step());
+    stepper.adopt_route(straight_route(0.0, 8.0), {8.0, 0.0, 0.0}, ++route_id, false);
+    for (int k = 0; k < 40; ++k) {  // 0.8 s: past the carried plan's delivery and the next medium plan's
+      ASSERT_TRUE(stepper.step());
+      EXPECT_TRUE(stepper.last_worker_hold()) << "round " << round << ", cycle " << k;
+    }
+  }
+  EXPECT_LT(plant.state()(0) - x_held, 1e-4);  // (2 mm a route change before)
+}
+
+TEST(ClosedLoop, ALatchedDeepBoxStaysInTheArmStopsWorld)
+{
+  // Phase 5C whole-branch review I5: while a worker's box that flickers is still counted as deep, the hold's arm stop
+  // is checked in a world that has the worker (its own box), also in the cycles the box is not reported. Before: only
+  // this cycle's boxes went into that world.
+  struct Watching : mmm::KinematicClosedLoop
+  {
+    using mmm::KinematicClosedLoop::KinematicClosedLoop;
+    const mmm::World * world = nullptr;
+    int held = 0, held_with_box = 0;
+    void update_world(mmm::World & w, double) override { world = &w; }
+    void step(const mmm::Control & command, const mmm::CycleOutput & cycle, double t, double dt) override
+    {
+      if (cycle.status == mmm::CycleStatus::Blocked && world != nullptr) {
+        ++held;
+        const auto movers = world->movers_at(0.0, t);
+        held_with_box += std::any_of(movers.begin(), movers.end(), [](const mmm::ObstacleBox & b) { return b.name == "reserve/front/stop"; });
+      }
+      mmm::KinematicClosedLoop::step(command, cycle, t, dt);
+    }
+  };
+  const mmm::Route route = straight_route(0.0, 8.0);
+  const mmm::State start = state(0.0, 0.0, 0.0, pose("carry"));
+  Rig rig(mmd::load_medium_config(share("mobile_manipulator_medium") + "/config/medium.yaml"));
+  rig.medium->set_solve_cap_s(10.0);
+  mmd::ClosedLoopOptions o;
+  o.timeout_s = 120.0;
+  o.fixed_latency_s = 0.14;
+  Watching plant(start, rig.medium->problem().limits().breakaway);
+  mmd::ClosedLoopStepper stepper(*rig.b5, *rig.medium, rig.b5_config, rig.posture, route, {8.0, 0.0, 0.0}, plant, mmm::World{},
+                                 primitives(), o);
+  mmd::WorkerPlanInputs with, without;
+  with.reserved = {reserved_box("reserve/front/stop", 0.48, 1.68, -0.6, 0.6)};
+  with.grown_m = without.grown_m = 0.35;
+  for (int k = 0; k < 250; ++k) {  // reported for 3 cycles in 25
+    stepper.set_worker_inputs(k % 25 < 3 ? with : without);
+    ASSERT_TRUE(stepper.step());
+  }
+  EXPECT_GT(plant.held, 200);
+  EXPECT_EQ(plant.held_with_box, plant.held);
+}
+
+TEST(ClosedLoop, AWorkerHoldIsDecidedBeforeTheCommandGuard)
+{
+  // Phase 5C whole-branch review I5: a command that is refused for a worker is never sent, so the command guard (the
+  // stop check) is not asked about it (its refusal of such a command was counted, and asked for a re-plan); the hold
+  // is shown to the hold observer instead, as a hold of the goal manager is.
+  const mmm::Route route = straight_route(0.0, 8.0);
+  const mmm::State start = state(0.0, 0.0, 0.0, pose("carry"));
+  Rig rig(mmd::load_medium_config(share("mobile_manipulator_medium") + "/config/medium.yaml"));
+  rig.medium->set_solve_cap_s(10.0);
+  int guarded = 0, observed = 0;
+  mmd::ClosedLoopOptions o;
+  o.timeout_s = 120.0;
+  o.fixed_latency_s = 0.14;
+  o.command_guard = [&guarded](double, const mmm::State &, const mmm::CycleOutput &) {
+    ++guarded;
+    return true;
+  };
+  o.hold_observer = [&observed](double, const mmm::State &) { ++observed; };
+  mmm::KinematicClosedLoop plant(start, rig.medium->problem().limits().breakaway);
+  mmd::ClosedLoopStepper stepper(*rig.b5, *rig.medium, rig.b5_config, rig.posture, route, {8.0, 0.0, 0.0}, plant, mmm::World{},
+                                 primitives(), o);
+  for (int k = 0; k < 20; ++k) ASSERT_TRUE(stepper.step());
+  EXPECT_EQ(guarded, 20);  // without a worker: every command through the guard
+  EXPECT_EQ(observed, 0);
+  mmd::WorkerPlanInputs inputs;
+  inputs.reserved = {reserved_box("reserve/front/stop", plant.state()(0) + 0.48, plant.state()(0) + 1.68, -0.6, 0.6)};
+  inputs.grown_m = 0.35;
+  stepper.set_worker_inputs(inputs);
+  for (int k = 0; k < 100; ++k) ASSERT_TRUE(stepper.step());
+  ASSERT_EQ(stepper.worker_hold_cycles(), 100);  // deep in front of it: every command refused
+  EXPECT_EQ(guarded, 20);
+  EXPECT_EQ(observed, 100);
+}
+
 TEST(ClosedLoop, StepperContinuesFromItsStartTime)
 {
   // a mission's next goal starts at the plant's clock (its commands are stamped with it): the cycles run from

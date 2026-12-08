@@ -83,3 +83,22 @@ seeds: [previous, vertical_carry, vertical_carry_right, fold, fold_back, level_e
 qp_backend: daqp         # hpipm | osqp | daqp (Task 9 stage A: daqp p99 1.18 s vs hpipm 1.36 s; gap to its 1e-8 <= 7e-8)
 pan_limit_rad: 0.0       # Phase 5B Task 14: F2's own range of the shoulder pan, +- this (rad; 0: the URDF's range)
 qp_tolerance: 1.0e-6
+# Phase 5C (workers in the robot's way): the worker policy. policy false: no worker is treated specially (the behaviour
+# before 5C); plant_campaign --worker-policy switches it on for a run.
+workers:
+  policy: false
+  clearance_m: 0.4        # the person clearance the planners keep (B5's margins and the stop check are unchanged)
+  still_s: 2.0            # a worker slower than still_speed_mps this long is standing: the route is re-planned
+  wait_s: 10.0            # blocked this long: a longer way round is taken, or "blocked" is reported
+  detour_ratio: 0.25      # a route longer than the blocked remainder by more than this share ...
+  detour_m: 5.0           # ... or this length is "another way", taken only after wait_s
+  reserve_ahead_s: 3.0    # a walking worker's path is kept clear this far ahead (it walks on) ...
+  reserve_back_s: 1.0     # ... and this far back (it turns back); where it is covers "it stops"
+  still_speed_mps: 0.15
+  walk_speed_mps: 0.3     # a standing worker walks again: above this for walk_s, or walk_m from where it stood
+  walk_s: 0.5
+  walk_m: 0.3
+  band_half_m: 0.385      # "in the way": its box grown by clearance_m meets the route's band of this half-width ...
+  reach_m: 6.0            # ... within this distance along the route ahead
+  slow_pass_scale: 0.5    # the speed share at most this where the route band comes within slow_pass_m of a standing worker
+  slow_pass_m: 1.0

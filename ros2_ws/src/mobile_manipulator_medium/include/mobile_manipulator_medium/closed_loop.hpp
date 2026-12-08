@@ -53,7 +53,8 @@ struct ClosedLoopOptions
   // controlled base/arm hold; the held command still advances the plant and simulation clock.
   std::function<bool(double, const mmm::State &, const mmm::CycleOutput &)> command_guard;
   // Perception plan Task 7 (review I2): called on every cycle step_holding() holds (no command is proposed), with the
-  // time and the state after the world's update, before the hold is sent; it cannot change the hold.
+  // time and the state after the world's update, before the hold is sent; it cannot change the hold. Phase 5C: also on
+  // every cycle held for a worker (the hold replaces the command before the guard sees it).
   std::function<void(double, const mmm::State &)> hold_observer;
 };
 
@@ -264,6 +265,7 @@ private:
   std::map<std::string, std::pair<mmm::ObstacleBox, double>> deep_latched_;
   std::vector<mmm::ObstacleBox> hold_boxes_;
   std::map<uint64_t, PlanStop> worker_plan_stops_;
+  void carry_plan_stop(uint64_t from, uint64_t to);  // a plan carried on under a new id keeps its stop
   std::optional<PlanStop> followed_stop_;
   ClosedLoopOptions o_;
   double dt_, medium_period_;
