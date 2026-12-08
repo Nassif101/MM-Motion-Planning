@@ -22,7 +22,8 @@ double MoverMotion::owed_dwell(double walked, double dwelled) const
 {
   if (spec_.dwell_s <= 0.0) return 0.0;
   const int done = std::min(spec_.crossings, static_cast<int>(std::floor(walked / length_ + 1e-9)));
-  if (done < 1 || done >= spec_.crossings || walked < done * length_ - 1e-9) return 0.0;
+  // `done` already counts an end reached within rounding (the same test as advance()'s): no second tolerance here
+  if (done < 1 || done >= spec_.crossings) return 0.0;
   return std::max(0.0, done * spec_.dwell_s - dwelled);
 }
 

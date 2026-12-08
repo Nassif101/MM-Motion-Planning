@@ -26,26 +26,32 @@ Terms used in the tables:
   held time. Without a dwell a mover's motion is computed exactly as before. Unity's movers do not pause:
   `tools/run_nav_scenario.py` ignores the key.
 - The run summary's `worker_stats`: per mover the smallest robot and panel distance, the median robot distance, the
-  contact ticks split by moving and stopped, and the time the robot stood within 1.5 m. Summary only: no frame changed
-  (reference logs EQUAL x3).
+  contact ticks split by moving and stopped, and the time the robot stood within 1.5 m. A contact tick counts as
+  stopped when its contact began with the robot measured at rest and the command in effect is still a stop; a contact
+  that began while the robot drove is moving to its end (a worker who does not yield shoves a braked robot along, so
+  the measured speed at the tick cannot say). Summary only: no frame changed (reference logs EQUAL x3; 12 runs of the
+  earlier worker cells frame-equal to the perception phase's logs).
 - Three cells (27 V2 scenarios now):
   - `v2_worker_walks_in_nav`: the cut-in with the worker starting at (-12.25, 1.0) and setting off when the robot is
     1.1 m from its lane's midpoint. Run with movers that do not yield, it walks into the robot.
   - `v2_worker_hallway_leaves_nav` and `v2_worker_hallway_stays_nav`: room R4's route. A worker walks west along
     hallway H and stands at x 7.0, between the C1 junction and R4's door, where the 2.0 m hallway leaves 0.75 m on
-    each side of it. "Leaves": it stands 30 s, then walks back east. "Stays": it stands for good.
+    each side of it. "Stays": it sets off early (trigger 6.0 m), stands from 41 s, before the robot can see it, and
+    stays for good. "Leaves": it sets off late (trigger 4.0 m), stands at 54.6 s just as the robot arrives, and walks
+    back east after 8 s: within the policy's 10 s wait, so the cell tests waiting and resuming, not the detour.
 - `phase5c_stats.py` (the tables below) and the runner with the sets `workers`, `cutin`, `stress`, `walkin`, `indoor`,
   `controls`.
 
 ### Smokes (seed 1, given, policy off)
 
-- Walk-in: the worker touches the robot (54 contact ticks: 47 with the robot moving, 7 stopped). The 1.1 m trigger
-  stays.
-- Hallway: the worker stands at x 7.0 from t 41 s; the robot reaches the C1/H junction at about 62 s. With a 20 s
-  dwell the worker had left before the robot arrived (reached at 88.5 s, no wait), so the dwell is 30 s: the worker
-  leaves at about 71 s, the robot waits behind it and reaches at 98.3 s.
-- Stays: the robot creeps up behind the worker (0.05 m) and never arrives; the stall detector or the 480 s deadline
-  ends the run.
+- Walk-in: the worker touches the robot (54 contact ticks, the contact begun while the robot drove). The 1.1 m
+  trigger stays.
+- Stays: the worker stands at x 7.0 from t 41 s; the robot reaches the C1/H junction at about 62 s, creeps up behind
+  the worker (0.05 m) and never arrives; the stall detector or the 480 s deadline ends the run.
+- Leaves: the worker sets off at 49.6 s, stands at 54.6 s and leaves at 62.6 s; the robot slows behind it and reaches
+  at 94.8 s (88.5 s with the way free). The first version of this cell (trigger 6.0 m, dwell 30 s) had the worker
+  standing from 41 s to 71 s: the policy's 10 s wait would have ended long before it left, and the cell would have
+  tested the detour (the Task 1 review's finding).
 
 ### Baselines, policy off (`b_given`, `b_perc`; 80 runs each)
 
@@ -55,8 +61,8 @@ Terms used in the tables:
 | v2_worker_cuts_in_nav (the worker yields) | perceived | 20/20 | | 0 (0 / 0) | 0 | 6.5 / 7.6 | 0.034 / 0.034 | 1.52 | 36.7 |
 | v2_worker_walks_in_nav (no yield) | given | 20/20 | | 20 (20 / 0) | 0 | 0 / 0 | -0.050 / -0.039 | 1.86 | 40.9 |
 | v2_worker_walks_in_nav (no yield) | perceived | 20/20 | | 20 (20 / 0) | 0 | 0 / 0 | -0.039 / -0.039 | 1.76 | 41.2 |
-| v2_worker_hallway_leaves_nav | given | 20/20 | | 0 (0 / 0) | 0 | 0 / 0 | 0.135 / 0.135 | 1.58 | 96.5 |
-| v2_worker_hallway_leaves_nav | perceived | 1/20 | 19 failed (no route) | 0 (0 / 0) | 0 | 0 / 0 | 2.139 / 2.139 | 2.33 | 107.4 |
+| v2_worker_hallway_leaves_nav | given | 19/20 | 1 stalled | 0 (0 / 0) | 0 | 0 / 0 | 0.219 / 0.219 | 2.42 | 88.6 |
+| v2_worker_hallway_leaves_nav | perceived | 19/20 | 1 stalled | 0 (0 / 0) | 0 | 0 / 0 | 0.244 / 0.244 | 2.43 | 90.1 |
 | v2_worker_hallway_stays_nav | given | 0/20 | 11 stalled, 9 deadline | 0 (0 / 0) | 0 | 0 / 0 | 0.043 / 0.043 | 0.12 | - |
 | v2_worker_hallway_stays_nav | perceived | 2/20 | 18 failed (no route) | 0 (0 / 0) | 0 | 0 / 0 | 0.248 / 0.266 | 2.33 | 220.2 |
 
@@ -67,17 +73,20 @@ What the baselines show:
 - **Cut-in, perceived:** no deadlock (held 6.5 s at the median). The robot learns of the worker about a second late,
   is farther along when it reacts, and the two do not lock. This is the cell the design gates in the given condition
   only (G8).
-- **Walk-in:** a contact in every run of both conditions, all while the robot moves. No planner avoids a worker who
-  sets off this close.
-- **Hallway, given:** the robot waits behind the worker. When the worker leaves it goes on (20/20); when the worker
-  stays it creeps to 0.04 m and never arrives (0/20), with no decision to wait, re-route or report.
-- **Hallway, perceived:** the robot sees the worker standing from corridor C1 at about 43 s. The standing worker
-  becomes a static obstacle in the route map and the route is invalidated. In most runs the search for another route
-  runs out of its budget and the goal fails at about 51 s (19/20 and 18/20), also in the cell where the worker leaves
-  20 s later. The three runs that reached found a route. In "leaves" (seed 20) the search succeeded at 73.7 s, after
-  the worker had left. In "stays" (seeds 5 and 17) it found the long way within 4 s: 38 m through door B and the
-  hallway's east end against 7 m left on the blocked route, reached at 220 s, passing the worker at 0.25 m. So another
-  way to R4 exists, and the search finds it only sometimes.
+- **Walk-in:** a contact in every run of both conditions, begun while the robot drives (in 5 given and 3 perceived
+  runs a later touch also finds the robot braked and at rest). No planner avoids a worker who sets off this close.
+- **Hallway, leaves:** the robot slows behind the worker and goes on when it leaves, in both conditions (19/20; the
+  worker costs 0 to 6 s). In the perceived condition the worker is first seen walking, so it is a track that stops,
+  not a static obstacle. The one run not reached in each condition (given seed 11, perceived seed 8) stalled in R4's
+  door mouth, at (7.9, 13.4), after the worker had left: the door's known stall (Phase 5B), not the worker.
+- **Hallway, stays, given:** the robot creeps to 0.04 m behind the worker and never arrives (0/20), with no decision to
+  wait, re-route or report.
+- **Hallway, stays, perceived:** the robot sees the worker standing from corridor C1 at about 43 s. The standing
+  worker becomes a static obstacle in the route map and the route is invalidated. In 18 of 20 runs the search for
+  another route runs out of its budget and the goal fails (between 50.5 and 68.2 s; seed 20 at 97.1 s). In seeds 5
+  and 17 the search found the long way within 4 s: 38 m through door B and the hallway's east end against 7 m left on
+  the blocked route, reached at 220 s, passing the worker at 0.25 m. So another way to R4 exists, and the search finds
+  it only sometimes.
 
 The other worker cells use the perception phase's last runs on main's code as their baselines (no `worker_stats`: the
 contact split and distances are not recorded there):
@@ -97,18 +106,35 @@ contact split and distances are not recorded there):
 
 | Problem | Cause | Resolution |
 |---|---|---|
-| With a 20 s dwell the "leaves" worker left before the robot arrived | The robot takes about 62 s to reach the hallway; the worker stands from 41 s | `dwell_s` 30 s (measured on the policy-off smoke) |
+| The first "leaves" cell (trigger 6.0 m, dwell 30 s) would have tested the detour, not waiting (Task 1 review) | The worker stood from 41 s to 71 s; the policy's 10 s wait starts when the standing worker blocks the route (about 43 s) and ends long before it leaves | The worker sets off late (trigger 4.0 m), stands as the robot arrives and leaves after 8 s; baselines rerun |
 | A hold while a mover stands would count as held time | The plant holds a mover whose next position is within the stand-off | A hold during a dwell consumes the dwell and is not held time (`MoverMotion.HoldWhileStandingIsDwellNotBlocked`) |
 | A dwelling mover could be parked on the goal | The validator checked only the waiting and the final position | The end a dwelling mover stands at is checked against the start and goal footprints too |
 | The plan names `g_workers_stop2`, `g_stress2`, `p_final` as the workers and stress baselines | Main's code is the whole-branch review's fixes, run in `g_workers_stop3`, `g_stress3`, `p_workers7`, `p_stress4` | Those later sets are the baselines (given: frame-equal to the earlier ones; perceived: no outcome changed) |
-| Perceived hallway runs fail at about 51 s | The standing worker enters the route map as a static obstacle (43 s) and the search for another route runs out of budget in 37 of 40 runs | Today's behaviour, recorded as the baseline; Tasks 2 and 5 treat the standing worker as a worker (G7) and keep the goal alive |
+| Perceived "stays" runs fail from 50.5 s on | The standing worker enters the route map as a static obstacle (43 s) and the search for another route runs out of budget in 18 of 20 runs | Today's behaviour, recorded as the baseline; Tasks 2 and 5 treat the standing worker as a worker (G7) and keep the goal alive |
+
+| A braked robot shoved by a worker counted as "moving" (Task 1 review) | The split used the measured speed at the tick; a worker who does not yield pushes the robot along | The split goes by how the contact began and the command in effect (`ContactSplit`); walk-in baselines rerun |
+| A contact between two 50 Hz samples would pass the gate (Task 1 review) | `worker_stats` samples contacts once a cycle; the run's contact count includes physics substeps | The gate fails a contact run with no moving and no stopped tick; `--report-contacts` reports contacts without gating (the perceived stress and walk-in sets) |
+| A walk ending within rounding of an end skipped the dwell there and doubled the next (Task 1 review) | Two different tolerances for "the end is reached" | One test (`MoverMotion.AStepEndingJustShortOfAnEndStillDwellsThere`) |
+| The reference logs have no movers, so they did not show that runs with movers are unchanged (Task 1 review) | The three reference runs are static cells | Control `ctl_t12`: the three worker cells and the stress cell, given, seeds 1-3, 12 of 12 frame-equal to `g_workers_stop3` and `g_stress3` |
+| Resuming a partly finished lattice set failed on the host | `plant_campaign.py`'s resume check imports `yaml`, which the host's Python lacks | The remaining cells were run by name (`--cells`); the runner's "a rerun skips finished runs" needs PyYAML on the host |
+
+### The Task 1 review
+
+An independent review of the task (no Critical, four Important, minors). All four Important findings were fixed, each
+with a test first: the contact split, the "leaves" cell's timing, the gate's blind spot between samples, and the
+missing frame check for runs with movers (the rows above). It recomputed every cell of both tables
+from the run summaries: all matched. The minors fixed: the dwell's tolerance, a clearance test that passed without the
+panel filter (a low box nearer the base added), the distance shortcut widened from 5 to 6 m, and three statements of
+this record (the walk-in's stopped ticks, the perceived failure times, the two perceived "leaves" runs that took the
+long way and failed at 176-177 s in the first version of the cell).
 
 ### Verification
 
 - Tests first for each piece (the dwell, the validator key, the pass-through, the clearances, `worker_stats`, the
-  stats tool), each seen failing before its code.
-- Reference logs EQUAL x3 (`experiment_runs/phase5c/refcheck_t1`): no existing run's frames changed.
-- Suites of the packages changed: plant 146, navigation 209, campaign 348 (18 skipped, as before), and the tools'
-  `test_phase5c_stats.py`, `test_perception_stats.py`, `test_plant_campaign.py` (70 passed); no failure. Unchanged
-  since the perception phase's last full run and not rerun: perception 95 (1 skipped), routing 7, mpc 589 (6
-  skipped), medium 306. These are the phase's starting counts.
+  stats tool, and each review fix), each seen failing before its code.
+- Reference logs EQUAL x3 (`experiment_runs/phase5c/refcheck_t1`, and `refcheck_t23` after the review fixes): no
+  existing run's frames changed. Runs with movers: control `ctl_t12`, 12 of 12 frame-equal.
+- Suites at the task's commit: plant 146, navigation 209, campaign 348 (18 skipped, as before), the tools' three
+  changed files 70 passed. Unchanged since the perception phase's last full run and not rerun then: perception 95 (1
+  skipped), routing 7, mpc 589 (6 skipped), medium 306. These are the phase's starting counts.
+- After the review fixes (run together with Tasks 2 and 3, below): every suite green.

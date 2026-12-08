@@ -136,6 +136,29 @@ TEST(MoverMotion, HoldWhileStandingIsDwellNotBlocked)
   EXPECT_NEAR(motion.walked(), 5.4, 1e-9);
 }
 
+TEST(MoverMotion, AStepEndingJustShortOfAnEndStillDwellsThere)
+{
+  // Task 1 review: a walk that ends within rounding of an end (3 nm short of 5 m) counts as having reached it: the
+  // mover dwells there, once, and the next end gets its own dwell. Mutant: the end's test with another tolerance than
+  // the count of crossings done (the dwell skipped here and doubled at the next end)
+  mmp::MoverSpec s = worker_spec(3);
+  s.dwell_s = 2.0;
+  mmp::MoverMotion motion(s);
+  step(motion, 10.0, 13.0, 0.0);
+  const double t1 = 10.0 + 6.25 - 3.75e-9;  // 0.8 m/s: 5 m - 3 nm
+  step(motion, t1, 13.0, 0.0);
+  EXPECT_NEAR(motion.walked(), 5.0, 1e-8);
+  step(motion, t1 + 1.9, 13.0, 0.0);  // dwelling
+  EXPECT_NEAR(motion.walked(), 5.0, 1e-8);
+  step(motion, t1 + 2.0 + 1.25, 13.0, 0.0);  // 1.25 s of walking back: 1.0 m
+  EXPECT_NEAR(motion.walked(), 6.0, 1e-6);
+  step(motion, t1 + 2.0 + 6.25 + 1.9, 13.0, 0.0);  // at the start again, dwelling 2 s (not 4)
+  EXPECT_NEAR(motion.walked(), 10.0, 1e-6);
+  step(motion, t1 + 2.0 + 6.25 + 2.0 + 1.25, 13.0, 0.0);
+  EXPECT_NEAR(motion.walked(), 11.0, 1e-6);
+  EXPECT_EQ(motion.blocked_s(), 0.0);
+}
+
 TEST(Movers, RejectsInvalidSpecs)
 {
   auto with = [](auto change) {

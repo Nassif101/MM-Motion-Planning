@@ -13,8 +13,10 @@ and the median of the runs' median distance (ticks with the worker within 3 m); 
 Fisher's exact one-sided p that the new set reaches less often. Runs from before phase 5C (perception's kept sets) have
 no worker_stats: their contact split and distances are None.
 
---gate prints what fails (a significant loss, p < 0.05; a contact run while the robot moved, new side) and exits 1 when
-anything does.
+--gate prints what fails (a significant loss, p < 0.05; on the new side a contact run while the robot moved, or a
+contact run whose contact no 50 Hz sample saw: a touch between two samples is in the run's substep count only and
+cannot be split) and exits 1 when anything does. --report-contacts (the perceived stress and walk-in sets, whose
+contacts in the blind window are the documented limit): contacts are reported, not gated.
 """
 import argparse
 import statistics
@@ -49,11 +51,13 @@ def _side(runs):
     moving = [any(w.get("contact_ticks_moving", 0) > 0 for w in r["worker_stats"]) for r in split]
     stopped = [not m and any(w.get("contact_ticks_stopped", 0) > 0 for w in r["worker_stats"])
                for r, m in zip(split, moving)]
+    unsplit = [perception_stats.contact(r) and not m and not s for r, m, s in zip(split, moving, stopped)]
     return {
         "ok": (len(reached), len(runs)),
         "contact_runs": sum(perception_stats.contact(r) for r in read),
         "contact_moving_runs": sum(moving) if whole else None,
         "contact_stopped_runs": sum(stopped) if whole else None,
+        "contact_unsplit_runs": sum(unsplit) if whole else None,
         "deadlock_runs": sum(h > DEADLOCK_S for h in held),
         "held_median_s": statistics.median(held) if held else None,
         "held_max_s": max(held) if held else None,
@@ -72,7 +76,8 @@ def rows(base_dir, new_dir):
         row = {"cell": cell, "base": b["ok"], "new": n["ok"],
                "p": compare_variants.fisher_greater(*b["ok"], *n["ok"]) if b["ok"][1] and n["ok"][1] else None,
                "time_base": b["time"], "time_new": n["time"]}
-        for key in ("contact_runs", "contact_moving_runs", "contact_stopped_runs", "deadlock_runs", "held_median_s",
+        for key in ("contact_runs", "contact_moving_runs", "contact_stopped_runs", "contact_unsplit_runs", "deadlock_runs",
+                    "held_median_s",
                     "held_max_s", "min_robot_m", "min_panel_m", "median_robot_m"):
             row[key] = n[key]
             row["base_" + key] = b[key]
@@ -80,14 +85,16 @@ def rows(base_dir, new_dir):
     return out
 
 
-def gate(table):
+def gate(table, contacts=True):
     failures = []
     for r in table:
         if r["p"] is not None and r["p"] < P_FLAG:
             failures.append(f"{r['cell']}: reached {r['new'][0]}/{r['new'][1]} against {r['base'][0]}/{r['base'][1]}, "
                             f"p = {r['p']:.3f}")
-        if r["contact_moving_runs"]:
+        if contacts and r["contact_moving_runs"]:
             failures.append(f"{r['cell']}: {r['contact_moving_runs']} run(s) with a contact while the robot moved")
+        if contacts and r["contact_unsplit_runs"]:
+            failures.append(f"{r['cell']}: {r['contact_unsplit_runs']} run(s) with a contact between samples (not split)")
     return failures
 
 
@@ -121,11 +128,12 @@ def main(argv=None):
     t.add_argument("--base", required=True)
     t.add_argument("--new", required=True)
     t.add_argument("--gate", action="store_true")
+    t.add_argument("--report-contacts", action="store_true", help="contacts are reported, not gated")
     args = parser.parse_args(argv)
     table = rows(args.base, args.new)
     print(markdown(table))
     if args.gate:
-        failures = gate(table)
+        failures = gate(table, contacts=not args.report_contacts)
         for f in failures:
             print("FAIL " + f)
         return 1 if failures else 0

@@ -330,6 +330,13 @@ TEST_F(PlantIdeal, MoverClearancesSeeThePanel)
   EXPECT_EQ(clearances.front().name, "worker");
   EXPECT_NEAR(clearances.front().panel_m, 0.30, 0.005);
   EXPECT_LE(clearances.front().robot_m, clearances.front().panel_m);
+  // Task 1 review: a low box at the same place is nearer the base than the panel above it: the panel's distance is the
+  // panel's own, not the robot's. Mutant: panel_m taken over every robot geom
+  s.movers.front().size = {0.5, 0.5, 0.3};
+  plant.reset(s, kYard, p.poses.at("carry"), 1);
+  const mmp::MoverClearance low = plant.mover_clearances().front();
+  EXPECT_GT(low.panel_m, low.robot_m + 0.05);
+  EXPECT_GT(low.panel_m, 0.30 + 0.05);
 }
 
 TEST_F(PlantIdeal, AMoverThatDoesNotYieldWalksOn)

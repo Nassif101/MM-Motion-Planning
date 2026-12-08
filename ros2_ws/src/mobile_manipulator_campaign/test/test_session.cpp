@@ -2033,3 +2033,26 @@ TEST(Session, WorkerStatsSplitContactsMovingAndStopped)
   EXPECT_LE(w.at("min_robot_m").get<double>(), 0.0 + 1e-9);  // touched
   EXPECT_LE(w.at("min_robot_m").get<double>(), w.at("min_panel_m").get<double>());
 }
+
+// Phase 5C Task 1 review I1: a worker that does not yield shoves a braked robot along, so the measured speed cannot say
+// whether the robot was stopped. A contact tick is "stopped" when the contact began with the robot measured at rest and
+// the command in effect is still a stop; anything else is "moving". Mutants: the measured speed at the tick; the
+// command alone (a robot that drove into the worker and then braked)
+TEST(ContactSplit, AShovedBrakedRobotIsStoppedAndADrivingOneIsMoving)
+{
+  using Tick = mmc::ContactSplit::Tick;
+  mmc::ContactSplit shoved;
+  EXPECT_EQ(shoved.step(false, true, true), Tick::None);
+  EXPECT_EQ(shoved.step(true, true, true), Tick::Stopped);    // it stood, braked: the worker walked into it
+  EXPECT_EQ(shoved.step(true, false, true), Tick::Stopped);   // pushed along at 0.5 m/s, still braked: stopped
+  EXPECT_EQ(shoved.step(true, false, false), Tick::Moving);   // it drives off while touching: moving
+  EXPECT_EQ(shoved.step(true, false, true), Tick::Stopped);   // braked again within the same contact
+  EXPECT_EQ(shoved.step(false, false, true), Tick::None);
+
+  mmc::ContactSplit drove;  // the robot drove into the worker, then braked while touching: moving throughout
+  EXPECT_EQ(drove.step(true, false, false), Tick::Moving);
+  EXPECT_EQ(drove.step(true, false, true), Tick::Moving);
+  EXPECT_EQ(drove.step(true, true, true), Tick::Moving);
+  EXPECT_EQ(drove.step(false, true, true), Tick::None);
+  EXPECT_EQ(drove.step(true, true, true), Tick::Stopped);  // a new contact, begun at rest
+}

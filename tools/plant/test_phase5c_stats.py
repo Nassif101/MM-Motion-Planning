@@ -66,3 +66,29 @@ def test_gate_passes_equal_sets(tmp_path):
         write(new, f"c-s{seed}", "c", True)
     assert p5.gate(p5.rows(base, new)) == []
     assert p5.main(["table", "--base", str(base), "--new", str(new), "--gate"]) == 0
+
+
+def test_gate_fails_a_contact_no_sample_saw(tmp_path):
+    # Task 1 review I3: a touch between two 50 Hz samples is in plant_substep_contacts only: the run is a contact run
+    # with no moving and no stopped tick. It must not pass as "no contact while moving".
+    base, new = tmp_path / "base", tmp_path / "new"
+    write(base, "c-s1", "c", True)
+    write(new, "c-s1", "c", True, contacts=2)  # worker_stats: 0 moving, 0 stopped
+    row = p5.rows(base, new)[0]
+    assert row["contact_runs"] == 1 and row["contact_unsplit_runs"] == 1
+    assert any("between samples" in f for f in p5.gate([row]))
+    write(new, "c-s2", "c", True, contacts=3, stopped=3)  # split: not unsplit
+    assert p5.rows(base, new)[0]["contact_unsplit_runs"] == 1
+
+
+def test_report_contacts_does_not_gate_them(tmp_path):
+    # the perceived stress and walk-in sets: contacts in the blind window are reported, not gated (the design's G8)
+    base, new = tmp_path / "base", tmp_path / "new"
+    for seed in range(1, 4):
+        write(base, f"c-s{seed}", "c", True)
+        write(new, f"c-s{seed}", "c", True, contacts=5, moving=5)
+    rows = p5.rows(base, new)
+    assert p5.gate(rows)
+    assert p5.gate(rows, contacts=False) == []
+    assert p5.main(["table", "--base", str(base), "--new", str(new), "--gate"]) == 1
+    assert p5.main(["table", "--base", str(base), "--new", str(new), "--gate", "--report-contacts"]) == 0

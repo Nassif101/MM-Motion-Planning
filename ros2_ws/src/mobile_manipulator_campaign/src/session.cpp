@@ -579,6 +579,7 @@ void Session::reset(const std::string & scenario, const std::string & bag, std::
   last_contacts_ = 0;
   worker_stats_.clear();
   worker_stats_t_ = std::numeric_limits<double>::quiet_NaN();
+  worker_stats_at_rest_ = true;
   last_fallback_.clear();
   wall_s_ = 0.0;
   execution_wall_s_ = 0.0;
@@ -1054,9 +1055,11 @@ bool Session::step_cycle()
 void Session::accumulate_worker_stats()
 {
   // Phase 5C Task 1: the true distances of each mover to the robot and the panel, and its contacts with the robot split
-  // by whether the robot was moving (a stopped robot: base speed under 0.02 m/s and yaw rate under 0.05 rad/s, the plan's
-  // "into a stopped robot"). The distances are measured with the mover within 5 m of the base (beyond, it is no nearer
-  // than that). Summary only: nothing here reaches a frame.
+  // by whether the robot moved (ContactSplit; a stop: base speed under 0.02 m/s and yaw rate under 0.05 rad/s, the
+  // plan's "into a stopped robot"; measured for "at rest", the command in effect for "a stop"). The distances are
+  // measured with the mover within 6 m of the base (beyond, its box is farther than the 3 m the median looks at: the
+  // robot reaches at most about 2 m from its base). Once per 50 Hz cycle: a touch between two samples is in the
+  // summary's plant_substep_contacts only. Summary only: nothing here reaches a frame.
   if (!plant_) return;
   const mmp::Plant & plant = plant_->plant();
   const auto status = plant.mover_status();
@@ -1069,16 +1072,22 @@ void Session::accumulate_worker_stats()
   const double dt = std::isfinite(worker_stats_t_) ? std::max(0.0, truth.t - worker_stats_t_) : 0.0;
   worker_stats_t_ = truth.t;
   const Eigen::Vector2d base(truth.base.x, truth.base.y);
-  const bool stopped = std::abs(truth.v) < 0.02 && std::abs(truth.omega) < 0.05;
+  const bool at_rest = std::abs(truth.v) < 0.02 && std::abs(truth.omega) < 0.05;
+  const mmm::Control & command = stepper_->last_command();
+  const bool commanded_stop = std::abs(command(0)) < 0.02 && std::abs(command(1)) < 0.05;
   const auto & contacts = plant_->truth().contacts;
   std::vector<mmp::MoverClearance> clearances;
   bool measured = false;
   for (std::size_t i = 0; i < status.size(); ++i) {
     WorkerStat & w = worker_stats_[i];
     const std::string geom = "mover/" + w.name;
-    if (std::any_of(contacts.begin(), contacts.end(), [&](const mmp::Contact & c) { return c.other_geom == geom; }))
-      ++(stopped ? w.contact_ticks_stopped : w.contact_ticks_moving);
-    if ((status[i].position - base).norm() > 5.0) continue;
+    const bool contact = std::any_of(contacts.begin(), contacts.end(), [&](const mmp::Contact & c) { return c.other_geom == geom; });
+    switch (w.split.step(contact, worker_stats_at_rest_, commanded_stop)) {
+      case ContactSplit::Tick::Moving: ++w.contact_ticks_moving; break;
+      case ContactSplit::Tick::Stopped: ++w.contact_ticks_stopped; break;
+      case ContactSplit::Tick::None: break;
+    }
+    if ((status[i].position - base).norm() > 6.0) continue;
     if (!measured) {
       clearances = plant.mover_clearances();
       measured = true;
@@ -1087,8 +1096,9 @@ void Session::accumulate_worker_stats()
     w.min_robot_m = std::min(w.min_robot_m, c.robot_m);
     w.min_panel_m = std::min(w.min_panel_m, c.panel_m);
     if (c.robot_m <= 3.0) w.near_robot_m.push_back(c.robot_m);
-    if (stopped && c.robot_m <= 1.5) w.stopped_near_s += dt;
+    if (at_rest && c.robot_m <= 1.5) w.stopped_near_s += dt;
   }
+  worker_stats_at_rest_ = at_rest;
 }
 
 bool Session::execute_cycle(bool holding)

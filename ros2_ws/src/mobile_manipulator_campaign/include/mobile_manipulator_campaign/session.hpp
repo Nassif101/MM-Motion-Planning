@@ -128,6 +128,30 @@ struct SessionConfig
   mobile_manipulator_routing::WorkBudget routing_budget;
 };
 
+// Phase 5C Task 1 (review I1): whether a robot-worker contact tick came "while the robot moved" or "into a stopped
+// robot". A worker that does not yield shoves a braked robot along, so the measured speed at the tick cannot say. A
+// tick is Stopped when its contact began with the robot measured at rest (the cycle before the first touch) and the
+// command in effect at the tick is a stop; a contact that began while the robot moved is Moving to its end.
+struct ContactSplit
+{
+  enum class Tick { None, Moving, Stopped };
+  // contact: this worker touches the robot this cycle; at_rest_before: the robot was measured at rest at the previous
+  // cycle; commanded_stop: the command in effect is a stop
+  Tick step(bool contact, bool at_rest_before, bool commanded_stop)
+  {
+    if (!contact) {
+      touching_ = false;
+      return Tick::None;
+    }
+    if (!touching_) began_at_rest_ = at_rest_before;
+    touching_ = true;
+    return began_at_rest_ && commanded_stop ? Tick::Stopped : Tick::Moving;
+  }
+
+private:
+  bool touching_ = false, began_at_rest_ = false;
+};
+
 // Perception Task 4 review M1: the index of the tracked route's pose nearest to `here` (xy), searched forward from
 // `from` over `window_m` of route length (the next pose is always looked at). The index never moves back, and a later
 // pass of a route that comes near itself (out and back through a door, a U-turn) is beyond the window, so the part of
@@ -483,7 +507,7 @@ private:
   std::vector<double> search_tick_s_;  // spec 2 Task 14: wall time of each tick with a pending search
   double routing_setup_s_ = 0.0;      // spec 2 Task 14: routing inputs and the planner (costmap) at reset
   int last_contacts_ = 0;
-  // Phase 5C Task 1: per scenario mover, over every physics tick, for the summary's worker_stats (summary only)
+  // Phase 5C Task 1: per scenario mover, over every 50 Hz cycle, for the summary's worker_stats (summary only)
   struct WorkerStat
   {
     std::string name;
@@ -491,9 +515,11 @@ private:
     std::vector<double> near_robot_m;  // the robot's distance on the ticks with the mover within 3 m
     long contact_ticks_moving = 0, contact_ticks_stopped = 0;
     double stopped_near_s = 0.0;  // the robot stopped with the mover within 1.5 m
+    ContactSplit split;
   };
   std::vector<WorkerStat> worker_stats_;
   double worker_stats_t_ = std::numeric_limits<double>::quiet_NaN();  // the last tick accumulated
+  bool worker_stats_at_rest_ = true;  // the robot measured at rest at the last tick accumulated
   void accumulate_worker_stats();
   std::string last_fallback_;
   std::unique_ptr<RoutingInputs> routing_inputs_;
