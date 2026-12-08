@@ -2056,3 +2056,76 @@ TEST(ContactSplit, AShovedBrakedRobotIsStoppedAndADrivingOneIsMoving)
   EXPECT_EQ(drove.step(false, true, true), Tick::None);
   EXPECT_EQ(drove.step(true, true, true), Tick::Stopped);  // a new contact, begun at rest
 }
+
+// ---- Phase 5C Task 4 (design D3, G3): the worker policy in a run (MuJoCo plant, realistic, lattice routes, given) ----
+namespace
+{
+mmc::SessionConfig worker_cell(bool policy, bool movers_yield = true)
+{
+  mmc::SessionConfig c;
+  c.mode = mmp::PlantMode::Realistic;
+  c.generated_routes = true;
+  c.auto_goal = true;
+  c.stop_check = true;
+  c.movers_yield = movers_yield;
+  c.worker_policy = policy;
+  return c;
+}
+// Runs the cell's own goal to its end (or `limit_s`); the summary.
+json run_worker_cell(const mmc::SessionConfig & c, const std::string & scenario, double limit_s, uint64_t seed = 1)
+{
+  mmc::Session s(c);
+  s.reset(scenario, "", std::nullopt, seed);
+  bool ended = false, more = true;
+  while (s.time() < limit_s && !ended && more) {
+    more = s.advance();
+    for (const auto & e : s.take_events()) {
+      const std::string name = e.at("event");
+      ended |= name == "goal_reached" || name == "failed" || name == "timeout";
+    }
+  }
+  return s.summary();
+}
+}  // namespace
+
+TEST(Session, PeopleFirstAtTheCrossing)
+{
+  // the crossing worker's path is kept clear: the robot reaches, the worker is never held, nothing touches, and the
+  // panel stays well away from the worker. Mutant: the policy not wired (the baseline's smallest distance)
+  const json r = run_worker_cell(worker_cell(true), "v2_worker_crossing_nav", 120.0);
+  EXPECT_TRUE(r.at("reached").get<bool>());
+  EXPECT_EQ(r.at("plant_contacts").get<long>(), 0);
+  EXPECT_EQ(r.at("plant_substep_contacts").get<long>(), 0);
+  EXPECT_DOUBLE_EQ(r.at("mover_status").front().at("blocked_s").get<double>(), 0.0);
+  EXPECT_GE(r.at("worker_stats").front().at("min_panel_m").get<double>(), 0.3);
+  EXPECT_TRUE(r.at("worker_policy").at("on").get<bool>());
+}
+
+TEST(Session, CutInWorkerIsNotHeld)
+{
+  // the cut-in with a worker who gives way (the baseline: held about a minute, a deadlock, in 20 of 20 runs): with
+  // the policy the worker walks on within 20 s and the run reaches
+  const json r = run_worker_cell(worker_cell(true), "v2_worker_cuts_in_nav", 120.0);
+  EXPECT_TRUE(r.at("reached").get<bool>());
+  EXPECT_LT(r.at("mover_status").front().at("blocked_s").get<double>(), 20.0);
+  EXPECT_EQ(r.at("worker_stats").front().at("contact_ticks_moving").get<long>(), 0);
+}
+
+TEST(Session, WorkerPolicyLeavesACellWithoutWorkersAlone)
+{
+  // anti-goal 2: with the switch on, a cell without workers runs frame for frame as with it off
+  const auto frames_of = [](bool policy) {
+    auto c = ideal();
+    c.worker_policy = policy;
+    mmc::Session s(c);
+    s.reset("v2_open_yard_nav", "", std::nullopt, 1);
+    s.set_goal(ahead(s));
+    while (s.step_cycle()) {
+    }
+    auto frames = s.take_frames();
+    EXPECT_GT(frames.size(), 100u);
+    frames.erase(frames.begin());  // the Hello names the switch
+    return frames;
+  };
+  EXPECT_EQ(frames_of(true), frames_of(false));
+}

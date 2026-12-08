@@ -202,6 +202,18 @@ public:
   const std::vector<mmm::State> & last_row_trace_x() const { return last_row_trace_x_; }
   const std::vector<mmm::Control> & last_row_trace_u() const { return last_row_trace_u_; }
   const mmm::World & world() const { return world_; }
+  // Phase 5C Task 4 (design D3): what the worker policy hands F2. With inputs, every medium plan from now on is made
+  // in a copy of the world with the reserved boxes as zero-velocity movers (fit_reservations: a strip the robot is
+  // already in is left out; a stop box it is in is shrunk) and with the slow zones. B5, the stop check and the arm
+  // hold keep the stepper's own world. While the robot is inside a walking worker's strip (too late to stop short of
+  // it, G3) and for kWorkerHoldS after, the stepper refuses B5's commands and brakes at the envelope's limits, as for
+  // a refusal of the command guard (status Blocked): it stops as soon as it can. nullopt (the default): as before.
+  void set_worker_inputs(std::optional<WorkerPlanInputs> inputs);
+  // The route B5 follows now (the given one, then each re-plan's).
+  const mmm::Route & route() const { return active_; }
+  // The cycles held because the robot was inside a walking worker's strip, over the stepper's life.
+  long worker_hold_cycles() const { return worker_hold_cycles_; }
+  bool last_worker_hold() const { return last_worker_hold_; }  // the last stepped cycle was such a hold
 
 private:
   void finish();
@@ -225,6 +237,11 @@ private:
   mobile_manipulator_navigation::Pose2 goal_;
   mmm::ClosedLoopPlant & plant_;
   mmm::World world_;
+  std::optional<WorkerPlanInputs> worker_inputs_;  // phase 5C Task 4
+  long worker_hold_cycles_ = 0;
+  bool last_worker_hold_ = false;
+  double worker_hold_until_ = -std::numeric_limits<double>::infinity();
+  bool worker_hold(double t);  // the robot is in a walking worker's strip now, or was within kWorkerHoldS
   ClosedLoopOptions o_;
   double dt_, medium_period_;
   Joints torque_limits_;

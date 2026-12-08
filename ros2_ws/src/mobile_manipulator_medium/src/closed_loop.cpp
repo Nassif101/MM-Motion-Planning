@@ -70,6 +70,23 @@ ClosedLoopStepper::ClosedLoopStepper(mmm::Controller & b5, MediumPlanner & mediu
   last_command_ = o_.initial_command;
 }
 
+void ClosedLoopStepper::set_worker_inputs(std::optional<WorkerPlanInputs> inputs)
+{
+  if (!inputs && worker_inputs_) medium_.set_slow_zones({});  // the planner outlives the stepper
+  worker_inputs_ = std::move(inputs);
+}
+
+bool ClosedLoopStepper::worker_hold(double t)
+{
+  // phase 5C Task 4 (G3): in a walking worker's path there is no stopping short any more: stop as soon as it can.
+  // Kept kWorkerHoldS after the last cycle inside, so a strip whose edge wavers does not make the robot start and stop.
+  constexpr double kWorkerHoldS = 0.5;
+  if (!worker_inputs_) return false;
+  if (fit_reservations(medium_.problem(), plant_.state(), worker_inputs_->reserved, worker_inputs_->grown_m, t).stop)
+    worker_hold_until_ = t + kWorkerHoldS;
+  return t < worker_hold_until_ - 1e-9;
+}
+
 bool ClosedLoopStepper::step()
 {
   if (done_) return false;
@@ -122,7 +139,16 @@ bool ClosedLoopStepper::step()
     rate << plant_.executed()(0) * std::cos(plant_.state()(2)), plant_.executed()(0) * std::sin(plant_.state()(2)),
       plant_.executed()(1), plant_.executed().tail<6>();
     if (o_.before_plan) o_.before_plan(t, *this);
-    const PlanOutput & out = medium_.plan(t, plant_.state(), rate, world_);
+    // phase 5C Task 4: F2 plans in the world with the workers' reserved boxes; B5 and the stop check keep world_
+    const mmm::World * planning = &world_;
+    mmm::World with_reservations;
+    if (worker_inputs_) {
+      FittedReservations fitted = fit_reservations(medium_.problem(), plant_.state(), worker_inputs_->reserved, worker_inputs_->grown_m, t);
+      medium_.set_slow_zones(worker_inputs_->slow);
+      with_reservations = world_.with_extra_movers(fitted.boxes, t);
+      planning = &with_reservations;
+    }
+    const PlanOutput & out = medium_.plan(t, plant_.state(), rate, *planning);
     if (o_.on_plan) o_.on_plan(t, plant_.state(), out);
     ++r_.medium_cycles;
     r_.medium_solve_s.push_back(out.solve_s);
@@ -206,6 +232,11 @@ bool ClosedLoopStepper::step()
       allowed = false;
     }
   }
+  last_worker_hold_ = worker_hold(t);
+  if (last_worker_hold_) {  // phase 5C Task 4: sent as a hold, like a refusal of the guard
+    allowed = false;
+    ++worker_hold_cycles_;
+  }
   // Execution evidence describes what was sent (Task 7 review I4): a refused proposal's status and slack are not
   // executed; the result's end status is the sent output's.
   if (!allowed) {
@@ -288,6 +319,7 @@ bool ClosedLoopStepper::step_holding()
   const double t = time();
   plant_.update_world(world_, t);  // the movers, and the world the realistic arm path checks its hold against
   clear_cycle_diagnostics();
+  last_worker_hold_ = false;
   // Task 7 review I2: as in step(), the previous interval's arm part becomes the velocity the plant actually streamed
   // (the realistic arm path sends its own checked stop), before this tick appends it to B5's delay history
   if (const auto v = plant_.previous_arm_velocity()) {

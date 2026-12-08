@@ -153,6 +153,21 @@ std::vector<Eigen::Vector3d> paced_route(const mmm::Route & route, double s0, do
                                          const mmm::Limits & limits, const std::vector<double> & times,
                                          double hold_s = 0.0);
 
+// Phase 5C Task 4 (design D3: "when the robot already stands inside a reservation, F2 must not become infeasible
+// because of it"): the reserved boxes as a plan from `x` can use them. A walking worker's strip ("…/ahead", "…/back")
+// the start is inside (F2's margins) is dropped and `stop` set: the robot stops as soon as it can (G3; the stepper
+// refuses the commands and brakes while it is in a strip). A stop box
+// ("…/stop") the start is inside is shrunk about its centre until the start is clear of it by 5 mm, at most by
+// `grown_m` (back to the worker's own box): the robot never plans closer to the worker than it is, and a few
+// centimetres of tracking error beside a standing worker do not stop it for good.
+struct FittedReservations
+{
+  std::vector<mmm::ObstacleBox> boxes;
+  bool stop = false;
+};
+FittedReservations fit_reservations(const MediumProblem & problem, const mmm::State & x, std::vector<mmm::ObstacleBox> reserved,
+                                    double grown_m, double now);
+
 class MediumPlanner
 {
 public:
@@ -210,6 +225,9 @@ public:
   const std::string & plan_origin() const { return origin_; }
   const std::string & retried_seed() const { return retry_seed_; }
   const MediumProblem & problem() const { return problem_; }
+  // Phase 5C Task 4: for the plans from now on, where the seeds' speed share is capped (the slow pass by a standing
+  // worker). Empty: as before.
+  void set_slow_zones(std::vector<SlowZone> slow) { slow_ = std::move(slow); }
   // The solution the last plan published (none before the first plan or after a new route).
   const Trajectory * last_trajectory() const { return last_ ? &*last_ : nullptr; }
 
@@ -227,6 +245,8 @@ public:
   double panel_top(const mmm::State & x) const;
 
 private:
+  std::vector<SlowZone> slow_;  // phase 5C Task 4 (set_slow_zones)
+
   // The least-squares trajectory through the start state closest to `targets` (samples x coordinates) at the samples.
   Trajectory fit(const mmm::State & start, const Eigen::Matrix<double, 9, 1> & rate, const Eigen::MatrixXd & targets) const;
   // `hold_first`: the base holds while the joints reach the pose at half their speed limits, then drives (a seed from a

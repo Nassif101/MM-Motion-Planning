@@ -513,6 +513,33 @@ std::vector<PlanSample> MediumPlanner::samples_of(const Trajectory & t) const
   return out;
 }
 
+FittedReservations fit_reservations(const MediumProblem & problem, const mmm::State & x, std::vector<mmm::ObstacleBox> reserved,
+                                    double grown_m, double now)
+{
+  constexpr double kClearM = 0.005;  // the start is left this clear of a shrunk box (F2 calls 1 mm of slack infeasible)
+  const auto ends_with = [](const std::string & name, const char * suffix) {
+    const std::string tail(suffix);
+    return name.size() >= tail.size() && name.compare(name.size() - tail.size(), tail.size(), tail) == 0;
+  };
+  FittedReservations out;
+  for (mmm::ObstacleBox & box : reserved) {
+    const double depth = problem.margin_violation(x, box, now);
+    if (!(depth > 0.0)) {
+      out.boxes.push_back(std::move(box));
+      continue;
+    }
+    if (ends_with(box.name, "/ahead") || ends_with(box.name, "/back")) {
+      out.stop = true;  // in a walking worker's path: stop as soon as it can; the strip would make every plan infeasible
+      continue;
+    }
+    const double shrink = std::clamp(depth + kClearM, 0.0, std::max(0.0, grown_m));
+    box.size.x() = std::max(0.0, box.size.x() - 2.0 * shrink);
+    box.size.y() = std::max(0.0, box.size.y() - 2.0 * shrink);
+    out.boxes.push_back(std::move(box));
+  }
+  return out;
+}
+
 const PlanOutput & MediumPlanner::plan(double now, const mmm::State & measured, const Eigen::Matrix<double, 9, 1> & rate,
                                        const mmm::World & world)
 {
@@ -531,6 +558,7 @@ const PlanOutput & MediumPlanner::plan(double now, const mmm::State & measured, 
   task.s0 = std::isnan(s0_hint_) ? route_->project_range(measured.head<2>(), 0.0, route_->length()).s
                                  : route_->project(measured.head<2>(), s0_hint_, 1.0).s;
   s0_hint_ = task.s0;
+  task.slow = slow_;  // phase 5C Task 4: the slow pass by a standing worker
   problem_.schedule_speed(task, measured, world, now);
   // Phase 5B slice 3c: the posture kept for this passage, the lead term's target. The passage's arc lengths move with
   // the robot every cycle (the scan's grid starts behind it) and with route updates, so the passage is identified by

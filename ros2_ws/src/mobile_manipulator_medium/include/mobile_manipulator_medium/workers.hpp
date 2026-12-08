@@ -3,6 +3,7 @@
 // as the planners see it, and the worker policy's values. A worker is a scenario mover or a perceived track (the
 // world's Mover and Track kinds) or a person-sized object perception found standing (design G7); a box a demo user
 // placed and F2's own reserved boxes (the Box kind) never are.
+#include <set>
 #include <string>
 #include <vector>
 
@@ -49,4 +50,32 @@ struct Worker
 // The world's workers at `now`: the movers and tracks movers_at keeps (by name, at their position now), then the
 // standing workers (velocity zero). Box kinds never.
 std::vector<Worker> workers_of(const mobile_manipulator_mpc::World & world, double now);
+
+// Phase 5C Task 4 (design D3): the boxes F2 keeps clear of. Per walking worker "reserve/<name>/ahead" (the strip its
+// box sweeps along its velocity over reserve_ahead_s: it walks on), "reserve/<name>/stop" (its box: it stops) and
+// "reserve/<name>/back" (the strip against its velocity over reserve_back_s: it turns back); per worker in `still`,
+// "reserve/<name>/stop" only. Each grown horizontally by clearance_m - arm_margin_m (F2's arm margin: its arm and
+// panel then plan at clearance_m), the worker's height, standing on the ground. A strip is aligned with the walk.
+std::vector<mobile_manipulator_mpc::ObstacleBox> reservations(const std::vector<Worker> & workers, const std::set<std::string> & still,
+                                                              const WorkerConfig & config, double arm_margin_m);
+
+// Where the seeds' speed share is capped (the slow pass by a standing worker, design G8): the route's points inside
+// the rectangle get at most `scale`.
+struct SlowZone
+{
+  Eigen::Vector2d center, half;
+  double scale = 1.0;
+};
+// Per worker in `still`: its box grown by slow_pass_m and the route band's half-width, at slow_pass_scale.
+std::vector<SlowZone> slow_zones(const std::vector<Worker> & workers, const std::set<std::string> & still, const WorkerConfig & config);
+
+// What the session hands F2 for its next plans (ClosedLoopStepper::set_worker_inputs): the reserved boxes, the slow
+// zones, the workers (Task 6's panel term), and how far the boxes were grown beyond the workers' own boxes.
+struct WorkerPlanInputs
+{
+  std::vector<mobile_manipulator_mpc::ObstacleBox> reserved;
+  std::vector<SlowZone> slow;
+  std::vector<Worker> workers;
+  double grown_m = 0.0;
+};
 }  // namespace mobile_manipulator_medium

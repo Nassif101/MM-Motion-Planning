@@ -100,6 +100,66 @@ Eigen::Vector2d base_at(const mmd::PlanOutput & out, double tau)
 }
 }  // namespace
 
+// ---- Phase 5C Task 4 (design D3, G3): reservations the robot is already inside, and the stop plan ----
+namespace
+{
+mmm::ObstacleBox reserved_box(const std::string & name, double x0, double x1, double y0, double y1)
+{
+  mmm::ObstacleBox b{name, Eigen::Isometry3d::Identity(), Eigen::Vector3d(x1 - x0, y1 - y0, 1.8)};
+  b.pose.translation() = Eigen::Vector3d(0.5 * (x0 + x1), 0.5 * (y0 + y1), 0.9);
+  return b;
+}
+}  // namespace
+
+TEST(Planner, MarginViolationMeasuresHowDeepTheStartIsInABox)
+{
+  const auto pl = planner();
+  const auto & p = pl.problem();
+  const mmm::State x = state(0.0, 0.0, 0.0, pose("carry"));
+  EXPECT_LE(p.margin_violation(x, reserved_box("far", 3.0, 4.0, -1.0, 1.0), 0.0), 0.0);  // clear of it
+  const double near = p.margin_violation(x, reserved_box("near", 0.52, 2.0, -1.0, 1.0), 0.0);
+  const double nearer = p.margin_violation(x, reserved_box("nearer", 0.49, 2.0, -1.0, 1.0), 0.0);
+  EXPECT_GT(near, 0.0);  // within F2's margins of the robot
+  EXPECT_NEAR(nearer - near, 0.03, 1e-3);
+}
+
+TEST(Planner, FitReservationsDropsAStripAndShrinksAStopBox)
+{
+  const auto pl = planner();
+  const auto & p = pl.problem();
+  const mmm::State x = state(0.0, 0.0, 0.0, pose("carry"));
+  // clear of the robot: untouched, no stop
+  const auto clear = mmd::fit_reservations(p, x, {reserved_box("reserve/w/ahead", 3.0, 4.2, -2.0, 2.0), reserved_box("reserve/w/stop", 3.0, 4.2, 1.0, 2.2)}, 0.35, 0.0);
+  EXPECT_FALSE(clear.stop);
+  ASSERT_EQ(clear.boxes.size(), 2u);
+  EXPECT_DOUBLE_EQ(clear.boxes[0].size.x(), 1.2);
+  // the robot inside a walking worker's strip: the strip is dropped and the robot must stop (G3: it stops as soon as
+  // it can); the strip behind a worker counts the same
+  for (const char * name : {"reserve/w/ahead", "reserve/w/back"}) {
+    const auto inside = mmd::fit_reservations(p, x, {reserved_box(name, -0.6, 0.6, -2.0, 2.0)}, 0.35, 0.0);
+    EXPECT_TRUE(inside.stop) << name;
+    EXPECT_TRUE(inside.boxes.empty()) << name;
+  }
+  // within the margins of a stop box by a few centimetres: shrunk just enough that the start is clear of it; the plan
+  // does not stop and the box keeps its name. Mutant: dropped (the robot would plan through the worker's clearance)
+  const mmm::ObstacleBox stop = reserved_box("reserve/w/stop", 0.52, 2.0, -0.6, 0.6);
+  const double depth = p.margin_violation(x, stop, 0.0);
+  ASSERT_GT(depth, 0.0);
+  ASSERT_LT(depth, 0.3);
+  const auto shrunk = mmd::fit_reservations(p, x, {stop}, 0.35, 0.0);
+  EXPECT_FALSE(shrunk.stop);
+  ASSERT_EQ(shrunk.boxes.size(), 1u);
+  EXPECT_EQ(shrunk.boxes.front().name, "reserve/w/stop");
+  EXPECT_LE(p.margin_violation(x, shrunk.boxes.front(), 0.0), 0.0);
+  EXPECT_NEAR(stop.size.x() - shrunk.boxes.front().size.x(), 2.0 * (depth + 0.005), 1e-9);
+  EXPECT_NEAR(stop.size.y() - shrunk.boxes.front().size.y(), 2.0 * (depth + 0.005), 1e-9);
+  // deeper than the clearance it was grown by: back to the worker's own box, no further
+  const auto deep = mmd::fit_reservations(p, x, {reserved_box("reserve/w/stop", 0.0, 2.0, -0.6, 0.6)}, 0.35, 0.0);
+  ASSERT_EQ(deep.boxes.size(), 1u);
+  EXPECT_NEAR(deep.boxes.front().size.x(), 2.0 - 0.7, 1e-9);
+  EXPECT_NEAR(deep.boxes.front().size.y(), 1.2 - 0.7, 1e-9);
+}
+
 TEST(Planner, SampleTimesIncreaseAndMatchTheTrajectory)
 {
   // Phase 5B slice 1: each arc-length sample carries a trajectory time (B5's time-indexed speed): never decreasing, the

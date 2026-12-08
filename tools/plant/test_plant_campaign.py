@@ -622,6 +622,14 @@ def test_perception_options_reach_every_run():
         assert "--scan-decimation 100" in joined and "--stop-check" in joined
 
 
+def test_the_worker_policy_switch_reaches_every_run():
+    # phase 5C Task 4: --worker-policy; off by default (no argument: the runs as before)
+    on = pc.runs_of(PERCEPTION_CELLS, seeds=2, mode="realistic", kinds=("f2",), worker_policy=True)
+    assert len(on) == 4 and all("--worker-policy" in run["args"] for run in on)
+    off = pc.runs_of(PERCEPTION_CELLS, seeds=2, mode="realistic", kinds=("f2",))
+    assert not any("--worker-policy" in run["args"] for run in off)
+
+
 def test_a_cells_map_error_becomes_an_argument():
     runs = pc.runs_of(PERCEPTION_CELLS, seeds=1, mode="realistic", kinds=("f2",))
     plain, shifted = runs[0]["args"], runs[1]["args"]

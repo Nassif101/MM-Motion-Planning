@@ -21,6 +21,7 @@
 #include "mobile_manipulator_campaign/goal_records.hpp"
 #include "mobile_manipulator_campaign/observation_adapter.hpp"
 #include "mobile_manipulator_campaign/perception_feed.hpp"
+#include "mobile_manipulator_campaign/worker_policy.hpp"
 #include "mobile_manipulator_campaign/perception_metrics.hpp"
 #include "mobile_manipulator_campaign/mujoco_plant.hpp"
 #include "mobile_manipulator_medium/closed_loop.hpp"
@@ -102,6 +103,9 @@ struct SessionConfig
   PerceptionCondition perception = PerceptionCondition::Given;  // plant_campaign --perception given|perceived
   std::vector<MapErrorOffset> map_error;  // plant_campaign --map-error BOX:DX,DY (scenario boxes only)
   bool stop_check = false;  // perception plan Task 7: the whole-body stop check on every command (--stop-check)
+  // Phase 5C: the worker policy on (plant_campaign --worker-policy); also on when the medium config's workers.policy
+  // is. Off: no worker is treated specially, every frame as before.
+  bool worker_policy = false;
   bool movers_yield = true;  // perception plan Task 9: false, movers walk on whatever the robot does (--movers-no-yield)
   // the stop check's clearance margin; below 0 the check's own (StopCheckConfig::margin_m, 0.01 m). For tests and
   // margin studies (perception plan Task 7)
@@ -517,6 +521,12 @@ private:
     double stopped_near_s = 0.0;  // the robot stopped with the mover within 1.5 m
     ContactSplit split;
   };
+  // Phase 5C Task 4: the worker policy (null: off) and what the summary says of it
+  std::unique_ptr<WorkerPolicy> worker_policy_;
+  long worker_hold_cycles_ = 0;       // cycles held inside a walking worker's strip
+  long worker_plan_cycles_ = 0;       // medium cycles planned with worker inputs
+  long worker_still_cycles_ = 0;      // ... of them, with a worker standing
+  void plan_for_workers(double t, mobile_manipulator_medium::ClosedLoopStepper & stepper);
   std::vector<WorkerStat> worker_stats_;
   double worker_stats_t_ = std::numeric_limits<double>::quiet_NaN();  // the last tick accumulated
   bool worker_stats_at_rest_ = true;  // the robot measured at rest at the last tick accumulated

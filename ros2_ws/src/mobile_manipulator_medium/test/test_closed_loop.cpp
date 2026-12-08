@@ -501,6 +501,85 @@ TEST(ClosedLoop, StepperReportsTheCommandThePlantReceived)
   EXPECT_GT(moving, 10);
 }
 
+// ---- Phase 5C Task 4 (design D3): the reserved boxes reach F2's planning world only ----
+namespace
+{
+mmm::ObstacleBox reserved_box(const std::string & name, double x0, double x1, double y0, double y1)
+{
+  mmm::ObstacleBox b{name, Eigen::Isometry3d::Identity(), Eigen::Vector3d(x1 - x0, y1 - y0, 1.8)};
+  b.pose.translation() = Eigen::Vector3d(0.5 * (x0 + x1), 0.5 * (y0 + y1), 0.9);
+  return b;
+}
+}  // namespace
+
+TEST(ClosedLoop, F2KeepsOutOfAReservedBoxB5DoesNotKnow)
+{
+  // a standing worker's box across the route, given to F2 alone: the robot holds short of it (F2's plans stop there
+  // and B5 follows them), though B5's world is empty. Without the inputs it drives through. Mutant: the plan made in
+  // the stepper's own world
+  const mmm::Route route = straight_route(0.0, 8.0);
+  const mmm::State start = state(0.0, 0.0, 0.0, pose("carry"));
+  Rig rig(mmd::load_medium_config(share("mobile_manipulator_medium") + "/config/medium.yaml"));  // the shipped pairing: plans read by time
+  rig.medium->set_solve_cap_s(10.0);
+  mmd::ClosedLoopOptions o;
+  o.timeout_s = 120.0;
+  o.fixed_latency_s = 0.14;
+  mmm::KinematicClosedLoop plant(start, rig.medium->problem().limits().breakaway);
+  mmd::ClosedLoopStepper stepper(*rig.b5, *rig.medium, rig.b5_config, rig.posture, route, {8.0, 0.0, 0.0}, plant, mmm::World{},
+                                 primitives(), o);
+  mmd::WorkerPlanInputs inputs;
+  inputs.reserved = {reserved_box("reserve/w/stop", 3.0, 4.2, -4.0, 4.0)};  // no way round within F2's reach
+  inputs.grown_m = 0.35;
+  stepper.set_worker_inputs(inputs);
+  for (int k = 0; k < 1500 && stepper.step(); ++k) {  // 30 s
+  }
+  EXPECT_GT(plant.state()(0), 1.5);   // it drove up to the box
+  EXPECT_LT(plant.state()(0), 2.55);  // and held with its front (0.45 m) short of x 3.0
+  EXPECT_TRUE(stepper.world().movers_at(0.0, stepper.time()).empty());  // B5's world never had it
+  stepper.set_worker_inputs(std::nullopt);  // the worker left
+  for (int k = 0; k < 1000 && stepper.step(); ++k) {
+  }
+  EXPECT_GT(plant.state()(0), 5.0);
+}
+
+TEST(ClosedLoop, ReservationTheRobotIsInIsDroppedAndThePlanStops)
+{
+  // design D3 / G3: a walking worker's strip appears over the driving robot (too late to stop short): no plan turns
+  // infeasible because of it, and the robot stops as soon as it can and stays; when the strip is gone it drives on.
+  // Mutants: the strip kept in F2's world (every plan infeasible); no hold (B5 follows F2's plans on through the
+  // worker's path)
+  const mmm::Route route = straight_route(0.0, 8.0);
+  const mmm::State start = state(0.0, 0.0, 0.0, pose("carry"));
+  Rig rig(mmd::load_medium_config(share("mobile_manipulator_medium") + "/config/medium.yaml"));  // the shipped pairing: plans read by time
+  rig.medium->set_solve_cap_s(10.0);
+  mmd::ClosedLoopOptions o;
+  o.timeout_s = 120.0;
+  o.fixed_latency_s = 0.14;
+  mmm::KinematicClosedLoop plant(start, rig.medium->problem().limits().breakaway);
+  mmd::ClosedLoopStepper stepper(*rig.b5, *rig.medium, rig.b5_config, rig.posture, route, {8.0, 0.0, 0.0}, plant, mmm::World{},
+                                 primitives(), o);
+  for (int k = 0; k < 200; ++k) ASSERT_TRUE(stepper.step());  // 4 s: driving
+  const double x_told = plant.state()(0);
+  ASSERT_GT(x_told, 0.5);
+  const long infeasible_before = stepper.result().medium_infeasible;
+  mmd::WorkerPlanInputs inputs;
+  inputs.reserved = {reserved_box("reserve/w/ahead", x_told - 0.6, x_told + 0.6, -3.0, 3.0)};
+  inputs.grown_m = 0.35;
+  stepper.set_worker_inputs(inputs);
+  for (int k = 0; k < 250; ++k) ASSERT_TRUE(stepper.step());  // 5 s
+  const double x_stopped = plant.state()(0);
+  EXPECT_LT(x_stopped - x_told, 0.3);  // braked at the envelope's limits
+  EXPECT_EQ(stepper.result().medium_infeasible, infeasible_before);
+  EXPECT_GT(stepper.worker_hold_cycles(), 200);
+  EXPECT_EQ(stepper.last_command().head<2>().norm(), 0.0);
+  for (int k = 0; k < 100; ++k) ASSERT_TRUE(stepper.step());  // 2 s more: it stays
+  EXPECT_NEAR(plant.state()(0), x_stopped, 0.02);
+  stepper.set_worker_inputs(std::nullopt);
+  for (int k = 0; k < 400 && stepper.step(); ++k) {
+  }
+  EXPECT_GT(plant.state()(0), x_stopped + 0.5);
+}
+
 TEST(ClosedLoop, StepperContinuesFromItsStartTime)
 {
   // a mission's next goal starts at the plant's clock (its commands are stamped with it): the cycles run from

@@ -287,7 +287,13 @@ void MediumProblem::schedule_speed(RouteTask & task, const mmm::State & measured
     for (size_t i = 0; i < at.size(); ++i)
       if (at[i] >= s - kBehindM - 1e-9 && at[i] <= s + kAheadM + 1e-9) tightest = std::min(tightest, free[i]);
     const double share = std::clamp(tightest / full, 0.0, 1.0);
-    task.speed_scale.push_back(config_.tight_speed_scale + (1.0 - config_.tight_speed_scale) * share);
+    double scale = config_.tight_speed_scale + (1.0 - config_.tight_speed_scale) * share;
+    if (!task.slow.empty()) {  // phase 5C Task 4: the slow pass by a standing worker
+      const Eigen::Vector2d at_s = task.route->at(std::clamp(s, 0.0, length));
+      for (const SlowZone & zone : task.slow)
+        if (((at_s - zone.center).cwiseAbs() - zone.half).maxCoeff() <= 0.0) scale = std::min(scale, zone.scale);
+    }
+    task.speed_scale.push_back(scale);
   }
   // The comfort pull (weights.comfort_free): the comfort pose on the route from the start to kComfortAheadM beyond the
   // reach; released (0) where it conflicts within kComfortAheadM ahead, so a swing or a lowering there stays cheap.
@@ -360,6 +366,15 @@ double MediumProblem::comfort_scale(const RouteTask & task, double s) const
   if (task.comfort_scale.empty()) return 0.0;
   const long i = std::lround((s - task.scale_s0) / task.scale_ds);
   return task.comfort_scale[static_cast<size_t>(std::clamp<long>(i, 0, static_cast<long>(task.comfort_scale.size()) - 1))];
+}
+
+double MediumProblem::margin_violation(const mmm::State & x, const mmm::ObstacleBox & box, double now) const
+{
+  const mmm::World world = mmm::World().with_extra_movers({box}, now);
+  double worst = -kInf;
+  for (const auto & row : collision_.rows_at({x}, {0.0}, now, world, nullptr))
+    if (!row.midstage && row.obstacle == box.name) worst = std::max(worst, row.margin - row.distance);
+  return worst;
 }
 
 double MediumProblem::speed_scale(const RouteTask & task, double s) const

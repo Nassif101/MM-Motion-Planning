@@ -527,6 +527,40 @@ TEST(Problem, ProgressPullIsBounded)
   EXPECT_LT(cruising.at("progress"), 1e-9);
 }
 
+// Phase 5C Task 4 (design G8, the slow pass): the seeds' speed share is at most a slow zone's scale where the route
+// runs through it, and unchanged elsewhere. No zone: the schedule as before.
+TEST(Problem, SlowZoneCapsTheSpeedShare)
+{
+  const auto p = problem();
+  const auto route = straight_route(0.0, 8.0);
+  const auto start = state(0.0, 0.0, 0.0, pose("carry"));
+  auto plain = task_on(route), slowed = task_on(route);
+  slowed.slow.push_back({Eigen::Vector2d(1.25, 1.0), Eigen::Vector2d(0.25, 1.5), 0.5});  // the route's s 1.0-1.5
+  p.schedule_speed(plain, start, world_of({}), 0.0);
+  p.schedule_speed(slowed, start, world_of({}), 0.0);
+  ASSERT_EQ(plain.speed_scale.size(), slowed.speed_scale.size());
+  ASSERT_GE(plain.speed_scale.size(), 18u);  // the reach of a plan
+  for (size_t i = 0; i < plain.speed_scale.size(); ++i) {
+    const double s = plain.scale_s0 + plain.scale_ds * static_cast<double>(i);
+    if (s > 1.0 + 1e-6 && s < 1.5 - 1e-6) {
+      EXPECT_LE(slowed.speed_scale[i], 0.5 + 1e-12) << s;
+      EXPECT_DOUBLE_EQ(plain.speed_scale[i], 1.0) << s;  // open space: the cap is the zone's doing
+    } else if (s < 1.0 - 1e-6 || s > 1.5 + 1e-6) {
+      EXPECT_DOUBLE_EQ(slowed.speed_scale[i], plain.speed_scale[i]) << s;
+    }
+  }
+  EXPECT_DOUBLE_EQ(p.speed_scale(slowed, 1.2), 0.5);
+  // a zone the route does not enter caps nothing; of two zones over a point the lower scale holds
+  auto beside = task_on(route);
+  beside.slow.push_back({Eigen::Vector2d(1.25, 3.0), Eigen::Vector2d(0.25, 0.5), 0.5});
+  p.schedule_speed(beside, start, world_of({}), 0.0);
+  EXPECT_EQ(beside.speed_scale, plain.speed_scale);
+  slowed.slow.push_back({Eigen::Vector2d(1.1, 0.0), Eigen::Vector2d(0.06, 0.2), 0.25});
+  p.schedule_speed(slowed, start, world_of({}), 0.0);
+  EXPECT_DOUBLE_EQ(p.speed_scale(slowed, 1.1), 0.25);
+  EXPECT_DOUBLE_EQ(p.speed_scale(slowed, 1.4), 0.5);
+}
+
 TEST(Problem, GoalHeadingRampsIn)
 {
   // The goal heading's weight rises with closeness to the goal (no jump at kGoalHeadingM).

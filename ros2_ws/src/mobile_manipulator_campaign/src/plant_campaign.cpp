@@ -2,7 +2,7 @@
 // goal in order with a bag, else the scenario's start and goal), DIR/summary.json and DIR/run.mmlog.
 //   plant_campaign --scenario NAME [--bag DIR] --mode ideal|realistic [--b5-only] [--medium-config FILE] [--seed N]
 //                  [--lidar] [--profile FILE] [--timeout-s T] [--profile-timing] [--stall-s 45] [--cell NAME] --out DIR
-//                  [--perception given|perceived] [--map-error BOX:DX,DY ...] [--scan-decimation N] [--stop-check] [--movers-no-yield]
+//                  [--perception given|perceived] [--map-error BOX:DX,DY ...] [--scan-decimation N] [--stop-check] [--movers-no-yield] [--worker-policy]
 //                  [--routes recorded|lattice] [--goals FILE] [--sim-time-limit S] [--prediction] [--seed-detail]
 //                  [--fork-at T --fork-set KEY=VALUE ... [--fork-cycles N]] [--iteration-budget N (default 30; 0: the time cap only)]
 // Spec 4B-2: --prediction adds B5's Prediction frames to the run log (off by default; the run is unchanged).
@@ -123,6 +123,7 @@ int main(int argc, char ** argv)
       }
       else if (a == "--stop-check") config.stop_check = true;  // perception plan Task 7
       else if (a == "--movers-no-yield") config.movers_yield = false;  // perception plan Task 9 (the stress case)
+      else if (a == "--worker-policy") config.worker_policy = true;  // phase 5C: the worker policy on
       else if (a == "--profile") config.profile = next();
       else if (a == "--timeout-s") config.timeout_s = std::stod(next());
       else if (a == "--profile-timing") config.profile_timing = true;

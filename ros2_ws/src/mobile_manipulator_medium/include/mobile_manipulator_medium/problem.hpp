@@ -267,6 +267,9 @@ struct RouteTask
   // The comfort pull's share along the route (weights.comfort_free), on the same grid; empty: 0 everywhere.
   std::vector<double> comfort_scale;
   double scale_s0 = 0.0, scale_ds = 0.1;
+  // Phase 5C Task 4: where the seeds' speed share is capped (the slow pass by a standing worker; schedule_speed
+  // applies them to speed_scale). Empty: no cap.
+  std::vector<SlowZone> slow;
   // the passage ahead (schedule_speed, only with MediumConfig::passage_commitment)
   std::optional<Passage> passage;
   // Phase 5B slice 3c: the passable posture kept for that passage (MediumPlanner), the lead term's target
@@ -332,6 +335,10 @@ public:
   // The forward speed's bounds `t` s into the plan from the start speed v0: [0, v_max], widened to what braking (decel)
   // reaches from a v0 outside it (a start reversing or too fast is not the plan's to undo at once).
   std::pair<double, double> speed_bounds(double v0, double t) const;
+  // Phase 5C Task 4: how deep the robot at `x` is inside F2's margins of `box` (m): the largest margin less distance
+  // over its collision rows against the box, as F2's rows would have it at a plan's start; not positive: clear of it.
+  double margin_violation(const mmm::State & x, const mmm::ObstacleBox & box, double now) const;
+
   // task.speed_scale at arc length s (its nearest entry; 1 when empty).
   double speed_scale(const RouteTask & task, double s) const;
   // task.comfort_scale at arc length s (its nearest entry; 0 when empty): 1 where the comfort pose on the route has
