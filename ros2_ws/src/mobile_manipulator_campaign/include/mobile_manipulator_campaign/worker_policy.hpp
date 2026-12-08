@@ -4,13 +4,19 @@
 // - who is standing still (slower than still_speed_mps for still_s, or found standing by perception), with hysteresis:
 //   a standing worker walks again only above walk_speed_mps for walk_s or walk_m from where it stood, so a speed that
 //   flickers does not make the block come and go;
-// - which standing workers are in the way: the worker's box grown by clearance_m meets the route ahead's band
-//   (band_half_m) within reach_m. Such a worker blocks the route (a RouteBlock for the route map) for as long as it
-//   stands there, whatever route the robot takes meanwhile;
-// - the ladder's timers: while blocked, a route that is not much longer than the blocked remainder may be adopted at
-//   once, a long way round only wait_s after the block began; a search that finds nothing makes one "blocked" event at
-//   wait_s. The goal is never failed here.
+// - which standing workers are in the way: ahead of the robot, the worker's box grown by clearance_m meeting the
+//   route ahead's band (band_half_m) within reach_m. Such a worker blocks the route (a RouteBlock for the route map)
+//   for as long as it stands there, whatever route the robot takes meanwhile;
+// - the ladder's timers: a blocked episode runs while a block is in the way of the route the robot is on (a gap up to
+//   still_s does not end it). During it a route that is not much longer than the blocked remainder may be adopted at
+//   once, a long way round only wait_s after the episode began; a search that finds nothing makes one "blocked" event
+//   at wait_s. A block the robot has passed beside or gone around stays in the map but is no part of an episode: a
+//   worker who blocks the way later gets the whole wait. The goal is never failed here.
+// What the session does with it (Task 5): on blocks_changed it rebuilds its worker layer, drops any route it was
+// holding back, and searches again; after each search it calls no_route() or route_found(); on a new goal new_goal(),
+// on a reset reset().
 // Deterministic: the result depends only on the inputs given, in order.
+#include <limits>
 #include <map>
 #include <set>
 #include <string>
@@ -55,13 +61,16 @@ class WorkerPolicy
 public:
   explicit WorkerPolicy(mobile_manipulator_medium::WorkerConfig config);
   PolicyOutput update(const PolicyInput & in);
-  // A route found while blocked: adoptable at once if it is not longer than the blocked remainder by more than
-  // detour_ratio or detour_m, else only from wait_s after the block began. Not blocked: always.
+  // A route found while blocked: adoptable at once if it is not longer than the blocked remainder (what is left of
+  // the blocked route from where the robot is now, to the goal) by more than detour_ratio or detour_m, else only from
+  // wait_s after the episode began. Not blocked: always.
   bool may_adopt(double route_length_m, double blocked_remainder_m, double t) const;
   void no_route(double t);  // the search found nothing: "blocked" at wait_s (cleared when the blocks change)
+  void route_found();       // a later search found a route: no "blocked" for it
   void new_goal();          // blocks, timers and episodes restart; the stillness history stays
   void reset();             // everything clears
-  bool blocked() const { return blocked_since_ >= 0.0; }
+  // A standing worker is in the way of the route the robot is on, as of the last update.
+  bool blocked() const { return active_; }
 
 private:
   struct State
@@ -74,7 +83,9 @@ private:
   mobile_manipulator_medium::WorkerConfig config_;
   std::map<std::string, State> workers_;
   std::set<std::string> last_blocks_;
-  double blocked_since_ = -1.0;  // the blocked episode's start (-1: not blocked)
-  bool no_route_ = false, event_sent_ = false;
+  double blocked_since_ = -1.0;  // the blocked episode's start (-1: none)
+  double last_active_ = -1.0;    // the last update with a block in the way
+  double last_t_ = -std::numeric_limits<double>::infinity();
+  bool active_ = false, no_route_ = false, event_sent_ = false;
 };
 }  // namespace mobile_manipulator_campaign

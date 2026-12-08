@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace mobile_manipulator_campaign
 {
@@ -55,11 +56,28 @@ bool meets_route_band(const std::vector<Eigen::Vector2d> & route, const Eigen::V
 
 WorkerPolicy::WorkerPolicy(mobile_manipulator_medium::WorkerConfig config) : config_(config) {}
 
+namespace
+{
+// The worker stands ahead of the robot: past the flat end of the band at the route's first point (one beside the robot
+// or beside its rear is not in its way ahead, and its block would cover the robot's own place).
+bool ahead_of_start(const std::vector<Eigen::Vector2d> & route, const Eigen::Vector2d & spot)
+{
+  for (std::size_t i = 0; i + 1 < route.size(); ++i) {
+    const Eigen::Vector2d d = route[i + 1] - route[i];
+    if (d.norm() > kEps) return (spot - route.front()).dot(d) > 0.0;
+  }
+  return false;
+}
+}  // namespace
+
 PolicyOutput WorkerPolicy::update(const PolicyInput & in)
 {
   const auto & c = config_;
+  if (in.t < last_t_ - kEps) reset();  // the clock went back (a new run without reset()): nothing of the old one holds
+  last_t_ = in.t;
   PolicyOutput out;
   std::set<std::string> present;
+  bool active = false;
   for (const mobile_manipulator_medium::Worker & w : in.workers) {
     present.insert(w.name);
     State & s = workers_[w.name];
@@ -90,8 +108,12 @@ PolicyOutput WorkerPolicy::update(const PolicyInput & in)
     }
     if (!s.still) continue;
     out.still.insert(w.name);
-    if (!s.blocking)
-      s.blocking = meets_route_band(in.route_ahead, s.spot, s.half + Eigen::Vector2d::Constant(c.clearance_m), c.band_half_m, c.reach_m);
+    // in the way now: ahead of the robot, its box with the clearance meeting the route's band. Once in the way it
+    // blocks (a block in the map) for as long as it stands, whatever route the robot takes meanwhile.
+    const bool meets = ahead_of_start(in.route_ahead, s.spot) &&
+                       meets_route_band(in.route_ahead, s.spot, s.half + Eigen::Vector2d::Constant(c.clearance_m), c.band_half_m, c.reach_m);
+    s.blocking = s.blocking || meets;
+    active = active || meets;
   }
   // a worker absent from the input (a track ended, a standing detection withdrawn, a mover gone stale) is forgotten:
   // its block lifts at once (anti-goal 4: no block without a worker behind it)
@@ -106,14 +128,18 @@ PolicyOutput WorkerPolicy::update(const PolicyInput & in)
   out.blocks_changed = names != last_blocks_;
   last_blocks_ = std::move(names);
   if (out.blocks_changed) no_route_ = false;  // the session searches again on the changed map
-  if (out.blocks.empty()) {
+  // The blocked episode: from the first cycle a block is in the robot's way to the first gap longer than still_s
+  // without one (a detection that drops out for a moment and comes back does not restart the wait). A block the
+  // robot's route no longer meets (it passed beside, it took another way) is not part of it.
+  active_ = active;
+  if (active) {
+    if (blocked_since_ < 0.0) blocked_since_ = in.t;
+    last_active_ = in.t;
+  } else if (blocked_since_ >= 0.0 && in.t - last_active_ > c.still_s + kEps) {
     blocked_since_ = -1.0;
-    event_sent_ = false;
-    no_route_ = false;
-  } else if (blocked_since_ < 0.0) {
-    blocked_since_ = in.t;
+    event_sent_ = no_route_ = false;
   }
-  if (blocked() && no_route_ && !event_sent_ && in.t - blocked_since_ >= c.wait_s - kEps) {
+  if (active_ && no_route_ && !event_sent_ && in.t - blocked_since_ >= c.wait_s - kEps) {
     out.blocked_event = true;
     event_sent_ = true;
   }
@@ -122,25 +148,31 @@ PolicyOutput WorkerPolicy::update(const PolicyInput & in)
 
 bool WorkerPolicy::may_adopt(double route_length_m, double blocked_remainder_m, double t) const
 {
-  if (!blocked()) return true;
+  if (!active_) return true;
   const bool much_longer = route_length_m > blocked_remainder_m * (1.0 + config_.detour_ratio) + kEps ||
                            route_length_m > blocked_remainder_m + config_.detour_m + kEps;
   return !much_longer || t - blocked_since_ >= config_.wait_s - kEps;
 }
 
-void WorkerPolicy::no_route(double) { no_route_ = blocked(); }
+void WorkerPolicy::no_route(double) { no_route_ = active_; }
+
+void WorkerPolicy::route_found() { no_route_ = false; }
 
 void WorkerPolicy::new_goal()
 {
+  // the blocks are made anew for the new goal's route on the next update; last_blocks_ stays, so that update reports
+  // a block the new route no longer meets as a change (the session's worker layer drops it)
   for (auto & [name, s] : workers_) s.blocking = false;
-  last_blocks_.clear();
-  blocked_since_ = -1.0;
+  active_ = false;
+  blocked_since_ = last_active_ = -1.0;
   no_route_ = event_sent_ = false;
 }
 
 void WorkerPolicy::reset()
 {
   workers_.clear();
+  last_blocks_.clear();
+  last_t_ = -std::numeric_limits<double>::infinity();
   new_goal();
 }
 }  // namespace mobile_manipulator_campaign

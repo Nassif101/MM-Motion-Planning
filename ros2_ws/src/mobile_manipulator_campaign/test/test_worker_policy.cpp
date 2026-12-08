@@ -2,6 +2,8 @@
 // blocks, the 10 s wait, "blocked", and resuming.
 #include <gtest/gtest.h>
 
+#include <cmath>
+
 #include "mobile_manipulator_campaign/worker_policy.hpp"
 
 namespace mmc = mobile_manipulator_campaign;
@@ -251,11 +253,141 @@ TEST(WorkerPolicy, NewGoalRestartsTheTimers)
   auto out = step(policy, 10.1, {worker("w", 3.0, 0.0)});
   EXPECT_EQ(out.still.count("w"), 1u);  // no second two seconds
   ASSERT_EQ(out.blocks.size(), 1u);
-  EXPECT_TRUE(out.blocks_changed);
+  EXPECT_FALSE(out.blocks_changed);  // the map already has this block (the Task 3 review's I2)
   EXPECT_FALSE(policy.may_adopt(40.0, 8.0, 12.5));  // 10 s from the first block would have passed
   EXPECT_FALSE(policy.may_adopt(40.0, 8.0, 20.0));
   EXPECT_TRUE(policy.may_adopt(40.0, 8.0, 20.1));
   for (int k = 102; k <= 300; ++k) EXPECT_FALSE(step(policy, 0.1 * k, {worker("w", 3.0, 0.0)}).blocked_event);  // no_route was the old goal's
   policy.reset();
   EXPECT_TRUE(step(policy, 30.1, {worker("w", 3.0, 0.0)}).still.empty());  // everything forgotten
+}
+
+// ---- The Task 3 review ----
+
+TEST(RouteBand, DegenerateRoutes)
+{
+  const Vector2d half(0.65, 0.65);
+  EXPECT_FALSE(mmc::meets_route_band({Vector2d(0.0, 0.0)}, Vector2d(0.0, 0.0), half, 0.385, 6.0));  // one point: no way ahead
+  const std::vector<Vector2d> doubled = {Vector2d(0.0, 0.0), Vector2d(0.0, 0.0), Vector2d(4.0, 0.0), Vector2d(4.0, 0.0)};
+  EXPECT_TRUE(mmc::meets_route_band(doubled, Vector2d(3.0, 0.0), half, 0.385, 6.0));
+  EXPECT_FALSE(mmc::meets_route_band(doubled, Vector2d(3.0, 1.1), half, 0.385, 6.0));
+  EXPECT_TRUE(mmc::meets_route_band(kRoute, Vector2d(0.2, 0.0), half, 0.385, 6.0));  // a box over the route's start
+}
+
+TEST(WorkerPolicy, ALaterWorkerGetsItsOwnWait)
+{
+  // I1: the robot passed beside worker A, who keeps standing (its block stays in the map); a worker B who stands in
+  // the new way later gets the whole wait. Mutant: the wait counted from the goal's first block
+  mmc::WorkerPolicy policy{mmd::WorkerConfig{}};
+  ASSERT_TRUE(stand(policy, 0.0, 3.0, 3.0, 0.0, "a").blocks.size() == 1u);
+  EXPECT_TRUE(policy.blocked());
+  const std::vector<Vector2d> beside = {Vector2d(0.0, -1.5), Vector2d(12.0, -1.5)};  // the pass-beside route
+  mmc::PolicyOutput out;
+  for (int k = 31; k <= 400; ++k) out = step(policy, 0.1 * k, {worker("a", 3.0, 0.0)}, beside);
+  EXPECT_EQ(out.blocks.size(), 1u);  // still in the map
+  EXPECT_FALSE(policy.blocked());    // but not in the robot's way
+  EXPECT_TRUE(policy.may_adopt(40.0, 8.0, 40.0));
+  for (int k = 401; k <= 421; ++k) out = step(policy, 0.1 * k, {worker("a", 3.0, 0.0), worker("b", 5.0, -1.5)}, beside);
+  ASSERT_EQ(out.blocks.size(), 2u);  // b still from 40.1 s: blocks at 42.1 s
+  EXPECT_TRUE(policy.blocked());
+  policy.no_route(42.2);
+  EXPECT_FALSE(policy.may_adopt(40.0, 8.0, 42.2));
+  EXPECT_FALSE(policy.may_adopt(40.0, 8.0, 52.0));
+  EXPECT_TRUE(policy.may_adopt(40.0, 8.0, 52.1));
+  int events = 0;
+  for (int k = 422; k <= 600; ++k) {
+    const auto o = step(policy, 0.1 * k, {worker("a", 3.0, 0.0), worker("b", 5.0, -1.5)}, beside);
+    if (o.blocked_event) {
+      ++events;
+      EXPECT_NEAR(0.1 * k, 52.1, 1e-6);
+    }
+  }
+  EXPECT_EQ(events, 1);
+}
+
+TEST(WorkerPolicy, NewGoalDropsABlockTheNewRouteDoesNotMeet)
+{
+  // I2 (Review Focus 4): no block outlives the goal it was made for. After a new goal whose route does not meet the
+  // worker, the block is gone and the session is told (it rebuilds its layer). Mutant: blocks_changed judged against
+  // an emptied memory ({} == {}: the stale block stays in the session's map)
+  mmc::WorkerPolicy policy{mmd::WorkerConfig{}};
+  ASSERT_EQ(stand(policy, 0.0, 5.0).blocks.size(), 1u);
+  policy.new_goal();
+  const std::vector<Vector2d> away = {Vector2d(0.0, 0.0), Vector2d(0.0, -8.0)};
+  auto out = step(policy, 5.1, {worker("w", 3.0, 0.0)}, away);
+  EXPECT_TRUE(out.blocks.empty());
+  EXPECT_TRUE(out.blocks_changed);
+  EXPECT_FALSE(step(policy, 5.2, {worker("w", 3.0, 0.0)}, away).blocks_changed);
+  // the same worker in the new goal's way: the block is the one the map already has
+  mmc::WorkerPolicy same{mmd::WorkerConfig{}};
+  ASSERT_EQ(stand(same, 0.0, 5.0).blocks.size(), 1u);
+  same.new_goal();
+  out = step(same, 5.1, {worker("w", 3.0, 0.0)});
+  EXPECT_EQ(out.blocks.size(), 1u);
+  EXPECT_FALSE(out.blocks_changed);
+}
+
+TEST(WorkerPolicy, RouteFoundWithdrawsNoRoute)
+{
+  // I3a: a search that failed, then one that found a route (the map changed elsewhere, a retry): no "blocked" while the
+  // robot drives the route it found. Mutant: no_route kept
+  mmc::WorkerPolicy policy{mmd::WorkerConfig{}};
+  stand(policy, 0.0, 2.0);
+  policy.no_route(3.0);
+  policy.route_found();
+  for (int k = 21; k <= 300; ++k) EXPECT_FALSE(step(policy, 0.1 * k, {worker("w", 3.0, 0.0)}).blocked_event) << k;
+}
+
+TEST(WorkerPolicy, AShortGapDoesNotRestartTheWait)
+{
+  // M2: the standing detection drops out for half a second and comes back under another name: one wait, one "blocked".
+  // A gap longer than still_s is a new episode. Mutant: any empty cycle ends the episode
+  mmc::WorkerPolicy policy{mmd::WorkerConfig{}};
+  int events = 0;
+  double at = 0.0;
+  for (int k = 0; k <= 300; ++k) {
+    const double t = 0.1 * k;
+    std::vector<mmd::Worker> workers;
+    if (t < 6.0 - 1e-9) workers.push_back(worker("stood/1", 3.0, 0.0, 0.0, 0.0, true));
+    else if (t > 6.5 - 1e-9) workers.push_back(worker("stood/2", 3.0, 0.0, 0.0, 0.0, true));
+    const auto out = step(policy, t, workers);
+    if (k == 5 || std::abs(t - 7.0) < 1e-9) policy.no_route(t);  // each search on a changed map fails again
+    if (out.blocked_event) {
+      ++events;
+      at = t;
+    }
+  }
+  EXPECT_EQ(events, 1);
+  EXPECT_NEAR(at, 10.0, 1e-6);  // from the first block at 0 s
+  mmc::WorkerPolicy apart{mmd::WorkerConfig{}};
+  stand(apart, 0.0, 5.0);       // blocked from 2.0 s
+  for (int k = 51; k <= 80; ++k) step(apart, 0.1 * k, {});  // gone for 3 s
+  stand(apart, 8.1, 10.1);      // blocks again at 10.1 s
+  EXPECT_FALSE(apart.may_adopt(40.0, 8.0, 20.0));
+  EXPECT_TRUE(apart.may_adopt(40.0, 8.0, 20.1));
+}
+
+TEST(WorkerPolicy, AWorkerBesideTheRobotDoesNotBlockItsOwnPlace)
+{
+  // I4: a worker who stops beside the robot (or beside its rear) is not ahead: no block over the robot's own place.
+  // One standing beside the lane ahead of the robot blocks. Mutant: the band's flat start alone
+  mmc::WorkerPolicy policy{mmd::WorkerConfig{}};
+  mmc::PolicyOutput out;
+  for (int k = 0; k <= 30; ++k) out = step(policy, 0.1 * k, {worker("beside", 0.0, 0.9), worker("rear", -0.3, -0.9)});
+  EXPECT_TRUE(out.blocks.empty());
+  EXPECT_EQ(out.still.size(), 2u);
+  mmc::WorkerPolicy ahead{mmd::WorkerConfig{}};
+  for (int k = 0; k <= 30; ++k) out = step(ahead, 0.1 * k, {worker("ahead", 0.9, 0.9)});
+  EXPECT_EQ(out.blocks.size(), 1u);
+}
+
+TEST(WorkerPolicy, TimeGoingBackStartsAnew)
+{
+  // M3: a new run on the same policy without reset(): nothing of the old run's timers is left pointing ahead
+  mmc::WorkerPolicy policy{mmd::WorkerConfig{}};
+  ASSERT_EQ(stand(policy, 20.0, 25.0).blocks.size(), 1u);
+  auto out = step(policy, 1.0, {worker("w", 3.0, 0.0)});
+  EXPECT_TRUE(out.still.empty());
+  EXPECT_FALSE(policy.blocked());
+  EXPECT_EQ(stand(policy, 1.1, 3.0).blocks.size(), 1u);  // its two seconds counted from 1.0 s
 }

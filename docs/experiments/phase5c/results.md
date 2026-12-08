@@ -159,6 +159,18 @@ No run behaves differently yet: nothing reads the worker view, and `workers.poli
 | A standing worker hidden for a few scans (the panel's shadow, someone passing in front) would drop out of the export and come back | The plan's rule was "still holds returns this scan" | Exported while its occupant was on the spot within `track_coast_s` (1.5 s) and nobody has stepped off it (`Tracker.AStandingWorkerHiddenForAMomentStaysStanding`); a worker who leaves unseen stays "standing" up to 1.5 s longer |
 | Any worker-sized shape that never moves is exported as standing (a post, a bollard) | The tracker cannot tell a person standing from a post of the same size | Accepted by the design (G7): such a shape gets the person's 0.4 m. A cell where it changes the outcome is named in the results |
 
+The task's review (no Critical, two Important, both fixed):
+
+| Problem | Cause | Resolution |
+|---|---|---|
+| A standing worker who settles more than 0.1 m from where its record was made (a step sideways, a partial first view) dropped out of the export for good | The export used the walk-off's 0.1 m "on the spot" radius | The export has its own clock: someone within half a footprint (0.25 m) of the record's centre (`Tracker.AStandingWorkerWhoShiftsALittleStaysStanding`) |
+| The export's three guards (stood records only, nobody stepped off, the cutoff) were not exercised by the tests | The pallet is never a detection; no assertion between the step-off and the track's birth; the record was forgotten on the cutoff's scan | Three tests (`ALostCandidatesRecordIsNotAStandingWorker`, the step-off assertion, `AStandingRecordWithoutItsOccupantStopsBeingExported`), each shown to fail with its guard removed |
+
+Limits recorded from the review: a worker hidden for longer than 1.5 s is forgotten and, seen again, comes back under
+a new name after another 2 s (a new block and a new wait for the policy); a worker who steps off unseen can be listed
+twice for up to 1.5 s (as a track and as the standing record); a worker-sized shape whose candidate was dropped
+before it had stood 2 s (seen only partly for a few scans) is never exported: it stays an ordinary obstacle.
+
 Verification: tests first (`World.*` 3 new, `Tracker.*` 3 new, `PerceptionFeed.AppliesStandingAtLatency`,
 `Workers.*` 3, `MediumConfig.*` 2 new). Reference logs EQUAL x3 (`refcheck_t23`); control `ctl_t12` 12 of 12
 frame-equal. Suites: mpc 592 (6 skipped), perception 98 (1 skipped), medium 312, plant 147, navigation 209, campaign
@@ -184,5 +196,19 @@ and says:
 | A worker standing just behind the robot would have blocked the route | A band rounded at the robot's end reaches 0.385 m behind it | The band ends flat at the robot and where the 6 m reach cuts it; it is rounded at the route's own corners |
 | The tests and the code were written together (the build tree was busy with the baseline runs), so no test was seen failing first | | Three mutants run against the tests, all caught: no hysteresis (2 tests fail), a vanished worker keeps its block (2), the block follows the current route (1) |
 
-Verification: `test_worker_policy` 14 tests (the plan's eleven, the route band, a worker found standing, a block that
-stays whatever the route); campaign suite 365 (18 skipped), no failure.
+The task's review (no Critical, four Important, all fixed with tests first):
+
+| Problem | Cause | Resolution |
+|---|---|---|
+| After the robot had passed beside one standing worker, a second worker blocking the way later got no 10 s wait | The wait counted from the goal's first block, and that block stays in the map while its worker stands | A blocked episode runs only while a block is in the way of the route the robot is on (`ALaterWorkerGetsItsOwnWait`) |
+| After a new goal a block could stay in the session's map with no worker in the way | The policy forgot which blocks it had reported, so it reported no change | It remembers them across the new goal and reports the dropped block (`NewGoalDropsABlockTheNewRouteDoesNotMeet`) |
+| A "blocked" event could fire while the robot drove a route found by a later search | Nothing withdrew an earlier failed search | `route_found()`; the header says what the session does on each signal and defines the blocked remainder |
+| A worker who stops beside the robot would have blocked the robot's own place | The band's flat end only excluded workers behind the robot | A worker counts as in the way only when it stands ahead of the robot (`AWorkerBesideTheRobotDoesNotBlockItsOwnPlace`) |
+| One cycle without a block restarted the wait and allowed a second "blocked" (a standing detection that drops out and returns) | The episode ended at the first empty cycle | A gap of up to 2 s does not end the episode (`AShortGapDoesNotRestartTheWait`) |
+
+Not changed (recorded): the block stays where the worker came to stand while the worker shuffles less than 0.3 m, so
+it can sit up to 0.3 m from the worker's present place. F2 plans against the worker's present place.
+
+Verification: `test_worker_policy` 21 tests (the plan's eleven, the route band and its degenerate routes, a worker
+found standing, a block that stays whatever the route, the review's seven); campaign suite 365 (18 skipped) at the
+task's commit, no failure.
