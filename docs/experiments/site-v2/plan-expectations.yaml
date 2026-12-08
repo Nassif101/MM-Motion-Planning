@@ -42,3 +42,9 @@ v2_door_then_beam_nav: {home: true, vertical_carry: true, carry: true}
 # a scenario obstacle the static-map check does not see); v2_worker_cuts_in_nav drives the spine as the worker cells.
 v2_unknown_pallet_nav: {home: true, vertical_carry: true, carry: true}
 v2_worker_cuts_in_nav: {home: true, vertical_carry: true, carry: true}
+# Phase 5C (written from the geometry, not yet run): v2_worker_walks_in_nav drives the spine as the worker cells; the three
+# hallway cells drive room R4's route (door A, C1, hallway H, R4's door), so they plan as v2_room_r4_nav does.
+v2_worker_walks_in_nav: {home: true, vertical_carry: true, carry: true}
+v2_worker_hallway_leaves_nav: {home: false, vertical_carry: true, carry: false}
+v2_worker_hallway_stays_nav: {home: false, vertical_carry: true, carry: false}
+v2_worker_hallway_detour_nav: {home: false, vertical_carry: true, carry: false}

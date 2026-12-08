@@ -48,3 +48,10 @@ def test_scenario_names_read_the_file_order():
 def test_describe_shows_each_planner():
     cells = c.describe(task({"GridBased": 1.0}))
     assert cells["GridBased"] == "1.00 12.3m turn 95 clr 0.8"
+
+
+def test_the_expectations_name_exactly_the_scenarios():
+    # the Phase 5C whole-branch review: three new worker cells had no expectation, so the check exited before running
+    expected = c.parse_expectations(c.EXPECTATIONS.read_text())
+    names = c.scenario_names(c.SCENARIOS.read_text())
+    assert sorted(expected) == sorted(names)

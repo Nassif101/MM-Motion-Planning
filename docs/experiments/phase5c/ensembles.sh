@@ -13,7 +13,8 @@
 #   cutin     v2_worker_cuts_in_nav, the worker yields, 20 runs
 #   stress    v2_worker_cuts_in_nav with movers that do not yield (--movers-no-yield), 20 runs
 #   walkin    v2_worker_walks_in_nav with movers that do not yield, 20 runs
-#   indoor    the two hallway cells (the worker leaves; the worker stays), 40 runs
+#   indoor    the three hallway cells (the worker leaves; stays; stays clear of R4's door: the long way), 60 runs
+#   detour    the third of them alone (its policy-off baseline), 20 runs
 #   controls  perception's statics cells (100 runs) and corpus_door.json (60 runs): no worker
 # given: the planners get every scenario obstacle and mover as ground truth; no lidar. perceived: --perception
 # perceived --lidar --scan-decimation 100. Further options (--worker-policy, --medium-config F) go to every run.
@@ -29,7 +30,7 @@ jobs="${JOBS:-$(sysctl -n hw.perflevel0.physicalcpu 2>/dev/null || nproc)}"
 seeds="${SEEDS:-20}"
 sets="${SETS:-workers,cutin,indoor}"
 for s in ${sets//,/ }; do
-  case "${s}" in workers|cutin|stress|walkin|indoor|controls) ;; *) echo "SETS: unknown set ${s}" >&2; exit 2 ;; esac
+  case "${s}" in workers|cutin|stress|walkin|indoor|detour|controls) ;; *) echo "SETS: unknown set ${s}" >&2; exit 2 ;; esac
 done
 campaign=(python3 tools/plant/plant_campaign.py run)
 condition_args=()
@@ -50,7 +51,7 @@ run_set() {  # SET [plant_campaign options]
 }
 for s in ${sets//,/ }; do
   case "${s}" in
-    workers|cutin|indoor) run_set "${s}" ;;
+    workers|cutin|indoor|detour) run_set "${s}" ;;
     stress|walkin) run_set "${s}" --movers-no-yield ;;
     controls)
       run_set controls

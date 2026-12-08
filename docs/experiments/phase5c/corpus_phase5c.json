@@ -1,5 +1,5 @@
 {
- "description": "Phase 5C corpus (design docs/superpowers/specs/2026-12-07-phase5c-workers-design.md, plan docs/superpowers/plans/2026-12-07-phase5c-workers.md Task 1). A cell's `sets` name the sets of docs/experiments/phase5c/ensembles.sh it runs in: workers (perception's three worker cells), cutin (v2_worker_cuts_in_nav, the worker yields), stress (the same cell, movers that do not yield), walkin (v2_worker_walks_in_nav, movers that do not yield), indoor (the two hallway cells on room R4's route), controls (perception's statics cells; the runner adds corpus_door.json). Lattice routes throughout.",
+ "description": "Phase 5C corpus (design docs/superpowers/specs/2026-12-07-phase5c-workers-design.md, plan docs/superpowers/plans/2026-12-07-phase5c-workers.md Task 1). A cell's `sets` name the sets of docs/experiments/phase5c/ensembles.sh it runs in: workers (perception's three worker cells), cutin (v2_worker_cuts_in_nav, the worker yields), stress (the same cell, movers that do not yield), walkin (v2_worker_walks_in_nav, movers that do not yield), indoor (the three hallway cells on room R4's route; v2_worker_hallway_detour_nav since the whole-branch review), detour (that cell alone, for its baseline), controls (perception's statics cells; the runner adds corpus_door.json). Lattice routes throughout.",
  "cells": [
   {
    "cell": "v2_worker_crossing_nav",
@@ -49,6 +49,14 @@
    "scenario": "v2_worker_hallway_stays_nav",
    "sets": [
     "indoor"
+   ]
+  },
+  {
+   "cell": "v2_worker_hallway_detour_nav",
+   "scenario": "v2_worker_hallway_detour_nav",
+   "sets": [
+    "indoor",
+    "detour"
    ]
   },
   {

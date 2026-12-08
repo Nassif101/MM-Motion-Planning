@@ -271,6 +271,19 @@ scenarios:
          height: 1.8, speed_mps: 0.8, trigger_distance_m: 6.0, crossings: 1}
     task: navigate_to_pose
     timeout_s: 480
+  # Phase 5C, the whole-branch review: the stays cell's worker (x 7.0, with its 0.4 m clearance to x 7.65) also closes
+  # R4's door (x 7.30-8.35), so no long way exists there. This worker stands at the C1 junction, clear of the door.
+  v2_worker_hallway_detour_nav:
+    description: Room R4's route while a worker walks west along hallway H and stands for good at the C1 junction, clear of R4's door. Expected with the worker policy - after the wait the long way (back down C1, the spine, door B, the east bay, hallway H from the east), no contact.
+    arm_pose: carry
+    footprint_profile: carry
+    start: [5.275, -0.5, 1.570796]
+    goal: [7.825, 15.2, 1.570796]
+    movers:
+      - {name: hallway_worker, start: [11.0, 12.65], end: [6.2, 12.65], size_x: 0.5, size_y: 0.5,
+         height: 1.8, speed_mps: 0.8, trigger_distance_m: 6.0, crossings: 1}
+    task: navigate_to_pose
+    timeout_s: 480
   # The 35 m spine route (its Tier 2 A/B partner over the rumble strips and road plates was removed on 2026-10-22).
   v2_spine_nav:
     description: Drive the 35 m spine route from the gate, starting in carry.
