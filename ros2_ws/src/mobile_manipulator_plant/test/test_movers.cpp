@@ -2,6 +2,7 @@
 // (ScenarioMoverMotionTests.cs) mirrored, plus the spec's validation ranges.
 #include <gtest/gtest.h>
 
+#include <cmath>
 #include <stdexcept>
 
 #include "mobile_manipulator_plant/movers.hpp"
@@ -79,6 +80,62 @@ TEST(Movers, HeldTimeCountsAsBlockedNotWalking)
   EXPECT_NEAR(motion.walked(), 0.4, 1e-9);
 }
 
+// Phase 5C Task 1: a worker who stands between crossings (the hallway cells' worker who pauses, then walks on).
+TEST(MoverMotion, DwellsBetweenCrossings)
+{
+  mmp::MoverSpec s;
+  s.name = "worker";
+  s.start = {0.0, 0.0};
+  s.end = {2.0, 0.0};
+  s.size = {0.5, 0.5, 1.8};
+  s.speed_mps = 1.0;
+  s.trigger_distance_m = 10.0;
+  s.crossings = 2;
+  s.dwell_s = 3.0;
+  mmp::MoverMotion motion(s);
+  const double t0 = 1.0;
+  for (int k = 0; k <= 400; ++k) {  // 50 Hz from the trigger
+    const double t = t0 + 0.02 * k;
+    step(motion, t, 1.0, 5.0);
+    const double since = t - t0;
+    if (std::abs(since - 2.0) < 1e-9 || std::abs(since - 4.9) < 1e-9) EXPECT_NEAR(motion.position().x(), 2.0, 1e-9) << since;
+    if (std::abs(since - 5.5) < 1e-9) EXPECT_NEAR(motion.position().x(), 1.5, 1e-9);
+    if (since < 6.99) EXPECT_FALSE(motion.finished()) << since;
+    EXPECT_EQ(motion.blocked_s(), 0.0);
+  }
+  EXPECT_TRUE(motion.finished());
+  EXPECT_NEAR(motion.position().x(), 0.0, 1e-9);
+  EXPECT_NEAR(motion.walked(), 4.0, 1e-9);
+}
+
+TEST(MoverMotion, NoDwellIsToday)
+{
+  // dwell 0: the walk of the crossings back to back, as before the dwell existed
+  mmp::MoverMotion motion(worker_spec(2));
+  step(motion, 10.0, 13.0, 0.0);  // triggers
+  for (int k = 1; k <= 20; ++k) {
+    const double t = 10.0 + 0.7 * k;
+    step(motion, t, 13.0, 0.0);
+    EXPECT_NEAR((motion.position() - motion.position_at(0.8 * 0.7 * k)).norm(), 0.0, 1e-9) << k;
+  }
+  EXPECT_EQ(motion.blocked_s(), 0.0);
+}
+
+TEST(MoverMotion, HoldWhileStandingIsDwellNotBlocked)
+{
+  // the robot within the stand-off while the worker stands: the dwell runs on, nothing counts as held
+  mmp::MoverSpec s = worker_spec(2);
+  s.dwell_s = 2.0;
+  mmp::MoverMotion motion(s);
+  step(motion, 10.0, 13.0, 0.0);
+  step(motion, 16.25, 13.0, 0.0);  // 5.0 m: at the end, dwelling
+  motion.next(17.25, {13.0, 0.0});
+  motion.hold(17.25);
+  EXPECT_EQ(motion.blocked_s(), 0.0);
+  step(motion, 18.75, 13.0, 0.0);  // dwell over at 18.25: 0.5 s walked back
+  EXPECT_NEAR(motion.walked(), 5.4, 1e-9);
+}
+
 TEST(Movers, RejectsInvalidSpecs)
 {
   auto with = [](auto change) {
@@ -94,4 +151,6 @@ TEST(Movers, RejectsInvalidSpecs)
   EXPECT_THROW(mmp::MoverMotion(with([](auto & s) { s.crossings = 0; })), std::out_of_range);
   EXPECT_THROW(mmp::MoverMotion(with([](auto & s) { s.crossings = 11; })), std::out_of_range);
   EXPECT_THROW(mmp::MoverMotion(with([](auto & s) { s.start.x() = std::nan(""); })), std::out_of_range);
+  EXPECT_THROW(mmp::MoverMotion(with([](auto & s) { s.dwell_s = -0.1; })), std::out_of_range);
+  EXPECT_THROW(mmp::MoverMotion(with([](auto & s) { s.dwell_s = 601.0; })), std::out_of_range);
 }

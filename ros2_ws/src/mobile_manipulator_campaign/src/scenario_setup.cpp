@@ -22,6 +22,7 @@ mobile_manipulator_plant::ScenarioSetup scenario_setup(const mobile_manipulator_
     spec.speed_mps = m.at("speed_mps").get<double>();
     spec.trigger_distance_m = m.at("trigger_distance_m").get<double>();
     spec.crossings = m.at("crossings").get<int>();
+    spec.dwell_s = m.value("dwell_s", 0.0);  // phase 5C, optional
     s.movers.push_back(spec);
   }
   return s;

@@ -72,6 +72,9 @@ struct MoverSpec
   Eigen::Vector3d size = Eigen::Vector3d::Zero();  // size_x, size_y, height
   double speed_mps = 0.0, trigger_distance_m = 0.0;
   int crossings = 1;
+  // Phase 5C Task 1: after each crossing but the last the mover stands this long (s) at the end it reached, then walks
+  // the next crossing. Standing is neither walking nor held time. 0: the crossings back to back (Unity has no pause).
+  double dwell_s = 0.0;
 };
 
 // What a scenario adds to the site: its obstacle boxes and its movers.
@@ -81,6 +84,13 @@ struct ScenarioSetup
   std::vector<SceneBox> boxes;
   std::vector<MoverSpec> movers;
 };
+// Phase 5C Task 1: a mover's true smallest distances to the robot's geoms and to the panel's (m).
+struct MoverClearance
+{
+  std::string name;
+  double robot_m = std::numeric_limits<double>::infinity(), panel_m = std::numeric_limits<double>::infinity();
+};
+
 // A contact between a robot geom and anything else (site, scenario, mover, ground), from MuJoCo's contact list.
 struct Contact
 {

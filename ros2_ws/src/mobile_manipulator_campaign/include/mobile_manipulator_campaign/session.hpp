@@ -483,6 +483,18 @@ private:
   std::vector<double> search_tick_s_;  // spec 2 Task 14: wall time of each tick with a pending search
   double routing_setup_s_ = 0.0;      // spec 2 Task 14: routing inputs and the planner (costmap) at reset
   int last_contacts_ = 0;
+  // Phase 5C Task 1: per scenario mover, over every physics tick, for the summary's worker_stats (summary only)
+  struct WorkerStat
+  {
+    std::string name;
+    double min_robot_m = std::numeric_limits<double>::infinity(), min_panel_m = std::numeric_limits<double>::infinity();
+    std::vector<double> near_robot_m;  // the robot's distance on the ticks with the mover within 3 m
+    long contact_ticks_moving = 0, contact_ticks_stopped = 0;
+    double stopped_near_s = 0.0;  // the robot stopped with the mover within 1.5 m
+  };
+  std::vector<WorkerStat> worker_stats_;
+  double worker_stats_t_ = std::numeric_limits<double>::quiet_NaN();  // the last tick accumulated
+  void accumulate_worker_stats();
   std::string last_fallback_;
   std::unique_ptr<RoutingInputs> routing_inputs_;
   std::unique_ptr<mobile_manipulator_routing::FootprintChecker> routing_checker_;

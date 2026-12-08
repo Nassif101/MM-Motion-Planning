@@ -247,9 +247,11 @@ std::vector<std::string> mover_problems(const StaticMap & map, const Json & scen
   if (!scenario.contains("movers")) return problems;
   const Bounds bounds = bounds_of(polygon, clearance);
   for (const auto & mover : scenario.at("movers")) {
-    if (keys_of(mover) != kMoverKeys) {
+    std::set<std::string> keys = keys_of(mover);
+    keys.erase("dwell_s");  // optional (phase 5C)
+    if (keys != kMoverKeys) {
       problems.push_back("mover needs exactly ['crossings', 'end', 'height', 'name', 'size_x', 'size_y', "
-                         "'speed_mps', 'start', 'trigger_distance_m']: " + mover.dump());
+                         "'speed_mps', 'start', 'trigger_distance_m'] and optionally 'dwell_s': " + mover.dump());
       continue;
     }
     const std::string label = mover.at("name").get<std::string>();
@@ -271,6 +273,16 @@ std::vector<std::string> mover_problems(const StaticMap & map, const Json & scen
       problems.push_back(label + ": crossings must be an integer from 1 to 10");
       continue;
     }
+    // phase 5C: the mover stands dwell_s at each end between crossings
+    double dwell = 0.0;
+    if (mover.contains("dwell_s")) {
+      const Json & value = mover.at("dwell_s");
+      if (!value.is_number() || !(value.get<double>() >= 0.0 && value.get<double>() <= 600.0)) {
+        problems.push_back(label + ": dwell_s must be a number in [0, 600] s");
+        continue;
+      }
+      dwell = value.get<double>();
+    }
     const double sx = mover.at("start")[0].get<double>(), sy = mover.at("start")[1].get<double>();
     const double ex = mover.at("end")[0].get<double>(), ey = mover.at("end")[1].get<double>();
     const double length = std::hypot(ex - sx, ey - sy);
@@ -291,8 +303,9 @@ std::vector<std::string> mover_problems(const StaticMap & map, const Json & scen
       }
     }
     const bool returns = crossings.get<int>() % 2 == 0;
-    const std::array<std::tuple<const char *, double, double>, 2> rests = {
+    std::vector<std::tuple<const char *, double, double>> rests = {
       std::tuple<const char *, double, double>{"waiting", sx, sy}, {"final", returns ? sx : ex, returns ? sy : ey}};
+    if (dwell > 0.0 && crossings.get<int>() >= 2) rests.emplace_back("dwelling", ex, ey);  // the start is checked above
     for (const auto & [where, x, y] : rests) {
       for (const char * which : {"start", "goal"}) {
         if (near_footprint(box_at(x, y), pose_of(scenario.at(which)), bounds)) {

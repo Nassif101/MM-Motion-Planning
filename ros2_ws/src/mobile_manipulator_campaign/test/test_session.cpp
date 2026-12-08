@@ -1983,3 +1983,53 @@ TEST(Session, PlanFrameCarriesFeasibleB5OnlyWithExtra)
   }
 }
 
+
+// Phase 5C Task 1: the summary's per-worker statistics. In the walk-in (the worker does not yield) the worker walks into
+// the robot: its contact ticks split by whether the robot was moving or stopped, and the split covers every State frame
+// with a contact (the only thing to touch in the open spine is the worker). Summary only.
+TEST(Session, WorkerStatsSplitContactsMovingAndStopped)
+{
+  mmc::SessionConfig c;
+  c.mode = mmp::PlantMode::Realistic;
+  c.generated_routes = true;
+  c.auto_goal = true;
+  c.stop_check = true;
+  c.movers_yield = false;
+  c.log_path = (std::filesystem::temp_directory_path() / "test_session_walk_in.mmlog").string();
+  json r;
+  {
+    mmc::Session s(c);
+    s.reset("v2_worker_walks_in_nav", "", std::nullopt, 1);
+    bool ended = false, more = true;
+    while (s.time() < 90.0 && !ended && more) {
+      more = s.advance();
+      for (const auto & e : s.take_events()) {
+        const std::string name = e.at("event");
+        ended |= name == "goal_reached" || name == "failed" || name == "timeout";
+      }
+    }
+    r = s.summary();
+  }
+  ASSERT_TRUE(r.contains("worker_stats"));
+  ASSERT_EQ(r.at("worker_stats").size(), 1u);
+  const json & w = r.at("worker_stats").front();
+  EXPECT_EQ(w.at("name"), "walking_in_worker");
+  for (const char * key : {"min_robot_m", "min_panel_m", "median_robot_m", "stopped_near_s"}) EXPECT_TRUE(w.contains(key)) << key;
+  const long moving = w.at("contact_ticks_moving"), stopped = w.at("contact_ticks_stopped");
+  long frames_with_contact = 0;
+  mmp::RunLogReader log(c.log_path);
+  std::string frame;
+  while (log.next(frame)) {
+    mmp::FrameType type{};
+    json h;
+    std::vector<std::vector<float>> b;
+    size_t consumed = 0;
+    if (mmp::decode(frame, type, h, b, consumed) && type == mmp::FrameType::State && h.at("contacts").get<int>() > 0)
+      ++frames_with_contact;
+  }
+  std::filesystem::remove(c.log_path);
+  EXPECT_GT(moving + stopped, 0);
+  EXPECT_EQ(moving + stopped, frames_with_contact);
+  EXPECT_LE(w.at("min_robot_m").get<double>(), 0.0 + 1e-9);  // touched
+  EXPECT_LE(w.at("min_robot_m").get<double>(), w.at("min_panel_m").get<double>());
+}

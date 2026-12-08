@@ -113,3 +113,18 @@ TEST(E3Cells, APairHasTheSameObstacleTurnedWithTheRoute)
     EXPECT_NEAR(gt.hi("scenario/brace_left", 1) - gt.lo("scenario/brace_left", 1), 0.4, 1e-9);
   }
 }
+
+// Phase 5C Task 1: the hallway worker's dwell reaches the plant; a mover without one stands 0 s.
+TEST(ScenarioFixtures, DwellReachesThePlant)
+{
+  const auto setup = [](const std::string & scenario) {
+    return mmc::scenario_setup(mobile_manipulator_mpc::load_scene(share("mobile_manipulator_navigation"), "", scenario, ""), scenario);
+  };
+  const auto leaves = setup("v2_worker_hallway_leaves_nav");
+  ASSERT_EQ(leaves.movers.size(), 1u);
+  EXPECT_GT(leaves.movers.front().dwell_s, 0.0);
+  EXPECT_EQ(leaves.movers.front().crossings, 2);
+  const auto stays = setup("v2_worker_hallway_stays_nav");
+  ASSERT_EQ(stays.movers.size(), 1u);
+  EXPECT_EQ(stays.movers.front().dwell_s, 0.0);
+}

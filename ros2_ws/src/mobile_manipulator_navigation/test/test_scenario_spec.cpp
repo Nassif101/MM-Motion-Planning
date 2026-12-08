@@ -240,6 +240,23 @@ TEST(ScenarioSpec, MoverFieldsAndLimitsAreChecked)
   EXPECT_TRUE(any_contains(mmn::mover_problems(map, mover_scenario({{"start", {11.0}}}), home()), "[x, y]"));
 }
 
+// Phase 5C Task 1: an optional dwell between crossings (the hallway worker who pauses, then walks on).
+TEST(ScenarioSpec, AcceptsDwell)
+{
+  EXPECT_TRUE(mmn::mover_problems(config().map(), mover_scenario({{"crossings", 2}, {"dwell_s", 20.0}}), home()).empty());
+}
+
+TEST(ScenarioSpec, RejectsNegativeDwell)
+{
+  const auto & map = config().map();
+  EXPECT_TRUE(any_contains(mmn::mover_problems(map, mover_scenario({{"dwell_s", -1.0}}), home()), "dwell_s"));
+  EXPECT_TRUE(any_contains(mmn::mover_problems(map, mover_scenario({{"dwell_s", 601.0}}), home()), "dwell_s"));
+  EXPECT_TRUE(any_contains(mmn::mover_problems(map, mover_scenario({{"dwell_s", "long"}}), home()), "dwell_s"));
+  // standing at the end between crossings counts as a rest: not on the goal footprint
+  EXPECT_TRUE(any_contains(mmn::mover_problems(map, mover_scenario({{"end", {8.0, 0.5}}, {"crossings", 2}, {"dwell_s", 5.0}}), home()),
+                           "dwelling position within 0.3 m of the goal footprint"));
+}
+
 TEST(ScenarioSpec, WorkerCrossingScenarioResolves)
 {
   const auto resolved = config().resolve("worker_crossing_nav");
@@ -427,7 +444,8 @@ TEST_F(ScenarioSites, ChecksUseTheScenarioSitesMap)
 
 // The V2 scenario set (spec Section 6; Phase 4B-A adds v2_gate_right_swing_nav and removes the two Tier 2 terrain
 // scenarios, user decision 2026-10-22; the Section 10A low passes add two; Phase 5A adds v2_door_then_beam_nav; the
-// perception phase adds v2_unknown_pallet_nav and v2_worker_cuts_in_nav): 24 scenarios named v2_*. resolve() checks the obstacles, movers
+// perception phase adds v2_unknown_pallet_nav and v2_worker_cuts_in_nav; Phase 5C adds v2_worker_walks_in_nav and the two
+// hallway cells): 27 scenarios named v2_*. resolve() checks the obstacles, movers
 // and mission steps and reports start and goal free for the scenario's own footprint profile.
 TEST(ScenarioSet, InstalledV2ScenariosResolve)
 {
@@ -447,7 +465,7 @@ TEST(ScenarioSet, InstalledV2ScenariosResolve)
     // Terrain testing is removed for now (featureless ground): no scenario switches the Tier 2 disturbances on.
     EXPECT_FALSE(resolved.at("disturbances").get<bool>());
   }
-  EXPECT_EQ(count, 24u);
+  EXPECT_EQ(count, 27u);
   EXPECT_NE(std::find(names.begin(), names.end(), "open_space"), names.end());  // V1 stays listed
 }
 

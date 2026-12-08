@@ -22,7 +22,9 @@
 # end: [x, y], size_x, size_y, height, speed_mps, trigger_distance_m, crossings}. Each
 # waits at start until the robot comes within trigger_distance_m of the segment midpoint,
 # then walks to end at speed_mps (back and forth for more crossings) and stays at its last
-# end. It waits while the robot is within 0.1 m of its next position. The walked area must
+# end. An optional dwell_s (0 to 600 s; phase 5C, the MuJoCo plant only, Unity's movers do
+# not pause) makes it stand that long at each end between crossings.
+# It waits while the robot is within 0.1 m of its next position. The walked area must
 # be free map space; where it waits and where it stops must be at least 0.3 m from the
 # start and goal footprints. Unity publishes their positions on /scenario/movers for the
 # run metrics; navigation only sees them through the lidar.

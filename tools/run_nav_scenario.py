@@ -12,7 +12,8 @@ Host-side orchestrator (Unity CLI + the Dev Container). For each scenario it:
     first if a mission left the arm in an unqualified IK configuration);
  4. moves the arm to the scenario pose through home with the qualified 8 s transitions and
     places the scenario's unmapped obstacles and movers (removed again after the run;
-    mover progress and waiting time go into the summary);
+    mover progress and waiting time go into the summary; a mover's dwell_s, phase 5C, is the
+    MuJoCo plant's only: Unity's movers do not pause, so it is ignored here);
  5. checks /cmd_vel ownership (ADR 0006) and relaunches Nav2 (global planning for
     compute_path, the full navigation stack with the selected --controller for
     navigate_to_pose) with the scenario's footprint profile;

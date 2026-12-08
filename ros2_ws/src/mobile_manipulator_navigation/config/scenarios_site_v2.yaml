@@ -231,6 +231,44 @@ scenarios:
          height: 1.8, speed_mps: 1.0, trigger_distance_m: 1.3, crossings: 1}
     task: navigate_to_pose
     timeout_s: 90
+  # Phase 5C (workers in the robot's way): the walk-in, the cut-in's geometry with the worker setting off later and
+  # closer (the perception probes' finding: run with movers that do not yield, it walks into the robot); and two indoor
+  # cells on room R4's route with a worker who stops in hallway H between the C1 junction and R4's door, where the
+  # 2.0 m hallway leaves no room to pass at 0.4 m. "leaves": the worker stands dwell_s, then walks back; "stays": it
+  # stands for good. The dwell is the plant's (Unity has no pause: tools/run_nav_scenario.py ignores dwell_s).
+  v2_worker_walks_in_nav:
+    description: Drive 8 m along the spine from carry while a worker on walkway W1 sets off when the robot is 1.1 m from its lane and walks across it into the robot's path (run with movers that do not yield).
+    arm_pose: carry
+    footprint_profile: carry
+    start: [-17.25, 0.0, 0.0]
+    goal: [-9.25, 0.0, 0.0]
+    movers:
+      - {name: walking_in_worker, start: [-12.25, 1.0], end: [-12.25, -3.0], size_x: 0.5, size_y: 0.5,
+         height: 1.8, speed_mps: 1.0, trigger_distance_m: 1.1, crossings: 1}
+    task: navigate_to_pose
+    timeout_s: 90
+  v2_worker_hallway_leaves_nav:
+    description: Room R4's route (spine, door A, C1, hallway H, R4's 1.05 m door) while a worker walks west along the hallway and stands between the C1 junction and R4's door, then walks back east after dwell_s. Expected with the worker policy - the robot waits and resumes.
+    arm_pose: carry
+    footprint_profile: carry
+    start: [5.275, -0.5, 1.570796]
+    goal: [7.825, 15.2, 1.570796]
+    movers:
+      - {name: hallway_worker, start: [11.0, 12.65], end: [7.0, 12.65], size_x: 0.5, size_y: 0.5,
+         height: 1.8, speed_mps: 0.8, trigger_distance_m: 6.0, crossings: 2, dwell_s: 30.0}
+    task: navigate_to_pose
+    timeout_s: 480
+  v2_worker_hallway_stays_nav:
+    description: Room R4's route while a worker walks west along hallway H and stands for good between the C1 junction and R4's door. Expected with the worker policy - another way after the wait, or "blocked".
+    arm_pose: carry
+    footprint_profile: carry
+    start: [5.275, -0.5, 1.570796]
+    goal: [7.825, 15.2, 1.570796]
+    movers:
+      - {name: hallway_worker, start: [11.0, 12.65], end: [7.0, 12.65], size_x: 0.5, size_y: 0.5,
+         height: 1.8, speed_mps: 0.8, trigger_distance_m: 6.0, crossings: 1}
+    task: navigate_to_pose
+    timeout_s: 480
   # The 35 m spine route (its Tier 2 A/B partner over the rumble strips and road plates was removed on 2026-10-22).
   v2_spine_nav:
     description: Drive the 35 m spine route from the gate, starting in carry.

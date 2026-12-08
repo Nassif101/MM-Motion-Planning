@@ -299,6 +299,39 @@ TEST_F(PlantIdeal, MoverHoldsWhileRobotWithinStandOff)
   }
 }
 
+TEST_F(PlantIdeal, MoverClearancesSeeThePanel)
+{
+  // Phase 5C Task 1: the summary's per-worker distances. A worker standing (not triggered) with its face 0.30 m beyond
+  // the panel's farthest corner in +x, centred on that corner: the panel's distance is 0.30, the robot's no larger.
+  plant.reset({}, kYard, p.poses.at("carry"), 1);
+  const Eigen::Isometry3d panel = plant.state().panel;
+  Eigen::Vector3d corner(-1e9, 0.0, 0.0);
+  for (double sx : {-0.6, 0.6})
+    for (double sy : {-0.6, 0.6})
+      for (double sz : {-0.02, 0.02}) {
+        const Eigen::Vector3d c = panel * Eigen::Vector3d(sx, sy, sz);
+        if (c.x() > corner.x()) corner = c;
+      }
+  ASSERT_GT(corner.z(), 0.0);
+  ASSERT_LT(corner.z(), 1.8);
+  mmp::ScenarioSetup s;
+  s.name = "beside";
+  mmp::MoverSpec mover;
+  mover.name = "worker";
+  mover.start = {corner.x() + 0.30 + 0.25, corner.y()};
+  mover.end = {corner.x() + 2.55, corner.y()};
+  mover.size = {0.5, 0.5, 1.8};
+  mover.speed_mps = 0.8;
+  mover.trigger_distance_m = 0.5;  // the robot stays farther from the midpoint: it stands
+  s.movers.push_back(mover);
+  plant.reset(s, kYard, p.poses.at("carry"), 1);
+  const std::vector<mmp::MoverClearance> clearances = plant.mover_clearances();
+  ASSERT_EQ(clearances.size(), 1u);
+  EXPECT_EQ(clearances.front().name, "worker");
+  EXPECT_NEAR(clearances.front().panel_m, 0.30, 0.005);
+  EXPECT_LE(clearances.front().robot_m, clearances.front().panel_m);
+}
+
 TEST_F(PlantIdeal, AMoverThatDoesNotYieldWalksOn)
 {
   // perception plan Task 9 (the stress case): told not to yield, the mover of the test above walks its lane at its

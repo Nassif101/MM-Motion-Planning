@@ -125,7 +125,8 @@ std::vector<std::string> obstacle_problems(const StaticMap & map, const Json & s
 // walks from `start` to `end` (and back, for even crossings) once the robot comes within
 // trigger_distance_m of the segment midpoint. Its whole walked area must be free map space;
 // only where it waits and where it stops must be clear of the start and goal footprints,
-// since crossing the route is the point.
+// since crossing the route is the point. An optional dwell_s in [0, 600] s (phase 5C) makes it
+// stand at each end between crossings; with it, where it stands counts as a stop.
 std::vector<std::string> mover_problems(const StaticMap & map, const Json & scenario,
                                         const Polygon & polygon, double clearance = 0.3);
 }  // namespace mobile_manipulator_navigation

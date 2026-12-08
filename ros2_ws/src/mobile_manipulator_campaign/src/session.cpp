@@ -577,6 +577,8 @@ void Session::reset(const std::string & scenario, const std::string & bag, std::
   fork_wall_s_.clear();
   fork_done_ = false;
   last_contacts_ = 0;
+  worker_stats_.clear();
+  worker_stats_t_ = std::numeric_limits<double>::quiet_NaN();
   last_fallback_.clear();
   wall_s_ = 0.0;
   execution_wall_s_ = 0.0;
@@ -1049,6 +1051,46 @@ bool Session::step_cycle()
   return execute_cycle(false);
 }
 
+void Session::accumulate_worker_stats()
+{
+  // Phase 5C Task 1: the true distances of each mover to the robot and the panel, and its contacts with the robot split
+  // by whether the robot was moving (a stopped robot: base speed under 0.02 m/s and yaw rate under 0.05 rad/s, the plan's
+  // "into a stopped robot"). The distances are measured with the mover within 5 m of the base (beyond, it is no nearer
+  // than that). Summary only: nothing here reaches a frame.
+  if (!plant_) return;
+  const mmp::Plant & plant = plant_->plant();
+  const auto status = plant.mover_status();
+  if (status.empty()) return;
+  if (worker_stats_.size() != status.size()) {
+    worker_stats_.assign(status.size(), WorkerStat{});
+    for (std::size_t i = 0; i < status.size(); ++i) worker_stats_[i].name = status[i].name;
+  }
+  const mmp::PlantState & truth = plant.true_state();
+  const double dt = std::isfinite(worker_stats_t_) ? std::max(0.0, truth.t - worker_stats_t_) : 0.0;
+  worker_stats_t_ = truth.t;
+  const Eigen::Vector2d base(truth.base.x, truth.base.y);
+  const bool stopped = std::abs(truth.v) < 0.02 && std::abs(truth.omega) < 0.05;
+  const auto & contacts = plant_->truth().contacts;
+  std::vector<mmp::MoverClearance> clearances;
+  bool measured = false;
+  for (std::size_t i = 0; i < status.size(); ++i) {
+    WorkerStat & w = worker_stats_[i];
+    const std::string geom = "mover/" + w.name;
+    if (std::any_of(contacts.begin(), contacts.end(), [&](const mmp::Contact & c) { return c.other_geom == geom; }))
+      ++(stopped ? w.contact_ticks_stopped : w.contact_ticks_moving);
+    if ((status[i].position - base).norm() > 5.0) continue;
+    if (!measured) {
+      clearances = plant.mover_clearances();
+      measured = true;
+    }
+    const mmp::MoverClearance & c = clearances[i];
+    w.min_robot_m = std::min(w.min_robot_m, c.robot_m);
+    w.min_panel_m = std::min(w.min_panel_m, c.panel_m);
+    if (c.robot_m <= 3.0) w.near_robot_m.push_back(c.robot_m);
+    if (stopped && c.robot_m <= 1.5) w.stopped_near_s += dt;
+  }
+}
+
 bool Session::execute_cycle(bool holding)
 {
   if (!stepper_ || fork_done_) return false;  // medium diagnosis Task 4: a one-cycle fork ends the run
@@ -1155,6 +1197,7 @@ bool Session::execute_cycle(bool holding)
       event("contact", {{"robot_geom", c.robot_geom}, {"other_geom", c.other_geom}, {"depth", c.depth}});
     }
     last_contacts_ = contacts;
+    accumulate_worker_stats();
     const std::string & fallback = stepper_->last_fallback();
     if (!fallback.empty() && fallback != last_fallback_) event("fallback", {{"reason", fallback}});
     last_fallback_ = fallback;
@@ -2182,6 +2225,22 @@ json Session::summary() const
     s["perception_stats"]["route_planner_ms_max"] =
       route_planner_ms_.empty() ? 0.0 : *std::max_element(route_planner_ms_.begin(), route_planner_ms_.end());
     s["perception_audit"] = audit_->summary();
+  }
+  if (!worker_stats_.empty()) {  // phase 5C Task 1
+    json stats = json::array();
+    for (const WorkerStat & w : worker_stats_) {
+      std::vector<double> near = w.near_robot_m;
+      double median = std::numeric_limits<double>::quiet_NaN();
+      if (!near.empty()) {
+        std::nth_element(near.begin(), near.begin() + near.size() / 2, near.end());
+        median = near[near.size() / 2];
+      }
+      stats.push_back({{"name", w.name}, {"min_robot_m", finite_or_null(w.min_robot_m)},
+                       {"min_panel_m", finite_or_null(w.min_panel_m)}, {"median_robot_m", finite_or_null(median)},
+                       {"contact_ticks_moving", w.contact_ticks_moving}, {"contact_ticks_stopped", w.contact_ticks_stopped},
+                       {"stopped_near_s", w.stopped_near_s}});
+    }
+    s["worker_stats"] = stats;
   }
   if (plant_) {  // the Task 9 review's I1: per mover, how long the stand-off held it (never, movers that do not yield)
     nlohmann::json movers = nlohmann::json::array();

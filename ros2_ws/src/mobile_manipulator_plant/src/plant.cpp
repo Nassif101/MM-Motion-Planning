@@ -522,6 +522,23 @@ double Plant::mover_robot_distance(const std::string & name) const
   return best;
 }
 
+std::vector<MoverClearance> Plant::mover_clearances() const
+{
+  std::vector<MoverClearance> out;
+  auto * d = const_cast<mjData *>(d_);
+  for (const Mover & mover : movers_) {
+    MoverClearance c;
+    c.name = mover.motion.spec().name;
+    for (int g : robot_geoms_) {
+      const double dist = mj_geomDistance(m_, d, mover.geom, g, 10.0, nullptr);
+      c.robot_m = std::min(c.robot_m, dist);
+      if (m_->geom_bodyid[g] == panel_body_) c.panel_m = std::min(c.panel_m, dist);
+    }
+    out.push_back(c);
+  }
+  return out;
+}
+
 void Plant::move_body(const std::string & name, const Eigen::Vector3d & center, double yaw)
 {
   if (!m_) throw std::logic_error("plant: move_body before reset");

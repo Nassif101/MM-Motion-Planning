@@ -2,10 +2,12 @@
 // A scenario mover's motion, ported from Unity's ScenarioMoverMotion.cs (MuJoCo plant spec Section 3.1): the mover waits
 // at its start until the robot comes within the trigger distance of the segment's midpoint, then walks the segment at
 // constant speed for the given number of crossings (alternating direction) and stays at the last end. A blocked mover
-// holds its position; the held time does not count as walking. Time is the plant's.
+// holds its position; the held time does not count as walking. Time is the plant's. Phase 5C: with `dwell_s` the mover
+// stands that long between crossings (not held time: a hold while it stands lets the dwell run on).
 #include <Eigen/Core>
 
 #include <optional>
+#include <utility>
 
 #include "mobile_manipulator_plant/types.hpp"
 
@@ -18,7 +20,7 @@ class MoverMotion
 {
 public:
   // Throws std::out_of_range for non-finite end points, speed outside (0, 2] m/s, trigger outside (0, 20] m,
-  // crossings outside 1..10 or a segment shorter than 0.1 m (the C# class's ranges).
+  // crossings outside 1..10, a segment shorter than 0.1 m (the C# class's ranges) or a dwell outside [0, 600] s.
   explicit MoverMotion(const MoverSpec & spec);
 
   // The position the mover would take at `t` given the robot's base position; commit() moves there, hold() keeps it.
@@ -37,10 +39,15 @@ public:
   bool finished() const { return walked_ >= spec_.crossings * length_; }
 
 private:
+  // The walked distance and the dwell time used after `step` seconds of motion from (walked, dwelled).
+  std::pair<double, double> advance(double walked, double dwelled, double step) const;
+  // The dwell still owed at the end reached at `walked` (0 while walking or without a dwell).
+  double owed_dwell(double walked, double dwelled) const;
+
   MoverSpec spec_;
   double length_;
   Eigen::Vector2d position_;
   std::optional<double> trigger_time_, previous_time_;
-  double walked_ = 0.0, blocked_s_ = 0.0;
+  double walked_ = 0.0, blocked_s_ = 0.0, dwelled_ = 0.0;
 };
 }  // namespace mobile_manipulator_plant

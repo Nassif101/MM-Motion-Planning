@@ -61,6 +61,9 @@ public:
   std::vector<MoverStatus> mover_status() const;
   // The smallest distance between a mover's box and any robot geom (m); +inf for an unknown mover.
   double mover_robot_distance(const std::string & mover) const;
+  // Phase 5C Task 1: per mover, in scenario order, the true smallest distances of the robot's geoms and of the panel's
+  // to its box (m; capped at 10 m), for the summary's worker statistics.
+  std::vector<MoverClearance> mover_clearances() const;
   // Moves a mocap body reserved to appear mid-run ("reserved/<i>", model_builder.hpp) to `center` with `yaw`; a mover's
   // motion owns its body (std::invalid_argument, as for an unknown body). Contacts, the ground truth and the lidar see
   // it; the planners' world does not (they would learn of it through perception).
