@@ -254,7 +254,8 @@ void Session::plan_for_workers(double t, mmd::ClosedLoopStepper & stepper)
   PolicyInput in;
   in.t = t;
   in.workers = mmd::workers_of(stepper.world(), t);
-  const mmm::Route & route = stepper.route();
+  // the route the robot is on: the drive leg's while it turns onto it; the last one tracked while a new one is planned
+  const mmm::Route & route = drive_leg_ ? drive_leg_->route : stepper.route();
   if (!route.is_stationary()) {  // the route ahead of the robot, to the policy's reach and a little beyond
     const double s0 = route.project_range(plant_->state().head<2>(), 0.0, route.length()).s;
     const double s1 = std::min(route.length(), s0 + mc.workers.reach_m + 1.0);
@@ -270,6 +271,51 @@ void Session::plan_for_workers(double t, mmd::ClosedLoopStepper & stepper)
   stepper.set_worker_inputs(std::move(inputs));
   ++worker_plan_cycles_;
   worker_still_cycles_ += !out.still.empty();
+  // Task 5: the blocks go into the route map (advance(), after this cycle); a "blocked" report likewise
+  if (out.blocks_changed) {
+    if (out.blocks.size() > worker_blocks_.size()) {
+      ++worker_block_count_;
+      if (std::isnan(first_block_s_)) first_block_s_ = t;
+    }
+    worker_blocks_ = out.blocks;
+    worker_layer_dirty_ = true;
+  }
+  if (out.blocked_event) worker_blocked_pending_ = true;
+}
+
+// Phase 5C Task 5: the route map's observed layer: the perception's latest (the map's own without one) with the cells
+// under every worker block Occupied.
+std::vector<routing::Cell> Session::composed_route_layer() const
+{
+  std::vector<routing::Cell> cells = perception_layer_.empty() ? base_observed_ : perception_layer_;
+  const routing::GridSnapshot & grid = *routing_inputs_->grid;
+  const double res = grid.resolution();
+  const routing::Point2 origin = grid.origin();
+  for (const RouteBlock & block : worker_blocks_) {
+    const int x0 = std::max(0, static_cast<int>(std::floor((block.center.x() - block.half.x() - origin.x) / res)));
+    const int x1 = std::min(grid.width() - 1, static_cast<int>(std::floor((block.center.x() + block.half.x() - origin.x) / res)));
+    const int y0 = std::max(0, static_cast<int>(std::floor((block.center.y() - block.half.y() - origin.y) / res)));
+    const int y1 = std::min(grid.height() - 1, static_cast<int>(std::floor((block.center.y() + block.half.y() - origin.y) / res)));
+    for (int y = y0; y <= y1; ++y)
+      for (int x = x0; x <= x1; ++x) cells[static_cast<std::size_t>(y) * static_cast<std::size_t>(grid.width()) + static_cast<std::size_t>(x)] = routing::Cell::Occupied;
+  }
+  return cells;
+}
+
+// Phase 5C Task 5 (design D2, G1 step 4): with a worker's block in the map, a search that ends without a route does
+// not fail the goal. The policy is told (it reports "blocked" at the wait's end), and the search starts again when
+// the map changes or after wait_s. The goal ends by its own deadline, or goes on when the worker leaves.
+bool Session::worker_keeps_goal(const std::string & why)
+{
+  if (!worker_policy_ || worker_blocks_.empty()) return false;
+  worker_policy_->no_route(time());
+  worker_search_retry_at_ = time() + case_.bench->config().workers.wait_s;
+  worker_search_failed_revision_ = routing_inputs_->grid->revision();
+  ++worker_no_route_;
+  event("worker_no_route", {{"reason", why}, {"blocks", worker_blocks_.size()}});
+  search_.reset();
+  adoption_check_.reset();
+  return true;
 }
 
 void Session::before_medium_plan(double t, mmd::ClosedLoopStepper & stepper)
@@ -473,7 +519,7 @@ void Session::reset(const std::string & scenario, const std::string & bag, std::
       routing_inputs->footprint, search_configuration);
     routing_setup_s = now_s() - setup0;
     routing_configuration = search_configuration;
-    if (perceived) {
+    if (perceived || worker_policy) {  // phase 5C Task 5: the worker layer clears the robot's own cells the same way
       // Review I1: the polygon of the cells cleared under the robot: the validation footprint grown by the costmap's
       // footprint padding (Smac's pose check) or by the swept check's dilation of a motion's first sample (at most the
       // sampling step along each axis: sqrt(2) of it along a normal). At the robot's pose it covers the swept check of
@@ -598,6 +644,14 @@ void Session::reset(const std::string & scenario, const std::string & bag, std::
   route_layer_ms_.clear();
   route_planner_ms_.clear();
   clearing_footprint_ = std::move(clearing_footprint);
+  worker_blocks_.clear();
+  perception_layer_.clear();
+  worker_layer_dirty_ = worker_blocked_pending_ = worker_hold_reported_ = false;
+  blocked_remainder_m_ = std::numeric_limits<double>::infinity();
+  worker_search_retry_at_ = -std::numeric_limits<double>::infinity();
+  worker_search_failed_revision_ = 0;
+  worker_hold_since_ = first_block_s_ = first_blocked_s_ = first_detour_s_ = std::numeric_limits<double>::quiet_NaN();
+  worker_block_count_ = worker_replans_ = worker_passes_beside_ = worker_detours_ = worker_blocked_events_ = worker_no_route_ = 0;
   perception_note_.reset();
   perception_ms_.clear();
   perception_boxes_max_ = perception_unexplained_ = route_layers_ = routes_invalidated_ = route_refusal_retries_ = 0;
@@ -641,6 +695,7 @@ void Session::reset(const std::string & scenario, const std::string & bag, std::
   posture_ = posture;
   timeout_s_ = timeout;
   routing_inputs_ = std::move(routing_inputs);
+  base_observed_ = routing_inputs_ ? routing_inputs_->grid->observed() : std::vector<routing::Cell>();
   routing_checker_ = std::move(routing_checker);
   routing_planner_ = std::move(routing_planner);
   search_.reset();
@@ -1142,7 +1197,7 @@ bool Session::execute_cycle(bool holding)
   if (!stepper_ || fork_done_) return false;  // medium diagnosis Task 4: a one-cycle fork ends the run
   const double wall0 = now_s();
   const long b5_before = stepper_->b5_cycles_stepped();
-  if (worker_policy_ && !holding) plan_for_workers(time(), *stepper_);  // phase 5C Task 4
+  if (worker_policy_) plan_for_workers(time(), *stepper_);  // phase 5C Tasks 4, 5: tracking and holding alike
   const bool stepped = holding ? stepper_->step_holding() : stepper_->step();
   const double executed = now_s() - wall0;
   wall_s_ += executed;
@@ -1246,6 +1301,16 @@ bool Session::execute_cycle(bool holding)
     last_contacts_ = contacts;
     accumulate_worker_stats();
     worker_hold_cycles_ += stepper_->last_worker_hold();
+    // Task 5: a hold for a worker that lasts wait_s is reported "blocked" too (a worker stopped in front of the robot
+    // with a route still tracked: the search has nothing to say), once per hold
+    if (worker_policy_ && stepper_->last_worker_hold()) {
+      if (std::isnan(worker_hold_since_)) worker_hold_since_ = time();
+      if (!worker_hold_reported_ && time() - worker_hold_since_ >= case_.bench->config().workers.wait_s - 1e-9)
+        worker_blocked_pending_ = worker_hold_reported_ = true;
+    } else {
+      worker_hold_since_ = std::numeric_limits<double>::quiet_NaN();
+      worker_hold_reported_ = false;
+    }
     const std::string & fallback = stepper_->last_fallback();
     if (!fallback.empty() && fallback != last_fallback_) event("fallback", {{"reason", fallback}});
     last_fallback_ = fallback;
@@ -1300,7 +1365,9 @@ bool Session::execute_cycle(bool holding)
       const bool moved = (x.head<2>() - progress_ref_.head<2>()).norm() > kStallBaseM ||
                          std::abs(std::remainder(x(2) - progress_ref_(2), 2.0 * M_PI)) > kStallYawRad ||
                          (x.tail<6>() - progress_ref_.tail<6>()).cwiseAbs().maxCoeff() > kStallJointRad;
-      if (moved) {
+      // phase 5C Task 5: waiting for a worker is not a stall (G1: the goal lives on to its deadline)
+      const bool waiting = worker_policy_ && (stepper_->last_worker_hold() || worker_policy_->blocked());
+      if (moved || waiting) {
         progress_ref_ = x;
         progress_t_ = time();
       } else if (time() - progress_t_ >= config_.stall_s) {
@@ -1579,6 +1646,11 @@ void Session::publish_goal_events()
 {
   for (const auto & item : goal_manager_->take_events()) {
     const char * name = goal_event_name(item.kind);
+    if (item.kind == GoalEventKind::Accepted && worker_policy_) {  // phase 5C Task 5: a new goal: the wait starts anew
+      worker_policy_->new_goal();
+      blocked_remainder_m_ = std::numeric_limits<double>::infinity();
+      worker_search_retry_at_ = -std::numeric_limits<double>::infinity();
+    }
     json details = {{"sequence", item.sequence}, {"input_sequence", item.input_sequence},
       {"epoch", item.epoch}, {"requested_epoch", item.requested_epoch}, {"applied_at", item.applied_at},
       {"client", item.client}, {"client_request", item.client_request}, {"reason", item.reason}};
@@ -1654,8 +1726,12 @@ void Session::advance_search()
       if (s.config_.profile_timing) s.search_tick_s_.push_back(dt);
     }
   } timed{*this, wall0};
+  // phase 5C Task 5: after a search that found nothing with a worker's block in the map: again when the map has
+  // changed, or after the wait
+  if (!search_ && worker_policy_ && time() < worker_search_retry_at_ - 1e-9 &&
+      routing_inputs_->grid->revision() == worker_search_failed_revision_) return;
   if (!search_) {
-    if (!route_layer_.empty()) {  // the perceived condition, once a route layer has arrived
+    if (!route_layer_.empty()) {  // a route layer has arrived (the perception's, or a worker's block)
       prepare_route_planner();
       token = goal_manager_->pending_search();  // the map's revision may have moved on
       if (!token) return;
@@ -1677,11 +1753,18 @@ void Session::advance_search()
     route_start_marks_spared_ += static_cast<long>(result.statistics.start_marks_spared);
   }
   if (result.status != routing::SearchStatus::Found) {
-    goal_manager_->fail_search(*token, std::string(routing::to_string(result.status)) + ": " + result.reason);
+    const std::string why = std::string(routing::to_string(result.status)) + ": " + result.reason;
+    if (worker_keeps_goal(why)) return;
+    goal_manager_->fail_search(*token, why);
     publish_goal_events();
     search_.reset();
     return;
   }
+  // phase 5C Task 5 (G1 steps 1-3): while a standing worker blocks the way, a route that is not much longer than what
+  // was left is taken at once (it passes beside); a long way round only after the wait. Until then the result is
+  // kept and asked again each tick; a change of the blocks rebuilds the map and drops it.
+  if (worker_policy_ && worker_policy_->blocked() &&
+      !worker_policy_->may_adopt(result.length_m, blocked_remainder_m_, time())) return;
 
   // The held plant can still settle while a search spans ticks. Recheck a short connector from its current state
   // before adopting the immutable result; work can stop inside this check just as inside a lattice edge.
@@ -1738,6 +1821,9 @@ void Session::advance_search()
     };
     if (adoption_blocked_.replan(token->goal, adoption_start_, time())) {
       applied(goal_manager_->request_replan(), "the re-plan");
+    } else if (worker_keeps_goal(adoption_blocked_.reason())) {
+      adoption_blocked_.clear();
+      return;
     } else {
       applied(goal_manager_->fail_search(*token, adoption_blocked_.reason()), "the failure");
       adoption_blocked_.clear();
@@ -1755,6 +1841,17 @@ void Session::advance_search()
   const auto acknowledgement = goal_manager_->accept_route(*token);
   if (acknowledgement.action != GoalAction::Applied) return;
   adoption_blocked_.clear();
+  if (worker_policy_) {  // phase 5C Task 5: what kind of route was taken while a worker blocked the way
+    if (worker_policy_->blocked()) {
+      const auto & w = case_.bench->config().workers;
+      const bool detour = result.length_m > blocked_remainder_m_ * (1.0 + w.detour_ratio) + 1e-9 ||
+                          result.length_m > blocked_remainder_m_ + w.detour_m + 1e-9;
+      ++(detour ? worker_detours_ : worker_passes_beside_);
+      if (detour && std::isnan(first_detour_s_)) first_detour_s_ = time();
+    }
+    worker_policy_->route_found();
+    worker_search_retry_at_ = -std::numeric_limits<double>::infinity();
+  }
   tracked_route_ = adoption_poses_;  // perception plan Task 4: checked again when the route map changes
   // as it was checked here: without the connector's turn towards a point within rounding (see above)
   if (adoption_direct_) tracked_route_.erase(tracked_route_.begin() + 1, tracked_route_.begin() + 3);
@@ -1832,7 +1929,18 @@ bool Session::advance()
       ++stop_record_.replans;
     publish_goal_events();
   }
-  if (feed_) {
+  if (worker_blocked_pending_) {  // phase 5C Task 5: "blocked", a report: the goal stays as it is
+    worker_blocked_pending_ = false;
+    const auto & goal = goal_manager_->current();
+    if (goal && (goal->state == GoalState::Planning || goal->state == GoalState::Tracking) &&
+        goal_manager_->note_blocked(goal->search_token.goal, "a worker stands in the way and no route is taken").action ==
+          GoalAction::Applied) {
+      ++worker_blocked_events_;
+      if (std::isnan(first_blocked_s_)) first_blocked_s_ = time();
+    }
+    publish_goal_events();
+  }
+  if (feed_ || worker_policy_) {
     // review M1: where the robot is on the tracked route, followed tick by tick so that the index moves on in small
     // steps and never jumps to another pass of the route
     const std::size_t before = tracked_index_;
@@ -1841,7 +1949,18 @@ bool Session::advance()
     // route-layer-4 review I-1 (b): the tick the robot passes its route's start part, the search's cells count again
     // (a layer that arrives in that tick builds the map without them already)
     const bool part_ended = before < tracked_start_part_ && tracked_index_ >= tracked_start_part_;
-    if (auto cells = feed_->take_route()) apply_route_layer(std::move(*cells));
+    // phase 5C Task 5: the layer is the perception's with the worker blocks' cells; applied when either changed
+    bool changed = false;
+    if (feed_)
+      if (auto cells = feed_->take_route()) {
+        perception_layer_ = std::move(*cells);
+        changed = true;
+      }
+    if (worker_layer_dirty_) {
+      worker_layer_dirty_ = false;
+      changed = true;
+    }
+    if (changed) apply_route_layer(composed_route_layer());
     // a layer in this tick may have invalidated the route (route-layer-5 review m2: no second map then). A route
     // adopted with kept cells has a start part (route_start_part > 0): the ring holds an Occupied band cell's inward
     // neighbour, which the hull's sweep of the route's first motion overlaps (route-layer-5 review m2)
@@ -1852,7 +1971,7 @@ bool Session::advance()
   synchronize_goals();
   // the whole-branch review's I5: a goal that ends on its route's start part (canceled, failed, out of time, a short
   // route that never leaves the search's cells) gives those cells back; in a still scene no layer would
-  if (feed_ && tracked_start_part_ > 0 && tracked_index_ < tracked_start_part_) {  // still on it (else it ended above)
+  if ((feed_ || worker_policy_) && tracked_start_part_ > 0 && tracked_index_ < tracked_start_part_) {  // still on it (else it ended above)
     const auto & goal = goal_manager_->current();
     if (!goal || (goal->state != GoalState::Tracking && goal->state != GoalState::Planning)) {
       end_route_start_part();
@@ -1924,7 +2043,8 @@ void Session::prepare_route_planner()
   // perception's voxel in map cells (route-layer-5 review m1: one cell at 5 cm voxels on the 5 cm map).
   const auto band = search_start_band();
   auto under = observed(band);
-  const int ring = voxel_ring_cells(perception_->layer().voxel_m(), routing_inputs_->grid->resolution());
+  // (without a perception, phase 5C's worker layer alone: one map cell)
+  const int ring = perception_ ? voxel_ring_cells(perception_->layer().voxel_m(), routing_inputs_->grid->resolution()) : 1;
   search_kept_ = kept_search_cells(band, under, routing_inputs_->grid->width(), ring);
   tracked_start_part_ = 0;
   if (under != route_cleared_) {
@@ -2045,6 +2165,11 @@ bool Session::tracked_route_blocked() const
 void Session::invalidate_tracked_route(std::uint64_t revision)
 {
   ++routes_invalidated_;
+  // phase 5C Task 5: what was left of this route, for the policy's "not much longer" (may_adopt)
+  blocked_remainder_m_ = tracked_route_.size() > 1 ? 0.0 : std::numeric_limits<double>::infinity();
+  for (std::size_t i = tracked_index_ + 1; i < tracked_route_.size(); ++i)
+    blocked_remainder_m_ += std::hypot(tracked_route_[i].x - tracked_route_[i - 1].x, tracked_route_[i].y - tracked_route_[i - 1].y);
+  if (!worker_blocks_.empty()) ++worker_replans_;
   tracked_route_.clear();
   tracked_index_ = tracked_start_part_ = 0;
   event("route_invalidated", {{"map_revision", revision}});
@@ -2276,7 +2401,15 @@ json Session::summary() const
   }
   if (worker_policy_)  // phase 5C Task 4: the policy was on; the cycles it ran, saw someone standing, and held
     s["worker_policy"] = {{"on", true}, {"cycles", worker_plan_cycles_}, {"still_cycles", worker_still_cycles_},
-                          {"hold_cycles", worker_hold_cycles_}};
+                          {"hold_cycles", worker_hold_cycles_},
+                          // Task 5: blocks made, routes they invalidated, routes taken beside a worker and the long
+                          // way round, searches without a route, "blocked" reports, and when each first happened
+                          {"blocks", worker_block_count_}, {"replans", worker_replans_},
+                          {"passes_beside", worker_passes_beside_}, {"detours", worker_detours_},
+                          {"no_route", worker_no_route_}, {"blocked_events", worker_blocked_events_},
+                          {"first_block_s", finite_or_null(first_block_s_)},
+                          {"first_blocked_s", finite_or_null(first_blocked_s_)},
+                          {"first_detour_s", finite_or_null(first_detour_s_)}};
   if (!worker_stats_.empty()) {  // phase 5C Task 1
     json stats = json::array();
     for (const WorkerStat & w : worker_stats_) {

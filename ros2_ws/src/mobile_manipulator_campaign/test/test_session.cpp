@@ -4,6 +4,7 @@
 #include <ament_index_cpp/get_package_share_directory.hpp>
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <numeric>
@@ -2129,4 +2130,158 @@ TEST(Session, WorkerPolicyLeavesACellWithoutWorkersAlone)
     return frames;
   };
   EXPECT_EQ(frames_of(true), frames_of(false));
+}
+
+// ---- Phase 5C Task 5 (design G1, G2, D2): around a standing worker, wait, another route, "blocked", resume ----
+namespace
+{
+struct WorkerRun
+{
+  json summary;
+  std::vector<json> events;
+  long count(const std::string & name) const
+  {
+    return std::count_if(events.begin(), events.end(), [&](const json & e) { return e.at("event") == name; });
+  }
+  double first(const std::string & name) const
+  {
+    for (const auto & e : events)
+      if (e.at("event") == name) return e.at("t").get<double>();
+    return std::numeric_limits<double>::quiet_NaN();
+  }
+};
+// Runs `s` until its goal ends or `limit_s`; every event.
+void run_until(mmc::Session & s, double limit_s, std::vector<json> & events)
+{
+  bool ended = false, more = true;
+  while (s.time() < limit_s && !ended && more) {
+    more = s.advance();
+    for (auto & e : s.take_events()) {
+      const std::string name = e.at("event");
+      ended |= name == "goal_reached" || name == "failed" || name == "timeout";
+      events.push_back(std::move(e));
+    }
+  }
+}
+WorkerRun run_worker_goal(const std::string & scenario, double limit_s)
+{
+  mmc::Session s(worker_cell(true));
+  s.reset(scenario, "", std::nullopt, 1);
+  WorkerRun r;
+  run_until(s, limit_s, r.events);
+  r.summary = s.summary();
+  return r;
+}
+}  // namespace
+
+TEST(Session, StoppedWorkerIsPassedBeside)
+{
+  // G1 step 1: a worker stops in the robot's lane on the 5 m spine. The route is planned again with the worker's
+  // clearance in the map and passes beside it; no waiting for the long way, no creeping up. Baseline without the
+  // policy: 15 of 20 squeeze past at B5's margins; with Task 4 alone: 0 of 20 (the robot waits behind the worker)
+  const WorkerRun r = run_worker_goal("v2_worker_stops_in_lane_nav", 120.0);
+  EXPECT_TRUE(r.summary.at("reached").get<bool>());
+  const json & p = r.summary.at("worker_policy");
+  EXPECT_GE(p.at("passes_beside").get<long>(), 1);
+  EXPECT_EQ(p.at("detours").get<long>(), 0);
+  EXPECT_EQ(p.at("blocked_events").get<long>(), 0);
+  EXPECT_GE(r.summary.at("worker_stats").front().at("min_robot_m").get<double>(), 0.3);
+  EXPECT_EQ(r.summary.at("plant_contacts").get<long>(), 0);
+  EXPECT_EQ(r.count("failed"), 0);
+}
+
+TEST(Session, HallwayWorkerWhoLeavesResumes)
+{
+  // G1 step 2 and G2: the 2.0 m hallway leaves no room to pass. The robot waits; the worker leaves within the 10 s;
+  // the block lifts and the robot goes on by the short way: no detour, no "blocked"
+  const WorkerRun r = run_worker_goal("v2_worker_hallway_leaves_nav", 300.0);
+  EXPECT_TRUE(r.summary.at("reached").get<bool>());
+  const json & p = r.summary.at("worker_policy");
+  EXPECT_EQ(p.at("detours").get<long>(), 0);
+  EXPECT_EQ(p.at("blocked_events").get<long>(), 0);
+  EXPECT_GE(p.at("blocks").get<long>(), 1);  // it did wait for the worker
+  EXPECT_EQ(r.summary.at("plant_contacts").get<long>(), 0);
+  EXPECT_LT(r.summary.at("time_s").get<double>(), 140.0);  // the short way (the long one takes about 220 s)
+}
+
+TEST(Session, HallwayWorkerWhoStaysDetoursOrReportsBlocked)
+{
+  // G1 steps 3 and 4: the worker stays. After 10 s of waiting the robot takes the long way if the search finds it, or
+  // reports "blocked" and keeps the goal (either outcome is accepted; the results name the one found). Never a contact,
+  // never a failed goal, nothing before the 10 s
+  const WorkerRun r = run_worker_goal("v2_worker_hallway_stays_nav", 160.0);
+  const json & p = r.summary.at("worker_policy");
+  const long detours = p.at("detours").get<long>(), blocked = p.at("blocked_events").get<long>();
+  EXPECT_TRUE(detours >= 1 || blocked == 1) << p.dump();
+  EXPECT_EQ(r.count("failed"), 0);
+  EXPECT_EQ(r.count("blocked"), blocked);
+  EXPECT_EQ(r.summary.at("plant_contacts").get<long>(), 0);
+  const double first_block = p.at("first_block_s").get<double>();
+  if (blocked == 1) EXPECT_GE(r.first("blocked"), first_block + 10.0 - 0.05);
+  if (detours >= 1) EXPECT_GE(p.at("first_detour_s").get<double>(), first_block + 10.0 - 0.05);
+  EXPECT_GE(r.summary.at("worker_stats").front().at("min_robot_m").get<double>(), 0.3);
+}
+
+TEST(Session, WorkerOnTheGoalHoldsAndReportsBlocked)
+{
+  // Review Focus 3: the worker stops 0.3 m from the goal (the goal's footprint is in its clearance). No route ends
+  // there: the robot holds short, reports "blocked" once after the wait, and the goal is not failed; no other goal
+  // pose is invented
+  auto c = worker_cell(true);
+  c.auto_goal = false;
+  mmc::Session s(c);
+  s.reset("v2_worker_stops_in_lane_nav", "", std::nullopt, 1);  // the worker stops at (-12.25, 0)
+  s.set_goal({-11.7, 0.0, 0.0});
+  std::vector<json> events;
+  run_until(s, 70.0, events);
+  const json r = s.summary();
+  const auto count = [&](const std::string & name) {
+    return std::count_if(events.begin(), events.end(), [&](const json & e) { return e.at("event") == name; });
+  };
+  EXPECT_EQ(count("blocked"), 1);
+  EXPECT_EQ(count("failed"), 0);
+  EXPECT_EQ(count("goal_reached"), 0);
+  EXPECT_EQ(r.at("worker_policy").at("blocked_events").get<long>(), 1);
+  EXPECT_EQ(r.at("plant_contacts").get<long>(), 0);
+  EXPECT_TRUE(s.active());  // the goal lives on to its deadline
+  EXPECT_GE(r.at("worker_stats").front().at("min_robot_m").get<double>(), 0.3);
+  // a destination asked for where the worker now stands is refused like one inside any obstacle (the block is in
+  // the route map), and the goal that waits goes on waiting
+  s.set_goal({-11.7, 0.0, 0.0});
+  run_until(s, s.time() + 1.0, events);
+  EXPECT_EQ(count("goal_rejected"), 1);
+  EXPECT_EQ(count("goal_accepted"), 1);
+  EXPECT_TRUE(s.active());
+}
+
+TEST(Session, WorkerBlocksClearOnResetAndNewGoal)
+{
+  // Review Focus 4: no block outlives the run or the goal it was made for. A new goal starts the wait again: 6 s
+  // into the wait behind the hallway's worker the same destination is asked for again; 4 s later the first goal's 10 s
+  // are over, but neither the long way is taken nor "blocked" reported for the new goal yet. A reset empties the blocks
+  // and the worker layer of the route map
+  auto c = worker_cell(true);
+  c.auto_goal = false;
+  mmc::Session s(c);
+  s.reset("v2_worker_hallway_stays_nav", "", std::nullopt, 1);
+  const mobile_manipulator_navigation::Pose2 r4{7.825, 15.2, 1.570796};
+  s.set_goal(r4);
+  std::vector<json> events;
+  while (s.worker_blocks().empty() && s.time() < 100.0) run_until(s, s.time() + 0.5, events);
+  ASSERT_FALSE(s.worker_blocks().empty());
+  const double blocked_from = s.time();
+  run_until(s, blocked_from + 6.0, events);
+  s.set_goal(r4);
+  const double new_goal_at = s.time();
+  run_until(s, new_goal_at + 8.0, events);  // 14 s after the block began, 8 s into the new goal's wait
+  const auto count = [&](const std::string & name) {
+    return std::count_if(events.begin(), events.end(), [&](const json & e) { return e.at("event") == name; });
+  };
+  EXPECT_EQ(count("goal_accepted"), 2);
+  EXPECT_EQ(count("blocked"), 0);
+  EXPECT_EQ(s.summary().at("worker_policy").at("detours").get<long>(), 0);
+  EXPECT_FALSE(s.worker_blocks().empty());
+  s.reset("v2_open_yard_nav", "", std::nullopt, 1);
+  EXPECT_TRUE(s.worker_blocks().empty());
+  EXPECT_EQ(s.summary().at("worker_policy").at("blocks").get<long>(), 0);
 }

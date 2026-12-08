@@ -326,3 +326,47 @@ seeds 1-2, against the perception phase's control logs):
 Tests first for each piece; the two stepper tests found the plan-end behaviour. Reference logs EQUAL x3
 (`refcheck_t4`, `refcheck_t4b` after the checkpoint's fixes, `refcheck_t4c` and `refcheck_t4d` after the review's).
 Suites: perception 102 (1 skipped), medium 321, campaign 375 (18 skipped), the tools 478 (2 skipped); no failure.
+
+## Task 5: around a standing worker, wait, another route, "blocked", resume; checkpoint 2 (2026-12-08)
+
+### What was built
+
+- **The worker layer.** A standing worker in the robot's way becomes a block in the route map: its box grown by
+  0.4 m, marked occupied. The map is the perception's layer (or the plain map without one) plus these blocks. It goes
+  through the same path as a perceived obstacle: the robot's own cells are cleared, a route the block cuts is planned
+  again, the robot holds meanwhile.
+- **The ladder.** A new route that is at most 25 % and 5 m longer than what was left passes beside the worker and is
+  taken at once. A longer way round is held back until the worker has blocked the way for 10 s. A search that finds
+  no route does not fail the goal: the search runs again when the map changes or every 10 s, and after 10 s the goal
+  reports "blocked".
+- **"Blocked" is a report, not an end** (`GoalEventKind::Blocked`). The goal keeps its state and its deadline. A
+  robot held in front of a worker for 10 s with a route still tracked reports it too.
+- **Resume.** When the worker walks on (or is no longer reported) the block lifts, the map changes, and the route is
+  planned again from where the robot stands.
+- **Waiting is not a stall.** The stall detector does not count the time the robot waits for a worker; a goal that
+  waits for good ends by its deadline.
+- **A new goal** starts the wait again; a reset clears the blocks. A destination asked for inside a worker's block is
+  refused, like one inside any obstacle.
+- The summary's `worker_policy` gains: blocks made, routes they invalidated, routes taken beside a worker, long ways
+  round, searches without a route, "blocked" reports, and the time each first happened.
+
+### Smoke (seeds 1-2, both conditions, policy on), before the task's review
+
+| Cell | Given | Perceived |
+|---|---|---|
+| Stopped worker in the lane | reached in 41.7 and 42.5 s, passes beside at 0.72 and 0.79 m | reached in 42.3 and 43.2 s, beside at 0.75 and 0.76 m |
+| Hallway, the worker leaves | reached in 92.6 and 95.2 s; one block, no long way, no "blocked"; 0.65 m | reached in 93.7 and 93.3 s; the same; 0.67 m |
+| Hallway, the worker stays | "blocked" 10 s after the block (53 s); 30 searches without a route; the goal ends by its 480 s deadline; the robot waits 2.3 m away | the same |
+| Cut-in, the worker yields | reached in 40.8 s, the worker never held | reached in 40.5 s, the worker never held |
+| Crossing, late crossing | as at checkpoint 1 | as at checkpoint 1 |
+
+In the "stays" cell the long way through door B (38 m) exists, but the route search runs out of its iteration budget
+in these seeds, as it did in 18 of 20 baseline runs. "Blocked" is the outcome the design accepts for that case.
+
+### Problems and decisions
+
+| Problem | Cause | Resolution |
+|---|---|---|
+| A goal submitted where a worker stands was rejected, not queued behind the worker | The goal's validator reads the route map, which holds the block | Kept: a destination inside a worker's clearance is refused like one inside any obstacle; the goal already waiting goes on waiting |
+| A robot waiting behind a worker would have been ended as "stalled" after 45 s | The stall detector saw no progress | Waiting for a worker (a hold for one, or a blocked route) counts as no stall; the goal's deadline ends it |
+| A robot held in front of a worker with a route still tracked would never report "blocked" | The policy reports only when the search finds no route | A hold for a worker that lasts 10 s is reported too, once |

@@ -19,6 +19,7 @@ const char * goal_event_name(GoalEventKind kind)
     case GoalEventKind::Canceled: return "goal_canceled";
     case GoalEventKind::Reset: return "session_reset";
     case GoalEventKind::EnvironmentChanged: return "routing_environment_changed";
+    case GoalEventKind::Blocked: return "blocked";
   }
   return "goal_event";
 }

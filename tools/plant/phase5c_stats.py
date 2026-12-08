@@ -9,7 +9,9 @@ goals reached, the runs with a robot contact and, from the summary's worker_stat
 while the robot moved and those whose contacts all came while it stood still ("into a stopped robot": base speed under
 0.02 m/s and yaw rate under 0.05 rad/s); the runs in which a worker was held over 20 s (a deadlock); the workers' held
 time per run (the most held worker's, median and max); the smallest robot and panel distance to a worker over the runs
-and the median of the runs' median distance (ticks with the worker within 3 m); the median time of the reached runs.
+and the median of the runs' median distance (ticks with the worker within 3 m); the median time of the reached runs;
+from the summary's worker_policy (runs with the policy on), the runs that took a route beside a standing worker, the
+runs that took the long way round, the runs with a "blocked" report and the reports in all.
 Fisher's exact one-sided p that the new set reaches less often. Runs from before phase 5C (perception's kept sets) have
 no worker_stats: their contact split and distances are None.
 
@@ -48,6 +50,8 @@ def _side(runs):
 
     medians = [w["median_robot_m"] for w in stats if w.get("median_robot_m") is not None]
     held = [held_s(r) for r in read]
+    policy = [r["worker_policy"] for r in read if "worker_policy" in r]
+    on = len(policy) == len(read) and read
     moving = [any(w.get("contact_ticks_moving", 0) > 0 for w in r["worker_stats"]) for r in split]
     stopped = [not m and any(w.get("contact_ticks_stopped", 0) > 0 for w in r["worker_stats"])
                for r, m in zip(split, moving)]
@@ -65,6 +69,10 @@ def _side(runs):
         "min_panel_m": smallest("min_panel_m") if whole else None,
         "median_robot_m": statistics.median(medians) if whole and medians else None,
         "time": statistics.median(r["time_s"] for r in reached) if reached else None,
+        "pass_beside_runs": sum(p.get("passes_beside", 0) > 0 for p in policy) if on else None,
+        "detour_runs": sum(p.get("detours", 0) > 0 for p in policy) if on else None,
+        "blocked_runs": sum(p.get("blocked_events", 0) > 0 for p in policy) if on else None,
+        "blocked_events": sum(p.get("blocked_events", 0) for p in policy) if on else None,
     }
 
 
@@ -78,7 +86,8 @@ def rows(base_dir, new_dir):
                "time_base": b["time"], "time_new": n["time"]}
         for key in ("contact_runs", "contact_moving_runs", "contact_stopped_runs", "contact_unsplit_runs", "deadlock_runs",
                     "held_median_s",
-                    "held_max_s", "min_robot_m", "min_panel_m", "median_robot_m"):
+                    "held_max_s", "min_robot_m", "min_panel_m", "median_robot_m", "pass_beside_runs", "detour_runs",
+                    "blocked_runs", "blocked_events"):
             row[key] = n[key]
             row["base_" + key] = b[key]
         out.append(row)
@@ -108,8 +117,9 @@ def _n(value):
 
 def markdown(table):
     lines = ["| cell | reached base / new | p | contact runs (moving / stopped) base / new | deadlocks base / new | "
-             "held median / max (s) new | min robot / panel (m) new | median robot (m) new | time base / new (s) |",
-             "|---|---|---|---|---|---|---|---|---|"]
+             "held median / max (s) new | min robot / panel (m) new | median robot (m) new | time base / new (s) | "
+             "runs beside / long way / blocked (new) |",
+             "|---|---|---|---|---|---|---|---|---|---|"]
     for r in table:
         lines.append(
             f"| {r['cell']} | {r['base'][0]}/{r['base'][1]} / {r['new'][0]}/{r['new'][1]} | {_f(r['p'], 3)} | "
@@ -117,7 +127,8 @@ def markdown(table):
             f"{r['contact_runs']} ({_n(r['contact_moving_runs'])} / {_n(r['contact_stopped_runs'])}) | "
             f"{r['base_deadlock_runs']} / {r['deadlock_runs']} | {_f(r['held_median_s'], 1)} / {_f(r['held_max_s'], 1)} | "
             f"{_f(r['min_robot_m'], 3)} / {_f(r['min_panel_m'], 3)} | {_f(r['median_robot_m'])} | "
-            f"{_f(r['time_base'], 1)} / {_f(r['time_new'], 1)} |")
+            f"{_f(r['time_base'], 1)} / {_f(r['time_new'], 1)} | "
+            f"{_n(r['pass_beside_runs'])} / {_n(r['detour_runs'])} / {_n(r['blocked_runs'])} |")
     return "\n".join(lines)
 
 

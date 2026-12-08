@@ -362,6 +362,8 @@ public:
   // Perception checkpoint 2: the stop check (null without it); its map is B5's of the last checked cycle
   const mobile_manipulator_mpc::StopCheck * stop_check() const { return stop_check_.get(); }
 
+  // Phase 5C Task 5: the standing workers that block the route now (each: the worker's box grown by the clearance).
+  const std::vector<RouteBlock> & worker_blocks() const { return worker_blocks_; }
 private:
   // The parsed fork settings (ForkConfig::set) and the fork's record
   struct ForkSettings
@@ -526,6 +528,27 @@ private:
   long worker_hold_cycles_ = 0;       // cycles held inside a walking worker's strip
   long worker_plan_cycles_ = 0;       // cycles the policy ran
   long worker_still_cycles_ = 0;      // ... of them, with a worker standing
+  // Phase 5C Task 5 (design D2): the standing workers in the way, as blocks of the route map (the worker layer). The
+  // route map's observed layer is the perception's (or, without one, the map's own) with the blocks' cells Occupied
+  // (composed_route_layer), applied through apply_route_layer: a tracked route it blocks is re-planned, a search
+  // starts on the new map, the robot's own cells are cleared, as for a perceived obstacle.
+  std::vector<RouteBlock> worker_blocks_;
+  std::vector<mobile_manipulator_routing::Cell> base_observed_, perception_layer_;  // the map's own; the feed's latest
+  bool worker_layer_dirty_ = false;     // the blocks changed: the layer is composed and applied again this tick
+  bool worker_blocked_pending_ = false; // the policy (or a long worker hold) asks for a "blocked" report
+  double blocked_remainder_m_ = std::numeric_limits<double>::infinity();  // left of the route a block invalidated
+  // a search that found nothing with a block in the map: not started again before this time on the same map revision
+  double worker_search_retry_at_ = -std::numeric_limits<double>::infinity();
+  std::uint64_t worker_search_failed_revision_ = 0;
+  double worker_hold_since_ = std::numeric_limits<double>::quiet_NaN();  // the running worker hold's first cycle
+  bool worker_hold_reported_ = false;
+  long worker_block_count_ = 0, worker_replans_ = 0, worker_passes_beside_ = 0, worker_detours_ = 0,
+       worker_blocked_events_ = 0, worker_no_route_ = 0;
+  double first_block_s_ = std::numeric_limits<double>::quiet_NaN(), first_blocked_s_ = first_block_s_,
+         first_detour_s_ = first_block_s_;
+  std::vector<mobile_manipulator_routing::Cell> composed_route_layer() const;
+  // A search ended without a route while a worker's block is in the map: the goal is not failed (true); else false.
+  bool worker_keeps_goal(const std::string & why);
   void plan_for_workers(double t, mobile_manipulator_medium::ClosedLoopStepper & stepper);
   std::vector<WorkerStat> worker_stats_;
   double worker_stats_t_ = std::numeric_limits<double>::quiet_NaN();  // the last tick accumulated

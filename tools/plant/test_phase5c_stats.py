@@ -92,3 +92,23 @@ def test_report_contacts_does_not_gate_them(tmp_path):
     assert p5.gate(rows, contacts=False) == []
     assert p5.main(["table", "--base", str(base), "--new", str(new), "--gate"]) == 1
     assert p5.main(["table", "--base", str(base), "--new", str(new), "--gate", "--report-contacts"]) == 0
+
+
+def test_table_counts_the_policys_outcomes(tmp_path):
+    # Task 5: per cell, the runs that passed beside a worker, took the long way, and reported "blocked" (new side)
+    base, new = tmp_path / "base", tmp_path / "new"
+    write(base, "c-s1", "c", True)
+    for seed, policy in enumerate([{"passes_beside": 1, "detours": 0, "blocked_events": 0, "blocks": 1},
+                                   {"passes_beside": 0, "detours": 1, "blocked_events": 0, "blocks": 1},
+                                   {"passes_beside": 0, "detours": 0, "blocked_events": 2, "blocks": 1},
+                                   {"passes_beside": 2, "detours": 0, "blocked_events": 1, "blocks": 2}], start=1):
+        write(new, f"c-s{seed}", "c", True)
+        path = new / f"c-s{seed}" / "summary.json"
+        summary = json.loads(path.read_text())
+        summary["worker_policy"] = {"on": True, **policy}
+        path.write_text(json.dumps(summary))
+    row = p5.rows(base, new)[0]
+    assert row["pass_beside_runs"] == 2 and row["detour_runs"] == 1 and row["blocked_runs"] == 2
+    assert row["blocked_events"] == 3
+    assert row["base_pass_beside_runs"] is None  # the baseline ran without the policy
+    assert "beside" in p5.markdown([row])

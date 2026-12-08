@@ -37,7 +37,8 @@ const char * to_string(GoalAction action);
 enum class GoalEventKind
 {
   Queued, Accepted, Rejected, Superseded, ReplanRequested, RouteAccepted,
-  Reached, Failed, TimedOut, Canceled, Reset, EnvironmentChanged
+  Reached, Failed, TimedOut, Canceled, Reset, EnvironmentChanged,
+  Blocked  // phase 5C: a worker stands in the way and no route is taken (a report: the goal stays as it is)
 };
 
 struct GoalRecord
@@ -141,6 +142,9 @@ public:
   GoalAcknowledgement fail_search(const mobile_manipulator_routing::Revisions & token, std::string reason);
   GoalAcknowledgement note_reached(std::uint64_t goal_id);
   GoalAcknowledgement note_failed(std::uint64_t goal_id, std::string reason);
+  // Phase 5C Task 5 (design D2): reports the active goal blocked (a Blocked event). Not an end: the goal keeps its
+  // state (Planning or Tracking) and its deadline. Stale for a goal that is not the active one.
+  GoalAcknowledgement note_blocked(std::uint64_t goal_id, std::string reason);
   GoalAcknowledgement reset(double now = 0.0, GoalEnvironment environment = {});
 
   std::vector<GoalEvent> take_events(std::size_t maximum = std::numeric_limits<std::size_t>::max());

@@ -461,6 +461,17 @@ GoalAcknowledgement GoalManager::note_failed(std::uint64_t goal_id, std::string 
   return impl_->finish(GoalState::Failed,GoalEventKind::Failed,reason.empty() ? "execution failed" : std::move(reason));
 }
 
+GoalAcknowledgement GoalManager::note_blocked(std::uint64_t goal_id, std::string reason)
+{
+  auto & state = *impl_;
+  if (!state.active() || state.current->search_token.goal != goal_id)
+    return state.answer(GoalAction::Stale,"goal is not current");
+  if (!state.room(1)) return state.answer(GoalAction::Backpressure,"drain the journal first");
+  // a report: the goal's state, route and deadline stay as they are
+  state.append(GoalEventKind::Blocked,state.current,reason.empty() ? "blocked by a worker" : std::move(reason));
+  return state.answer(GoalAction::Applied);
+}
+
 GoalAcknowledgement GoalManager::reset(double now, GoalEnvironment environment)
 {
   auto & state = *impl_;

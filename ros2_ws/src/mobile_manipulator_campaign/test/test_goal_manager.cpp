@@ -568,3 +568,32 @@ TEST(GoalManager, CancelReleasesScheduledReceipts)
   ASSERT_TRUE(manager.advance(61.0).complete);
   EXPECT_EQ(manager.scheduled_count(),0u);
 }
+
+// Phase 5C Task 5 (design D2): "blocked" is a report, not an end. The goal keeps its state and its deadline; a worker
+// who leaves later still lets the robot finish. Mutant: blocked ends the goal like a failure
+TEST(GoalManager, BlockedIsNotTerminal)
+{
+  campaign::GoalManager manager;
+  ASSERT_EQ(manager.submit(request(1)).action,campaign::GoalAction::Accepted);
+  const auto goal = manager.current()->search_token.goal;
+  manager.take_events();
+  const auto ack = manager.note_blocked(goal,"a worker stands in the way");
+  EXPECT_EQ(ack.action,campaign::GoalAction::Applied);
+  EXPECT_TRUE(manager.active());
+  EXPECT_EQ(manager.current()->state,campaign::GoalState::Planning);
+  EXPECT_TRUE(manager.pending_search().has_value());  // it still searches
+  const auto events = manager.take_events();
+  ASSERT_EQ(events.size(),1u);
+  EXPECT_EQ(events.front().kind,campaign::GoalEventKind::Blocked);
+  EXPECT_EQ(events.front().reason,"a worker stands in the way");
+  ASSERT_TRUE(events.front().goal.has_value());
+  EXPECT_EQ(events.front().goal->search_token.goal,goal);
+  // the route found later is accepted, and the goal can still be reached
+  ASSERT_EQ(manager.accept_route(*manager.pending_search()).action,campaign::GoalAction::Applied);
+  EXPECT_EQ(manager.current()->state,campaign::GoalState::Tracking);
+  EXPECT_EQ(manager.note_blocked(goal,"again").action,campaign::GoalAction::Applied);  // while tracking too
+  EXPECT_EQ(manager.note_reached(goal).action,campaign::GoalAction::Applied);
+  // not for a goal that is not current, nor one that has ended
+  EXPECT_EQ(manager.note_blocked(goal + 7,"other").action,campaign::GoalAction::Stale);
+  EXPECT_EQ(manager.note_blocked(goal,"ended").action,campaign::GoalAction::Stale);
+}
