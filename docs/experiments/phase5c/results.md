@@ -212,3 +212,81 @@ it can sit up to 0.3 m from the worker's present place. F2 plans against the wor
 Verification: `test_worker_policy` 21 tests (the plan's eleven, the route band and its degenerate routes, a worker
 found standing, a block that stays whatever the route, the review's seven); campaign suite 365 (18 skipped) at the
 task's commit, no failure.
+
+## Task 4: F2 keeps people first; checkpoint 1 (2026-12-08)
+
+### What was built
+
+- **Reserved boxes.** For a walking worker F2 keeps three boxes clear: the strip the worker sweeps in the next 3 s if
+  it walks on, the worker's box where it is (it stops), and the strip 1 s behind it (it turns back). For a standing
+  worker: its box. Each is grown so that F2's arm and panel rows keep 0.4 m from the worker and the base 0.47 m.
+- **F2's own world.** F2 plans in a copy of the world with these boxes added. B5, the stop check and the arm hold keep
+  the real world and their margins.
+- **Too late to stop short.** While the robot is inside a walking worker's strip, the stepper refuses B5's commands
+  and brakes at the limits, as for a refusal of the stop check. The strip is left out of F2's world, so no plan turns
+  infeasible because of it.
+- **Close to a standing worker.** A robot a few centimetres inside a standing worker's clearance (tracking error
+  while passing) plans on; deeper, with the worker ahead, it holds; with the worker behind, it drives on.
+- **Slow pass.** The planner's seeds drive at half speed within 1 m of a standing worker.
+- **The switch.** `plant_campaign --worker-policy` (or `workers.policy` in the medium config). The policy runs every
+  control cycle. Off: nothing is called.
+
+### Checkpoint 1 (`c1b_given`, `c1b_perc`; policy on; 120 runs each)
+
+Baselines: the policy-off runs of Task 1 (`b_given`, `b_perc`) for the cut-in and the walk-in, the perception phase's
+last runs for the others. "Stopped" and "moving" contacts as defined at the top.
+
+| Cell | Condition | Reached, before / now | Contact runs now (moving / stopped) | Deadlock runs, before / now | Smallest robot / panel distance now (m) | Median time, before / now (s) |
+|---|---|---:|---:|---:|---:|---:|
+| Crossing | given | 20/20 / 20/20 | 0 | 0 / 0 | 0.964 / 0.964 | 37.0 / 40.1 |
+| Crossing | perceived | 20/20 / 20/20 | 0 | 0 / 0 | 0.832 / 0.832 | 37.1 / 40.1 |
+| Late crossing | given | 20/20 / 20/20 | 0 | 0 / 0 | 0.392 / 0.392 | 39.8 / 44.2 |
+| Late crossing | perceived | 20/20 / 20/20 | 0 | 0 / 0 | 0.555 / 0.555 | 40.9 / 43.9 |
+| Stopped worker in the lane | given | 15/20 / 0/20 | 0 | 0 / 0 | 0.434 / 0.434 | 51.6 / - |
+| Stopped worker in the lane | perceived | 14/20 / 0/20 | 0 | 0 / 0 | 0.436 / 0.436 | 50.5 / - |
+| Cut-in, the worker yields | given | 0/20 / 20/20 | 0 | 20 / 0 | 0.177 / 0.363 | - / 40.8 |
+| Cut-in, the worker yields | perceived | 20/20 / 14/20 | 0 | 0 / 6 | 0.099 / 0.099 | 36.7 / 40.7 |
+| Cut-in, the worker does not yield (stress) | given | 20/20 / 20/20 | 0 | 0 / 0 | 0.177 / 0.363 | 38.2 / 40.8 |
+| Cut-in, the worker does not yield (stress) | perceived | 20/20 / 20/20 | 6 (6 / 0); before 20 | 0 / 0 | -0.038 / -0.038 | 38.1 / 40.8 |
+| Walk-in (no yield) | given | 20/20 / 20/20 | 20 (0 / 20); before 20 (20 / 0) | 0 / 0 | -0.038 / 0.231 | 40.9 / 42.1 |
+| Walk-in (no yield) | perceived | 20/20 / 20/20 | 20 (20 / 0); before 20 (20 / 0) | 0 / 0 | -0.039 / -0.035 | 41.2 / 42.8 |
+
+Against the design's "done when" lines for this checkpoint:
+
+- **Cut-in, the worker gives way, given: met.** No deadlock in 20 of 20 (before: 20 of 20). The robot stops short, the
+  worker walks on and is never held, the run reaches.
+- **Cut-in, the worker does not give way, given: met.** Still no contact run.
+- **Walk-in: met in the given condition.** No contact while the robot moves (before: every run). In all 20 runs the
+  worker walks into the robot after it has stopped; these are counted and reported. In the perceived condition the
+  robot learns of the worker later and is still braking when it is touched (20 runs, as before): reported.
+- **Crossing and late crossing: success as today** (20 of 20 in both conditions). The people-first wait and the slow
+  pass cost 3.0 to 4.4 s of the run's median time; the panel stays 0.83 to 0.96 m from the crossing worker.
+- **Stopped worker in the lane: not met yet, as expected.** The robot waits 0.43 m from the worker and never passes:
+  the route is re-planned around a standing worker only in Task 5. Before, 14 to 15 of 20 runs squeezed past at B5's
+  margins.
+- **Perceived cut-in with a worker who gives way: reported, not gated** (design G8). No contact, but 6 of 20 runs end
+  in a standstill: the worker stopped 0.1 m in front of the robot, the robot does not creep past (G8), and neither
+  moves until the run ends. Without the policy all 20 reached, by creeping past the worker at 0.03 m. Task 5 turns the
+  standstill into a "blocked" report.
+- **Perceived cut-in with a worker who does not give way:** contact runs fall from 20 of 20 to 6 of 20.
+
+Controls, policy off: 12 runs of the earlier worker cells in each condition (`ctl_t4b`, `ctl_t4b_perc`), 12 of 12
+frame-equal to the perception phase's logs in both.
+
+### Problems and decisions
+
+| Problem | Cause | Resolution |
+|---|---|---|
+| A short F2 stop plan did not stop a moving robot (it rolled 1.3 m in 5 s while F2 planned a stop every cycle) | B5 reads the end of a medium plan as "continue on the route at cruise" | "Stop as soon as it can" is a hold in the stepper (the command refused, the braking hold sent), not an F2 plan |
+| First checkpoint run: the robot crept to 0.05 m of a worker standing in its lane | The same reading of a plan's end: inching past the end of a plan that stops at a reserved box, B5 drove on into the box, which only F2 knows; and a box shrunk to wherever the robot was gave way every cycle | The stepper holds when the robot reaches the end of a followed plan that ends at a reserved box; a stop box gives way by at most 5 cm; deeper, with the worker ahead, the robot holds. Now 0.43 m |
+| First checkpoint run: the perceived cut-in fell from 20/20 to 3/20, with 12 contact runs | A worker known standing who steps off was unknown to the planners until its track was born (about 1 s), or for 2 s if it stopped again; the robot, passing more slowly and shifted aside, scraped it with the panel | Perception keeps exporting that worker at the place it is seen until its track is born. Now 14/20 and no contact |
+| The seeds' speed share is the only place the slow pass acts (the plan's cost reference does not use it) | By design of the speed schedule | Kept; its effect is not measured apart from the people-first wait. Tuning is left to checkpoint 2 |
+
+The first checkpoint run (`c1_given`, `c1_perc`) is superseded by the rerun above; its numbers are in the two rows
+that describe it.
+
+### Verification
+
+Tests first for each piece; the two stepper tests found the plan-end behaviour. Reference logs EQUAL x3
+(`refcheck_t4`, and `refcheck_t4b` after the fixes). Suites: perception 102 (1 skipped), medium 320, campaign 375 (18
+skipped), the tools 478 (2 skipped); no failure.
