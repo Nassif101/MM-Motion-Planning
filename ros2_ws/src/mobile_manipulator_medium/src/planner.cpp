@@ -517,7 +517,6 @@ FittedReservations fit_reservations(const MediumProblem & problem, const mmm::St
                                     double grown_m, double now)
 {
   constexpr double kClearM = 0.005;  // the start is left this clear of a shrunk box (F2 calls 1 mm of slack infeasible)
-  constexpr double kToleranceM = 0.05;  // this deep in a stop box is tracking error; deeper, towards the worker: hold
   const auto ends_with = [](const std::string & name, const char * suffix) {
     const std::string tail(suffix);
     return name.size() >= tail.size() && name.compare(name.size() - tail.size(), tail.size(), tail) == 0;
@@ -537,7 +536,7 @@ FittedReservations fit_reservations(const MediumProblem & problem, const mmm::St
     // (a worker stopped close to the robot, or the tolerance is used up): F2 gets the worker's own box, or the box
     // would give way a little more every cycle; the box as given is listed as deep, and the stepper refuses the
     // commands that would bring the robot closer to it (the Task 4 review: not every command).
-    const bool deep = depth > kToleranceM;
+    const bool deep = depth > kDeepToleranceM;
     if (deep) out.deep.push_back(box);
     const double shrink = deep ? std::max(0.0, grown_m) : std::clamp(depth + kClearM, 0.0, std::max(0.0, grown_m));
     box.size.x() = std::max(0.0, box.size.x() - 2.0 * shrink);

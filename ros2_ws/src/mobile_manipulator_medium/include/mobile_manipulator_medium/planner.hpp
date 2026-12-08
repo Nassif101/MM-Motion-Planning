@@ -163,6 +163,7 @@ std::vector<Eigen::Vector3d> paced_route(const mmm::Route & route, double s0, do
 //   by `grown_m`) for F2, and listed in `deep` as given: the stepper refuses the commands that would bring the robot
 //   closer to it (G8: it does not creep up to a worker who stopped in front of it) and lets the others through (a
 //   turn away, driving on past a worker beside or behind it).
+constexpr double kDeepToleranceM = 0.05;  // this far inside a stop box is tracking error; deeper is "deep"
 struct FittedReservations
 {
   std::vector<mmm::ObstacleBox> boxes;

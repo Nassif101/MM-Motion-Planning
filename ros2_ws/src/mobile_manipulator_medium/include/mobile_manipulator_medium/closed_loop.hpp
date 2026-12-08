@@ -208,9 +208,10 @@ public:
   // hold keep the stepper's own world. The stepper refuses B5's command and sends the braking hold, as for a refusal
   // of the command guard (status Blocked), while the robot is inside a walking worker's strip (too late to stop
   // short of it, G3) and for kWorkerHoldS after; when it has reached the end of a plan that stops at a reserved box;
-  // and, deep inside the clearance of a standing worker (G8), for every command that would bring it closer to that
-  // worker or drive forward while the worker is still to be passed (the others pass: a turn away, driving on from a
-  // worker level with the robot's side or behind it). nullopt (the default): as before.
+  // and, deep inside the clearance of a standing worker (G8) or within kWorkerHoldS of it, for every command that
+  // would bring it closer to that worker or drive forward while the worker is still to be passed (the others pass:
+  // a turn away, driving on from a worker level with the robot's side or behind it). Such a hold's arm stop is
+  // checked with the workers' stop boxes in the world. nullopt (the default): as before.
   void set_worker_inputs(std::optional<WorkerPlanInputs> inputs);
   // The route B5 follows now (the given one, then each re-plan's).
   const mmm::Route & route() const { return active_; }
@@ -257,6 +258,11 @@ private:
   {
     Eigen::Vector2d at, direction;
   };
+  // The stop boxes the robot was deep inside within kWorkerHoldS, as last seen deep, and until when each counts (the
+  // second review: a box that is not deep for a cycle must not release B5 at full command); the stop boxes as fitted
+  // this cycle, for the world a worker hold's arm stop is checked in.
+  std::map<std::string, std::pair<mmm::ObstacleBox, double>> deep_latched_;
+  std::vector<mmm::ObstacleBox> hold_boxes_;
   std::map<uint64_t, PlanStop> worker_plan_stops_;
   std::optional<PlanStop> followed_stop_;
   ClosedLoopOptions o_;

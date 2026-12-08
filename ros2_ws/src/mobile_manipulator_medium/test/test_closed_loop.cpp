@@ -621,8 +621,115 @@ TEST(ClosedLoop, DeepInAWorkersClearanceOnlyComingCloserIsRefused)
   // the robot (G8): refused. Mutant: only commands that come closer refused (6 contact runs of 20 in the perceived
   // cut-in)
   EXPECT_LT(drive(reserved_box("reserve/front_side/stop", 0.2, 1.4, 0.56, 1.76), 500), 0.05);
+  // the second review's I1: a worker 0.1 m beside the panel (its clearance 0.25 m into the panel's side), its centre
+  // 0.2 m ahead of the robot's: a robot length straight on is less deep at its end (the overlap left along the track
+  // is then the smaller one), but the robot has slid past the worker at arm's length by then: refused. Mutant:
+  // "less deep at the end" as leaving
+  EXPECT_LT(drive(reserved_box("reserve/half_ahead/stop", -0.4, 0.8, 0.35, 1.55), 500), 0.05);
   EXPECT_GT(drive(reserved_box("reserve/beside/stop", -0.59, 0.61, 0.56, 1.76), 600), 1.0);  // level with its side
   EXPECT_GT(drive(reserved_box("reserve/behind/stop", -1.68, -0.48, -0.6, 0.6), 600), 1.0);  // behind it
+}
+
+TEST(ClosedLoop, DeepInAWorkersClearanceOnlyATurnThatComesNoCloserPasses)
+{
+  // the second review: the "comes closer" rule on its own (a turn on the spot is no driving forward). A worker stopped
+  // at the robot's front left corner: the panel's corner is 0.12 m inside its clearance from the front and 0.15 m from
+  // the side. A turn to the right pushes that corner forward, deeper in: refused, the robot keeps its heading. A turn
+  // to the left pulls it back out: it passes, for as long as no other part of the robot comes closer (how a re-route
+  // away from a worker can start). A worker straight in front is met by a front corner in a turn either way: both
+  // refused. Mutant: no "closer" check (every turn goes through)
+  const mmm::State start = state(0.0, 0.0, 0.0, pose("carry"));
+  const auto turn = [&](const mmm::ObstacleBox & box, double goal_yaw) {
+    Rig rig(mmd::load_medium_config(share("mobile_manipulator_medium") + "/config/medium.yaml"));
+    rig.medium->set_solve_cap_s(10.0);
+    mmd::ClosedLoopOptions o;
+    o.timeout_s = 60.0;
+    o.fixed_latency_s = 0.14;
+    mmm::KinematicClosedLoop plant(start, rig.medium->problem().limits().breakaway);
+    mmd::ClosedLoopStepper stepper(*rig.b5, *rig.medium, rig.b5_config, rig.posture, mmm::Route::stationary(Eigen::Vector2d(0.0, 0.0), goal_yaw),
+                                   {0.0, 0.0, goal_yaw}, plant, mmm::World{}, primitives(), o);
+    EXPECT_GT(rig.medium->problem().margin_violation(start, box, 0.0), mmd::kDeepToleranceM) << box.name;
+    mmd::WorkerPlanInputs inputs;
+    inputs.reserved = {box};
+    inputs.grown_m = 0.35;
+    stepper.set_worker_inputs(inputs);
+    for (int k = 0; k < 750 && stepper.step(); ++k) {  // 15 s
+    }
+    return plant.state()(2);
+  };
+  const mmm::ObstacleBox corner = reserved_box("reserve/front_left/stop", 0.40, 1.6, 0.45, 1.65);
+  EXPECT_LT(std::abs(turn(corner, -M_PI / 2)), 0.05);
+  EXPECT_GT(turn(corner, M_PI / 2), 0.3);
+  const mmm::ObstacleBox front = reserved_box("reserve/front/stop", 0.48, 1.68, -0.6, 0.6);
+  EXPECT_LT(std::abs(turn(front, M_PI / 2)), 0.05);
+  EXPECT_LT(std::abs(turn(front, -M_PI / 2)), 0.05);
+}
+
+TEST(ClosedLoop, ADeepBoxThatFlickersStillHolds)
+{
+  // the second review's I2: the worker's box reported for three cycles in twenty-five (a detection that comes and goes):
+  // the refusal is kept for half a second after the box was last deep, so the robot does not start at full command
+  // in the gaps. Mutant: judged on this cycle's boxes alone (it creeps on, a cycle at a time)
+  const mmm::Route route = straight_route(0.0, 8.0);
+  const mmm::State start = state(0.0, 0.0, 0.0, pose("carry"));
+  Rig rig(mmd::load_medium_config(share("mobile_manipulator_medium") + "/config/medium.yaml"));
+  rig.medium->set_solve_cap_s(10.0);
+  mmd::ClosedLoopOptions o;
+  o.timeout_s = 120.0;
+  o.fixed_latency_s = 0.14;
+  mmm::KinematicClosedLoop plant(start, rig.medium->problem().limits().breakaway);
+  mmd::ClosedLoopStepper stepper(*rig.b5, *rig.medium, rig.b5_config, rig.posture, route, {8.0, 0.0, 0.0}, plant, mmm::World{},
+                                 primitives(), o);
+  mmd::WorkerPlanInputs with, without;
+  with.reserved = {reserved_box("reserve/front/stop", 0.48, 1.68, -0.6, 0.6)};
+  with.grown_m = without.grown_m = 0.35;
+  for (int k = 0; k < 500; ++k) {  // 10 s: reported for 3 cycles, missing for 0.44 s, again and again
+    stepper.set_worker_inputs(k % 25 < 3 ? with : without);
+    ASSERT_TRUE(stepper.step());
+  }
+  EXPECT_LT(plant.state()(0), 0.05);
+}
+
+TEST(ClosedLoop, AWorkerHoldsArmStopKnowsTheWorkersBox)
+{
+  // the second review's I3: the hold's arm stop is checked against the world the plant is given (safe_arm_hold; the
+  // realistic arm path reads the same world). During a hold for a worker that world carries the worker's box, so
+  // the stopping arm does not swing the panel into a worker only F2 knows; B5's world never keeps it. Mutant: the
+  // hold sent with the stepper's own world
+  struct Watching : mmm::KinematicClosedLoop
+  {
+    using mmm::KinematicClosedLoop::KinematicClosedLoop;
+    const mmm::World * world = nullptr;
+    int held = 0, held_with_box = 0;
+    void update_world(mmm::World & w, double) override { world = &w; }
+    void step(const mmm::Control & command, const mmm::CycleOutput & cycle, double t, double dt) override
+    {
+      if (cycle.status == mmm::CycleStatus::Blocked && world != nullptr) {
+        ++held;
+        const auto movers = world->movers_at(0.0, t);
+        held_with_box += std::any_of(movers.begin(), movers.end(), [](const mmm::ObstacleBox & b) { return b.name == "reserve/front/stop"; });
+      }
+      mmm::KinematicClosedLoop::step(command, cycle, t, dt);
+    }
+  };
+  const mmm::Route route = straight_route(0.0, 8.0);
+  const mmm::State start = state(0.0, 0.0, 0.0, pose("carry"));
+  Rig rig(mmd::load_medium_config(share("mobile_manipulator_medium") + "/config/medium.yaml"));
+  rig.medium->set_solve_cap_s(10.0);
+  mmd::ClosedLoopOptions o;
+  o.timeout_s = 120.0;
+  o.fixed_latency_s = 0.14;
+  Watching plant(start, rig.medium->problem().limits().breakaway);
+  mmd::ClosedLoopStepper stepper(*rig.b5, *rig.medium, rig.b5_config, rig.posture, route, {8.0, 0.0, 0.0}, plant, mmm::World{},
+                                 primitives(), o);
+  mmd::WorkerPlanInputs inputs;
+  inputs.reserved = {reserved_box("reserve/front/stop", 0.48, 1.68, -0.6, 0.6)};
+  inputs.grown_m = 0.35;
+  stepper.set_worker_inputs(inputs);
+  for (int k = 0; k < 150; ++k) ASSERT_TRUE(stepper.step());
+  EXPECT_GT(plant.held, 100);
+  EXPECT_EQ(plant.held_with_box, plant.held);
+  EXPECT_TRUE(stepper.world().movers_at(0.0, stepper.time()).empty());  // B5's world: without it again
 }
 
 TEST(ClosedLoop, StepperContinuesFromItsStartTime)
