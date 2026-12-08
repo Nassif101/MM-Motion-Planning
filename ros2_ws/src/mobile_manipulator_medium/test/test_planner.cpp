@@ -153,22 +153,18 @@ TEST(Planner, FitReservationsDropsAStripAndShrinksAStopBox)
   EXPECT_LE(p.margin_violation(x, shrunk.boxes.front(), 0.0), 0.0);
   EXPECT_NEAR(stop.size.x() - shrunk.boxes.front().size.x(), 2.0 * (depth + 0.005), 1e-9);
   EXPECT_NEAR(stop.size.y() - shrunk.boxes.front().size.y(), 2.0 * (depth + 0.005), 1e-9);
-  // deeper than that with the worker ahead (it stopped in front of the robot, or the robot crept up on it): the robot
-  // holds; the box goes back to the worker's own. Mutant (checkpoint 1's finding): shrunk to wherever the robot is,
-  // every cycle: the robot creeps up to the worker a few millimetres at a time
-  const auto ahead = mmd::fit_reservations(p, x, {reserved_box("reserve/w/stop", 0.46, 2.0, -0.6, 0.6)}, 0.35, 0.0);
-  EXPECT_TRUE(ahead.stop);
-  ASSERT_EQ(ahead.boxes.size(), 1u);
-  EXPECT_NEAR(ahead.boxes.front().size.x(), 1.54 - 0.7, 1e-9);
-  // as deep, with the worker behind the robot's centre (it stopped beside the rear): driving on moves away from it,
-  // no hold
-  const mmm::State turned = state(0.0, 0.0, M_PI, pose("carry"));
-  const mmm::ObstacleBox rear = reserved_box("reserve/w/stop", 0.20, 2.0, -0.6, 0.6);
-  ASSERT_GT(p.margin_violation(turned, rear, 0.0), 0.05);
-  const auto behind = mmd::fit_reservations(p, turned, {rear}, 0.35, 0.0);
-  EXPECT_FALSE(behind.stop);
-  ASSERT_EQ(behind.boxes.size(), 1u);
-  EXPECT_NEAR(behind.boxes.front().size.x(), 1.8 - 0.7, 1e-9);  // deeper than the clearance: the worker's own box
+  // deeper than that (a worker stopped close to the robot, or the tolerance is used up): the box goes back to the
+  // worker's own, and the original is listed as `deep`: the stepper then refuses the commands that would bring the
+  // robot closer to it (the Task 4 review: not every command, and whatever side the worker is on)
+  const mmm::ObstacleBox close = reserved_box("reserve/w/stop", 0.46, 2.0, -0.6, 0.6);
+  const auto deep = mmd::fit_reservations(p, x, {close}, 0.35, 0.0);
+  EXPECT_FALSE(deep.stop);
+  ASSERT_EQ(deep.boxes.size(), 1u);
+  EXPECT_NEAR(deep.boxes.front().size.x(), 1.54 - 0.7, 1e-9);
+  ASSERT_EQ(deep.deep.size(), 1u);
+  EXPECT_NEAR(deep.deep.front().size.x(), 1.54, 1e-9);  // as given: what the robot must not come closer to
+  EXPECT_TRUE(shrunk.deep.empty());
+  EXPECT_TRUE(clear.deep.empty());
 }
 
 TEST(Planner, SampleTimesIncreaseAndMatchTheTrajectory)

@@ -80,19 +80,35 @@ void ClosedLoopStepper::set_worker_inputs(std::optional<WorkerPlanInputs> inputs
   worker_inputs_ = std::move(inputs);
 }
 
-bool ClosedLoopStepper::worker_hold(double t)
+bool ClosedLoopStepper::worker_hold(double t, const mmm::Control & command)
 {
   // phase 5C Task 4 (G3): in a walking worker's path there is no stopping short any more: stop as soon as it can.
   // Kept kWorkerHoldS after the last cycle inside, so a strip whose edge wavers does not make the robot start and stop.
   constexpr double kWorkerHoldS = 0.5;
   if (!worker_inputs_) return false;
-  if (fit_reservations(medium_.problem(), plant_.state(), worker_inputs_->reserved, worker_inputs_->grown_m, t).stop)
-    worker_hold_until_ = t + kWorkerHoldS;
+  const mmm::State & x = plant_.state();
+  const FittedReservations fitted = fit_reservations(medium_.problem(), x, worker_inputs_->reserved, worker_inputs_->grown_m, t);
+  if (fitted.stop) worker_hold_until_ = t + kWorkerHoldS;
   // at (within 2 cm of) or past the end of a followed plan that stops at a reserved box: B5 would drive on from there
   constexpr double kPlanEndM = 0.02;
   const bool at_plan_stop =
-    followed_stop_ && (plant_.state().head<2>() - followed_stop_->at).dot(followed_stop_->direction) > -kPlanEndM;
-  return at_plan_stop || t < worker_hold_until_ - 1e-9;
+    followed_stop_ && (x.head<2>() - followed_stop_->at).dot(followed_stop_->direction) > -kPlanEndM;
+  // deep inside a standing worker's clearance (G8, the Task 4 review's I1): a command that would bring the robot
+  // closer to the worker is refused, any other passes. Judged on the command held for kLookS (one cycle's motion is
+  // below the distance's resolution): the base on its arc, the joints at their rates.
+  constexpr double kLookS = 0.5, kCloserM = 1e-3;
+  bool closer = false;
+  if (!fitted.deep.empty()) {
+    mmm::State ahead = x;
+    const double yaw_mid = x(2) + 0.5 * command(1) * kLookS;
+    ahead(0) += command(0) * std::cos(yaw_mid) * kLookS;
+    ahead(1) += command(0) * std::sin(yaw_mid) * kLookS;
+    ahead(2) += command(1) * kLookS;
+    ahead.tail<6>() += command.tail<6>() * kLookS;
+    for (const mmm::ObstacleBox & box : fitted.deep)
+      closer = closer || medium_.problem().margin_violation(ahead, box, t) > medium_.problem().margin_violation(x, box, t) + kCloserM;
+  }
+  return at_plan_stop || closer || t < worker_hold_until_ - 1e-9;
 }
 
 bool ClosedLoopStepper::step()
@@ -196,7 +212,8 @@ bool ClosedLoopStepper::step()
       // phase 5C Task 4: the plan B5 follows now, and whether it stops at a reserved box (older plans' entries go)
       const auto stop = worker_plan_stops_.find(d.plan_id);
       followed_stop_ = stop != worker_plan_stops_.end() ? std::optional<PlanStop>(stop->second) : std::nullopt;
-      worker_plan_stops_.erase(worker_plan_stops_.begin(), worker_plan_stops_.upper_bound(d.plan_id));
+      // (its own entry stays: a same-goal route change delivers the carried plan again under the same id)
+      worker_plan_stops_.erase(worker_plan_stops_.begin(), worker_plan_stops_.lower_bound(d.plan_id));
     } catch (const std::invalid_argument &) {
     }
     pending_.pop_front();
@@ -258,7 +275,7 @@ bool ClosedLoopStepper::step()
       allowed = false;
     }
   }
-  last_worker_hold_ = worker_hold(t);
+  last_worker_hold_ = worker_hold(t, out.command);
   if (last_worker_hold_) {  // phase 5C Task 4: sent as a hold, like a refusal of the guard
     allowed = false;
     ++worker_hold_cycles_;

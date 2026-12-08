@@ -589,6 +589,37 @@ TEST(ClosedLoop, ReservationTheRobotIsInIsDroppedAndThePlanStops)
   EXPECT_GT(plant.state()(0), x_stopped + 0.5);
 }
 
+TEST(ClosedLoop, DeepInAWorkersClearanceOnlyComingCloserIsRefused)
+{
+  // the Task 4 review's I1: a worker stopped 0.1 m in front of the robot (deep inside its clearance): the robot does
+  // not come closer (G8). The same worker beside it, or behind it: the robot drives on, since that does not bring it
+  // closer. Mutant: every command refused while deep (held for good beside a standing worker, and no re-route could
+  // release it)
+  const mmm::Route route = straight_route(0.0, 8.0);
+  const mmm::State start = state(0.0, 0.0, 0.0, pose("carry"));
+  const auto drive = [&](const mmm::ObstacleBox & box, int cycles) {
+    Rig rig(mmd::load_medium_config(share("mobile_manipulator_medium") + "/config/medium.yaml"));
+    rig.medium->set_solve_cap_s(10.0);
+    mmd::ClosedLoopOptions o;
+    o.timeout_s = 120.0;
+    o.fixed_latency_s = 0.14;
+    mmm::KinematicClosedLoop plant(start, rig.medium->problem().limits().breakaway);
+    mmd::ClosedLoopStepper stepper(*rig.b5, *rig.medium, rig.b5_config, rig.posture, route, {8.0, 0.0, 0.0}, plant, mmm::World{},
+                                   primitives(), o);
+    EXPECT_GT(rig.medium->problem().margin_violation(start, box, 0.0), 0.05) << box.name;  // deep from the start
+    mmd::WorkerPlanInputs inputs;
+    inputs.reserved = {box};
+    inputs.grown_m = 0.35;
+    stepper.set_worker_inputs(inputs);
+    for (int k = 0; k < cycles && stepper.step(); ++k) {
+    }
+    return plant.state()(0);
+  };
+  EXPECT_LT(drive(reserved_box("reserve/front/stop", 0.48, 1.68, -0.6, 0.6), 500), 0.05);   // in front: it stays
+  EXPECT_GT(drive(reserved_box("reserve/beside/stop", -0.59, 0.61, 0.56, 1.76), 600), 1.0);  // level with its side
+  EXPECT_GT(drive(reserved_box("reserve/behind/stop", -1.68, -0.48, -0.6, 0.6), 600), 1.0);  // behind it
+}
+
 TEST(ClosedLoop, StepperContinuesFromItsStartTime)
 {
   // a mission's next goal starts at the plant's clock (its commands are stamped with it): the cycles run from

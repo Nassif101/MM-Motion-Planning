@@ -205,10 +205,12 @@ public:
   // Phase 5C Task 4 (design D3): what the worker policy hands F2. With inputs, every medium plan from now on is made
   // in a copy of the world with the reserved boxes as zero-velocity movers (fit_reservations: a strip the robot is
   // already in is left out; a stop box it is in is shrunk) and with the slow zones. B5, the stop check and the arm
-  // hold keep the stepper's own world. While the robot is inside a walking worker's strip (too late to stop short of
-  // it, G3) or deep inside the clearance of a standing worker ahead of it (G8), and for kWorkerHoldS after, or has
-  // reached the end of a plan that stops at a reserved box, the stepper refuses B5's commands and brakes at the envelope's limits, as for
-  // a refusal of the command guard (status Blocked): it stops as soon as it can. nullopt (the default): as before.
+  // hold keep the stepper's own world. The stepper refuses B5's command and sends the braking hold, as for a refusal
+  // of the command guard (status Blocked), while the robot is inside a walking worker's strip (too late to stop
+  // short of it, G3) and for kWorkerHoldS after; when it has reached the end of a plan that stops at a reserved box;
+  // and, deep inside the clearance of a standing worker (G8), for every command that would bring it closer to that
+  // worker (the others pass: a turn away, driving on past a worker beside or behind it). nullopt (the default): as
+  // before.
   void set_worker_inputs(std::optional<WorkerPlanInputs> inputs);
   // The route B5 follows now (the given one, then each re-plan's).
   const mmm::Route & route() const { return active_; }
@@ -242,7 +244,10 @@ private:
   long worker_hold_cycles_ = 0;
   bool last_worker_hold_ = false;
   double worker_hold_until_ = -std::numeric_limits<double>::infinity();
-  bool worker_hold(double t);  // the robot is in a walking worker's strip now, or was within kWorkerHoldS
+  // The command must not be sent: the robot is in a walking worker's strip (or was within kWorkerHoldS), or at the
+  // end of a plan that stops at a reserved box, or deep inside a standing worker's clearance and `command` would
+  // bring it closer.
+  bool worker_hold(double t, const mmm::Control & command);
   // A medium plan that ends at a worker's reserved box (it goes no further because of it): where, and the direction
   // it arrives in. B5 reads the
   // end of a medium plan as "continue on the route" (MediumReference::beyond_samples), so a robot that inches past the

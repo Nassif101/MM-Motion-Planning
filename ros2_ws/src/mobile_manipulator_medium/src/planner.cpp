@@ -522,7 +522,6 @@ FittedReservations fit_reservations(const MediumProblem & problem, const mmm::St
     const std::string tail(suffix);
     return name.size() >= tail.size() && name.compare(name.size() - tail.size(), tail.size(), tail) == 0;
   };
-  const Eigen::Vector2d heading(std::cos(x(2)), std::sin(x(2)));
   FittedReservations out;
   for (mmm::ObstacleBox & box : reserved) {
     const double depth = problem.margin_violation(x, box, now);
@@ -535,12 +534,12 @@ FittedReservations fit_reservations(const MediumProblem & problem, const mmm::St
       continue;
     }
     // a stop box. A little inside (tracking error beside a standing worker): the box gives way by that much. Deeper
-    // with the worker ahead (it stopped in front of the robot, or the robot has used the tolerance up): hold, or the
-    // box would give way a little more every cycle and the robot creep up to the worker. Deeper with the worker
-    // behind the robot's centre: driving on moves away from it.
-    const bool ahead = (box.pose.translation().head<2>() - x.head<2>()).dot(heading) > 0.0;
-    if (depth > kToleranceM && ahead) out.stop = true;
-    const double shrink = depth > kToleranceM ? std::max(0.0, grown_m) : std::clamp(depth + kClearM, 0.0, std::max(0.0, grown_m));
+    // (a worker stopped close to the robot, or the tolerance is used up): F2 gets the worker's own box, or the box
+    // would give way a little more every cycle; the box as given is listed as deep, and the stepper refuses the
+    // commands that would bring the robot closer to it (the Task 4 review: not every command).
+    const bool deep = depth > kToleranceM;
+    if (deep) out.deep.push_back(box);
+    const double shrink = deep ? std::max(0.0, grown_m) : std::clamp(depth + kClearM, 0.0, std::max(0.0, grown_m));
     box.size.x() = std::max(0.0, box.size.x() - 2.0 * shrink);
     box.size.y() = std::max(0.0, box.size.y() - 2.0 * shrink);
     out.boxes.push_back(std::move(box));

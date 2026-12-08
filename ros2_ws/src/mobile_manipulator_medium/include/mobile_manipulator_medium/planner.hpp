@@ -159,13 +159,15 @@ std::vector<Eigen::Vector3d> paced_route(const mmm::Route & route, double s0, do
 // - A walking worker's strip ("…/ahead", "…/back") the start is inside (F2's margins): left out, and stop.
 // - A stop box ("…/stop") the start is inside by up to 5 cm (tracking error while passing a standing worker): shrunk
 //   about its centre until the start is clear of it by 5 mm.
-// - A stop box the start is deeper inside: back to the worker's own box (shrunk by `grown_m`), and stop when the
-//   worker is ahead of the robot (G8: it does not creep up to a worker who stopped in front of it); a worker behind
-//   the robot's centre lets it drive on, away from the worker.
+// - A stop box the start is deeper inside (a worker stopped close to the robot): back to the worker's own box (shrunk
+//   by `grown_m`) for F2, and listed in `deep` as given: the stepper refuses the commands that would bring the robot
+//   closer to it (G8: it does not creep up to a worker who stopped in front of it) and lets the others through (a
+//   turn away, driving on past a worker beside or behind it).
 struct FittedReservations
 {
   std::vector<mmm::ObstacleBox> boxes;
   bool stop = false;
+  std::vector<mmm::ObstacleBox> deep;  // the stop boxes, as given, that the start is more than 5 cm inside
 };
 FittedReservations fit_reservations(const MediumProblem & problem, const mmm::State & x, std::vector<mmm::ObstacleBox> reserved,
                                     double grown_m, double now);

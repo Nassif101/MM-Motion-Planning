@@ -2097,7 +2097,8 @@ TEST(Session, PeopleFirstAtTheCrossing)
   EXPECT_EQ(r.at("plant_contacts").get<long>(), 0);
   EXPECT_EQ(r.at("plant_substep_contacts").get<long>(), 0);
   EXPECT_DOUBLE_EQ(r.at("mover_status").front().at("blocked_s").get<double>(), 0.0);
-  EXPECT_GE(r.at("worker_stats").front().at("min_panel_m").get<double>(), 0.3);
+  // without the policy the panel comes within 0.66 m of this worker (the Task 4 review: 0.3 could not fail)
+  EXPECT_GE(r.at("worker_stats").front().at("min_panel_m").get<double>(), 0.85);
   EXPECT_TRUE(r.at("worker_policy").at("on").get<bool>());
 }
 

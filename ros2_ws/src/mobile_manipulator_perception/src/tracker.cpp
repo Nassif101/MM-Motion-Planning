@@ -596,10 +596,18 @@ TrackerResult Tracker::update(const ScanPoints & unexplained, double t, const Vo
   // it speaks for the worker.
   for (const Static & s : statics_) {
     if (!s.stood) continue;
-    const auto stepped = std::find_if(objects_.begin(), objects_.end(), [&](const Object & o) { return o.from == s.id; });
+    // of the objects born of it: a confirmed track speaks for the worker; else the candidate seen last (the Task 4
+    // review: not the first listed, which may be a stale one about to be dropped)
+    const Object * stepped = nullptr;
+    bool tracked = false;
+    for (const Object & o : objects_) {
+      if (o.from != s.id) continue;
+      tracked = tracked || o.confirmed;
+      if (!stepped || o.last_seen > stepped->last_seen) stepped = &o;
+    }
+    if (tracked) continue;
     Eigen::Vector3d center = s.center;
-    if (stepped != objects_.end()) {
-      if (stepped->confirmed) continue;
+    if (stepped != nullptr) {
       center.head<2>() = stepped->center.head<2>();
     } else {
       if (t - s.last_seen > c.track_coast_s + 1e-9) continue;
