@@ -391,3 +391,33 @@ TEST(WorkerPolicy, TimeGoingBackStartsAnew)
   EXPECT_FALSE(policy.blocked());
   EXPECT_EQ(stand(policy, 1.1, 3.0).blocks.size(), 1u);  // its two seconds counted from 1.0 s
 }
+
+// ---- The Task 5 review ----
+
+TEST(WorkerPolicy, AStandingDetectionThatWalksIsNotStillAgainAtOnce)
+{
+  // I2: perception keeps exporting a worker it knew standing at the place it is seen while it steps off (until its
+  // track is born). Found standing, it is still at once; once it has walked, it is still again only after standing
+  // still_s in one place, not at the next report. Mutant: "found standing" always still at once (a block made and
+  // lifted every 0.3 m of the walk, each one a map rebuild and a re-plan)
+  mmc::WorkerPolicy policy{mmd::WorkerConfig{}};
+  auto out = step(policy, 0.0, {worker("stood/1", 3.0, 1.5, 0.0, 0.0, true)}, kRoute);
+  EXPECT_EQ(out.still.count("stood/1"), 1u);  // beside the lane (its clearance 0.85 m from the line): no block yet
+  EXPECT_TRUE(out.blocks.empty());
+  int changes = 0;
+  for (int k = 1; k <= 12; ++k) {  // walks onto the lane at 1 m/s, reported every 0.1 s
+    out = step(policy, 0.1 * k, {worker("stood/1", 3.0, 1.5 - 0.1 * k, 0.0, 0.0, true)}, kRoute);
+    changes += out.blocks_changed;
+    EXPECT_TRUE(out.blocks.empty()) << k;
+    if (k >= 4) EXPECT_TRUE(out.still.empty()) << k;  // more than walk_m from where it stood: walking
+  }
+  EXPECT_EQ(changes, 0);
+  // it stops at the lane's edge at (3.0, 0.3): still, and a block, two seconds later
+  for (int k = 13; k <= 31; ++k) EXPECT_TRUE(step(policy, 0.1 * k, {worker("stood/1", 3.0, 0.3, 0.0, 0.0, true)}, kRoute).blocks.empty()) << k;
+  out = step(policy, 3.2, {worker("stood/1", 3.0, 0.3, 0.0, 0.0, true)}, kRoute);
+  EXPECT_EQ(out.blocks.size(), 1u);
+  EXPECT_TRUE(out.blocks_changed);
+  // a detection seen for the first time (a record perception has just confirmed) is still at once, as before
+  mmc::WorkerPolicy fresh{mmd::WorkerConfig{}};
+  EXPECT_EQ(step(fresh, 5.0, {worker("stood/7", 3.0, 0.0, 0.0, 0.0, true)}, kRoute).blocks.size(), 1u);
+}

@@ -542,6 +542,8 @@ private:
   std::uint64_t worker_search_failed_revision_ = 0;
   double worker_hold_since_ = std::numeric_limits<double>::quiet_NaN();  // the running worker hold's first cycle
   bool worker_hold_reported_ = false;
+  bool search_counted_ = false;         // this search's statistics are in the counters (once per search)
+  bool applying_worker_layer_ = false;  // apply_route_layer runs because the blocks changed
   long worker_block_count_ = 0, worker_replans_ = 0, worker_passes_beside_ = 0, worker_detours_ = 0,
        worker_blocked_events_ = 0, worker_no_route_ = 0;
   double first_block_s_ = std::numeric_limits<double>::quiet_NaN(), first_blocked_s_ = first_block_s_,

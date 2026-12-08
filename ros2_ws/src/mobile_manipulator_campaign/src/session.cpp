@@ -281,6 +281,10 @@ void Session::plan_for_workers(double t, mmd::ClosedLoopStepper & stepper)
     worker_layer_dirty_ = true;
   }
   if (out.blocked_event) worker_blocked_pending_ = true;
+  // what is left of the blocked route from where the robot is (the policy's "not much longer"); the robot holds
+  // while the way is blocked, so this stands still. Infinite without such a route: whatever is found is taken.
+  if (worker_policy_->blocked() && !route.is_stationary())
+    blocked_remainder_m_ = std::max(0.0, route.length() - route.project_range(plant_->state().head<2>(), 0.0, route.length()).s);
 }
 
 // Phase 5C Task 5: the route map's observed layer: the perception's latest (the map's own without one) with the cells
@@ -302,12 +306,14 @@ std::vector<routing::Cell> Session::composed_route_layer() const
   return cells;
 }
 
-// Phase 5C Task 5 (design D2, G1 step 4): with a worker's block in the map, a search that ends without a route does
-// not fail the goal. The policy is told (it reports "blocked" at the wait's end), and the search starts again when
+// Phase 5C Task 5 (design D2, G1 step 4): while a standing worker blocks the robot's way, a search that ends without
+// a route does not fail the goal. The policy is told (it reports "blocked" at the wait's end), and the search starts again when
 // the map changes or after wait_s. The goal ends by its own deadline, or goes on when the worker leaves.
 bool Session::worker_keeps_goal(const std::string & why)
 {
-  if (!worker_policy_ || worker_blocks_.empty()) return false;
+  // only while a worker blocks the way of the route the robot is on (the Task 5 review: not for a block it has
+  // passed, which stays in the map, nor for a goal that never had a way)
+  if (!worker_policy_ || !worker_policy_->blocked()) return false;
   worker_policy_->no_route(time());
   worker_search_retry_at_ = time() + case_.bench->config().workers.wait_s;
   worker_search_failed_revision_ = routing_inputs_->grid->revision();
@@ -1736,6 +1742,7 @@ void Session::advance_search()
       token = goal_manager_->pending_search();  // the map's revision may have moved on
       if (!token) return;
     }
+    search_counted_ = false;
     search_ = std::make_unique<routing::Search>(routing_planner_,
       routing::SearchRequest{routing_pose(), goal_manager_->current()->submission.target, *token});
   }
@@ -1748,7 +1755,9 @@ void Session::advance_search()
   }
   // route-layer-5b review n1: a search's statistics are counted once, when its result is first read (its adoption
   // check, which can span ticks, reads it again)
-  if (!adoption_check_) {
+  // (the Task 5 review: nor again each tick while a long route is held back for a worker)
+  if (!search_counted_) {
+    search_counted_ = true;
     route_refusal_retries_ += static_cast<long>(result.statistics.refusal_retries);
     route_start_marks_spared_ += static_cast<long>(result.statistics.start_marks_spared);
   }
@@ -1958,9 +1967,10 @@ bool Session::advance()
       }
     if (worker_layer_dirty_) {
       worker_layer_dirty_ = false;
-      changed = true;
+      changed = applying_worker_layer_ = true;
     }
     if (changed) apply_route_layer(composed_route_layer());
+    applying_worker_layer_ = false;
     // a layer in this tick may have invalidated the route (route-layer-5 review m2: no second map then). A route
     // adopted with kept cells has a start part (route_start_part > 0): the ring holds an Occupied band cell's inward
     // neighbour, which the hull's sweep of the route's first motion overlaps (route-layer-5 review m2)
@@ -2165,11 +2175,7 @@ bool Session::tracked_route_blocked() const
 void Session::invalidate_tracked_route(std::uint64_t revision)
 {
   ++routes_invalidated_;
-  // phase 5C Task 5: what was left of this route, for the policy's "not much longer" (may_adopt)
-  blocked_remainder_m_ = tracked_route_.size() > 1 ? 0.0 : std::numeric_limits<double>::infinity();
-  for (std::size_t i = tracked_index_ + 1; i < tracked_route_.size(); ++i)
-    blocked_remainder_m_ += std::hypot(tracked_route_[i].x - tracked_route_[i - 1].x, tracked_route_[i].y - tracked_route_[i - 1].y);
-  if (!worker_blocks_.empty()) ++worker_replans_;
+  if (applying_worker_layer_) ++worker_replans_;  // phase 5C Task 5: a route a worker's block cut
   tracked_route_.clear();
   tracked_index_ = tracked_start_part_ = 0;
   event("route_invalidated", {{"map_revision", revision}});

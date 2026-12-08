@@ -2188,6 +2188,11 @@ TEST(Session, StoppedWorkerIsPassedBeside)
   EXPECT_GE(r.summary.at("worker_stats").front().at("min_robot_m").get<double>(), 0.3);
   EXPECT_EQ(r.summary.at("plant_contacts").get<long>(), 0);
   EXPECT_EQ(r.count("failed"), 0);
+  // at once: the route beside is taken within a second of the block, not at the wait's end (the Task 5 review)
+  double beside_at = std::numeric_limits<double>::quiet_NaN();
+  for (const auto & e : r.events)
+    if (e.at("event") == "route_accepted" && e.at("t").get<double>() > 1.0 && std::isnan(beside_at)) beside_at = e.at("t").get<double>();
+  EXPECT_LT(beside_at - p.at("first_block_s").get<double>(), 1.0);
 }
 
 TEST(Session, HallwayWorkerWhoLeavesResumes)
@@ -2258,8 +2263,8 @@ TEST(Session, WorkerBlocksClearOnResetAndNewGoal)
 {
   // Review Focus 4: no block outlives the run or the goal it was made for. A new goal starts the wait again: 6 s
   // into the wait behind the hallway's worker the same destination is asked for again; 4 s later the first goal's 10 s
-  // are over, but neither the long way is taken nor "blocked" reported for the new goal yet. A reset empties the blocks
-  // and the worker layer of the route map
+  // are over, but neither the long way is taken nor "blocked" reported for the new goal yet. A reset empties the
+  // blocks (the route map is built anew with every reset)
   auto c = worker_cell(true);
   c.auto_goal = false;
   mmc::Session s(c);
@@ -2284,4 +2289,26 @@ TEST(Session, WorkerBlocksClearOnResetAndNewGoal)
   s.reset("v2_open_yard_nav", "", std::nullopt, 1);
   EXPECT_TRUE(s.worker_blocks().empty());
   EXPECT_EQ(s.summary().at("worker_policy").at("blocks").get<long>(), 0);
+}
+
+TEST(Session, TheLongWayIsHeldBackUntilTheWaitEnds)
+{
+  // G1 step 3 (the Task 5 review: the branch no other test reaches). The destination lies in hallway H beyond the
+  // standing worker; the only other way is back down C1, along the spine, through door B and the east bay. That route
+  // is found, held back while the worker has blocked the way for less than 10 s, and taken at the wait's end: one
+  // long way, no "blocked", nothing before the 10 s. Mutant: a route found while blocked adopted at once
+  auto c = worker_cell(true);
+  c.auto_goal = false;
+  mmc::Session s(c);
+  s.reset("v2_worker_hallway_stays_nav", "", std::nullopt, 1);
+  s.set_goal({12.0, 12.65, 0.0});
+  std::vector<json> events;
+  while (s.worker_blocks().empty() && s.time() < 100.0) run_until(s, s.time() + 0.5, events);
+  ASSERT_FALSE(s.worker_blocks().empty());
+  run_until(s, s.time() + 25.0, events);
+  const json p = s.summary().at("worker_policy");
+  EXPECT_EQ(p.at("detours").get<long>(), 1);
+  EXPECT_EQ(p.at("blocked_events").get<long>(), 0);
+  EXPECT_GE(p.at("first_detour_s").get<double>(), p.at("first_block_s").get<double>() + 10.0 - 0.05);
+  EXPECT_LT(p.at("first_detour_s").get<double>(), p.at("first_block_s").get<double>() + 16.0);
 }

@@ -83,8 +83,17 @@ PolicyOutput WorkerPolicy::update(const PolicyInput & in)
     State & s = workers_[w.name];
     const double speed = w.velocity.norm();
     if (!s.still) {
-      if (w.detected_standing) {
+      if (w.detected_standing && !s.walked_before) {
         s.still = true;  // perception already watched it stand for its own confirmation time
+      } else if (w.detected_standing) {
+        // it has walked since (perception goes on reporting a worker it knew standing at the place it is seen, with
+        // no velocity, until its track is born): standing again once it has kept to one place for still_s
+        constexpr double kStandM = 0.05;
+        if ((w.center - s.anchor).norm() > kStandM) {
+          s.anchor = w.center;
+          s.anchor_t = in.t;
+        }
+        s.still = in.t - s.anchor_t >= c.still_s - kEps;
       } else if (speed < c.still_speed_mps) {
         if (s.slow_since < 0.0) s.slow_since = in.t;
         s.still = in.t - s.slow_since >= c.still_s - kEps;
@@ -104,7 +113,12 @@ PolicyOutput WorkerPolicy::update(const PolicyInput & in)
       }
       const bool walked = (w.center - s.spot).norm() > c.walk_m;
       const bool walking = s.fast_since >= 0.0 && in.t - s.fast_since >= c.walk_s - kEps;
-      if (walked || walking) s = State{};  // walking again: no longer standing, its block lifts
+      if (walked || walking) {  // walking again: no longer standing, its block lifts
+        s = State{};
+        s.walked_before = true;
+        s.anchor = w.center;
+        s.anchor_t = in.t;
+      }
     }
     if (!s.still) continue;
     out.still.insert(w.name);

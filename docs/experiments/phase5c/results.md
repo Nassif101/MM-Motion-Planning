@@ -370,3 +370,22 @@ in these seeds, as it did in 18 of 20 baseline runs. "Blocked" is the outcome th
 | A goal submitted where a worker stands was rejected, not queued behind the worker | The goal's validator reads the route map, which holds the block | Kept: a destination inside a worker's clearance is refused like one inside any obstacle; the goal already waiting goes on waiting |
 | A robot waiting behind a worker would have been ended as "stalled" after 45 s | The stall detector saw no progress | Waiting for a worker (a hold for one, or a blocked route) counts as no stall; the goal's deadline ends it |
 | A robot held in front of a worker with a route still tracked would never report "blocked" | The policy reports only when the search finds no route | A hold for a worker that lasts 10 s is reported too, once |
+
+### The task's review (before any ensemble)
+
+No Critical, four Important, all fixed with a test first:
+
+| Problem | Cause | Resolution |
+|---|---|---|
+| Perceived: a worker walking away from where it stood became a route block again and again (two blocks, two re-plans in each perceived cut-in smoke run) | Perception goes on reporting a worker it knew standing at the place it is seen until its track is born; the policy took every such report as "standing" at once | Found standing, a worker is still at once only when first reported; once it has walked, it is still again only after keeping to one place for 2 s (`WorkerPolicy.AStandingDetectionThatWalksIsNotStillAgainAtOnce`) |
+| A failed search kept the goal alive whenever any block existed, also one the robot had passed long before: no "blocked" report, no stall, silent retries to the deadline | The test was "a block is in the map" | The goal is kept only while a worker blocks the way of the route the robot is on |
+| The long-way branch had no test: deleting the hold-back passed every test | The hallway cell's seed reports "blocked" (with the 0.4 m clearance the worker also closes R4's door to the long way) | `Session.TheLongWayIsHeldBackUntilTheWaitEnds`: a destination farther along the hallway; the 34.9 m way through door B is found, held back and taken 10.0 s after the block; shown to fail without the hold-back. The search's statistics are counted once per search, not on every tick a route is held |
+| The policy-on controls predated the task | They ran before it | Rerun with the checkpoint's ensembles (below) |
+
+Also: what is left of the blocked route is taken from the route the robot is on, each cycle (it could be stale or
+infinite); "replans" counts the routes a worker's block cut, in both conditions alike; the test of the stopped worker
+asks that the route beside is taken within a second.
+
+In the "stays" cell the worker's 0.4 m clearance also covers the approach to R4's 1.05 m door from the east (the door
+spans x 7.30 to 8.35; the clearance reaches x 7.65; the robot is 0.77 m wide), so no route to R4 exists while the
+worker stands there, and "blocked" is the cell's outcome in the given condition by construction.

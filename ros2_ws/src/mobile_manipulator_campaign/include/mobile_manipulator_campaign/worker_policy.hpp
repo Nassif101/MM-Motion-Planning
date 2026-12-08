@@ -1,7 +1,8 @@
 #pragma once
 // Phase 5C Task 3 (design D1, docs/superpowers/specs/2026-12-07-phase5c-workers-design.md): the worker policy. Pure
 // logic on the session's worker view, once per medium cycle:
-// - who is standing still (slower than still_speed_mps for still_s, or found standing by perception), with hysteresis:
+// - who is standing still (slower than still_speed_mps for still_s, or found standing by perception: at once when
+//   first reported, after it has walked only once it has stayed in one place for still_s), with hysteresis:
 //   a standing worker walks again only above walk_speed_mps for walk_s or walk_m from where it stood, so a speed that
 //   flickers does not make the block come and go;
 // - which standing workers are in the way: ahead of the robot, the worker's box grown by clearance_m meeting the
@@ -79,6 +80,11 @@ private:
     double slow_since = -1.0, fast_since = -1.0;  // -1: not running
     Eigen::Vector2d spot = Eigen::Vector2d::Zero();  // where it came to stand
     Eigen::Vector2d half = Eigen::Vector2d::Zero();
+    // a worker perception found standing that has walked since (the Task 5 review): where it was last seen to have
+    // moved, and when; still again once it has stayed within kStandM of that place for still_s
+    bool walked_before = false;
+    Eigen::Vector2d anchor = Eigen::Vector2d::Zero();
+    double anchor_t = 0.0;
   };
   mobile_manipulator_medium::WorkerConfig config_;
   std::map<std::string, State> workers_;
