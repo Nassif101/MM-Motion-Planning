@@ -202,3 +202,13 @@ def test_with_arm_control_the_stack_waits_for_the_arm_controllers(tmp_path):
     assert "arm_control:=true" in runner.started[0][1].split()
     waits = [script for script in runner.scripts if "list_controllers" in script]
     assert waits and "arm_controller" in waits[0] and "arm_joint_state_broadcaster" in waits[0]
+
+
+def test_the_mission_contact_line_takes_the_plants_ground_truth():
+    plant = {"plant_contacts": 0, "plant_substep_contacts": 0, "plant_min_clearance_m": 0.1,
+             "plant_min_self_clearance_m": 0.16, "real_time_factor": 1.0, "max_lag_s": 0.02, "late_steps": 0,
+             "bridge_steps": 10, "stalls": 0, "plant_truth_finished": True}
+    assert rns.mission_contact_line(plant) == rns.contact_line(plant)
+    assert rns.mission_contact_line({"contact": False}) == "   no robot-environment contact"
+    assert rns.mission_contact_line({"contact": True, "contacts": [
+        {"robot": "panel", "other": "post", "maxPenetration": 0.01}]}) == "   CONTACT: panel with post, 0.01 m"

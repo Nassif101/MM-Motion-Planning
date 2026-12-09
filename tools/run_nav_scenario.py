@@ -861,6 +861,16 @@ def contact_line(contacts):
     return "   no robot-environment contact"
 
 
+def mission_contact_line(contacts):
+    """A mission's contact line: Unity's worst pair (without its time), or the plant's ground truth (spec 3)."""
+    if "plant_contacts" in contacts:
+        return contact_line(contacts)
+    if contacts["contact"]:
+        worst = contacts["contacts"][0]
+        return f"   CONTACT: {worst['robot']} with {worst['other']}, {worst['maxPenetration']} m"
+    return "   no robot-environment contact"
+
+
 def run_task(runner, plant, script, timeout):
     """A navigate or mission task. Unity: canceled at the first contact. The plant: run to its end, contacts
     counted from the plant's ground truth (spec 3, design 5.3: B1-B4 scored as the in-process runs are)."""
@@ -1260,11 +1270,7 @@ def _run_scenario(runner, name, args, disturbances, plant_scope):
                   f"{arm_physical['max_path_error_rad']:.3f} rad, checks "
                   f"{'pass' if arm_physical['passed'] else [k for k, v in arm_physical['checks'].items() if not v]}",
                   flush=True)
-        if contacts["contact"]:
-            worst = contacts["contacts"][0]
-            print(f"   CONTACT: {worst['robot']} with {worst['other']}, {worst['maxPenetration']} m", flush=True)
-        else:
-            print("   no robot-environment contact", flush=True)
+        print(mission_contact_line(contacts), flush=True)
     elif scenario["task"] == "compute_path":
         for planner, result in task["planners"].items():
             best = result["runs"][0]
