@@ -665,7 +665,7 @@ condition. The switch gives back the behavior before this phase, and the tracker
 
 | Problem | Cause | Resolution |
 |---|---|---|
-| The 20-seed pass did not start after the 3-seed pass | The runner's check for finished runs imports `yaml` once a set directory holds finished lattice runs; the host's Python has none (known since Task 1) | Seeds 4-20 were run by name (`--seed-list`), which never reaches the check. No run was lost or repeated. PyYAML on the host stays the user's call |
+| The 20-seed pass did not start after the 3-seed pass | The runner's check for finished runs imports `yaml` once a set directory holds finished lattice runs; the host's Python has none (known since Task 1) | Seeds 4-20 were run by name (`--seed-list`), which never reaches the check. No run was lost or repeated. PyYAML is installed for the host's Python since (the user, 2026-12-09): a partly finished lattice set resumes again |
 | One long-way run in 20 does not arrive, in each condition | A stall in R4's door mouth at the end of the long way (above) | Recorded; the door turn is 5B's known limit, not this phase's |
 
 ### Verification
@@ -696,7 +696,9 @@ The three failures this phase began with, 20 seeds each, before against now:
 - **Not built:** the panel-distance preference (Task 6, cut by the user). **Limits:** the re-plan when a worker
   leaves during a long way is acted on with ground truth only and exercised by no run; a worker-sized static shape is
   treated as a person (two control cells, no outcome changed); the ROS 2 medium node and Unity do not have the policy.
-- **Run retention** (`experiment_runs/phase5c`, local, 5.4 GB). The tables above need `final_given`, `final_perc`,
-  `final_off_given`, `final_off_perc`, the four `final_ctl_*` sets, `b_given`, `b_perc`, and the perception phase's
-  `g_workers_stop3`, `g_stress3`, `p_workers7`, `p_stress4`, `g_control`, `p_control`. The checkpoints' sets (`c1*`,
-  `c2_*`, `ctl*`), the smokes and the reference checks are superseded and can be deleted; nothing was deleted.
+- **Run retention** (`experiment_runs/phase5c`, local, 2.3 GB). Kept, as the tables above need them: `final_given`,
+  `final_perc`, `final_off_given`, `final_off_perc`, the four `final_ctl_*` sets, `b_given`, `b_perc`, and the
+  perception phase's `g_workers_stop3`, `g_stress3`, `p_workers7`, `p_stress4`, `g_control`, `p_control`. Deleted on
+  the user's word (2026-12-09): the checkpoints' sets (`c1*`, `c2_*`, `ctl*`), the smokes and the reference checks;
+  their console logs stay. Checkpoint 2's table is repeated by the closing runs; checkpoint 1's rows (Task 4) can no
+  longer be recomputed from runs.
