@@ -84,10 +84,49 @@ protected:
   {
     mmm::State start;
     start << x, y, yaw, q;
+    std::vector<mpr::MoverPose> movers;
+    for (const auto & m : setup.movers) movers.push_back({m.name, 0.0, 0.0, 0.9});
     auto done = std::async(std::launch::async, [&] { plant_->reset(setup, start, 1); });
-    while (done.wait_for(20ms) != std::future_status::ready) publish_state(t, x, y, yaw, q);
+    while (done.wait_for(20ms) != std::future_status::ready) {
+      publish_state(t, x, y, yaw, q);
+      if (!movers.empty()) movers_->publish(mpr::to_movers(t, movers));
+    }
     done.get();
   }
+  void publish_cloud(double stamp, std::vector<Eigen::Vector3f> points)
+  {
+    mmp::PlantScan scan;
+    scan.t_end = stamp;
+    scan.rays = static_cast<int>(points.size()) + 1;
+    for (std::size_t i = 0; i < points.size(); ++i) {
+      scan.points.push_back(points[i]);
+      scan.ray.push_back(static_cast<int>(i));
+    }
+    lidar_->publish(mpr::to_point_cloud(scan));
+  }
+  void static_sensor_tf()
+  {
+    tf_ = std::make_unique<tf2_ros::StaticTransformBroadcaster>(node_);
+    geometry_msgs::msg::TransformStamped sensor;
+    sensor.header.frame_id = "map";
+    sensor.child_frame_id = "livox_frame";
+    sensor.transform.rotation.w = 1.0;
+    tf_->sendTransform(sensor);
+  }
+  std::unique_ptr<tf2_ros::StaticTransformBroadcaster> tf_;
+  // one step from the session's time to absolute time `until`, the bridge's state arriving at `until` (x as given)
+  void advance_to(double until, double x)
+  {
+    const double t = plant_->true_state().t;
+    auto stepped = std::async(std::launch::async, [&] { plant_->step(mmm::Control::Zero(), mmm::CycleOutput{}, t, step_dt_(until)); });
+    while (stepped.wait_for(20ms) != std::future_status::ready) {
+      clock_->publish(mpr::to_clock(until));
+      publish_odom_joints(until, x, 0.0, 0.0, mmp::Vec6::Zero());
+    }
+    stepped.get();
+  }
+  double reset_clock_ = 0.0;
+  double step_dt_(double until) const { return until - reset_clock_ - plant_->true_state().t; }
 
   static int count_;
   rclcpp::Node::SharedPtr node_;
@@ -159,7 +198,9 @@ TEST_F(RosPlantTest, ScanBecomesOneBatchAtItsStamp)
   sensor.transform.rotation.w = 1.0;
   tf.sendTransform(sensor);
   reset_at(5.0, 0.76, 0.0, 0.0, mmp::Vec6::Zero());
+  reset_clock_ = 5.0;
   plant_->enable_lidar();
+  advance_to(6.5, 0.76);  // the session at the scan's time (a scan from its future waits)
   mmp::PlantScan scan;
   scan.t_end = 6.5;
   scan.rays = 10;
@@ -191,7 +232,7 @@ TEST_F(RosPlantTest, MoversComeFromScenarioMovers)
   reset_at(1.0, 0.0, 0.0, 0.0, mmp::Vec6::Zero(), setup);
   movers_->publish(mpr::to_movers(1.0, {{"w1", 3.0, 4.0, 0.9}, {"w2", -1.0, 2.0, 0.9}}));
   std::vector<std::pair<std::string, Eigen::Vector2d>> m;
-  ASSERT_TRUE(eventually([&] { return !(m = plant_->mover_positions()).empty(); }));
+  ASSERT_TRUE(eventually([&] { return !(m = plant_->mover_positions()).empty() && m[0].second.x() == 3.0; }));
   ASSERT_EQ(m.size(), 2u);
   EXPECT_EQ(m[0].first, "w1");
   EXPECT_DOUBLE_EQ(m[0].second.x(), 3.0);
@@ -242,7 +283,7 @@ TEST_F(RosPlantTest, MoverVelocityFollowsTheSamplesStamps)
   reset_at(10.0, 0.0, 0.0, 0.0, mmp::Vec6::Zero(), setup);
   mmm::World world;
   movers_->publish(mpr::to_movers(10.0, {{"w1", 2.0, 0.0, 0.9}}));
-  ASSERT_TRUE(eventually([&] { return !plant_->mover_positions().empty(); }));
+  ASSERT_TRUE(eventually([&] { return plant_->mover_positions().at(0).second.x() == 2.0; }));
   plant_->update_world(world, 0.0);
   movers_->publish(mpr::to_movers(10.05, {{"w1", 2.04, 0.0, 0.9}}));  // 0.8 m/s
   ASSERT_TRUE(eventually([&] { return std::abs(plant_->mover_positions().at(0).second.x() - 2.04) < 1e-9; }));
@@ -287,10 +328,11 @@ TEST_F(RosPlantTest, ScanTakesTheRobotStateAtItsStamp)
   sensor.transform.rotation.w = 1.0;
   tf.sendTransform(sensor);
   reset_at(5.0, 0.0, 0.0, 0.0, mmp::Vec6::Zero());
+  reset_clock_ = 5.0;
   plant_->enable_lidar();
   publish_odom_joints(5.10, 1.0, 0.0, 0.0, mmp::Vec6::Zero());
-  publish_odom_joints(5.12, 2.0, 0.0, 0.0, mmp::Vec6::Zero());
-  std::this_thread::sleep_for(200ms);
+  std::this_thread::sleep_for(100ms);
+  advance_to(5.12, 2.0);  // the session past the scan's time, the latest state at x 2.0
   mmp::PlantScan scan;
   scan.t_end = 5.10;
   scan.rays = 2;
@@ -327,7 +369,126 @@ TEST_F(RosPlantTest, MalformedInputIsSkipped)
   movers_->publish(mpr::to_movers(5.0, {{"w1", 1.0, 1.0, 0.9}}));  // one mover where the scenario has two
   std::this_thread::sleep_for(300ms);
   EXPECT_FALSE(plant_->scan().has_value());
-  EXPECT_TRUE(plant_->mover_positions().empty());
+  const auto m = plant_->mover_positions();  // the reset's two movers, not the one-mover message
+  ASSERT_EQ(m.size(), 2u);
+  EXPECT_DOUBLE_EQ(m[0].second.x(), 0.0);
+}
+
+// The whole-branch review, C2: a scan stamped after the session's time stays queued until the session reaches it (the
+// observation pipeline refuses a scan from its future); a duplicate or older scan, a non-float cloud and non-finite
+// points are dropped.
+TEST_F(RosPlantTest, AScanFromTheSessionsFutureWaitsForIt)
+{
+  make_plant();
+  static_sensor_tf();
+  reset_at(5.0, 0.0, 0.0, 0.0, mmp::Vec6::Zero());
+  plant_->enable_lidar();
+  publish_cloud(5.10, {{1.0F, 0.0F, 0.0F}});
+  std::this_thread::sleep_for(300ms);
+  EXPECT_FALSE(plant_->scan().has_value());  // the session is at 0.0, the scan at 0.10
+  auto stepped = std::async(std::launch::async, [&] { plant_->step(mmm::Control::Zero(), mmm::CycleOutput{}, 0.0, 0.10); });
+  while (stepped.wait_for(20ms) != std::future_status::ready) {
+    clock_->publish(mpr::to_clock(5.10));
+    publish_odom_joints(5.10, 0.0, 0.0, 0.0, mmp::Vec6::Zero());
+  }
+  stepped.get();
+  const auto got = plant_->scan();
+  ASSERT_TRUE(got.has_value());
+  EXPECT_NEAR(got->t_end, 0.10, 1e-9);
+}
+
+TEST_F(RosPlantTest, DuplicateOlderAndBadScansAreDropped)
+{
+  make_plant();
+  static_sensor_tf();
+  reset_at(5.0, 0.0, 0.0, 0.0, mmp::Vec6::Zero());
+  plant_->enable_lidar();
+  publish_cloud(4.9, {{1.0F, 0.0F, 0.0F}});  // before the reset
+  publish_cloud(5.0, {{1.0F, 0.0F, 0.0F}, {std::nanf(""), 0.0F, 0.0F}});
+  publish_cloud(5.0, {{2.0F, 0.0F, 0.0F}});  // the same stamp again
+  std::optional<mmp::PlantScan> first;
+  ASSERT_TRUE(eventually([&] { return (first = plant_->scan()).has_value(); }));
+  EXPECT_NEAR(first->t_end, 0.0, 1e-9);
+  EXPECT_EQ(first->points.size(), 1u);  // the non-finite point skipped
+  std::this_thread::sleep_for(200ms);
+  EXPECT_FALSE(plant_->scan().has_value());  // the duplicate dropped
+  mmp::PlantScan scan;
+  scan.t_end = 5.0;
+  scan.rays = 2;
+  auto cloud = mpr::to_point_cloud(scan);
+  cloud.header.stamp = mpr::to_clock(4.99).clock;  // older, and a field that is not FLOAT32
+  cloud.fields[2].datatype = sensor_msgs::msg::PointField::FLOAT64;
+  lidar_->publish(cloud);
+  std::this_thread::sleep_for(200ms);
+  EXPECT_FALSE(plant_->scan().has_value());
+}
+
+// The whole-branch review, I1: an older movers sample is ignored, and a scenario with movers waits for the first one.
+TEST_F(RosPlantTest, AnOlderMoversSampleIsIgnored)
+{
+  make_plant();
+  mmp::ScenarioSetup setup;
+  setup.movers.resize(1);
+  setup.movers[0].name = "w1";
+  reset_at(1.0, 0.0, 0.0, 0.0, mmp::Vec6::Zero(), setup);
+  movers_->publish(mpr::to_movers(1.05, {{"w1", 3.0, 0.0, 0.9}}));
+  ASSERT_TRUE(eventually([&] { return plant_->mover_positions().at(0).second.x() == 3.0; }));
+  movers_->publish(mpr::to_movers(1.02, {{"w1", 9.0, 0.0, 0.9}}));
+  std::this_thread::sleep_for(200ms);
+  EXPECT_DOUBLE_EQ(plant_->mover_positions().at(0).second.x(), 3.0);
+}
+
+TEST_F(RosPlantTest, ResetWaitsForTheFirstMoversOfAScenarioWithMovers)
+{
+  make_plant();
+  mmp::ScenarioSetup setup;
+  setup.movers.resize(1);
+  setup.movers[0].name = "w1";
+  mmm::State start = mmm::State::Zero();
+  auto done = std::async(std::launch::async, [&] { plant_->reset(setup, start, 1); });
+  for (int i = 0; i < 15; ++i) {
+    publish_state(1.0, 0.0, 0.0, 0.0, mmp::Vec6::Zero());
+    std::this_thread::sleep_for(20ms);
+  }
+  EXPECT_EQ(done.wait_for(0ms), std::future_status::timeout);  // no movers yet
+  while (done.wait_for(20ms) != std::future_status::ready) movers_->publish(mpr::to_movers(1.0, {{"w1", 4.0, 0.0, 0.9}}));
+  done.get();
+  EXPECT_DOUBLE_EQ(plant_->mover_positions().at(0).second.x(), 4.0);
+}
+
+// The whole-branch review, I2: a wait ends when the plant's own ROS context shuts down, not after the wall timeout.
+TEST_F(RosPlantTest, ResetEndsWhenItsContextShutsDown)
+{
+  auto context = std::make_shared<rclcpp::Context>();
+  context->init(0, nullptr);
+  auto node = std::make_shared<rclcpp::Node>("ros_plant_context", rclcpp::NodeOptions().context(context));
+  auto plant = std::make_unique<mpr::RosPlant>(node, profile(), 10.0);
+  auto done = std::async(std::launch::async, [&] {
+    try {
+      plant->reset({}, mmm::State::Zero(), 1);
+    } catch (const std::runtime_error &) {
+    }
+  });
+  std::this_thread::sleep_for(200ms);
+  context->shutdown("test");
+  EXPECT_EQ(done.wait_for(2s), std::future_status::ready);
+  done.wait();
+  plant.reset();
+}
+
+// The whole-branch review, M2: a state message with non-finite values is ignored.
+TEST_F(RosPlantTest, ANonFiniteStateIsIgnored)
+{
+  make_plant();
+  reset_at(1.0, 2.0, 0.0, 0.0, mmp::Vec6::Zero());
+  auto stepped = std::async(std::launch::async, [&] { plant_->step(mmm::Control::Zero(), mmm::CycleOutput{}, 0.0, 0.02); });
+  std::this_thread::sleep_for(100ms);
+  publish_odom_joints(1.02, std::nan(""), 0.0, 0.0, mmp::Vec6::Zero());
+  EXPECT_EQ(stepped.wait_for(300ms), std::future_status::timeout);  // not taken as the step's end
+  publish_odom_joints(1.02, 2.5, 0.0, 0.0, mmp::Vec6::Zero());
+  ASSERT_EQ(stepped.wait_for(2s), std::future_status::ready);
+  stepped.get();
+  EXPECT_DOUBLE_EQ(plant_->state()(0), 2.5);
 }
 
 int main(int argc, char ** argv)

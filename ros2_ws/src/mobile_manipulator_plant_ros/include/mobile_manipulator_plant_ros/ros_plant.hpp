@@ -14,6 +14,7 @@
 #include <condition_variable>
 #include <deque>
 #include <thread>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -45,7 +46,8 @@ public:
   {
     long steps = 0, late_steps = 0;  // late: sim time was already past the step's end when it was called
     double max_late_s = 0.0;
-    // how far sim time had run past the step's start when the session called it (its compute in sim time)
+    // how far sim time had run past the step's start when the session called it (its compute in sim time; read from
+    // /clock, so in steps of its 10 ms: a smaller lag shows as 0)
     double max_entry_lag_s = 0.0, sum_entry_lag_s = 0.0;
   };
   // `timing` (optional) outlives the plant: the framework node writes it after the run.
@@ -93,6 +95,13 @@ public:
 private:
   void refresh();  // the state from the latest /odom and /joint_states, the session's time their stamp
   bool state_reached(double until) const;  // under mutex_: /odom and /joint_states stamped at `until` or later
+  bool stopping() const;                   // under mutex_: the context shut down (or is shutting down)
+  struct MoverSample
+  {
+    double stamp = 0.0;  // absolute
+    std::vector<std::pair<std::string, Eigen::Vector2d>> positions;
+  };
+  MoverSample movers_snapshot() const;  // the names, positions and stamp of one sample, read together
   std::optional<mobile_manipulator_plant::PlantScan> to_scan(const sensor_msgs::msg::PointCloud2 & cloud);
 
   rclcpp::Node::SharedPtr node_;
@@ -112,7 +121,10 @@ private:
   std::deque<sensor_msgs::msg::JointState> joints_history_;
   std::deque<sensor_msgs::msg::PointCloud2> clouds_;
   std::vector<Eigen::Vector3d> mover_poses_;
-  double mover_stamp_ = 0.0;  // the movers' sample time (absolute)
+  double mover_stamp_ = -std::numeric_limits<double>::infinity();  // the movers' sample time (absolute)
+  double last_scan_stamp_ = -std::numeric_limits<double>::infinity();
+  uint32_t scan_seq_ = 0;
+  bool shutting_down_ = false;
 
   double t0_ = 0.0;  // the clock at reset: the session's time is the clock minus this
   std::atomic<bool> lidar_{false};

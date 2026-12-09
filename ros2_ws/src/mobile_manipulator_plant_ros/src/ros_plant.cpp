@@ -52,6 +52,10 @@ RosPlant::RosPlant(rclcpp::Node::SharedPtr node, mmp::RobotProfile profile, doub
   odom_sub_ = node_->create_subscription<nav_msgs::msg::Odometry>(
     "/odom", qos,
     [this](nav_msgs::msg::Odometry::ConstSharedPtr m) {
+      const auto & p = m->pose.pose;
+      const auto & v = m->twist.twist;
+      for (double x : {p.position.x, p.position.y, p.orientation.z, p.orientation.w, v.linear.x, v.angular.z})
+        if (!std::isfinite(x)) return;  // the whole-branch review, M2: a non-finite state is not taken
       {
         std::lock_guard<std::mutex> lock(mutex_);
         odom_ = *m;
@@ -64,6 +68,10 @@ RosPlant::RosPlant(rclcpp::Node::SharedPtr node, mmp::RobotProfile profile, doub
   joints_sub_ = node_->create_subscription<sensor_msgs::msg::JointState>(
     "/joint_states", qos,
     [this](sensor_msgs::msg::JointState::ConstSharedPtr m) {
+      for (double x : m->position)
+        if (!std::isfinite(x)) return;
+      for (double x : m->velocity)
+        if (!std::isfinite(x)) return;
       {
         std::lock_guard<std::mutex> lock(mutex_);
         joints_ = *m;
@@ -92,18 +100,33 @@ RosPlant::RosPlant(rclcpp::Node::SharedPtr node, mmp::RobotProfile profile, doub
                              mover_names_.size());
         return;
       }
+      const double stamp = seconds(m->header.stamp);
+      if (stamp < mover_stamp_) return;  // the whole-branch review, I1: an older sample is not taken
       mover_poses_.clear();
       for (const auto & p : m->poses) mover_poses_.emplace_back(p.position.x, p.position.y, p.position.z);
-      mover_stamp_ = seconds(m->header.stamp);
+      mover_stamp_ = stamp;
+      clock_cv_.notify_all();
     },
     options);
   tf_buffer_ = std::make_shared<tf2_ros::Buffer>(node_->get_clock());
   tf_listener_ = std::make_shared<tf2_ros::TransformListener>(*tf_buffer_, node_, true);  // its own thread
-  shutdown_handle_ = node_->get_node_base_interface()->get_context()->add_on_shutdown_callback(
-    [this] { clock_cv_.notify_all(); });  // a wait ends on shutdown (the review of Tasks 5-6, M4)
   executor_ = std::make_shared<rclcpp::executors::SingleThreadedExecutor>();
   executor_->add_callback_group(group_, node_->get_node_base_interface());
   spin_ = std::make_unique<SpinThread>(executor_);
+  // last, so nothing after it can throw and leave it behind: a wait ends on shutdown (the review of Tasks 5-6, M4; the
+  // whole-branch review, I2: the flag set under the lock, so the wakeup cannot fall between a check and the sleep)
+  shutdown_handle_ = node_->get_node_base_interface()->get_context()->add_on_shutdown_callback([this] {
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      shutting_down_ = true;
+    }
+    clock_cv_.notify_all();
+  });
+}
+
+bool RosPlant::stopping() const
+{
+  return shutting_down_ || !node_->get_node_base_interface()->get_context()->is_valid();
 }
 
 RosPlant::~RosPlant()
@@ -135,10 +158,16 @@ void RosPlant::reset(const mmp::ScenarioSetup & scenario, const mmm::State & sta
     std::unique_lock<std::mutex> lock(mutex_);
     mover_names_ = names;
     mover_poses_.clear();
-    const bool ready = clock_cv_.wait_for(lock, std::chrono::duration<double>(wall_timeout_s_),
-                                          [this] { return (clock_ && odom_ && joints_) || !rclcpp::ok(); });
-    if (!rclcpp::ok()) throw std::runtime_error("RosPlant: ROS shut down");
-    if (!ready) throw std::runtime_error("RosPlant: no /clock, /odom and /joint_states from the plant bridge");
+    mover_stamp_ = -std::numeric_limits<double>::infinity();
+    last_scan_stamp_ = -std::numeric_limits<double>::infinity();
+    // the first movers sample too when the scenario has movers (the whole-branch review, I1): the given condition's
+    // first cycles plan with them
+    const bool ready = clock_cv_.wait_for(lock, std::chrono::duration<double>(wall_timeout_s_), [this] {
+      return (clock_ && odom_ && joints_ && (mover_names_.empty() || !mover_poses_.empty())) || stopping();
+    });
+    if (stopping()) throw std::runtime_error("RosPlant: ROS shut down");
+    if (!ready)
+      throw std::runtime_error("RosPlant: no /clock, /odom, /joint_states (and /scenario/movers) from the plant bridge");
     t0_ = seconds(odom_->header.stamp);  // the session's time is the state's (the review of Tasks 5-6, I1)
     clouds_.clear();
   }
@@ -161,6 +190,8 @@ void RosPlant::refresh()
     joints = joints_.value_or(sensor_msgs::msg::JointState());
   }
   mmp::PlantState s;
+  s.q = truth_state_.q;  // a joint missing from the message keeps its last value (the whole-branch review, M2)
+  s.qd = truth_state_.qd;
   s.t = seconds(odom.header.stamp) - t0_;
   s.base = {odom.pose.pose.position.x, odom.pose.pose.position.y, yaw_of(odom.pose.pose.orientation)};
   s.v = odom.twist.twist.linear.x;
@@ -221,8 +252,8 @@ void RosPlant::step(const mmm::Control & command, const mmm::CycleOutput & cycle
     }
     // the state at the step's end, not the clock alone: the bridge publishes /clock before that step's state
     const bool reached = clock_cv_.wait_for(lock, std::chrono::duration<double>(wall_timeout_s_),
-                                            [&] { return state_reached(until) || !rclcpp::ok(); });
-    if (!rclcpp::ok()) throw std::runtime_error("RosPlant: ROS shut down");
+                                            [&] { return state_reached(until) || stopping(); });
+    if (stopping()) throw std::runtime_error("RosPlant: ROS shut down");
     if (!reached)
       throw std::runtime_error("RosPlant: sim time did not reach " + std::to_string(t + dt) + " s within " +
                                std::to_string(wall_timeout_s_) + " s of wall time (is the plant bridge running?)");
@@ -238,16 +269,12 @@ void RosPlant::update_world(mmm::World & world, double t)
     return;
   }
   if (!feed_movers_) return;
-  double stamp = 0.0;
-  {
-    std::lock_guard<std::mutex> lock(mutex_);
-    stamp = mover_stamp_ - t0_;
-  }
-  // at the sample's own time (the review of Tasks 5-6, C1): the world differences the samples for the velocity, and a
-  // sample fed again at a later cycle keeps it
-  for (const auto & [name, position] : mover_positions())
+  // one sample's stamp and positions read together (the whole-branch review, I1), fed at the sample's own time (the
+  // review of Tasks 5-6, C1): the world differences the samples for the velocity, and a sample fed again keeps it
+  const MoverSample sample = movers_snapshot();
+  for (const auto & [name, position] : sample.positions)
     for (const auto & spec : scenario_.movers)
-      if (spec.name == name) world.update_mover(name, position, spec.size, stamp);
+      if (spec.name == name) world.update_mover(name, position, spec.size, sample.stamp - t0_);
 }
 
 void RosPlant::set_movers_yield(bool yield)
@@ -257,15 +284,25 @@ void RosPlant::set_movers_yield(bool yield)
 
 std::optional<mmp::PlantScan> RosPlant::scan()
 {
+  // the whole-branch review, C2: a scan stamped after the session's time stays queued (the observation pipeline refuses
+  // a scan from its future); one before the reset, or not after the last one taken, is dropped
+  const double now = t0_ + truth_state_.t + 1e-9;
   while (true) {
     std::optional<sensor_msgs::msg::PointCloud2> cloud;
     {
       std::lock_guard<std::mutex> lock(mutex_);
       if (clouds_.empty()) return std::nullopt;
+      const double stamp = seconds(clouds_.front().header.stamp);
+      if (stamp > now) return std::nullopt;
       cloud = std::move(clouds_.front());
       clouds_.pop_front();
+      if (stamp < t0_ || stamp <= last_scan_stamp_) continue;
     }
-    if (auto s = to_scan(*cloud)) return s;  // a scan without its sensor pose is skipped
+    if (auto s = to_scan(*cloud)) {  // a scan without its sensor pose, or malformed, is skipped
+      last_scan_stamp_ = seconds(cloud->header.stamp);
+      s->scan = ++scan_seq_;
+      return s;
+    }
   }
 }
 
@@ -286,15 +323,17 @@ std::optional<mmp::PlantScan> RosPlant::to_scan(const sensor_msgs::msg::PointClo
   }
   int off[3] = {-1, -1, -1};
   for (const auto & f : cloud.fields) {
-    if (f.name == "x") off[0] = static_cast<int>(f.offset);
-    if (f.name == "y") off[1] = static_cast<int>(f.offset);
-    if (f.name == "z") off[2] = static_cast<int>(f.offset);
+    const bool float32 = f.datatype == sensor_msgs::msg::PointField::FLOAT32;
+    if (f.name == "x" && float32) off[0] = static_cast<int>(f.offset);
+    if (f.name == "y" && float32) off[1] = static_cast<int>(f.offset);
+    if (f.name == "z" && float32) off[2] = static_cast<int>(f.offset);
   }
-  if (off[0] < 0 || off[1] < 0 || off[2] < 0) return std::nullopt;
+  if (off[0] < 0 || off[1] < 0 || off[2] < 0 || cloud.is_bigendian) return std::nullopt;  // the whole-branch review, C2
+  const uint64_t points_total = static_cast<uint64_t>(cloud.width) * cloud.height;
+  if (points_total > static_cast<uint64_t>(std::numeric_limits<int>::max())) return std::nullopt;
   // the review of Tasks 5-6, M10: a malformed cloud is skipped, never read out of bounds
   const int need = std::max({off[0], off[1], off[2]}) + static_cast<int>(sizeof(float));
-  if (static_cast<int>(cloud.point_step) < need ||
-      cloud.data.size() < static_cast<std::size_t>(cloud.width) * cloud.height * cloud.point_step) {
+  if (static_cast<int>(cloud.point_step) < need || cloud.data.size() < points_total * cloud.point_step) {
     RCLCPP_WARN_THROTTLE(node_->get_logger(), *node_->get_clock(), 5000, "RosPlant: a malformed cloud skipped");
     return std::nullopt;
   }
@@ -305,6 +344,7 @@ std::optional<mmp::PlantScan> RosPlant::to_scan(const sensor_msgs::msg::PointClo
   {
     std::lock_guard<std::mutex> lock(mutex_);
     if (odom_history_.empty() || joints_history_.empty()) return std::nullopt;
+    if (stamp < seconds(odom_history_.front().header.stamp) - 0.05) return std::nullopt;  // older than the state kept
     odom = odom_history_.front();
     for (const auto & o : odom_history_)
       if (seconds(o.header.stamp) <= stamp + 1e-9) odom = o;
@@ -315,12 +355,13 @@ std::optional<mmp::PlantScan> RosPlant::to_scan(const sensor_msgs::msg::PointClo
   mmp::PlantScan s;
   const double t = stamp - t0_;
   s.t_start = s.t_end = t;
-  s.rays = static_cast<int>(cloud.width * cloud.height);
+  s.rays = static_cast<int>(points_total);
   for (int i = 0; i < s.rays; ++i) {
     float p[3];
     for (int k = 0; k < 3; ++k)
       std::memcpy(&p[k], cloud.data.data() + static_cast<std::size_t>(i) * cloud.point_step + off[k], sizeof(float));
     if (p[0] == 0.0F && p[1] == 0.0F && p[2] == 0.0F) continue;  // a ray without a hit (Unity's zeros)
+    if (!std::isfinite(p[0]) || !std::isfinite(p[1]) || !std::isfinite(p[2])) continue;
     s.points.emplace_back(p[0], p[1], p[2]);
     s.dt.push_back(0.0F);
     s.ray.push_back(i);
@@ -349,13 +390,19 @@ std::optional<mmp::PlantScan> RosPlant::to_scan(const sensor_msgs::msg::PointClo
   return s;
 }
 
-std::vector<std::pair<std::string, Eigen::Vector2d>> RosPlant::mover_positions() const
+RosPlant::MoverSample RosPlant::movers_snapshot() const
 {
   std::lock_guard<std::mutex> lock(mutex_);
-  std::vector<std::pair<std::string, Eigen::Vector2d>> out;
+  MoverSample sample;
+  sample.stamp = mover_stamp_;
   for (std::size_t i = 0; i < mover_poses_.size() && i < mover_names_.size(); ++i)
-    out.emplace_back(mover_names_[i], mover_poses_[i].head<2>());
-  return out;
+    sample.positions.emplace_back(mover_names_[i], mover_poses_[i].head<2>());
+  return sample;
+}
+
+std::vector<std::pair<std::string, Eigen::Vector2d>> RosPlant::mover_positions() const
+{
+  return movers_snapshot().positions;
 }
 
 std::vector<mmp::Plant::MoverStatus> RosPlant::mover_status() const
@@ -383,6 +430,7 @@ std::vector<mmp::MoverClearance> RosPlant::mover_clearances() const
 
 std::vector<std::pair<std::string, int>> RosPlant::mover_geoms() const
 {
+  std::lock_guard<std::mutex> lock(mutex_);
   std::vector<std::pair<std::string, int>> out;
   for (const auto & n : mover_names_) out.emplace_back(n, -1);
   return out;
