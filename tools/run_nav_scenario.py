@@ -410,12 +410,15 @@ def container_oom_kills(runner):
     return int(match.group(1)) if match else None
 
 
-def machine_context(runner):
-    """Host, container and simulation-speed context for comparing computation across phases."""
+def machine_context(runner, probe_clock=True):
+    """Host, container and simulation-speed context for comparing computation across phases. `probe_clock` False skips
+    the /clock real-time-factor probe (a plant run's stack has stopped by then: spec 3, the whole-branch review I9)."""
     host = {"platform": platform.platform(), "machine": platform.machine(), "cpu_count": os.cpu_count()}
-    brand = subprocess.run(["sysctl", "-n", "machdep.cpu.brand_string"], text=True, capture_output=True)
-    if brand.returncode == 0:
-        host["cpu"] = brand.stdout.strip()
+    host["cpu"] = platform.processor() or platform.machine()
+    if sys.platform == "darwin" and shutil.which("sysctl"):  # the whole-branch review, C4: macOS only
+        brand = subprocess.run(["sysctl", "-n", "machdep.cpu.brand_string"], text=True, capture_output=True)
+        if brand.returncode == 0:
+            host["cpu"] = brand.stdout.strip()
     container = {}
     probe = runner.ros("nproc; uname -m; cat /sys/fs/cgroup/cpu.max 2>/dev/null || echo -; "
                        "cat /sys/fs/cgroup/memory.max 2>/dev/null || echo -; "
@@ -426,7 +429,7 @@ def machine_context(runner):
                      "memory_max": fields[3], "mem_total_kb": int(fields[4]),
                      "rmw": fields[5] if len(fields) > 5 else ""}
     # Real-time factor: /clock advance over about 3 s of wall time.
-    rtf = runner.ros("timeout 15 python3 -c \"import time, rclpy; from rosgraph_msgs.msg import Clock; "
+    rtf = [] if not probe_clock else runner.ros("timeout 15 python3 -c \"import time, rclpy; from rosgraph_msgs.msg import Clock; "
                      "rclpy.init(); n = rclpy.create_node('rtf_probe'); s = []; "
                      "n.create_subscription(Clock, '/clock', lambda m: s.append((time.monotonic(), "
                      "m.clock.sec + m.clock.nanosec * 1e-9)), 100); t0 = time.monotonic(); "
@@ -797,6 +800,8 @@ def check_plant_args(args):
     if getattr(args, "sim", "unity") != "plant":
         if getattr(args, "domain", None) is not None:
             sys.exit("--domain is for --sim plant (the Unity path's contact watch runs in the default domain)")
+        if getattr(args, "seed", 1) != 1 or getattr(args, "real_time_factor", 1.0) != 1.0:
+            sys.exit("--seed and --real-time-factor are for --sim plant (Unity has neither)")
         return
     if args.arm_pose:
         sys.exit("--sim plant starts the arm in the cell's own pose; --arm-pose would give Nav2 another footprint")
@@ -827,8 +832,10 @@ def check_plant_spec(spec):
 
 
 def plant_flagged(contacts):
-    """A plant run to look at: a robot contact, or no finished ground truth (a missing file is not 'no contact')."""
-    return bool(contacts.get("plant_contacts")) or contacts.get("plant_truth_finished") is not True
+    """A plant run to look at: a robot contact (a 50 Hz tick or a physics substep between ticks), or no finished ground
+    truth (a missing file is not 'no contact')."""
+    return (bool(contacts.get("plant_contacts")) or bool(contacts.get("plant_substep_contacts"))
+            or contacts.get("plant_truth_finished") is not True)
 
 
 def plant_suffix(args):
@@ -838,10 +845,10 @@ def plant_suffix(args):
     return "-plant" + (f"-s{args.seed}" if args.seed != 1 else "")
 
 
-def plant_summary_fields(contacts, task, machine):
-    """The fields a plant run adds to its summary: the plant's ground truth, the task's outcome and the host, in the
-    in-process summaries' keys (spec 3, design 5.3)."""
-    return {"sim": "plant", **contacts, **plant_stack.task_outcome(task), "host": machine.get("host")}
+def plant_summary_fields(contacts, task):
+    """The fields a plant run adds to its summary: the plant's ground truth (with the bridge's hostname as `host`, a
+    string as plant_campaign writes it) and the task's outcome, in the in-process summaries' keys (spec 3, design 5.3)."""
+    return {"sim": "plant", **contacts, **plant_stack.task_outcome(task)}
 
 
 def contact_line(contacts):
@@ -1176,8 +1183,9 @@ def _run_scenario(runner, name, args, disturbances, plant_scope):
         if not plant and (scenario.get("obstacles") or scenario.get("movers")):
             runner.unity("scenario_obstacle_clear")
         if mode == "dynamic":
-            # The node writes its timing and publish statistics when it shuts down.
-            runner.stop("nav", NAV_PROCESSES)
+            # The node writes its timing and publish statistics when it shuts down (a plant run stopped it above).
+            if not plant:
+                runner.stop("nav", NAV_PROCESSES)
             stats = runner.ros("cat /tmp/mm_dynamic_footprint_stats.json", check=False)
             footprint_stats = json.loads(stats.stdout) if stats.returncode == 0 and stats.stdout.strip() else None
         if wholebody:
@@ -1206,7 +1214,7 @@ def _run_scenario(runner, name, args, disturbances, plant_scope):
         print(f"   WARNING: the container killed {oom_kills_after - oom_kills_before} process(es) "
               "for lack of memory during this run", flush=True)
     summary = {"scenario": scenario, **site_summary(spec), "footprint_polygon": spec["polygon"], "git": git_state(),
-               "machine": machine_context(runner),
+               "machine": machine_context(runner, probe_clock=not plant),
                "controller": controller, "references": args.references if wholebody else None,
                # B5 options given on the command line (the rest are wholebody_mpc.yaml's; "mpc" "options"
                # has the values the node used).
@@ -1246,7 +1254,7 @@ def _run_scenario(runner, name, args, disturbances, plant_scope):
                "scene_source": args.scene_source if mission_steps else None, "octomap_check": octomap_check}
     if plant:
         # the measures shared with the in-process runs, in plant_campaign's keys (spec 3, design 5.3)
-        summary.update(plant_summary_fields(contacts, task, summary["machine"]))
+        summary.update(plant_summary_fields(contacts, task))
     (ROOT / run_dir / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
     if mission_steps:
         print(f"   mission {task['status']} in {task['total_time_s']} s (drives {task['drive_time_s']} s, "

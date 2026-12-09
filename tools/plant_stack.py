@@ -28,8 +28,11 @@ TRUTH_KEYS = {"plant_contacts": "plant_contacts", "plant_substep_contacts": "pla
               # the plant's mode; the set factor next to the achieved one (spec 5.6: a lowered factor is not a lag)
               "cell": "cell", "profile": "profile", "plant_profile": "plant_profile",
               "real_time_factor_set": "real_time_factor_set", "sim_time_s": "sim_time_s",
-              # each mover's end state (name, position, walked_m, blocked_s, triggered, finished)
-              "movers": "plant_movers"}
+              # each mover's end state (name, position, walked_m, blocked_s, triggered, finished), in plant_campaign's key
+              "movers": "mover_status",
+              # the bridge's hostname (a string, as plant_campaign's), and when the first contact and the smallest
+              # clearance happened (sim time: the record covers the stack's whole life, the task's window is in task)
+              "host": "host", "first_contact_t": "first_contact_t", "plant_min_clearance_t": "plant_min_clearance_t"}
 
 
 class PlantStack:

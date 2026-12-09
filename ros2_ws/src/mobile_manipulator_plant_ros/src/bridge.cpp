@@ -6,6 +6,8 @@
 #include <optional>
 #include <thread>
 
+#include <unistd.h>
+
 #include <ament_index_cpp/get_package_share_directory.hpp>
 #include <controller_manager/controller_manager.hpp>
 #include <geometry_msgs/msg/twist.hpp>
@@ -39,6 +41,12 @@ std::string text_of(const mjModel * m, const char * name)
 {
   const int id = mj_name2id(m, mjOBJ_TEXT, name);
   return id < 0 ? "" : std::string(m->text_data + m->text_adr[id]);
+}
+
+std::string hostname()  // the machine the plant runs on, as the in-process session records it
+{
+  char name[256] = "";
+  return gethostname(name, sizeof(name)) == 0 ? std::string(name) : std::string();
 }
 
 double steady_seconds()
@@ -158,7 +166,7 @@ PlantBridge::PlantBridge(rclcpp::Node::SharedPtr node, BridgeConfig config) : im
                    {"plant_profile", "mujoco-realistic"}, {"scan_mode", "instant"},
                    {"site_checksum", text_of(s.plant->model(), "site_checksum")},
                    {"start", {start.start(0), start.start(1), start.start(2)}},
-                   {"real_time_factor_set", config.real_time_factor}});
+                   {"real_time_factor_set", config.real_time_factor}, {"host", hostname()}});
 
   const rclcpp::QoS qos(10);  // reliable, as the C++ ROS-TCP endpoint published Unity's topics
   s.clock_pub = node->create_publisher<rosgraph_msgs::msg::Clock>("/clock", qos);

@@ -53,7 +53,8 @@ def test_truth_merges_the_shared_keys(tmp_path):
         "plant_min_clearance_m": 0.04, "plant_min_self_clearance_m": 0.16, "real_time_factor": 0.99,
         "max_lag_s": 0.02, "site_checksum": "sha256:abc", "start": [1, 2, 3], "scan_mode": "instant",
         "steps": 20000, "late_steps": 12, "stalls": 0, "profile": "/p/profile.yaml", "plant_profile": "mujoco-realistic",
-        "real_time_factor_set": 1.0, "sim_time_s": 40.0}))
+        "real_time_factor_set": 1.0, "sim_time_s": 40.0, "host": "container-1", "first_contact_t": None,
+        "plant_min_clearance_t": 12.3}))
     stack = plant_stack.PlantStack(RecordingRunner(), run_dir, "v2_open_yard_nav", 1, 1.0, False, root=tmp_path)
     truth = plant_stack.truth_summary(stack.truth())
     assert truth == {"plant_contacts": 2, "plant_substep_contacts": 9, "plant_min_clearance_m": 0.04,
@@ -61,7 +62,8 @@ def test_truth_merges_the_shared_keys(tmp_path):
                      "plant_truth_finished": True, "seed": 1, "site_checksum": "sha256:abc", "plant_start": [1, 2, 3],
                      "scan_mode": "instant", "bridge_steps": 20000, "late_steps": 12, "stalls": 0,
                      "cell": "v2_open_yard_nav", "profile": "/p/profile.yaml", "plant_profile": "mujoco-realistic",
-                     "real_time_factor_set": 1.0, "sim_time_s": 40.0, "plant_movers": None}
+                     "real_time_factor_set": 1.0, "sim_time_s": 40.0, "mover_status": None, "host": "container-1",
+                     "first_contact_t": None, "plant_min_clearance_t": 12.3}
 
 
 def test_a_missing_truth_file_is_reported_not_hidden(tmp_path):
@@ -77,14 +79,15 @@ def test_the_task_gives_reached_and_time():
 
 def plant_args(**overrides):
     values = dict(sim="plant", new_epoch=False, controller="dwb", site="construction_site_v2", seed=1, arm_pose=None,
-                  domain=None)
+                  domain=None, real_time_factor=1.0)
     values.update(overrides)
     return argparse.Namespace(**values)
 
 
 @pytest.mark.parametrize("overrides", [{"new_epoch": True}, {"controller": "wholebody"},
                                        {"site": "construction_site"}, {"arm_pose": "vertical_carry"},
-                                       {"sim": "unity", "domain": 3}])
+                                       {"sim": "unity", "domain": 3}, {"sim": "unity", "seed": 2},
+                                       {"sim": "unity", "real_time_factor": 2.0}])
 def test_plant_refuses_what_it_cannot_run(overrides):
     with pytest.raises(SystemExit):
         rns.check_plant_args(plant_args(**overrides))
@@ -95,7 +98,7 @@ def test_plant_accepts_b1_to_b4_on_site_v2():
         rns.check_plant_args(plant_args(controller=controller))
     rns.check_plant_args(argparse.Namespace(sim="unity", new_epoch=True, controller="wholebody",
                                             site="construction_site", seed=1, arm_pose="home",
-                                            domain=None))  # Unity: not checked here
+                                            domain=None, real_time_factor=1.0))  # Unity: not checked here
     rns.check_plant_args(plant_args(domain=3))
 
 
@@ -138,10 +141,12 @@ def test_unitys_arm_feedforward_switches_do_not_name_plant_runs():
     assert rns.unity_arm_suffix(args) == "-gff-mff-bff"
 
 
-def test_the_plant_summary_takes_the_truth_the_outcome_and_the_host():
-    fields = rns.plant_summary_fields({"plant_contacts": 0, "cell": "c"}, {"status": "succeeded", "time_s": 36.0},
-                                      {"host": "mac", "container": "x"})
-    assert fields == {"sim": "plant", "plant_contacts": 0, "cell": "c", "reached": True, "time_s": 36.0, "host": "mac"}
+def test_the_plant_summary_takes_the_truth_and_the_outcome():
+    fields = rns.plant_summary_fields({"plant_contacts": 0, "cell": "c", "host": "container-1"},
+                                      {"status": "succeeded", "time_s": 36.0})
+    # host: the bridge's hostname, a string as plant_campaign writes it (the machine context stays under "machine")
+    assert fields == {"sim": "plant", "plant_contacts": 0, "cell": "c", "host": "container-1", "reached": True,
+                      "time_s": 36.0}
 
 
 def test_a_failure_after_the_start_stops_nav2_and_the_stack(tmp_path):
@@ -179,6 +184,7 @@ def test_a_run_without_a_finished_ground_truth_is_flagged():
     clean = {"plant_contacts": 0, "plant_truth_finished": True}
     assert not rns.plant_flagged(clean)
     assert rns.plant_flagged({"plant_contacts": 3, "plant_truth_finished": True})
+    assert rns.plant_flagged({"plant_contacts": 0, "plant_substep_contacts": 2, "plant_truth_finished": True})
 
 
 def test_stopping_keeps_the_bridge_log_with_the_run(tmp_path):
@@ -191,8 +197,8 @@ def test_stopping_keeps_the_bridge_log_with_the_run(tmp_path):
 
 
 def test_the_movers_status_comes_from_the_truth():
-    assert plant_stack.truth_summary({"movers": [{"name": "w1", "walked_m": 4.0}]})["plant_movers"] == [
-        {"name": "w1", "walked_m": 4.0}]
+    assert plant_stack.truth_summary({"movers": [{"name": "w1", "walked_m": 4.0}]})["mover_status"] == [
+        {"name": "w1", "walked_m": 4.0}]  # the in-process summaries' key
 
 
 def test_with_arm_control_the_stack_waits_for_the_arm_controllers(tmp_path):
@@ -232,3 +238,30 @@ def test_starting_a_plant_stack_stops_any_other_arm_control_first(tmp_path):
     for pattern in ("[r]os2_control_node", "[c]ontrol_description", "[c]ontroller_manager/spawner",
                     "[a]rm_recovery_supervisor"):
         assert pattern in stopped
+
+
+class ContextRunner(RecordingRunner):
+    def ros(self, script, timeout=120, check=True):
+        self.scripts.append(script)
+        out = "4\naarch64\nmax 100000\nmax\n8000000\nrmw_cyclonedds_cpp\n" if "nproc" in script else "2.0\n"
+        return subprocess.CompletedProcess(script, 0, out, "")
+
+
+def test_the_machine_context_asks_sysctl_only_on_macos(monkeypatch):
+    calls = []
+    monkeypatch.setattr(rns.subprocess, "run", lambda command, **kw: calls.append(command)
+                        or subprocess.CompletedProcess(command, 0, "Apple M4\n", ""))
+    monkeypatch.setattr(rns.sys, "platform", "linux")
+    context = rns.machine_context(ContextRunner())
+    assert not any(c and c[0] == "sysctl" for c in calls)  # the whole-branch review, C4: no sysctl off macOS
+    assert "cpu" in context["host"]
+    monkeypatch.setattr(rns.sys, "platform", "darwin")
+    monkeypatch.setattr(rns.shutil, "which", lambda name: "/usr/sbin/sysctl")
+    assert rns.machine_context(ContextRunner())["host"]["cpu"] == "Apple M4"
+
+
+def test_a_plant_runs_context_skips_the_clock_probe():
+    runner = ContextRunner()
+    context = rns.machine_context(runner, probe_clock=False)  # the stack has stopped: nothing publishes /clock
+    assert not any("/clock" in script for script in runner.scripts)
+    assert context["real_time_factor"] is None
