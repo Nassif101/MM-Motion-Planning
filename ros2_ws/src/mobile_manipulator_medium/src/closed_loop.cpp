@@ -538,16 +538,35 @@ bool ClosedLoopStepper::step_backing_off(double speed_mps, double swing_radps, d
   const double qdd_dt = l.qdd_max(0) * dt_;
   const auto ramped = [&](double target) { return std::clamp(target, backoff_swing_rate_ - qdd_dt, backoff_swing_rate_ + qdd_dt); };
 
+  // G3 (the amendment's review, I-1): in a walking worker's path the robot stops as soon as it can, and backing is no
+  // stopping (fit_reservations' test, as step() asks it). The distance rule cannot say it: inside a strip the distance
+  // to it is the shortest way out, sideways, which backing along the strip does not change.
+  std::string path;
+  if (worker_inputs_) {
+    const auto ends_with = [](const std::string & name, const std::string & tail) {
+      return name.size() >= tail.size() && name.compare(name.size() - tail.size(), tail.size(), tail) == 0;
+    };
+    for (const mmm::ObstacleBox & box : worker_inputs_->reserved)
+      if ((ends_with(box.name, "/ahead") || ends_with(box.name, "/back")) && medium_.problem().margin_violation(x, box, t) > 0.0) {
+        path = box.name;
+        break;
+      }
+  }
+
   // the back-off's own command: from rest, or going on
   std::string why;
   std::vector<mmm::ObstacleBox> what;
+  bool swing_answers = false;  // refused by a worker's or an obstacle's distance: what the swing is for (B6)
   if (!(speed_mps > 0.0) || base_before(0) > 0.0 || base_before(1) != 0.0) {
     why = "moving";
+  } else if (!path.empty()) {
+    why = "worker path: " + path;
   } else {
     mmm::State ahead = x;  // the command held for kLookS at the speed it ramps to: the look does not grow with the ramp
     ahead(0) -= speed_mps * std::cos(x(2)) * kLookS;
     ahead(1) -= speed_mps * std::sin(x(2)) * kLookS;
     why = refusal(ahead, speed_mps * kLookS, &what);
+    swing_answers = !why.empty();
   }
   enum class Tick { Back, Swing, Stop, Refused } tick = Tick::Refused;
   double swing_rate = 0.0;
@@ -559,7 +578,7 @@ bool ClosedLoopStepper::step_backing_off(double speed_mps, double swing_radps, d
     out.command(1) = 0.0;
     if (guard_allows(out)) tick = Tick::Back;  // the stop check, as for every command
     else why = "stop_check";
-  } else if (why != "moving" && swing_radps > 0.0 && swing_max_rad > 0.0) {
+  } else if (swing_answers && swing_radps > 0.0 && swing_max_rad > 0.0) {
     // B6-B9: the back-off's command is refused by a worker or an obstacle: the swing, base and arm at rest
     std::string no_swing;
     if (base_before(0) != 0.0 || !hold.command.tail<6>().isZero()) {

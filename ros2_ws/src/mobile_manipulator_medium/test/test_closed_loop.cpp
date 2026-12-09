@@ -938,6 +938,62 @@ TEST(ClosedLoop, ABackOffDoesNotEnterAWalkingWorkersPath)
   EXPECT_EQ(stepper.backoff_refusal().rfind("worker: reserve/w2/ahead (", 0), 0u) << stepper.backoff_refusal();
 }
 
+TEST(ClosedLoop, ABackOffIsNotMadeInAWalkingWorkersPath)
+{
+  // The amendment's review, I-1 (rule G3: in a walking worker's path the robot stops as soon as it can, and backing
+  // is no stopping): a second worker walks towards the robot from behind, their strip over the robot. Inside a strip
+  // the distance to it is the shortest way out, sideways, which backing along the strip does not change: the
+  // distance rule lets the back-off through. The path itself refuses it, and the swing with it. Mutant: the distance
+  // rule alone (the robot backs towards the walker)
+  Rig rig(mmd::load_medium_config(share("mobile_manipulator_medium") + "/config/medium.yaml"));
+  const mmm::State start = state(0.0, 0.0, 0.0, pose("carry"));
+  mmd::ClosedLoopOptions o;
+  o.timeout_s = 120.0;
+  mmm::KinematicClosedLoop plant(start, rig.medium->problem().limits().breakaway);
+  mmd::ClosedLoopStepper stepper(*rig.b5, *rig.medium, rig.b5_config, rig.posture, straight_route(0.0, 8.0), {8.0, 0.0, 0.0},
+                                 plant, mmm::World{}, primitives(), o);
+  mmd::WorkerPlanInputs inputs;
+  inputs.reserved = {reserved_box("reserve/front/stop", 0.48, 1.68, -0.6, 0.6), reserved_box("reserve/w2/ahead", -4.0, 1.0, -0.6, 0.6)};
+  inputs.grown_m = 0.35;
+  stepper.set_worker_inputs(inputs);
+  ASSERT_GT(rig.medium->problem().margin_violation(start, inputs.reserved[1], 0.0), 0.0);  // in the walker's path
+  for (int k = 0; k < 100; ++k) ASSERT_TRUE(stepper.step_backing_off(0.15, 0.2, 0.3));
+  EXPECT_FALSE(stepper.backing_off());
+  EXPECT_EQ(stepper.backoff_refusal(), "worker path: reserve/w2/ahead");
+  EXPECT_LT((plant.state() - start).cwiseAbs().maxCoeff(), 1e-9);
+}
+
+TEST(ClosedLoop, AWalkingWorkersPathOverTheRobotEndsTheBackOff)
+{
+  // I-1, the other way in: the robot is backing when a worker's strip comes over it. The base is braked and the
+  // back-off ends refused, the base at rest within the braking distance
+  Rig rig(mmd::load_medium_config(share("mobile_manipulator_medium") + "/config/medium.yaml"));
+  const mmm::State start = state(0.0, 0.0, 0.0, pose("carry"));
+  mmd::ClosedLoopOptions o;
+  o.timeout_s = 120.0;
+  mmm::KinematicClosedLoop plant(start, rig.medium->problem().limits().breakaway);
+  mmd::ClosedLoopStepper stepper(*rig.b5, *rig.medium, rig.b5_config, rig.posture, straight_route(0.0, 8.0), {8.0, 0.0, 0.0},
+                                 plant, mmm::World{}, primitives(), o);
+  mmd::WorkerPlanInputs inputs;
+  inputs.reserved = {reserved_box("reserve/front/stop", 0.48, 1.68, -0.6, 0.6)};
+  inputs.grown_m = 0.35;
+  stepper.set_worker_inputs(inputs);
+  for (int k = 0; k < 50; ++k) {
+    ASSERT_TRUE(stepper.step_backing_off(0.15, 0.2, 0.3));
+    ASSERT_TRUE(stepper.backing_off()) << k << " " << stepper.backoff_refusal();
+  }
+  const double x_then = plant.state()(0);
+  ASSERT_LT(x_then, -0.05);
+  ASSERT_LT(stepper.last_command()(0), -0.1);  // backing
+  inputs.reserved.push_back(reserved_box("reserve/w2/ahead", -4.0, 1.0, -0.6, 0.6));
+  stepper.set_worker_inputs(inputs);
+  for (int k = 0; k < 50; ++k) ASSERT_TRUE(stepper.step_backing_off(0.15, 0.2, 0.3));
+  EXPECT_FALSE(stepper.backing_off());
+  EXPECT_EQ(stepper.backoff_refusal(), "worker path: reserve/w2/ahead");
+  EXPECT_EQ(stepper.last_command().head<2>().norm(), 0.0);
+  EXPECT_GT(plant.state()(0), x_then - 0.05);  // no farther than the braking from 0.15 m/s
+}
+
 TEST(ClosedLoop, ABackOffAwayFromAWorkerIsNotRefusedForASidewaysDrift)
 {
   // B3, from the smoke on the six standstills (seed 4): the robot stands in a stood worker's stop box, the worker
