@@ -196,6 +196,8 @@ const PlantState & Plant::step(const PlantCommand & command, double dt)
     return state_;
   };
   if (mode_ == PlantMode::Realistic) {
+    if (command.arm.joint_velocity && command.arm.target)
+      throw std::invalid_argument("plant: an arm command takes joint velocities or a joint target, not both");
     // each part arrives after its delay; the base command keeps its stamp (the watchdog ages it from there)
     base_commands_.push(d_->time, {command.stamp, command.v, command.omega});
     arm_commands_.push(d_->time, command.arm);

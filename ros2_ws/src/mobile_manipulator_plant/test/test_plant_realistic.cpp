@@ -329,6 +329,16 @@ TEST(PlantRealistic, RealisticModeFollowsADirectJointTarget)
   EXPECT_LT((plant.state().q - q1).cwiseAbs().maxCoeff(), 0.02);
 }
 
+TEST(PlantRealistic, RealisticModeRefusesAVelocityAndATargetTogether)
+{
+  const auto p = profile();
+  mmp::Plant plant(p, SITE_MODEL, mmp::PlantMode::Realistic);
+  plant.reset({}, kYard, p.poses.at("carry"), 1);
+  mmp::PlantCommand c = twist(0.0, 0.0, 0.0);  // joint velocities zero
+  c.arm.target = mmp::JointTarget{p.poses.at("carry"), mmp::Vec6::Zero(), mmp::Vec6::Zero()};
+  EXPECT_THROW(plant.step(c, 0.02), std::invalid_argument);
+}
+
 TEST(PlantRealistic, IdealModeRefusesAJointTarget)
 {
   const auto p = profile();

@@ -27,8 +27,6 @@ struct StreamPoint
   Vec6 q, v;
 };
 
-// The arm's command: a streamed trajectory (start time on the plant's clock and its points; held at the last point
-// after it) or, when `joint_velocity` is set, joint velocities.
 // A joint target as a JTC commands it (spec 3: the real JTC through the bridge's ros2_control plugin): position,
 // velocity, acceleration.
 struct JointTarget
@@ -36,6 +34,8 @@ struct JointTarget
   Vec6 q = Vec6::Zero(), v = Vec6::Zero(), a = Vec6::Zero();
 };
 
+// The arm's command: a streamed trajectory (start time on the plant's clock and its points; held at the last point
+// after it) or, when `joint_velocity` is set, joint velocities, or (spec 3) a joint target; never two of them.
 struct ArmReference
 {
   double start_time = 0.0;
