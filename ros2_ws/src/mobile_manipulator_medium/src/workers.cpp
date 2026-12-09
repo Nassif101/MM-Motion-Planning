@@ -65,6 +65,12 @@ std::vector<mmm::ObstacleBox> reservations(const std::vector<Worker> & workers, 
   return boxes;
 }
 
+bool over_footprint(const mmm::ObstacleBox & box, const Eigen::Vector3d & point)
+{
+  const Eigen::Vector3d off = (box.pose.inverse() * point).cwiseAbs();
+  return off.x() <= 0.5 * box.size.x() && off.y() <= 0.5 * box.size.y();
+}
+
 std::vector<SlowZone> slow_zones(const std::vector<Worker> & workers, const std::set<std::string> & still, const WorkerConfig & config)
 {
   std::vector<SlowZone> zones;

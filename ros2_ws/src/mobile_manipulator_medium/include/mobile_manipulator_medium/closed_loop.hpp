@@ -159,7 +159,7 @@ public:
   bool backing_off() const { return backing_off_; }
   double backoff_swung() const { return backoff_swung_; }  // rad the first joint has turned in this back-off (the plant's)
   // Why the back-off ended refused: "" (it goes on), "worker path: <reserved strip>", "worker: <reserved box> (<robot
-  // link>)", "obstacle: <name> (<robot link>)", "stop_check" or "no speed"; with the swing on, a worker's or an
+  // link>)", "obstacle: <name> (<robot link>)", "stop_check", "stalled" (commanded back for 1 s without a centimetre of way) or "no speed"; with the swing on, a worker's or an
   // obstacle's is followed by "; no swing: <limit | no side | joint limit | base: <m> | worker: ... | obstacle: ... | stop_check>".
   const std::string & backoff_refusal() const { return backoff_refusal_; }
   uint64_t route_id() const { return route_id_; }
@@ -276,6 +276,8 @@ private:
   int backoff_swing_side_ = 0;       // the side chosen for this back-off's swing (0: not yet)
   double backoff_swing_from_ = 0.0;  // the first joint when the back-off began
   bool backoff_swing_spent_ = false; // the swing was stopped for its limit: no further swing in this back-off
+  Eigen::Vector2d backoff_way_from_ = Eigen::Vector2d::Zero();  // where the base last made a centimetre of way ...
+  int backoff_way_ticks_ = 0;                                   // ... and the ticks it was commanded back since
   std::map<std::string, double> backoff_stood_;  // per reserved box: the distance to its worker when the back-off began
   double worker_hold_until_ = -std::numeric_limits<double>::infinity();
   // The command must not be sent: the robot is in a walking worker's strip (or was within kWorkerHoldS), or at the

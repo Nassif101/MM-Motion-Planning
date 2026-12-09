@@ -147,3 +147,21 @@ TEST(Workers, SlowZoneOnlyForStillWorkers)
   EXPECT_DOUBLE_EQ(zones.front().scale, 0.5);
   EXPECT_TRUE(mmd::slow_zones({still, walking}, {}, mmd::WorkerConfig{}).empty());
 }
+
+TEST(Workers, OverFootprintIsJudgedInTheBoxsOwnFrame)
+{
+  // the back-off amendment's review (M-1): what stands in a reserved box is the worker as the robot knows them. A
+  // walking worker's strip is aligned with the walk, not with the world: 3.0 m long and 1.2 m wide, walking at 45 deg
+  mmm::ObstacleBox strip{"reserve/w/ahead", Eigen::Isometry3d::Identity(), Vector3d(3.0, 1.2, 1.8)};
+  strip.pose.translation() = Vector3d(2.0, 1.0, 0.9);
+  strip.pose.linear() = Eigen::AngleAxisd(M_PI / 4.0, Vector3d::UnitZ()).toRotationMatrix();
+  const auto at = [&](double along, double beside) -> Vector3d { return strip.pose * Vector3d(along, beside, 0.0); };
+  EXPECT_TRUE(mmd::over_footprint(strip, at(1.2, 0.0)));    // by the world's axes 0.85 m to the side: off a 1.2 m width
+  EXPECT_FALSE(mmd::over_footprint(strip, at(0.0, 0.8)));   // by the world's axes 0.57 m each way: on it
+  EXPECT_TRUE(mmd::over_footprint(strip, at(-1.49, 0.59)));
+  EXPECT_FALSE(mmd::over_footprint(strip, at(1.51, 0.0)));
+  mmm::ObstacleBox box{"reserve/w/stop", Eigen::Isometry3d::Identity(), Vector3d(1.2, 1.2, 1.8)};
+  box.pose.translation() = Vector3d(2.0, 1.0, 0.9);
+  EXPECT_TRUE(mmd::over_footprint(box, Vector3d(2.59, 0.41, 5.0)));  // the height does not count
+  EXPECT_FALSE(mmd::over_footprint(box, Vector3d(2.61, 1.0, 0.9)));
+}

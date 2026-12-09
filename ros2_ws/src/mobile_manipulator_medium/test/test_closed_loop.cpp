@@ -1434,6 +1434,131 @@ TEST(ClosedLoop, ABackOffFromAMovingBaseBrakesFirst)
   EXPECT_LT(plant.state()(0), -0.05);
 }
 
+TEST(ClosedLoop, ASwingThatPassesSomethingOnItsWayIsNotMade)
+{
+  // the review's M-8: the checks look at the whole of the command's 0.5 s, not at its end alone. A reading beside the
+  // worker's reserved box, 0.073 m from the panel: at the end of the swing's first 0.1 rad the panel is as far from it
+  // as now, halfway there it is at 0.060 m. No nearer to anything then closer than 0.10 m: the swing is not made.
+  // Mutant: the end of the look alone (the panel is swung past the reading)
+  Rig rig(mmd::load_medium_config(share("mobile_manipulator_medium") + "/config/medium.yaml"));
+  const mmm::CollisionModel collision(primitives(), rig.b5_config.collision);
+  SwingFixture f;
+  // a worker 0.3 m deep: the reading stands 0.013 m outside their reserved box
+  f.inputs.reserved = {reserved_box("reserve/stood/1/stop", 0.8403 - 0.6, 0.8403 + 0.6, 0.5932 - 0.5, 0.5932 + 0.5)};
+  mmm::ObstacleBox reading{"perceived/2", Eigen::Isometry3d::Identity(), Eigen::Vector3d(0.02, 0.02, 0.02)};
+  reading.pose.translation() = Eigen::Vector3d(1.00, 0.08, 1.05);
+  const auto to_reading = [&](const mmm::State & x) { return collision.nearest_each(x, {reading}).front().distance; };
+  mmm::State half = f.start, whole = f.start;
+  half(3) -= 0.05;
+  whole(3) -= 0.1;
+  const double d0 = to_reading(f.start);
+  ASSERT_LT(d0, 0.10);
+  ASSERT_GT(to_reading(whole), d0 - 0.0005) << "the fixture: at the look's end the panel is no nearer";
+  ASSERT_LT(to_reading(half), d0 - 0.01) << "the fixture: on the way it is";
+  const mmm::World world = world_of({mmn::Box{f.cell.name, f.cell.pose.translation(), f.cell.size, 0.0},
+                                     mmn::Box{reading.name, reading.pose.translation(), reading.size, 0.0}});
+  mmd::ClosedLoopOptions o;
+  o.timeout_s = 120.0;
+  mmm::KinematicClosedLoop plant(f.start, rig.medium->problem().limits().breakaway);
+  mmd::ClosedLoopStepper stepper(*rig.b5, *rig.medium, rig.b5_config, rig.posture, straight_route(0.0, 8.0), {8.0, 0.0, 0.0},
+                                 plant, world, primitives(), o);
+  stepper.set_worker_inputs(f.inputs);
+  double nearest = d0;
+  for (int k = 0; k < 100; ++k) {
+    ASSERT_TRUE(stepper.step_backing_off(0.15, 0.2, 0.3));
+    nearest = std::min(nearest, to_reading(plant.state()));
+  }
+  EXPECT_GT(nearest, d0 - 0.002);
+  EXPECT_FALSE(stepper.backing_off());
+  EXPECT_NE(stepper.backoff_refusal().find("no swing: obstacle: perceived/2 (panel)"), std::string::npos) << stepper.backoff_refusal();
+  EXPECT_LT((plant.state() - f.start).cwiseAbs().maxCoeff(), 1e-9);
+}
+
+namespace
+{
+// A plant whose base does not answer a backward command (something unseen behind it, wheels that slip)
+class StuckBasePlant : public mmm::KinematicClosedLoop
+{
+public:
+  using mmm::KinematicClosedLoop::KinematicClosedLoop;
+  void step(const mmm::Control & command, const mmm::CycleOutput & cycle, double t, double dt) override
+  {
+    mmm::Control stuck = command;
+    stuck(0) = std::max(0.0, command(0));
+    mmm::KinematicClosedLoop::step(stuck, cycle, t, dt);
+  }
+};
+}  // namespace
+
+TEST(ClosedLoop, ABackOffThatMakesNoWayEnds)
+{
+  // the review's M-7: the base is commanded back and does not move. After 1 s without a centimetre of way the
+  // back-off ends ("stalled"); before, it went on to the goal's deadline. A back-off that moves is not ended by it
+  Rig rig(mmd::load_medium_config(share("mobile_manipulator_medium") + "/config/medium.yaml"));
+  const mmm::State start = state(0.0, 0.0, 0.0, pose("carry"));
+  mmd::ClosedLoopOptions o;
+  o.timeout_s = 120.0;
+  StuckBasePlant plant(start, rig.medium->problem().limits().breakaway);
+  mmd::ClosedLoopStepper stepper(*rig.b5, *rig.medium, rig.b5_config, rig.posture, straight_route(0.0, 8.0), {8.0, 0.0, 0.0},
+                                 plant, mmm::World{}, primitives(), o);
+  stepper.set_worker_inputs(mmd::WorkerPlanInputs{});
+  int alive = 0;
+  for (int k = 0; k < 400; ++k) {
+    ASSERT_TRUE(stepper.step_backing_off(0.15));
+    if (!stepper.backing_off()) break;
+    ++alive;
+  }
+  EXPECT_GE(alive, 50);   // 1 s of trying
+  EXPECT_LT(alive, 100);  // and the braking of the command
+  ASSERT_FALSE(stepper.backing_off());
+  EXPECT_EQ(stepper.backoff_refusal(), "stalled");
+  EXPECT_EQ(stepper.last_command().head<2>().norm(), 0.0);
+}
+
+TEST(ClosedLoop, ABackOffKeepsToTheEnvelopesSpeed)
+{
+  // the review's M-9: a configured back-off speed above the envelope's is the envelope's
+  Rig rig(mmd::load_medium_config(share("mobile_manipulator_medium") + "/config/medium.yaml"));
+  const double v_max = rig.medium->problem().limits().v_max;
+  const mmm::State start = state(0.0, 0.0, 0.0, pose("carry"));
+  mmd::ClosedLoopOptions o;
+  o.timeout_s = 120.0;
+  mmm::KinematicClosedLoop plant(start, rig.medium->problem().limits().breakaway);
+  mmd::ClosedLoopStepper stepper(*rig.b5, *rig.medium, rig.b5_config, rig.posture, straight_route(0.0, 8.0), {8.0, 0.0, 0.0},
+                                 plant, mmm::World{}, primitives(), o);
+  stepper.set_worker_inputs(mmd::WorkerPlanInputs{});
+  for (int k = 0; k < 500; ++k) {
+    ASSERT_TRUE(stepper.step_backing_off(5.0 * v_max));
+    ASSERT_TRUE(stepper.backing_off()) << k;
+    EXPECT_GE(stepper.last_command()(0), -v_max - 1e-9) << k;
+  }
+  EXPECT_NEAR(stepper.last_command()(0), -v_max, 1e-9);
+}
+
+TEST(ClosedLoop, ABackOffDoesNotLeaveMediumPlansToCatchUp)
+{
+  // the review's M-6: the medium planner's schedule stands still while the robot backs off; a back-off of 2 s was
+  // followed by a medium plan on every tick until the schedule caught up (5 at 2.5 Hz). One plan, at once
+  Rig rig(mmd::load_medium_config(share("mobile_manipulator_medium") + "/config/medium.yaml"));
+  rig.medium->set_solve_cap_s(10.0);
+  const mmm::State start = state(0.0, 0.0, 0.0, pose("carry"));
+  mmd::ClosedLoopOptions o;
+  o.timeout_s = 120.0;
+  o.fixed_latency_s = 0.14;
+  int plans = 0;
+  o.before_plan = [&](double, mmd::ClosedLoopStepper &) { ++plans; };
+  mmm::KinematicClosedLoop plant(start, rig.medium->problem().limits().breakaway);
+  mmd::ClosedLoopStepper stepper(*rig.b5, *rig.medium, rig.b5_config, rig.posture, straight_route(0.0, 8.0), {8.0, 0.0, 0.0},
+                                 plant, mmm::World{}, primitives(), o);
+  stepper.set_worker_inputs(mmd::WorkerPlanInputs{});
+  ASSERT_TRUE(stepper.step());
+  ASSERT_EQ(plans, 1);
+  for (int k = 0; k < 100; ++k) ASSERT_TRUE(stepper.step_backing_off(0.15));  // 2 s
+  ASSERT_EQ(plans, 1);
+  for (int k = 0; k < 5; ++k) ASSERT_TRUE(stepper.step());  // 0.1 s: less than a medium period
+  EXPECT_EQ(plans, 2);
+}
+
 TEST(ClosedLoop, ABackOffTheGuardRefusesIsAHold)
 {
   // B3: the stop check is asked about the back-off's command as about every command; its refusal sends the hold

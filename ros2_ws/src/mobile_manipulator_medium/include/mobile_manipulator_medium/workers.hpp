@@ -65,6 +65,10 @@ std::vector<Worker> workers_of(const mobile_manipulator_mpc::World & world, doub
 std::vector<mobile_manipulator_mpc::ObstacleBox> reservations(const std::vector<Worker> & workers, const std::set<std::string> & still,
                                                               const WorkerConfig & config, double arm_margin_m);
 
+// The back-off amendment's review (M-1): is `point` over the box's footprint, in the box's own frame (a walking
+// worker's strip is aligned with the walk)? The height does not count.
+bool over_footprint(const mobile_manipulator_mpc::ObstacleBox & box, const Eigen::Vector3d & point);
+
 // Where the seeds' speed share is capped (the slow pass by a standing worker, design G8): the route's points inside
 // the rectangle get at most `scale`.
 struct SlowZone

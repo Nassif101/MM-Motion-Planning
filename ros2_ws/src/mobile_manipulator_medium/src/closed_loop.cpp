@@ -1,6 +1,7 @@
 #include "mobile_manipulator_medium/closed_loop.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <deque>
 #include <set>
@@ -461,6 +462,7 @@ bool ClosedLoopStepper::step_backing_off(double speed_mps, double swing_radps, d
   plant_.update_world(world_, t);
   clear_cycle_diagnostics();
   last_worker_hold_ = false;
+  next_medium_ = std::max(next_medium_, t);  // the review's M-6: no medium plans to catch up on after the back-off
   if (const auto v = plant_.previous_arm_velocity()) {  // as in step_holding: the arm part the plant streamed
     mmm::Control previous = b5_.last_command();
     previous.tail<6>() = *v;
@@ -487,6 +489,11 @@ bool ClosedLoopStepper::step_backing_off(double speed_mps, double swing_radps, d
   // B3, B8: may a command that takes the robot from x to `then` within kLookS (no part moving farther than travel_m)
   // be sent? "" when it may; else the check and the pair, and in `what` the boxes it is about.
   const auto refusal = [&](const mmm::State & then, double travel_m, std::vector<mmm::ObstacleBox> * what) -> std::string {
+    // the review's M-8: the way there counts, not its end alone (a corner of the panel swung past a reading is
+    // nearest to it on the way): the states a quarter, a half, three quarters and all of the way
+    constexpr int kLookSamples = 4;
+    std::array<mmm::State, kLookSamples> way;
+    for (int i = 0; i < kLookSamples; ++i) way[static_cast<std::size_t>(i)] = x + (then - x) * (static_cast<double>(i + 1) / kLookSamples);
     if (worker_inputs_) {
       // No nearer to any worker than the robot stood. The worker as the robot knows them: the box their reserved
       // box was grown from (their own, or a walking worker's strip) and what stands in the reserved box (with the
@@ -499,10 +506,8 @@ bool ClosedLoopStepper::step_backing_off(double speed_mps, double swing_radps, d
       for (const mmm::ObstacleBox & box : worker_inputs_->reserved) {
         std::vector<mmm::ObstacleBox> worker(1, box);
         worker[0].size.head<2>() = (box.size.head<2>().array() - 2.0 * worker_inputs_->grown_m).max(0.01).matrix();
-        for (const mmm::ObstacleBox & o : obstacles) {
-          const Eigen::Vector3d off = (o.pose.translation() - box.pose.translation()).cwiseAbs();
-          if (off.x() <= 0.5 * box.size.x() && off.y() <= 0.5 * box.size.y()) worker.push_back(o);
-        }
+        for (const mmm::ObstacleBox & o : obstacles)
+          if (over_footprint(box, o.pose.translation())) worker.push_back(o);  // in the box's frame (M-1)
         // nearest_each's entries beyond exact_below are lower bounds beyond it: the least is exact when it is below
         const auto least = [&](const mmm::State & at, double exact_below) {
           mmm::NearestPair best;
@@ -514,7 +519,10 @@ bool ClosedLoopStepper::step_backing_off(double speed_mps, double swing_radps, d
         const auto stood = backoff_stood_.find(box.name);
         const double floor = stood != backoff_stood_.end() ? stood->second
                                                            : (backoff_stood_[box.name] = least(x, std::numeric_limits<double>::infinity()).distance);
-        const mmm::NearestPair there = least(then, reach);
+        mmm::NearestPair there;
+        there.distance = std::numeric_limits<double>::infinity();
+        for (const mmm::State & at : way)
+          if (const mmm::NearestPair pair = least(at, reach); pair.distance < there.distance) there = pair;
         if (there.distance >= reach) continue;
         if (there.distance < floor - kCloserM && there.distance < least(x, reach + travel_m).distance - kCloserM) {
           if (what) *what = worker;
@@ -524,12 +532,14 @@ bool ClosedLoopStepper::step_backing_off(double speed_mps, double swing_radps, d
     }
     // and no nearer to anything that is then closer than kNearM
     const auto now = clearance_.nearest_each(x, obstacles, 2.0 * kNearM + travel_m);
-    const auto there = clearance_.nearest_each(then, obstacles, 2.0 * kNearM);
-    for (std::size_t i = 0; i < there.size() && i < now.size(); ++i)
-      if (there[i].distance < kNearM && there[i].distance < now[i].distance - kCloserM) {
-        if (what) *what = {obstacles[i]};
-        return "obstacle: " + obstacles[i].name + " (" + there[i].link + ")";
-      }
+    for (const mmm::State & at : way) {
+      const auto there = clearance_.nearest_each(at, obstacles, 2.0 * kNearM);
+      for (std::size_t i = 0; i < there.size() && i < now.size(); ++i)
+        if (there[i].distance < kNearM && there[i].distance < now[i].distance - kCloserM) {
+          if (what) *what = {obstacles[i]};
+          return "obstacle: " + obstacles[i].name + " (" + there[i].link + ")";
+        }
+    }
     return "";
   };
   if (first_tick) {
@@ -538,6 +548,8 @@ bool ClosedLoopStepper::step_backing_off(double speed_mps, double swing_radps, d
     backoff_swing_side_ = 0;
     backoff_swing_from_ = x(3);
     backoff_swing_spent_ = false;
+    backoff_way_from_ = x.head<2>();
+    backoff_way_ticks_ = 0;
   }
   const auto guard_allows = [&](const mmm::CycleOutput & command) {
     if (!o_.command_guard) return true;
@@ -570,21 +582,33 @@ bool ClosedLoopStepper::step_backing_off(double speed_mps, double swing_radps, d
   std::vector<mmm::ObstacleBox> what;
   bool swing_answers = false;  // refused by a worker's or an obstacle's distance: what the swing is for (B6)
   const bool base_astray = base_before(0) > 0.0 || base_before(1) != 0.0;  // forward or turning: braked first
+  const double speed = std::min(speed_mps, l.v_max);  // the envelope's, whatever the config says (the review's M-9)
   if (!(speed_mps > 0.0)) {
     why = "no speed";
   } else if (!path.empty()) {
     why = "worker path: " + path;
   } else if (!base_astray) {
     mmm::State ahead = x;  // the command held for kLookS at the speed it ramps to: the look does not grow with the ramp
-    ahead(0) -= speed_mps * std::cos(x(2)) * kLookS;
-    ahead(1) -= speed_mps * std::sin(x(2)) * kLookS;
-    why = refusal(ahead, speed_mps * kLookS, &what);
+    ahead(0) -= speed * std::cos(x(2)) * kLookS;
+    ahead(1) -= speed * std::sin(x(2)) * kLookS;
+    why = refusal(ahead, speed * kLookS, &what);
     swing_answers = !why.empty();
   }
   enum class Tick { Back, Swing, Stop, Refused } tick = Tick::Stop;
   double swing_rate = 0.0;
   if (why.empty() && !base_astray && arm_at_rest) {
-    out.command(0) = std::max(-speed_mps, base_before(0) - l.accel * dt_);
+    // the review's M-7: commanded back for kStallS without kStallM of way (something unseen behind the robot, wheels
+    // that slip): the back-off ends; else it would go on to the goal's deadline
+    constexpr double kStallS = 1.0, kStallM = 0.01;
+    if ((x.head<2>() - backoff_way_from_).norm() >= kStallM) {
+      backoff_way_from_ = x.head<2>();
+      backoff_way_ticks_ = 0;
+    } else if (backoff_way_ticks_ * dt_ >= kStallS - 1e-9) {  // the ticks the backward command was sent
+      why = "stalled";
+    }
+  }
+  if (why.empty() && !base_astray && arm_at_rest) {
+    out.command(0) = std::max(-speed, base_before(0) - l.accel * dt_);
     out.command(1) = 0.0;
     if (guard_allows(out)) tick = Tick::Back;  // the stop check, as for every command
     else why = "stop_check";
@@ -677,6 +701,7 @@ bool ClosedLoopStepper::step_backing_off(double speed_mps, double swing_radps, d
     }
   }
   if (tick == Tick::Stop) out = hold;
+  if (tick == Tick::Back) ++backoff_way_ticks_;
   backoff_swing_rate_ = swing_rate;
   if ((tick == Tick::Stop || tick == Tick::Refused) && o_.hold_observer) o_.hold_observer(t, plant_.state());
   backing_off_ = tick != Tick::Refused;
