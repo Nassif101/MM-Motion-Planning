@@ -136,3 +136,40 @@ def test_medium_runs_get_their_own_row():
                                    "config_file": "ros2_ws/src/mobile_manipulator_medium/config/medium_4joint.yaml"})
     assert s.controller_label(four) == "wholebody [f2 medium_4joint]"
     assert s.controller_label(wholebody_drive(medium=None)) == "wholebody"
+
+
+# Spec 3 (the whole-branch review, C3): runs on the MuJoCo plant (run_nav_scenario.py --sim plant) carry the plant's
+# ground truth in their contacts, not Unity's "contact" key.
+def plant_drive(contacts=0, substeps=0, finished=True):
+    run = drive()
+    run["sim"] = "plant"
+    run["contacts"] = {"plant_contacts": contacts, "plant_substep_contacts": substeps, "plant_truth_finished": finished}
+    return run
+
+
+def test_a_plant_run_with_contact_is_never_a_success():
+    row = s.row("gate", "rpp", [plant_drive(contacts=3), plant_drive(substeps=2), plant_drive()])
+    assert column(row, "Success") == "1/3"
+    assert column(row, "Contact") == "2"
+
+
+def test_a_plant_run_without_finished_ground_truth_is_not_a_success():
+    assert not s.won(plant_drive(finished=None))
+    assert not s.won(plant_drive(finished=False))
+    assert s.won(plant_drive())
+
+
+def test_plant_runs_are_labelled_apart_from_unity_runs():
+    assert "[plant]" in s.controller_label(plant_drive())
+    assert "[plant]" not in s.controller_label(drive())
+
+
+def test_the_plant_movers_blocked_time_counts():
+    run = plant_drive()
+    run["scenario"]["movers"] = [{"name": "w1"}]
+    run["mover_status"] = [{"name": "w1", "blocked_s": 2.5}, {"name": "w2", "blocked_s": 1.0}]
+    assert s.mover_blocked_s(run) == 3.5
+    unity = drive()
+    unity["movers"] = [{"blockedSeconds": 4.0}]
+    assert s.mover_blocked_s(unity) == 4.0
+    assert s.mover_blocked_s(drive()) is None

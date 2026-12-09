@@ -68,7 +68,22 @@ def footprint_label(run):
 
 
 def contact(run):
-    return bool(run.get("contacts") and run["contacts"].get("contact"))
+    """Unity's runs: its contact flag. Plant runs (spec 3, --sim plant): the plant's ground truth, contact ticks or
+    substep contacts, and a run without a finished ground-truth record counts as one (it cannot be scored clean)."""
+    contacts = run.get("contacts") or {}
+    if "plant_contacts" in contacts:
+        return (bool(contacts.get("plant_contacts")) or bool(contacts.get("plant_substep_contacts"))
+                or contacts.get("plant_truth_finished") is not True)
+    return bool(contacts.get("contact"))
+
+
+def mover_blocked_s(run):
+    """The movers' summed blocked time: Unity's blockedSeconds, or the plant's blocked_s (spec 3); None without movers."""
+    if run.get("mover_status"):
+        return sum(m.get("blocked_s") or 0.0 for m in run["mover_status"])
+    if run.get("movers"):
+        return sum(m["blockedSeconds"] for m in run["movers"])
+    return None
 
 
 def won(run):
@@ -169,7 +184,8 @@ def controller_label(run):
     mode = {True: "live", False: "static", None: "static"}.get(run.get("global_obstacles"), run.get("global_obstacles"))
     label = (run.get("controller") or "rpp") + {"live": " +global obstacles",
                                                 "persistent": " +persistent global"}.get(mode, "")
-    return (label + footprint_label(run) + (" [ref]" if run.get("references") == "scripted" else "")
+    return (label + (" [plant]" if run.get("sim") == "plant" else "")  # spec 3: never pooled with Unity's runs
+            + footprint_label(run) + (" [ref]" if run.get("references") == "scripted" else "")
             + (" [gff]" if run.get("arm_gravity_feedforward") else "")
             + (" [mff]" if run.get("arm_motion_feedforward") else "")
             + (" [spv]" if run.get("arm_setpoint_preview") else "")
@@ -279,8 +295,7 @@ def row(scenario, controller, runs, wide=None):
             spread([t["min_footprint_clearance_to_static_map_m"] for t in tasks], 2),
             spread([t.get("min_footprint_clearance_to_obstacles_m") for t in tasks], 2),
             spread([t.get("min_footprint_clearance_to_movers_m") for t in tasks], 2),
-            spread([sum(m["blockedSeconds"] for m in run["movers"]) if run.get("movers") else None
-                    for run in runs], 1),
+            spread([mover_blocked_s(run) for run in runs], 1),
             spread([t["recoveries"] for t in tasks], 0),
             "/".join(str(actions.count(a)) for a in ("stop", "slowdown", "approach")),
             spread([cpu_of_controller(t) for t in tasks], 1),
