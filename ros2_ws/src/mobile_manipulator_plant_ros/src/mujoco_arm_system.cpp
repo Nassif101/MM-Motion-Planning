@@ -50,6 +50,13 @@ hardware_interface::CallbackReturn MujocoArmSystem::on_init(const hardware_inter
     }
     names_.push_back(joint.name);
   }
+  // the joints by name, not only by position: the plant's order is the robot profile's (AGENTS.md: joint order)
+  for (std::size_t i = 0; i < 6; ++i)
+    if (names_[i] != arm_link().joint_names[i]) {
+      RCLCPP_ERROR(kLogger, "joint %zu is %s here and %s on the plant", i, names_[i].c_str(),
+                   arm_link().joint_names[i].c_str());
+      return hardware_interface::CallbackReturn::ERROR;
+    }
   return hardware_interface::CallbackReturn::SUCCESS;
 }
 
@@ -84,8 +91,18 @@ hardware_interface::return_type MujocoArmSystem::perform_command_mode_switch(con
       return s == n + "/position" || s == n + "/velocity" || s == n + "/acceleration";
     });
   };
-  if (std::any_of(stop.begin(), stop.end(), ours)) claimed_ = false;
-  if (std::any_of(start.begin(), start.end(), ours)) {
+  const bool starting = std::any_of(start.begin(), start.end(), ours);
+  if (std::any_of(stop.begin(), stop.end(), ours)) {
+    claimed_ = false;
+    // the controller stops before it zeroes its own command (the review of Task 4, M1): hold where the arm was sent,
+    // at rest, rather than keep the last velocity and acceleration in the servo's feedforward
+    if (!starting && last_target_) {
+      last_target_->v.fill(0.0);
+      last_target_->a.fill(0.0);
+      arm_link().write(*last_target_);
+    }
+  }
+  if (starting) {
     hold_current();  // a new controller starts from where the arm is
     claimed_ = true;
   }

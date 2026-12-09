@@ -47,6 +47,7 @@ protected:
       written_ = t;
       ++writes_;
     };
+    mpr::arm_link().joint_names = {"j1", "j2", "j3", "j4", "j5", "j6"};
   }
   void TearDown() override { mpr::arm_link() = {}; }
 
@@ -151,5 +152,42 @@ TEST_F(ArmSystemTest, RejectsAJointWithoutTheJtcsInterfaces)
 TEST_F(ArmSystemTest, RefusesToStartWithoutAPlantInTheProcess)
 {
   mpr::arm_link() = {};
+  EXPECT_EQ(init(), hardware_interface::CallbackReturn::ERROR);
+}
+
+TEST_F(ArmSystemTest, StoppingTheClaimHoldsAtRestWhereTheArmWasSent)
+{
+  ASSERT_EQ(init(), hardware_interface::CallbackReturn::SUCCESS);
+  activate_and_claim();
+  set_command("j3/position", 1.25);
+  set_command("j3/velocity", 0.4);
+  set_command("j3/acceleration", 0.9);
+  ASSERT_EQ(system_.write(t_, dt_), hardware_interface::return_type::OK);
+  ASSERT_EQ(writes_, 1);
+  std::vector<std::string> all;
+  for (const auto & [name, c] : commands_) all.push_back(name);
+  ASSERT_EQ(system_.perform_command_mode_switch({}, all), hardware_interface::return_type::OK);  // the JTC stops
+  ASSERT_EQ(writes_, 2);  // one hold: the last position, at rest
+  EXPECT_DOUBLE_EQ(written_.q[2], 1.25);
+  for (int i = 0; i < 6; ++i) {
+    EXPECT_DOUBLE_EQ(written_.v[i], 0.0);
+    EXPECT_DOUBLE_EQ(written_.a[i], 0.0);
+  }
+  ASSERT_EQ(system_.write(t_, dt_), hardware_interface::return_type::OK);
+  EXPECT_EQ(writes_, 2);  // unclaimed: no more writes
+}
+
+TEST_F(ArmSystemTest, ANonFiniteCommandBeforeAnyFiniteOneWritesNothing)
+{
+  ASSERT_EQ(init(), hardware_interface::CallbackReturn::SUCCESS);
+  activate_and_claim();
+  set_command("j1/position", std::numeric_limits<double>::quiet_NaN());
+  ASSERT_EQ(system_.write(t_, dt_), hardware_interface::return_type::OK);
+  EXPECT_EQ(writes_, 0);  // the plant keeps its own target
+}
+
+TEST_F(ArmSystemTest, RefusesJointsThatAreNotThePlantsInItsOrder)
+{
+  mpr::arm_link().joint_names = {"j2", "j1", "j3", "j4", "j5", "j6"};
   EXPECT_EQ(init(), hardware_interface::CallbackReturn::ERROR);
 }

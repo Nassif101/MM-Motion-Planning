@@ -65,6 +65,7 @@ struct PlantBridge::Impl
   BaseCommandLatch latch;
   double sim_t = 0.0;
   ArmLinkState arm_measured;  // the plant's measured arm after the last step, for the hardware plugin
+  std::array<std::string, 6> arm_joints;  // the profile's, in the plant's order
 
   rclcpp::Publisher<rosgraph_msgs::msg::Clock>::SharedPtr clock_pub;
   rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr odom_pub;
@@ -86,6 +87,7 @@ struct PlantBridge::Impl
 void PlantBridge::Impl::start_controller_manager()
 {
   // the link first: the controller manager loads MujocoArmSystem when the robot description arrives
+  arm_link().joint_names = arm_joints;
   arm_link().read = [this] {
     std::lock_guard<std::mutex> lock(command_mutex);
     return arm_measured;
@@ -147,6 +149,7 @@ PlantBridge::PlantBridge(rclcpp::Node::SharedPtr node, BridgeConfig config) : im
     s.arm_measured.qd[i] = s.plant->state().qd(i);
   }
   s.wheels = std::make_unique<WheelOdometer>(profile.effective_track_m, profile.wheel_radius_m);
+  s.arm_joints = profile.arm_joints;
 
   std::filesystem::create_directories(config.run_dir);
   s.truth = std::make_unique<TruthRecorder>(

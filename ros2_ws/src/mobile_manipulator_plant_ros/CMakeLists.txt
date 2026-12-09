@@ -41,13 +41,15 @@ target_include_directories(plant_bridge_parts PUBLIC
 target_link_libraries(plant_bridge_parts PUBLIC mobile_manipulator_plant::plant nlohmann_json::nlohmann_json)
 set_target_properties(plant_bridge_parts PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
-# The arm's ros2_control hardware on the plant and its link to the bridge (spec 5.2). Shared: pluginlib loads it into
-# the bridge's controller manager and the bridge links it, so both see one arm_link().
-add_library(mujoco_arm_system SHARED src/arm_link.cpp src/mujoco_arm_system.cpp)
-target_include_directories(mujoco_arm_system PUBLIC
+# The link between the bridge's plant and the arm's hardware plugin (spec 5.2): its own shared library, linked by the
+# bridge and by the plugin, so both see one arm_link() and pluginlib alone loads the plugin library (review T4 M2).
+add_library(plant_arm_link SHARED src/arm_link.cpp)
+target_include_directories(plant_arm_link PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include> $<INSTALL_INTERFACE:include>)
-target_link_libraries(mujoco_arm_system PUBLIC hardware_interface::hardware_interface pluginlib::pluginlib
-  rclcpp_lifecycle::rclcpp_lifecycle rclcpp::rclcpp)
+# The arm's ros2_control hardware on the plant, loaded by the bridge's controller manager through pluginlib.
+add_library(mujoco_arm_system SHARED src/mujoco_arm_system.cpp)
+target_link_libraries(mujoco_arm_system PUBLIC plant_arm_link hardware_interface::hardware_interface
+  pluginlib::pluginlib rclcpp_lifecycle::rclcpp_lifecycle rclcpp::rclcpp)
 pluginlib_export_plugin_description_file(hardware_interface mujoco_arm_plugin.xml)
 
 # The bridge node: the plant on one cell, on sim time, with Unity's topics (spec 5.1).
@@ -56,7 +58,7 @@ target_include_directories(plant_bridge PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include> $<INSTALL_INTERFACE:include>)
 target_link_libraries(plant_bridge PUBLIC plant_ros_conversions plant_bridge_parts
   mobile_manipulator_campaign::campaign_cases rclcpp::rclcpp tf2_ros::tf2_ros ament_index_cpp::ament_index_cpp
-  ${geometry_msgs_TARGETS} mujoco_arm_system controller_manager::controller_manager)
+  ${geometry_msgs_TARGETS} plant_arm_link controller_manager::controller_manager)
 set_target_properties(plant_bridge PROPERTIES POSITION_INDEPENDENT_CODE ON)
 add_executable(plant_bridge_node src/plant_bridge_main.cpp)
 set_target_properties(plant_bridge_node PROPERTIES OUTPUT_NAME plant_bridge)
@@ -80,7 +82,7 @@ endif()
 install(DIRECTORY include/ DESTINATION include)
 install(DIRECTORY launch DESTINATION share/${PROJECT_NAME})
 install(TARGETS plant_bridge_node DESTINATION lib/${PROJECT_NAME})
-install(TARGETS plant_ros_conversions plant_bridge_parts plant_bridge mujoco_arm_system EXPORT export_${PROJECT_NAME}
+install(TARGETS plant_ros_conversions plant_bridge_parts plant_bridge plant_arm_link mujoco_arm_system EXPORT export_${PROJECT_NAME}
   ARCHIVE DESTINATION lib LIBRARY DESTINATION lib RUNTIME DESTINATION bin)
 ament_export_targets(export_${PROJECT_NAME} HAS_LIBRARY_TARGET)
 ament_export_dependencies(mobile_manipulator_plant mobile_manipulator_campaign rclcpp controller_manager hardware_interface pluginlib rclcpp_lifecycle tf2_ros ament_index_cpp nlohmann_json rosgraph_msgs nav_msgs sensor_msgs geometry_msgs Eigen3)

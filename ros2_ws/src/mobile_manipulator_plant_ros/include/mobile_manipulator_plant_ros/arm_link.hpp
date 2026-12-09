@@ -7,6 +7,7 @@
 
 #include <array>
 #include <functional>
+#include <string>
 
 namespace mobile_manipulator_plant_ros
 {
@@ -24,6 +25,7 @@ struct ArmLink
 {
   std::function<ArmLinkState()> read;                 // the plant's measured arm
   std::function<void(const ArmLinkTarget &)> write;  // the JTC's command, held by the plant until the next one
+  std::array<std::string, 6> joint_names;              // the plant's arm joints in its order (the profile's)
 };
 
 ArmLink & arm_link();
