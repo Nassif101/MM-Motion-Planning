@@ -1,10 +1,9 @@
 // Spec 3 Task 2: the plant bridge's executable. Parameters: cell, seed (1), real_time_factor (1.0), clock_hz (100),
 // run_dir, arm_control (false). The bridge is the clock: its own node runs on wall time.
-#include <thread>
-
 #include <rclcpp/rclcpp.hpp>
 
 #include "mobile_manipulator_plant_ros/bridge.hpp"
+#include "mobile_manipulator_plant_ros/spin_thread.hpp"
 
 int main(int argc, char ** argv)
 {
@@ -19,15 +18,13 @@ int main(int argc, char ** argv)
   config.arm_control = node->declare_parameter<bool>("arm_control", false);
   int status = 0;
   try {
+    // the bridge outlives the spin thread; an exception from run() stops the thread, then the bridge writes its
+    // ground truth unfinished, then the catch below logs it
     mobile_manipulator_plant_ros::PlantBridge bridge(node, config);
-    rclcpp::executors::SingleThreadedExecutor executor;
-    executor.add_node(node);
-    std::thread spinner([&executor] { executor.spin(); });
+    mobile_manipulator_plant_ros::SpinThread spin(node);
     RCLCPP_INFO(node->get_logger(), "plant_bridge: %s, seed %lu, real-time factor %.3f", config.cell.c_str(),
                 static_cast<unsigned long>(config.seed), config.real_time_factor);
     bridge.run();
-    executor.cancel();
-    spinner.join();
   } catch (const std::exception & e) {
     RCLCPP_FATAL(node->get_logger(), "plant_bridge: %s", e.what());
     status = 1;

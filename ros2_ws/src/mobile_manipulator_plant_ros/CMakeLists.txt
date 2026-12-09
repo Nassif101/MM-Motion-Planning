@@ -38,7 +38,7 @@ target_link_libraries(plant_bridge_parts PUBLIC mobile_manipulator_plant::plant 
 set_target_properties(plant_bridge_parts PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 # The bridge node: the plant on one cell, on sim time, with Unity's topics (spec 5.1).
-add_library(plant_bridge STATIC src/bridge.cpp)
+add_library(plant_bridge STATIC src/bridge.cpp src/spin_thread.cpp)
 target_include_directories(plant_bridge PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include> $<INSTALL_INTERFACE:include>)
 target_link_libraries(plant_bridge PUBLIC plant_ros_conversions plant_bridge_parts
@@ -55,6 +55,9 @@ if(BUILD_TESTING)
   target_link_libraries(test_conversions plant_ros_conversions)
   ament_add_gtest(test_bridge_parts test/test_bridge_parts.cpp)
   target_link_libraries(test_bridge_parts plant_bridge_parts)
+  find_package(std_msgs REQUIRED)
+  ament_add_gtest(test_spin_thread test/test_spin_thread.cpp)
+  target_link_libraries(test_spin_thread plant_bridge ${std_msgs_TARGETS})
 endif()
 
 install(DIRECTORY include/ DESTINATION include)
