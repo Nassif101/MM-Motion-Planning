@@ -9,9 +9,12 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKSPACE = "/workspaces/mm-motion-planning"
-# Everything plant_stack.launch.py starts ('[x]yz' so the pattern never matches the shell running it).
+# Everything plant_stack.launch.py starts, and any other arm control: a leftover Unity or mock ros2_control_node,
+# description or recovery supervisor would put a second /controller_manager and /arm/robot_description beside the
+# bridge's (the review of Task 4, I2; one stack per container). '[x]yz' so a pattern never matches the shell running it.
 PLANT_PROCESSES = ["[p]lant_stack.launch.py", "[p]lant_bridge", "[r]obot_state_publisher",
-                   "[s]tatic_transform_publisher"]
+                   "[s]tatic_transform_publisher", "[r]os2_control_node", "[c]ontrol_description",
+                   "[c]ontroller_manager/spawner", "[a]rm_recovery_supervisor"]
 # The keys the run summary takes from plant_truth.json (renamed where the summary already has the plain name).
 TRUTH_KEYS = {"plant_contacts": "plant_contacts", "plant_substep_contacts": "plant_substep_contacts",
               "plant_min_clearance_m": "plant_min_clearance_m",
@@ -45,10 +48,11 @@ class PlantStack:
         self.runner.ros("for i in $(seq 1 60); do timeout 3 ros2 topic echo --once /odom >/dev/null 2>&1 && exit 0; "
                         "sleep 1; done; tail -30 /tmp/mm_plant.log; exit 1", timeout=120)
         if self.arm_control:  # the JTC holds the arm, as arm control did in Unity (spec 3, Task 4)
-            self.runner.ros("for i in $(seq 1 60); do out=$(timeout 5 ros2 control list_controllers 2>/dev/null); "
-                            "echo \"$out\" | grep -q 'arm_controller .*active' && "
-                            "echo \"$out\" | grep -q 'arm_joint_state_broadcaster .*active' && exit 0; sleep 1; done; "
-                            "tail -30 /tmp/mm_plant.log; exit 1", timeout=150)
+            self.runner.ros("for i in $(seq 1 60); do out=$(RCUTILS_COLORIZED_OUTPUT=0 timeout 5 "
+                            "ros2 control list_controllers 2>/dev/null); "
+                            f"echo \"$out\" | grep -Eq '{active_pattern('arm_controller')}' && "
+                            f"echo \"$out\" | grep -Eq '{active_pattern('arm_joint_state_broadcaster')}' && exit 0; "
+                            "sleep 1; done; tail -30 /tmp/mm_plant.log; exit 1", timeout=150)
 
     def stop(self):
         """Stop the stack; the bridge writes its ground truth on the way out. Its log goes with the run."""
@@ -85,6 +89,12 @@ class PlantScope:
             except Exception as error:  # must not replace the run's own exception
                 print(f"   WARNING: could not stop the plant stack: {error}", flush=True)
         return False
+
+
+def active_pattern(controller):
+    """An extended regex for `ros2 control list_controllers`' line of an active controller: its state column says
+    active, not inactive (the review of Task 4, I1: 'arm_controller .*active' matched 'inactive')."""
+    return f"^{controller} +[^ ]+ +active *$"
 
 
 def truth_summary(truth):

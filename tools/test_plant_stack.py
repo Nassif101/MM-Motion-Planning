@@ -212,3 +212,23 @@ def test_the_mission_contact_line_takes_the_plants_ground_truth():
     assert rns.mission_contact_line({"contact": False}) == "   no robot-environment contact"
     assert rns.mission_contact_line({"contact": True, "contacts": [
         {"robot": "panel", "other": "post", "maxPenetration": 0.01}]}) == "   CONTACT: panel with post, 0.01 m"
+
+
+@pytest.mark.parametrize("line, active", [
+    ("arm_controller              joint_trajectory_controller/JointTrajectoryController  active  ", True),
+    ("arm_controller              joint_trajectory_controller/JointTrajectoryController  inactive", False),
+    ("arm_controller              joint_trajectory_controller/JointTrajectoryController  unconfigured", False),
+])
+def test_the_controller_wait_matches_active_and_not_inactive(line, active):
+    pattern = plant_stack.active_pattern("arm_controller")
+    result = subprocess.run(["grep", "-Eq", pattern], input=line + "\n", text=True)
+    assert (result.returncode == 0) == active
+
+
+def test_starting_a_plant_stack_stops_any_other_arm_control_first(tmp_path):
+    runner = RecordingRunner()
+    plant_stack.PlantStack(runner, "r", "c", 1, 1.0, True, root=tmp_path).start()
+    stopped = runner.stopped[0][1]
+    for pattern in ("[r]os2_control_node", "[c]ontrol_description", "[c]ontroller_manager/spawner",
+                    "[a]rm_recovery_supervisor"):
+        assert pattern in stopped
