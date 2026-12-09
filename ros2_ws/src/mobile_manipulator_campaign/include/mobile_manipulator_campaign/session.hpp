@@ -9,6 +9,7 @@
 // plus the plant's fields. Seeds perturb the start pose (+-1 mm, +-1 mrad; CP1) and drive the plant's noise.
 #include <nlohmann/json.hpp>
 
+#include <functional>
 #include <memory>
 #include <optional>
 #include <set>
@@ -24,6 +25,7 @@
 #include "mobile_manipulator_campaign/worker_policy.hpp"
 #include "mobile_manipulator_campaign/perception_metrics.hpp"
 #include "mobile_manipulator_campaign/mujoco_plant.hpp"
+#include "mobile_manipulator_campaign/session_plant.hpp"
 #include "mobile_manipulator_medium/closed_loop.hpp"
 #include "mobile_manipulator_mpc/replay.hpp"
 #include "mobile_manipulator_mpc/stop_check.hpp"
@@ -129,6 +131,11 @@ struct SessionConfig
   bool generated_routes = false;
   bool auto_goal = true;  // submit the scenario's destination at reset
   std::string routing_map, routing_primitives;
+  // Spec 3 Task 5 (design 5.4): the plant each reset runs on; empty: the MuJoCo plant in process (MujocoPlant). The
+  // framework's ROS node gives a plant driven through the bridge's topics.
+  std::function<std::unique_ptr<SessionPlant>(const mobile_manipulator_plant::RobotProfile &, const std::string & site_mjcf,
+                                              mobile_manipulator_plant::PlantMode)>
+    plant_factory;
   mobile_manipulator_routing::SearchConfiguration routing_search;
   mobile_manipulator_routing::WorkBudget routing_budget;
 };
@@ -352,7 +359,8 @@ public:
   std::vector<nlohmann::json> take_events();
   nlohmann::json summary() const;
   const mobile_manipulator_mpc::State & start_state() const { return start_; }
-  MujocoPlant & plant() { return *plant_; }
+  // The session's MuJoCo plant (std::logic_error when it runs on another plant, as the ROS node's does).
+  MujocoPlant & plant();
   // Perception plan Task 1: the world B5 and F2 plan against now (null before the first goal's executor exists) and
   // the route planner's grid (null without generated routes).
   const mobile_manipulator_mpc::World * world() const;
@@ -483,7 +491,7 @@ private:
   void stop_check_hold(double t, const mobile_manipulator_mpc::State & x);
   // a verdict into stop_record_ and its event; `wall0`: when the check began
   void note_stop_check(double t, const mobile_manipulator_mpc::StopCheckResult & r, bool refused, double wall0);
-  std::unique_ptr<MujocoPlant> plant_;
+  std::unique_ptr<SessionPlant> plant_;  // spec 3 Task 5: MujocoPlant unless config_.plant_factory gives another
   std::unique_ptr<mobile_manipulator_mpc::Controller> b5_;
   std::unique_ptr<mobile_manipulator_medium::MediumPlanner> medium_;
   std::unique_ptr<mobile_manipulator_medium::ClosedLoopStepper> stepper_;

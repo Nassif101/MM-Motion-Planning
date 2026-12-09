@@ -35,7 +35,7 @@ set_target_properties(campaign PROPERTIES POSITION_INDEPENDENT_CODE ON)
 # Cells from recorded runs (rosbag2): the only part that reads ROS bags.
 # Spec 2 Tasks 6-7: the goal manager (portable: test/portable builds it without ROS) and the routing adapter (V2 map,
 # projected base footprint, pinned primitives) for the session's generated routes.
-add_library(campaign_cases STATIC src/closed_loop_case.cpp src/session.cpp src/stream_server.cpp src/demo_server.cpp
+add_library(campaign_cases STATIC src/closed_loop_case.cpp src/session.cpp src/campaign_args.cpp src/stream_server.cpp src/demo_server.cpp
             src/lidar_fixture.cpp src/goal_manager.cpp src/routing_inputs.cpp src/goal_script.cpp src/goal_records.cpp
             src/observation_adapter.cpp src/perception_metrics.cpp src/worker_policy.cpp)
 target_link_libraries(campaign_cases PUBLIC campaign mobile_manipulator_medium::bench_setup mobile_manipulator_mpc::replay_bag
@@ -75,6 +75,8 @@ if(BUILD_TESTING)
   target_link_libraries(test_scenario_setup campaign ament_index_cpp::ament_index_cpp)
   # E1 runs the corpus cells closed loop twice each (minutes)
   get_filename_component(REPO_ROOT ${CMAKE_CURRENT_SOURCE_DIR}/../../.. ABSOLUTE)
+  ament_add_gtest(test_session_plant test/test_session_plant.cpp TIMEOUT 600)
+  target_link_libraries(test_session_plant campaign_cases campaign ament_index_cpp::ament_index_cpp)
   ament_add_gtest(test_session test/test_session.cpp TIMEOUT 900)
   target_link_libraries(test_session campaign_cases campaign ament_index_cpp::ament_index_cpp)
   ament_add_gtest(test_lidar_fixture test/test_lidar_fixture.cpp TIMEOUT 600)

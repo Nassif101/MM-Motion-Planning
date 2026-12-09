@@ -84,4 +84,15 @@ void MujocoPlant::refresh()
   truth_ = plant_.ground_truth();
   run_min_self_clearance_m_ = std::min(run_min_self_clearance_m_, truth_.min_self_clearance_m);
 }
+
+int MujocoPlant::scenario_geom(const std::string & box) const
+{
+  return mj_name2id(plant_.model(), mjOBJ_GEOM, ("scenario/" + box).c_str());
+}
+
+std::string MujocoPlant::site_checksum() const
+{
+  const int id = mj_name2id(plant_.model(), mjOBJ_TEXT, "site_checksum");
+  return id < 0 ? "" : std::string(plant_.model()->text_data + plant_.model()->text_adr[id]);
+}
 }  // namespace mobile_manipulator_campaign

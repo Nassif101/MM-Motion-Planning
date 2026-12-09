@@ -117,12 +117,6 @@ std::vector<float> floats(const Eigen::VectorXd & v) { return std::vector<float>
 
 json finite_or_null(double v) { return std::isfinite(v) ? json(v) : json(nullptr); }
 
-std::string text_of(const mjModel * m, const char * name)
-{
-  const int id = mj_name2id(m, mjOBJ_TEXT, name);
-  return id < 0 ? "" : std::string(m->text_data + m->text_adr[id]);
-}
-
 std::string hostname()
 {
   char name[256] = "";
@@ -514,7 +508,9 @@ void Session::reset(const std::string & scenario, const std::string & bag, std::
   const Eigen::Vector3d perturbation = perturbed.perturbation;
   const auto & bench = *c.bench;
   const auto profile = mmp::load_profile(profile_path_, [](const std::string & p) { return mmd::package_share(p); });
-  auto plant = std::make_unique<MujocoPlant>(profile, site_mjcf_, config_.mode);
+  std::unique_ptr<SessionPlant> plant = config_.plant_factory ? config_.plant_factory(profile, site_mjcf_, config_.mode)
+                                                              : std::make_unique<MujocoPlant>(profile, site_mjcf_, config_.mode);
+  if (!plant) throw std::invalid_argument("Session: the plant factory gave no plant");
   plant->configure_arm_path(bench.limits(), c.b5_config, bench.primitives());
   // Perception plan Task 1: the scenario's obstacles follow the site's boxes in the scene (mmm::load_scene). The
   // planners' world and the route map take them all (given) or the known ones (perceived); the plant always gets
@@ -548,8 +544,8 @@ void Session::reset(const std::string & scenario, const std::string & bag, std::
     timeout = bench.scene().scenario->at("timeout_s").get<double>();
   plant->reset(setup, start_new, seed);
   plant->set_feed_movers(!perceived);
-  plant->plant().set_movers_yield(config_.movers_yield);  // Task 9's stress case when false
-  if (config_.lidar) plant->plant().enable_lidar();
+  plant->set_movers_yield(config_.movers_yield);  // Task 9's stress case when false
+  if (config_.lidar) plant->enable_lidar();
   auto b5 = mmm::build_controller(c.b5_config, bench.limits(), bench.urdf(), bench.payload(), 50.0, config_.diagnostics,
                                  config_.row_trace ? kRowTracePeriodS : 0.0, config_.row_trace_all_stages);
   auto medium = std::make_unique<mmd::MediumPlanner>(bench.planner());
@@ -662,12 +658,12 @@ void Session::reset(const std::string & scenario, const std::string & bag, std::
       const double c = std::abs(std::cos(box.yaw)), sn = std::abs(std::sin(box.yaw));
       const Eigen::Vector3d half(0.5 * (c * box.size.x() + sn * box.size.y()), 0.5 * (sn * box.size.x() + c * box.size.y()),
                                  0.5 * box.size.z());
-      const int geom = mj_name2id(plant->plant().model(), mjOBJ_GEOM, ("scenario/" + box.name).c_str());
+      const int geom = plant->scenario_geom(box.name);
       hidden.push_back({box.name, box.center - half, box.center + half, geom});
     }
     // Task 9: the movers, judged against the tracks
     std::vector<TrueMover> movers;
-    const auto geoms = plant->plant().mover_geoms();
+    const auto geoms = plant->mover_geoms();
     for (const auto & m : setup.movers) {
       const auto it = std::find_if(geoms.begin(), geoms.end(), [&](const auto & g) { return g.first == m.name; });
       movers.push_back({m.name, m.size, it == geoms.end() ? -1 : it->second});
@@ -817,7 +813,7 @@ void Session::reset(const std::string & scenario, const std::string & bag, std::
                       {"mode", config_.mode == mmp::PlantMode::Realistic ? "realistic" : "ideal"},
                       {"medium", config_.medium},
                       {"profile", profile_path_},
-                      {"site_checksum", text_of(plant_->plant().model(), "site_checksum")},
+                      {"site_checksum", plant_->site_checksum()},
                       {"start", {start_(0), start_(1), start_(2)}},
                       {"goals", goals},
                       {"boxes", boxes},
@@ -895,9 +891,9 @@ void Session::set_goal(const mobile_manipulator_navigation::Pose2 & goal)
     submit_goal({goal_manager_->epoch(), "session", ++legacy_client_request_, {goal[0], goal[1], goal[2]}, timeout_s_});
     return;
   }
-  const Eigen::Vector2d from = plant_->plant().true_state().base.x == 0.0 && plant_->plant().true_state().base.y == 0.0
+  const Eigen::Vector2d from = plant_->true_state().base.x == 0.0 && plant_->true_state().base.y == 0.0
                                  ? Eigen::Vector2d(start_(0), start_(1))
-                                 : Eigen::Vector2d(plant_->plant().true_state().base.x, plant_->plant().true_state().base.y);
+                                 : Eigen::Vector2d(plant_->true_state().base.x, plant_->true_state().base.y);
   set_route(mmm::Route({from, Eigen::Vector2d(goal[0], goal[1])}), goal);
 }
 
@@ -1235,7 +1231,7 @@ void Session::accumulate_worker_stats()
   // robot reaches at most about 2 m from its base). Once per 50 Hz cycle: a touch between two samples is in the
   // summary's plant_substep_contacts only. Summary only: nothing here reaches a frame.
   if (!plant_) return;
-  const mmp::Plant & plant = plant_->plant();
+  const SessionPlant & plant = *plant_;
   const auto status = plant.mover_status();
   if (status.empty()) return;
   if (worker_stats_.size() != status.size()) {
@@ -1290,8 +1286,8 @@ bool Session::execute_cycle(bool holding)
   wall_s_ += executed;
   execution_wall_s_ += executed;  // a goal's wall_s counts execution work only (Task 14 review M1)
   if (audit_) {  // Task 9: the movers against the tracks the planners have, every cycle
-    const auto & truth = plant_->plant().true_state();
-    audit_->on_world(time(), plant_->plant().mover_positions(), feed_->tracks(), Eigen::Vector2d(truth.base.x, truth.base.y));
+    const auto & truth = plant_->true_state();
+    audit_->on_world(time(), plant_->mover_positions(), feed_->tracks(), Eigen::Vector2d(truth.base.x, truth.base.y));
   }
   if (audit_ && feed_->applied() != audit_applied_) {  // Task 5: what the planners got this cycle, judged
     audit_->on_applied(time(), feed_->boxes());
@@ -1303,8 +1299,8 @@ bool Session::execute_cycle(bool holding)
     b5_cycle_s_.push_back(cycle);
   }
   if (stepped) {  // the plant moved one cycle
-    if (config_.profile_timing) step_wall_s_.push_back(plant_->plant().last_step_wall_s());
-    const mmp::PlantState & truth = plant_->plant().true_state();
+    if (config_.profile_timing) step_wall_s_.push_back(plant_->last_step_wall_s());
+    const mmp::PlantState & truth = plant_->true_state();
     Eigen::Matrix<double, 9, 1> pose;
     pose << truth.base.x, truth.base.y, truth.base.yaw, truth.q;
     const int contacts = plant_->contacts();
@@ -1419,7 +1415,7 @@ bool Session::execute_cycle(bool holding)
     last_fallback_ = fallback;
     // Spec 2 Task 10: the session is the one scan owner. Every completed scan goes to the observation consumers first
     // (no labels, every scan); the Scan frames' decimation below is for logs and viewers only.
-    while (auto scan = plant_->plant().scan()) {
+    while (auto scan = plant_->scan()) {
       if (config_.profile_timing) scan_cast_s_.push_back(scan->cast_s);
       AdaptedScan adapted = adapt_scan(*scan, time());
       if (perception_) {
@@ -1439,12 +1435,12 @@ bool Session::execute_cycle(bool holding)
         feed_->push(std::move(update));
         audit_->on_scan(scan->t_end, adapted.labels);
         // perception plan Task 10: who stood in the panel's shadow (the true panel, the sensor where the scan ended)
-        const Eigen::Vector3d panel_size = plant_->plant().profile().payload_size;
+        const Eigen::Vector3d panel_size = plant_->profile().payload_size;
         if (!adapted.observation.batches.empty() && panel_size.minCoeff() > 0.0) {
           const auto o = mobile_manipulator_routing::sensor_origin(adapted.observation.batches.back());
           std::vector<std::pair<std::string, Eigen::Vector2d>> movers;
-          for (const auto & m : plant_->plant().mover_status()) movers.emplace_back(m.name, m.position);
-          audit_->on_occlusion(Eigen::Vector3d(o[0], o[1], o[2]), plant_->plant().true_state().panel, panel_size, movers,
+          for (const auto & m : plant_->mover_status()) movers.emplace_back(m.name, m.position);
+          audit_->on_occlusion(Eigen::Vector3d(o[0], o[1], o[2]), plant_->true_state().panel, panel_size, movers,
                                perception_->config().range_m);  // the pipeline's own range (Task 10 review M12)
         }
         observations_.push(std::move(adapted));
@@ -2307,7 +2303,7 @@ void Session::invalidate_tracked_route(std::uint64_t revision)
 json Session::mover_xy() const
 {
   json out = json::array();
-  for (const auto & [name, p] : plant_->plant().mover_positions()) out.push_back({name, p.x(), p.y()});
+  for (const auto & [name, p] : plant_->mover_positions()) out.push_back({name, p.x(), p.y()});
   return out;
 }
 
@@ -2322,16 +2318,23 @@ json Session::reserved_bodies()
 json Session::body_poses() const
 {
   json out = json::array();
-  for (const auto & b : plant_->plant().reserved_positions()) out.push_back({b.name, b.x, b.y, b.yaw});
+  for (const auto & b : plant_->reserved_positions()) out.push_back({b.name, b.x, b.y, b.yaw});
   return out;
 }
 
-double Session::time() const { return plant_ ? plant_->plant().true_state().t : 0.0; }
+MujocoPlant & Session::plant()
+{
+  auto * mujoco = dynamic_cast<MujocoPlant *>(plant_.get());
+  if (!mujoco) throw std::logic_error("Session::plant(): the session runs on another plant than MujocoPlant");
+  return *mujoco;
+}
+
+double Session::time() const { return plant_ ? plant_->true_state().t : 0.0; }
 
 void Session::move_body(const std::string & name, const Eigen::Vector3d & center, double yaw)
 {
   if (!plant_) throw std::logic_error("Session: move_body before reset");
-  plant_->plant().move_body(name, center, yaw);
+  plant_->move_body(name, center, yaw);
 }
 
 std::vector<std::string> Session::take_frames() { return std::exchange(frames_, {}); }
@@ -2483,7 +2486,7 @@ json Session::summary() const
   if (plant_) {
     // perception plan Task 6b (the plant review's F4): the physics substeps with a robot contact (a contact between two
     // 50 Hz samples counts here) and the robot's smallest clearance to itself over the run's samples
-    s["plant_substep_contacts"] = plant_->plant().substep_contacts();
+    s["plant_substep_contacts"] = plant_->substep_contacts();
     s["plant_min_self_clearance_m"] = finite_or_null(plant_->run_min_self_clearance_m());
   }
   s["time_s"] = goals.empty() ? time() : goals.back().at("time_s").get<double>();  // as the goal's record (medium_bench)
@@ -2560,7 +2563,7 @@ json Session::summary() const
   }
   if (plant_) {  // the Task 9 review's I1: per mover, how long the stand-off held it (never, movers that do not yield)
     nlohmann::json movers = nlohmann::json::array();
-    for (const auto & m : plant_->plant().mover_status())
+    for (const auto & m : plant_->mover_status())
       movers.push_back(nlohmann::json{{"name", m.name}, {"blocked_s", m.blocked_s}, {"walked_m", m.walked}, {"finished", m.finished}});
     if (!movers.empty()) s["mover_status"] = movers;
   }
@@ -2577,7 +2580,7 @@ json Session::summary() const
   }
   if (!config_.map_error.empty()) s["map_error"] = map_error_json(config_.map_error);
   s["host"] = hostname();
-  s["site_checksum"] = plant_ ? text_of(plant_->plant().model(), "site_checksum") : "";
+  s["site_checksum"] = plant_ ? plant_->site_checksum() : "";
   s["start_perturbation"] = {perturbation_(0), perturbation_(1), perturbation_(2)};
   s["start_nudge_rad"] = config_.start_nudge_rad;
   s["stall_s"] = config_.stall_s;  // 0: no stall detector (as every run before 5bd4300, the baseline replicas)
