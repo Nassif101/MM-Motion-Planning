@@ -61,6 +61,23 @@ TEST(FrameworkOptions, TheSummaryClaimsNoGroundTruth)
   EXPECT_EQ(r.at("ground_truth"), "plant_truth.json (the plant bridge)");
 }
 
+// The whole-branch review, I4: the worker statistics and the perception audit's figures that need ground truth (the
+// contacts, the clearances, the panel's pose, the labels, the movers' status) are null over ROS too.
+TEST(FrameworkOptions, TheWorkerAndAuditFiguresFromGroundTruthAreNull)
+{
+  nlohmann::json s{{"worker_stats", {{{"name", "w1"}, {"contact_ticks_moving", 0}, {"contact_ticks_stopped", 0},
+                                      {"stopped_near_s", 0.0}, {"min_robot_m", nullptr}}}},
+                   {"perception_audit", {{"occlusion", {{"w1", 3}}}, {"occluded_scans_any", 2}, {"occluded_scans_all", 1},
+                                         {"first_return_s", 1.0}, {"detection_delay_s", 0.5}, {"phantom_boxes", 0}}}};
+  const auto r = mpr::without_ground_truth(s);
+  for (const char * k : {"contact_ticks_moving", "contact_ticks_stopped", "stopped_near_s"})
+    EXPECT_TRUE(r.at("worker_stats")[0].at(k).is_null()) << k;
+  EXPECT_EQ(r.at("worker_stats")[0].at("name"), "w1");
+  for (const char * k : {"occlusion", "occluded_scans_any", "occluded_scans_all", "first_return_s", "detection_delay_s"})
+    EXPECT_TRUE(r.at("perception_audit").at(k).is_null()) << k;
+  EXPECT_EQ(r.at("perception_audit").at("phantom_boxes"), 0);  // from the perceived world, not ground truth
+}
+
 TEST(FrameworkOptions, TheTimingRecordHasTheEntryLag)
 {
   mpr::RosPlant::Timing t;

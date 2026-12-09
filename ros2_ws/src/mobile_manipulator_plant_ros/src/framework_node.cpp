@@ -43,10 +43,16 @@ int main(int argc, char ** argv)
       return std::unique_ptr<mmc::SessionPlant>(std::make_unique<mpr::RosPlant>(node, profile, 30.0, timing));
     };
     status = mmc::run_campaign(args);
-    const std::string summary = out + "/summary.json";  // the ground truth is the bridge's (plant_truth.json)
-    const nlohmann::json marked = mpr::without_ground_truth(nlohmann::json::parse(std::ifstream(summary)));
-    std::ofstream(summary + ".partial") << marked.dump(1) << "\n";
-    std::filesystem::rename(summary + ".partial", summary);
+    if (status == 0) {  // the ground truth is the bridge's (plant_truth.json): mark the summary's as not measured here
+      const std::string summary = out + "/summary.json";
+      const nlohmann::json marked = mpr::without_ground_truth(nlohmann::json::parse(std::ifstream(summary)));
+      {
+        std::ofstream file(summary + ".partial");
+        file << marked.dump(1) << "\n";
+        if (!file.flush()) throw std::runtime_error("cannot write " + summary + ".partial");
+      }
+      std::filesystem::rename(summary + ".partial", summary);  // atomic: the summary is whole or the old one
+    }
   } catch (const std::exception & e) {
     std::cerr << "framework_node: " << e.what() << "\n";
     status = 1;

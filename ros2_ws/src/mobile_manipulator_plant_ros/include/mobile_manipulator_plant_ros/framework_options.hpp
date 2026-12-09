@@ -13,8 +13,9 @@ namespace mobile_manipulator_plant_ros
 // (the bridge builds the plant: its profile, its boxes, its start, its movers).
 void refuse_options_without_effect(const mobile_manipulator_campaign::CampaignArgs & args);
 // The summary with plant_contacts, plant_substep_contacts, plant_min_clearance_m, plant_min_self_clearance_m and
-// site_checksum null (also in each goal), the movers' walked_m, blocked_s, triggered and finished null, and
-// "ground_truth": "plant_truth.json (the plant bridge)".
+// site_checksum null (also in each goal), the movers' walked_m, blocked_s, triggered and finished null, the worker
+// statistics' contact, near-stop and distance figures null, the perception audit's occlusion, first-return and
+// detection-delay figures null, and "ground_truth": "plant_truth.json (the plant bridge)".
 nlohmann::json without_ground_truth(nlohmann::json summary);
 // steps, late_steps, max_late_s, max_entry_lag_s, mean_entry_lag_s.
 nlohmann::json timing_record(const RosPlant::Timing & timing);

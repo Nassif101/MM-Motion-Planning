@@ -31,6 +31,16 @@ nlohmann::json without_ground_truth(nlohmann::json summary)
     for (auto & mover : summary["mover_status"])
       for (const char * key : {"walked_m", "blocked_s", "triggered", "finished"})
         if (mover.contains(key)) mover[key] = nullptr;
+  // the whole-branch review, I4: the worker statistics from contacts and clearances, the audit's figures from the
+  // panel's pose, the labels and the movers' status
+  if (summary.contains("worker_stats") && summary["worker_stats"].is_array())
+    for (auto & worker : summary["worker_stats"])
+      for (const char * key : {"contact_ticks_moving", "contact_ticks_stopped", "stopped_near_s", "min_robot_m",
+                               "min_panel_m", "median_robot_m"})
+        if (worker.contains(key)) worker[key] = nullptr;
+  if (summary.contains("perception_audit") && summary["perception_audit"].is_object())
+    for (const char * key : {"occlusion", "occluded_scans_any", "occluded_scans_all", "first_return_s", "detection_delay_s"})
+      if (summary["perception_audit"].contains(key)) summary["perception_audit"][key] = nullptr;
   summary["ground_truth"] = "plant_truth.json (the plant bridge)";
   return summary;
 }
