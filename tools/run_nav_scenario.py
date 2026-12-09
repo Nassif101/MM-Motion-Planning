@@ -80,6 +80,7 @@ import time
 from pathlib import Path
 
 import arm_trace
+import plant_stack
 from analyze_arm_qualification import analyze as analyze_arm
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -154,6 +155,7 @@ class Runner:
     def __init__(self, container):
         self.container = container
         self.site = DEFAULT_SITE  # passed as site:= to every ros2 launch of the navigation and manipulation stacks
+        self.domain = None  # --domain: ROS_DOMAIN_ID for every container command (spec 3: stacks side by side later)
 
     def unity(self, command, *parameters, timeout=60):
         for attempt in range(10):
@@ -174,7 +176,8 @@ class Runner:
         """Run a bash snippet in the container with the workspace sourced."""
         result = subprocess.run(
             ["docker", "exec", self.container, "bash", "-c",
-             'source "$ROS_WS/install/setup.bash" && ' + script],
+             (f"export ROS_DOMAIN_ID={self.domain} && " if self.domain is not None else "")
+             + 'source "$ROS_WS/install/setup.bash" && ' + script],
             text=True, capture_output=True, timeout=timeout)
         if check and result.returncode:
             raise RuntimeError(f"container command failed ({result.returncode}):\n{script}\n"
@@ -786,6 +789,61 @@ def run_watching_contacts(runner, script, timeout):
         return subprocess.CompletedProcess(process.args, process.returncode, out.read(), err.read()), canceled_at
 
 
+PLANT_SITE = "construction_site_v2"
+
+
+def check_plant_args(args):
+    """--sim plant runs B1-B4 on the MuJoCo plant (spec 3): site V2 only, no Unity epochs, B5 in process."""
+    if getattr(args, "sim", "unity") != "plant":
+        return
+    if args.new_epoch:
+        sys.exit("--sim plant starts a fresh plant stack for every run; --new-epoch is for Unity")
+    if args.controller == "wholebody":
+        sys.exit("--sim plant runs B1-B4; B5 runs in process (plant_campaign) or through the framework node")
+    if args.site != PLANT_SITE:
+        sys.exit(f"--sim plant needs --site {PLANT_SITE} (the plant is site V2)")
+
+
+def unity_arm_suffix(args):
+    """The run name's Unity arm and base feedforward switches (-gff, -mff, -pv, -bff); none for the plant, whose
+    servo and base model are the robot profile's (spec 3)."""
+    if getattr(args, "sim", "unity") == "plant":
+        return ""
+    return (gravity_feedforward_suffix(args.arm_gravity_feedforward)
+            + motion_feedforward_suffix(args.arm_motion_feedforward)
+            + setpoint_preview_suffix(args.arm_setpoint_preview)
+            + friction_feedforward_suffix(args.base_friction_feedforward))
+
+
+def plant_suffix(args):
+    """The run name's simulator and seed: -plant, -plant-s<N> for a seed other than 1; Unity runs none."""
+    if getattr(args, "sim", "unity") != "plant":
+        return ""
+    return "-plant" + (f"-s{args.seed}" if args.seed != 1 else "")
+
+
+def contact_line(contacts):
+    """The run's contact line: Unity's contact pairs, or the plant's ground truth (spec 3)."""
+    if "plant_contacts" in contacts:
+        return (f"   plant: contact ticks {contacts['plant_contacts']}, substep contacts "
+                f"{contacts['plant_substep_contacts']}, min clearance {contacts['plant_min_clearance_m']} m, self "
+                f"{contacts['plant_min_self_clearance_m']} m; real-time factor {contacts['real_time_factor']}, "
+                f"max lag {contacts['max_lag_s']} s")
+    if contacts["contact"]:
+        worst = contacts["contacts"][0]
+        return (f"   CONTACT: {worst['robot']} with {worst['other']}, {worst['maxPenetration']} m at "
+                f"t={worst['firstTime']} s ({len(contacts['contacts'])} pairs)")
+    return "   no robot-environment contact"
+
+
+def run_task(runner, plant, script, timeout):
+    """A navigate or mission task. Unity: canceled at the first contact. The plant: run to its end, contacts
+    counted from the plant's ground truth (spec 3, design 5.3: B1-B4 scored as the in-process runs are)."""
+    if plant:
+        return runner.ros(script, timeout=timeout, check=False), None
+    return run_watching_contacts(runner, script, timeout)
+
+
 def run_scenario(runner, name, args):
     with DisturbanceScope(runner) as disturbances:
         return _run_scenario(runner, name, args, disturbances)
@@ -795,6 +853,8 @@ def _run_scenario(runner, name, args, disturbances):
     # With --arm-pose the scenario is resolved (start, goal and obstacle checks) in that pose's profile.
     resolved = runner.ros(spec_command(name, args.arm_pose), check=False)
     spec = last_json(resolved, f"scenario_spec {name}")
+    plant = getattr(args, "sim", "unity") == "plant"  # spec 3: the MuJoCo plant through the bridge
+    stack = None
     oom_kills_before = container_oom_kills(runner)
     if resolved.returncode:
         raise RuntimeError(f"Scenario {name} rejected: {spec}")
@@ -820,7 +880,10 @@ def _run_scenario(runner, name, args, disturbances):
     nav2_profile = args.footprint_profile or scenario["footprint_profile"]
     # After the argument checks above, so a rejected invocation switches nothing; a new epoch when the
     # scene changes, before the stops below.
-    runner.ensure_scene(spec["scene"], spec["site"])
+    if plant:
+        runner.site = spec["site"]  # no Unity scene: the bridge builds the cell
+    else:
+        runner.ensure_scene(spec["scene"], spec["site"])
     stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     run_dir = (f"experiment_runs/{stamp}-{name}" + (f"-{controller}" if navigating else "")
                + ("-ref" if args.references == "scripted" else "")
@@ -834,81 +897,86 @@ def _run_scenario(runner, name, args, disturbances):
                + (slowdown_suffix(args.slowdown_zone, wholebody) if navigating else "")
                + ("-plan" if scenario is not spec["scenario"] else "")
                + mpc_suffix(overrides) + mpc_config_suffix(args.mpc_config)
-               + gravity_feedforward_suffix(args.arm_gravity_feedforward)
-               + motion_feedforward_suffix(args.arm_motion_feedforward)
-               + setpoint_preview_suffix(args.arm_setpoint_preview)
-               + friction_feedforward_suffix(args.base_friction_feedforward)
-               + medium_suffix(args.medium, args.medium_config))
+               + unity_arm_suffix(args)
+               + medium_suffix(args.medium, args.medium_config)
+               + plant_suffix(args))
     (ROOT / run_dir).mkdir(parents=True)
     print(f"== {name}{f' ({controller})' if navigating else ''}: {scenario['description']}", flush=True)
 
     runner.stop("nav", NAV_PROCESSES)
     runner.stop("moveit", MOVEIT_PROCESSES)
-    arm_restarts = 0
-    try:
-        runner.wait_for_hold(seconds=10)
-    except RuntimeError as error:
-        # The arm hardware latches a fault when Unity feedback pauses for more than 0.5 s
-        # (seen at run transitions); restart arm control once before moving the arm.
-        print(f"   {error}; restarting arm control", flush=True)
-        runner.restart_arm_control()
-        arm_restarts = 1
-    runner.unity("scenario_obstacle_clear")  # leftovers from an interrupted run, before MoveIt moves the arm
-    held_pose = runner.qualified_pose()
-    near = runner.nearest_qualified_pose() if held_pose is None else None
-    recovered_by_new_epoch = near is not None
-    if near is not None:
-        # A drive canceled at a contact leaves the panel pressed against the obstacle and the
-        # arm deflected: MoveIt cannot plan from a state in collision and scenario_place needs
-        # a qualified hold. A new Play epoch resets the scene with the arm in its pose.
-        print(f"   arm deflected near {near} (a contact?); starting a new Play epoch", flush=True)
-        runner.stop("moveit", MOVEIT_PROCESSES)
-        runner.new_epoch()
+    if plant:
+        # A fresh plant stack per run: the bridge loads the cell's start (with the seed's perturbation), arm pose,
+        # obstacles and movers (spec 3, design 5.3).
+        arm_restarts, recovered_by_new_epoch = 0, False
+        stack = plant_stack.PlantStack(runner, run_dir, name, args.seed, args.real_time_factor, arm_control=False)
+        stack.start()
+    else:
+        arm_restarts = 0
+        try:
+            runner.wait_for_hold(seconds=10)
+        except RuntimeError as error:
+            # The arm hardware latches a fault when Unity feedback pauses for more than 0.5 s
+            # (seen at run transitions); restart arm control once before moving the arm.
+            print(f"   {error}; restarting arm control", flush=True)
+            runner.restart_arm_control()
+            arm_restarts = 1
+        runner.unity("scenario_obstacle_clear")  # leftovers from an interrupted run, before MoveIt moves the arm
         held_pose = runner.qualified_pose()
-    if held_pose is None:
-        print("   arm is not in a qualified pose (left by a mission); restoring one with MoveIt", flush=True)
-        held_pose = runner.restore_qualified_pose_with_moveit()
-    if held_pose != scenario["arm_pose"]:
-        # The start is checked free for the scenario's profile; teleporting with another pose
-        # needs that pose's profile to fit there too, otherwise change pose here with MoveIt.
-        check = last_json(runner.ros(spec_command(name, args.arm_pose, start_free_for=held_pose), check=False),
-                          f"scenario_spec {name} --start-free-for {held_pose}")
-        if not check.get("start_free_for", {}).get("free", False):
-            print(f"   start is not free for the held {held_pose} pose; changing to "
-                  f"{scenario['arm_pose']} with MoveIt before the teleport", flush=True)
-            try:
-                held_pose = runner.restore_qualified_pose_with_moveit((scenario["arm_pose"],))
-            except RuntimeError:
-                # The previous run stopped where the scenario pose does not fit either (a vertical
-                # pose aborted in a 1.05 m door): a new Play epoch resets the robot and the arm.
-                print("   MoveIt cannot change pose where the robot stands; starting a new Play epoch",
-                      flush=True)
-                runner.new_epoch()
-                held_pose = runner.qualified_pose()
-    # Set every run, after any new Play epoch above: a previous run in this epoch may have switched it on.
-    set_arm_gravity_feedforward(runner, args.arm_gravity_feedforward)
-    set_arm_motion_feedforward(runner, args.arm_motion_feedforward)
-    set_arm_setpoint_preview(runner, args.arm_setpoint_preview)
-    set_base_friction_feedforward(runner, args.base_friction_feedforward)
-    # Teleport with the pose the arm holds, then change pose at the free start: a previous run
-    # may have ended where the scenario pose does not fit (a mission stopped in a gate).
-    x, y, yaw = scenario["start"]
-    runner.unity("scenario_place", "--x", str(x), "--y", str(y), "--yaw", str(yaw),
-                 "--arm_pose", held_pose)
-    runner.move_arm(scenario["arm_pose"])
-    for obstacle in scenario.get("obstacles", []):
-        runner.unity("scenario_obstacle", "--name", obstacle["name"],
-                     *(arg for key in ("x", "y", "size_x", "size_y", "height", "z")
-                       if key in obstacle for arg in (f"--{key}", str(obstacle[key]))))
-    for mover in scenario.get("movers", []):
-        runner.unity("scenario_mover", "--name", mover["name"],
-                     "--start_x", str(mover["start"][0]), "--start_y", str(mover["start"][1]),
-                     "--end_x", str(mover["end"][0]), "--end_y", str(mover["end"][1]),
-                     "--size_x", str(mover["size_x"]), "--size_y", str(mover["size_y"]),
-                     "--height", str(mover["height"]), "--speed", str(mover["speed_mps"]),
-                     "--trigger_distance", str(mover["trigger_distance_m"]),
-                     "--crossings", str(mover["crossings"]))
-    disturbances.enable(spec)
+        near = runner.nearest_qualified_pose() if held_pose is None else None
+        recovered_by_new_epoch = near is not None
+        if near is not None:
+            # A drive canceled at a contact leaves the panel pressed against the obstacle and the
+            # arm deflected: MoveIt cannot plan from a state in collision and scenario_place needs
+            # a qualified hold. A new Play epoch resets the scene with the arm in its pose.
+            print(f"   arm deflected near {near} (a contact?); starting a new Play epoch", flush=True)
+            runner.stop("moveit", MOVEIT_PROCESSES)
+            runner.new_epoch()
+            held_pose = runner.qualified_pose()
+        if held_pose is None:
+            print("   arm is not in a qualified pose (left by a mission); restoring one with MoveIt", flush=True)
+            held_pose = runner.restore_qualified_pose_with_moveit()
+        if held_pose != scenario["arm_pose"]:
+            # The start is checked free for the scenario's profile; teleporting with another pose
+            # needs that pose's profile to fit there too, otherwise change pose here with MoveIt.
+            check = last_json(runner.ros(spec_command(name, args.arm_pose, start_free_for=held_pose), check=False),
+                              f"scenario_spec {name} --start-free-for {held_pose}")
+            if not check.get("start_free_for", {}).get("free", False):
+                print(f"   start is not free for the held {held_pose} pose; changing to "
+                      f"{scenario['arm_pose']} with MoveIt before the teleport", flush=True)
+                try:
+                    held_pose = runner.restore_qualified_pose_with_moveit((scenario["arm_pose"],))
+                except RuntimeError:
+                    # The previous run stopped where the scenario pose does not fit either (a vertical
+                    # pose aborted in a 1.05 m door): a new Play epoch resets the robot and the arm.
+                    print("   MoveIt cannot change pose where the robot stands; starting a new Play epoch",
+                          flush=True)
+                    runner.new_epoch()
+                    held_pose = runner.qualified_pose()
+        # Set every run, after any new Play epoch above: a previous run in this epoch may have switched it on.
+        set_arm_gravity_feedforward(runner, args.arm_gravity_feedforward)
+        set_arm_motion_feedforward(runner, args.arm_motion_feedforward)
+        set_arm_setpoint_preview(runner, args.arm_setpoint_preview)
+        set_base_friction_feedforward(runner, args.base_friction_feedforward)
+        # Teleport with the pose the arm holds, then change pose at the free start: a previous run
+        # may have ended where the scenario pose does not fit (a mission stopped in a gate).
+        x, y, yaw = scenario["start"]
+        runner.unity("scenario_place", "--x", str(x), "--y", str(y), "--yaw", str(yaw),
+                     "--arm_pose", held_pose)
+        runner.move_arm(scenario["arm_pose"])
+        for obstacle in scenario.get("obstacles", []):
+            runner.unity("scenario_obstacle", "--name", obstacle["name"],
+                         *(arg for key in ("x", "y", "size_x", "size_y", "height", "z")
+                           if key in obstacle for arg in (f"--{key}", str(obstacle[key]))))
+        for mover in scenario.get("movers", []):
+            runner.unity("scenario_mover", "--name", mover["name"],
+                         "--start_x", str(mover["start"][0]), "--start_y", str(mover["start"][1]),
+                         "--end_x", str(mover["end"][0]), "--end_y", str(mover["end"][1]),
+                         "--size_x", str(mover["size_x"]), "--size_y", str(mover["size_y"]),
+                         "--height", str(mover["height"]), "--speed", str(mover["speed_mps"]),
+                         "--trigger_distance", str(mover["trigger_distance_m"]),
+                         "--crossings", str(mover["crossings"]))
+        disturbances.enable(spec)
     time.sleep(1.0)
     runner.ros("ros2 run mobile_manipulator_navigation check_cmd_vel_ownership")
     if mission_steps:
@@ -1005,7 +1073,8 @@ def _run_scenario(runner, name, args, disturbances):
                        f"--repeats {args.repeats} --output {WORKSPACE}/{run_dir}/task.json",
                        timeout=300)
         elif scenario["task"] == "navigate_to_pose" or (mission and wholebody):
-            runner.unity("scenario_contacts_reset")
+            if not plant:
+                runner.unity("scenario_contacts_reset")
             arm_stem = None
             if mission:
                 # B5 on a mission scenario: the arm recorder gives the physical checks as for B3/B4.
@@ -1015,8 +1084,8 @@ def _run_scenario(runner, name, args, disturbances):
                 # Exit code 3 means the goal ran but did not succeed; that is a result, not an error.
                 # --footprint-profile stays the scenario's own (the real robot) for the metrics.
                 # B5 has no local costmap: the preflight watches the global one.
-                result, contact_cancel_s = run_watching_contacts(
-                    runner, "ros2 run mobile_manipulator_navigation navigate_scenario_task "
+                result, contact_cancel_s = run_task(
+                    runner, plant, "ros2 run mobile_manipulator_navigation navigate_scenario_task "
                     f"{poses} --footprint-profile {scenario['footprint_profile']} "
                     f"--timeout {scenario['timeout_s']} "
                     f"--obstacles '{json.dumps(scenario.get('obstacles', []))}' "
@@ -1030,20 +1099,23 @@ def _run_scenario(runner, name, args, disturbances):
             if result.returncode not in (0, 3):
                 raise RuntimeError(f"Navigation task failed to run:\n{result.stdout}\n{result.stderr}")
         elif mission_steps:
-            runner.unity("scenario_contacts_reset")
+            if not plant:
+                runner.unity("scenario_contacts_reset")
             # Unity's arm recorder gives the physical checks (panel ground clearance, base tilt,
             # watchdog) for the whole mission; it writes under the arm qualification directory.
-            arm_stem = f"mission-{stamp}-{name}".replace("_", "-")  # the recorder allows [A-Za-z0-9-]
-            runner.unity("arm_test_record", "--name", arm_stem)
+            arm_stem = None if plant else f"mission-{stamp}-{name}".replace("_", "-")  # [A-Za-z0-9-] only
+            if arm_stem:
+                runner.unity("arm_test_record", "--name", arm_stem)
             drives = sum("navigate" in step for step in scenario["steps"])
             try:
-                result, contact_cancel_s = run_watching_contacts(
-                    runner, "ros2 run mobile_manipulator_navigation mission_scenario_task "
+                result, contact_cancel_s = run_task(
+                    runner, plant, "ros2 run mobile_manipulator_navigation mission_scenario_task "
                     f"--scenario {name} --output {WORKSPACE}/{run_dir}/task.json "
                     f"--footprint-mode {'dynamic' if mode == 'dynamic' else 'profiles'}",
                     timeout=scenario["timeout_s"] * drives * 4 + 600)
             finally:
-                end_arm_recording(runner, arm_stem, run_dir)
+                if arm_stem:
+                    end_arm_recording(runner, arm_stem, run_dir)
             if result.returncode not in (0, 3):
                 raise RuntimeError(f"Mission task failed to run:\n{result.stdout}\n{result.stderr}")
         else:
@@ -1053,12 +1125,17 @@ def _run_scenario(runner, name, args, disturbances):
         if mission_steps:
             runner.ros("cp /tmp/mm_moveit.log " + f"{WORKSPACE}/{run_dir}/moveit.log", check=False)
             runner.stop("moveit", MOVEIT_PROCESSES)
-        if navigating:
+        if plant:
+            # Nav2 first, then the stack: the bridge writes the run's ground truth as it stops.
+            runner.stop("nav", NAV_PROCESSES)
+            stack.stop()
+            contacts = plant_stack.truth_summary(stack.truth())
+        elif navigating:
             contacts = runner.unity("scenario_contacts")
             if scenario.get("movers"):
                 movers = runner.unity("scenario_movers")["movers"]
             runner.wait_until_stopped()
-        if scenario.get("obstacles") or scenario.get("movers"):
+        if not plant and (scenario.get("obstacles") or scenario.get("movers")):
             runner.unity("scenario_obstacle_clear")
         if mode == "dynamic":
             # The node writes its timing and publish statistics when it shuts down.
@@ -1099,10 +1176,10 @@ def _run_scenario(runner, name, args, disturbances):
                "mpc_config_file": mpc_config_record(args.mpc_config) if wholebody else None,
                # --arm-pose: the scenario's arm_pose and footprint_profile above are this override.
                "arm_pose_override": args.arm_pose,
-               "arm_gravity_feedforward": args.arm_gravity_feedforward,
-               "arm_motion_feedforward": args.arm_motion_feedforward,
-               "arm_setpoint_preview": args.arm_setpoint_preview,
-               "base_friction_feedforward": args.base_friction_feedforward,
+               "arm_gravity_feedforward": None if plant else args.arm_gravity_feedforward,
+               "arm_motion_feedforward": None if plant else args.arm_motion_feedforward,
+               "arm_setpoint_preview": None if plant else args.arm_setpoint_preview,
+               "base_friction_feedforward": None if plant else args.base_friction_feedforward,
                "medium": medium_record(args.medium, args.medium_config, mpc_stats),
                "nav_launch_attempts": attempt,
                "global_obstacles": args.global_obstacles if navigating else None,
@@ -1129,6 +1206,9 @@ def _run_scenario(runner, name, args, disturbances):
                else oom_kills_after - oom_kills_before,
                "bag": f"{run_dir}/bag", "task": task, "arm_physical": arm_physical,
                "scene_source": args.scene_source if mission_steps else None, "octomap_check": octomap_check}
+    if plant:
+        # the measures shared with the in-process runs, in plant_campaign's keys (spec 3, design 5.3)
+        summary.update({"sim": "plant", **contacts, **plant_stack.task_outcome(task)})
     (ROOT / run_dir / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
     if mission_steps:
         print(f"   mission {task['status']} in {task['total_time_s']} s (drives {task['drive_time_s']} s, "
@@ -1197,19 +1277,15 @@ def _run_scenario(runner, name, args, disturbances):
             print(f"   controller {controller}: cpu {task['cpu_percent_of_core'].get('controller_server')} % "
                   f"of a core, loop-rate misses {log['loop_rate_misses']} "
                   f"(lowest {log['lowest_loop_rate_hz']} Hz), errors {log['errors']}", flush=True)
-        if contacts["contact"]:
-            worst = contacts["contacts"][0]
-            print(f"   CONTACT: {worst['robot']} with {worst['other']}, "
-                  f"{worst['maxPenetration']} m at t={worst['firstTime']} s "
-                  f"({len(contacts['contacts'])} pairs)", flush=True)
-        else:
-            print("   no robot-environment contact", flush=True)
+        print(contact_line(contacts), flush=True)
         for mover in movers or []:
             print(f"   mover {mover['name']}: triggered at t={mover['triggerTime']} s, walked {mover['walked']} m, "
                   f"waited {mover['blockedSeconds']} s for the robot", flush=True)
     if clearance.get("min_distance_m") is not None:
         print(f"   3D clearance {clearance['min_distance_m']} m ({clearance['link']} to {clearance['obstacle']}) "
               f"at t={clearance['time_s']} s", flush=True)
+    if plant:
+        return run_dir, bool(contacts and contacts["plant_contacts"])
     return run_dir, bool(contacts and contacts["contact"])
 
 
@@ -1233,6 +1309,14 @@ def build_parser():
     parser.add_argument("--repeats", type=int, default=3,
                         help="planner queries per planner (compute_path tasks)")
     parser.add_argument("--runs", type=int, default=1, help="runs per scenario")
+    parser.add_argument("--sim", choices=("unity", "plant"), default="unity",
+                        help="unity (default): Unity in Play; plant: the MuJoCo plant through the bridge, a fresh "
+                             "plant stack per run, contacts counted not canceled (spec 3; B1-B4 on site V2)")
+    parser.add_argument("--seed", type=int, default=1, help="--sim plant: the plant's seed (start perturbation, noise)")
+    parser.add_argument("--real-time-factor", type=float, default=1.0,
+                        help="--sim plant: the bridge's pacing against the wall clock")
+    parser.add_argument("--domain", type=int, default=None,
+                        help="ROS_DOMAIN_ID for every container command (stacks side by side)")
     parser.add_argument("--site", default=DEFAULT_SITE,
                         help="with no scenario names: run every scenario of this site (default construction_site; "
                              "construction_site_v2 for the V2 scenarios); named scenarios run in their own site")
@@ -1333,10 +1417,14 @@ def list_command(site):
 def main():
     args = build_parser().parse_args()
 
+    check_plant_args(args)
     keep_host_awake()
     runner = Runner(args.container)
+    runner.domain = args.domain
     names = args.scenarios or json.loads(runner.ros(list_command(args.site)).stdout.strip().splitlines()[-1])
-    if args.new_epoch:
+    if args.sim == "plant":
+        pass  # every run starts its own plant stack
+    elif args.new_epoch:
         begin_epoch(runner, names[0]) if names else runner.new_epoch()
     elif not runner.playing():
         sys.exit("Unity is not in Play; use --new-epoch")

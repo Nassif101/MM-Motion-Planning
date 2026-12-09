@@ -1,0 +1,54 @@
+"""The MuJoCo plant as the ROS stack's simulator for run_nav_scenario.py --sim plant (spec 3, design 5.3).
+
+One plant stack per run: the bridge on the run's cell and seed plus the description launch
+(mobile_manipulator_plant_ros plant_stack.launch.py). The bridge loads the scenario's obstacles and movers itself and
+writes the run's ground truth to <run_dir>/plant_truth.json when it stops.
+"""
+import json
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+WORKSPACE = "/workspaces/mm-motion-planning"
+# Everything plant_stack.launch.py starts ('[x]yz' so the pattern never matches the shell running it).
+PLANT_PROCESSES = ["[p]lant_stack.launch.py", "[p]lant_bridge", "[r]obot_state_publisher",
+                   "[s]tatic_transform_publisher"]
+# The keys the run summary takes from plant_truth.json (renamed where the summary already has the plain name).
+TRUTH_KEYS = {"plant_contacts": "plant_contacts", "plant_substep_contacts": "plant_substep_contacts",
+              "plant_min_clearance_m": "plant_min_clearance_m",
+              "plant_min_self_clearance_m": "plant_min_self_clearance_m", "real_time_factor": "real_time_factor",
+              "max_lag_s": "max_lag_s", "finished": "plant_truth_finished", "seed": "seed",
+              "site_checksum": "site_checksum", "start": "plant_start", "scan_mode": "scan_mode"}
+
+
+class PlantStack:
+    def __init__(self, runner, run_dir, cell, seed, real_time_factor, arm_control, root=ROOT):
+        self.runner, self.run_dir, self.cell, self.seed = runner, run_dir, cell, seed
+        self.real_time_factor, self.arm_control, self.root = real_time_factor, arm_control, Path(root)
+
+    def start(self):
+        """Start the stack on the cell and wait until the bridge publishes the robot's state."""
+        self.runner.stop("plant", PLANT_PROCESSES)  # an interrupted run's stack
+        self.runner.start("plant", "ros2 launch mobile_manipulator_plant_ros plant_stack.launch.py "
+                          f"cell:={self.cell} seed:={self.seed} real_time_factor:={self.real_time_factor} "
+                          f"run_dir:={WORKSPACE}/{self.run_dir} arm_control:={'true' if self.arm_control else 'false'}")
+        self.runner.ros("for i in $(seq 1 60); do timeout 3 ros2 topic echo --once /odom >/dev/null 2>&1 && exit 0; "
+                        "sleep 1; done; tail -30 /tmp/mm_plant.log; exit 1", timeout=120)
+
+    def stop(self):
+        """Stop the stack; the bridge writes its ground truth on the way out."""
+        self.runner.stop("plant", PLANT_PROCESSES)
+
+    def truth(self):
+        """plant_truth.json as the bridge wrote it ({} when it is missing: the summary shows that)."""
+        path = self.root / self.run_dir / "plant_truth.json"
+        return json.loads(path.read_text()) if path.exists() else {}
+
+
+def truth_summary(truth):
+    """The ground-truth keys of a run summary, in the in-process summaries' names (None where missing)."""
+    return {name: truth.get(key) for key, name in TRUTH_KEYS.items()}
+
+
+def task_outcome(task):
+    """reached and time_s from a navigate task (time_s) or a mission task (total_time_s)."""
+    return {"reached": task.get("status") == "succeeded", "time_s": task.get("time_s", task.get("total_time_s"))}
