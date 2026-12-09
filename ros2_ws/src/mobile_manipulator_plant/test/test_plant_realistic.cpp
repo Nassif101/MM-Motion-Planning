@@ -309,3 +309,32 @@ TEST(PlantRealistic, TheJtcSamplesOnReceiptAndItsOutputCrossesTheTransport)
   EXPECT_NEAR(plant.state().q_ref(0), start + 0.5 * 1.0, 0.002);       // integrated from receipt
   EXPECT_LT(plant.state().q(0), plant.state().q_ref(0) - 0.5 * 0.05);  // the drives 60 ms behind and more
 }
+
+// Spec 3 Task 2: the bridge's arm input. A direct joint target (the real JTC's command through the ros2_control
+// plugin) is the servo's target and the reference, without the plant's own JTC sampler.
+TEST(PlantRealistic, RealisticModeFollowsADirectJointTarget)
+{
+  const auto p = profile();
+  mmp::Plant plant(p, SITE_MODEL, mmp::PlantMode::Realistic);
+  const mmp::Vec6 q0 = p.poses.at("carry");
+  plant.reset({}, kYard, q0, 1);
+  mmp::Vec6 q1 = q0;
+  q1(1) += 0.1;  // the shoulder lift
+  mmp::PlantCommand c = twist(0.0, 0.0, 0.0);
+  c.arm.joint_velocity.reset();
+  c.arm.target = mmp::JointTarget{q1, mmp::Vec6::Zero(), mmp::Vec6::Zero()};
+  plant.step(c, 0.02);
+  EXPECT_EQ(plant.state().q_ref, q1);
+  for (int k = 1; k < 25; ++k) plant.step(c, 0.02);  // 0.5 s
+  EXPECT_LT((plant.state().q - q1).cwiseAbs().maxCoeff(), 0.02);
+}
+
+TEST(PlantRealistic, IdealModeRefusesAJointTarget)
+{
+  const auto p = profile();
+  mmp::Plant plant(p, SITE_MODEL, mmp::PlantMode::Ideal);
+  plant.reset({}, kYard, p.poses.at("carry"), 1);
+  mmp::PlantCommand c = twist(0.0, 0.0, 0.0);
+  c.arm.target = mmp::JointTarget{p.poses.at("carry"), mmp::Vec6::Zero(), mmp::Vec6::Zero()};
+  EXPECT_THROW(plant.step(c, 0.02), std::invalid_argument);
+}

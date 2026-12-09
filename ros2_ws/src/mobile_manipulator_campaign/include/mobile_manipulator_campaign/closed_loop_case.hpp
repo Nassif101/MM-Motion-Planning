@@ -21,6 +21,16 @@ struct ClosedLoopCase
   mobile_manipulator_mpc::State start = mobile_manipulator_mpc::State::Zero();
 };
 
+// Spec 3 Task 2: the seed's start perturbation (+-1 mm, +-1 mrad on x, y, yaw, CP1), then `nudge_rad` on the yaw (E1's
+// twin runs keep the seed's noise stream). The session and the ROS bridge share it, so every baseline starts from the
+// same pose for the same seed.
+struct StartPerturbation
+{
+  mobile_manipulator_mpc::State start;
+  Eigen::Vector3d perturbation = Eigen::Vector3d::Zero();
+};
+StartPerturbation perturbed_start(mobile_manipulator_mpc::State start, uint64_t seed, bool perturb, double nudge_rad);
+
 // `bag` empty: the scenario's start and goal on a straight route, or on the scenario's own `route` ([[x, y], ...] from
 // the start to the goal; std::runtime_error when it does not run between them) (synthetic cells). `medium_config`
 // empty: medium.yaml.

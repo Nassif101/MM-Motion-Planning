@@ -29,11 +29,21 @@ struct StreamPoint
 
 // The arm's command: a streamed trajectory (start time on the plant's clock and its points; held at the last point
 // after it) or, when `joint_velocity` is set, joint velocities.
+// A joint target as a JTC commands it (spec 3: the real JTC through the bridge's ros2_control plugin): position,
+// velocity, acceleration.
+struct JointTarget
+{
+  Vec6 q = Vec6::Zero(), v = Vec6::Zero(), a = Vec6::Zero();
+};
+
 struct ArmReference
 {
   double start_time = 0.0;
   std::vector<StreamPoint> points;
   std::optional<Vec6> joint_velocity;
+  // Realistic mode only (spec 3): the servo's target and the reference, after the arm command delay, in place of the
+  // plant's own JTC sampling of `points`; the ideal mode refuses it.
+  std::optional<JointTarget> target;
 };
 
 // One command from the framework: its stamp on the plant's clock, the base twist (v m/s, omega rad/s) and the arm.

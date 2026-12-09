@@ -204,6 +204,7 @@ const PlantState & Plant::step(const PlantCommand & command, double dt)
     return timed();
   }
   if (!command.arm.joint_velocity) throw std::invalid_argument("plant: the ideal mode takes joint velocities");
+  if (command.arm.target) throw std::invalid_argument("plant: the ideal mode takes no joint target (realistic mode only)");
   // the base: the commanded twist, or nothing from rest below the breakaway, judged once per command as the
   // kinematic plant does (KinematicPlant::step)
   Eigen::Vector2d u(command.v, command.omega);
@@ -276,6 +277,10 @@ void Plant::realistic_substep()
     for (int i = 0; i < 6; ++i)
       if (q_ref_(i) != free(i)) qd(i) = 0.0;
     target = {q_ref_, qd, Vec6::Zero()};
+  } else if (arm && arm->target) {
+    // spec 3: the real JTC's command (the bridge's ros2_control plugin), held until the next one
+    target = {arm->target->q, arm->target->v, arm->target->a};
+    q_ref_ = target.q;
   } else if (arm) {
     target = jtc_->sample(*arm, t, q_ref_);
     q_ref_ = target.q;

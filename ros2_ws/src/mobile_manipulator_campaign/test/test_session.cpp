@@ -2619,3 +2619,28 @@ TEST(Session, ANewGoalAwayFromTheWorkerIsNotHeldBack)
   EXPECT_EQ(count("failed"), 0);
   EXPECT_TRUE(s.worker_blocks().empty());
 }
+
+// Spec 3 Task 2: the seed's start perturbation as a function, shared by the session and the ROS bridge, so B1-B4
+// through the bridge and B5/F2 in process start from the same pose for the same seed.
+TEST(PerturbedStart, IsTheSeedsMillimetreAndMilliradian)
+{
+  mobile_manipulator_mpc::State start = mobile_manipulator_mpc::State::Zero();
+  start.tail<6>() << 0.1, 0.2, 0.3, 0.4, 0.5, 0.6;
+  const auto a = mmc::perturbed_start(start, 7, true, 0.0);
+  EXPECT_LE(a.perturbation.cwiseAbs().maxCoeff(), 1e-3);
+  EXPECT_GT(a.perturbation.cwiseAbs().maxCoeff(), 0.0);
+  EXPECT_EQ(Eigen::Vector3d(a.start.head<3>()), a.perturbation);
+  EXPECT_EQ(a.start.tail<6>(), start.tail<6>());
+  EXPECT_EQ(mmc::perturbed_start(start, 7, true, 0.0).start, a.start);
+  EXPECT_NE(mmc::perturbed_start(start, 8, true, 0.0).start, a.start);
+}
+
+TEST(PerturbedStart, TheNudgeComesAfterThePerturbation)
+{
+  const mobile_manipulator_mpc::State start = mobile_manipulator_mpc::State::Zero();
+  const auto plain = mmc::perturbed_start(start, 7, false, 0.2);
+  EXPECT_EQ(plain.perturbation, Eigen::Vector3d::Zero());
+  EXPECT_DOUBLE_EQ(plain.start(2), 0.2);
+  const auto both = mmc::perturbed_start(start, 7, true, 0.2);
+  EXPECT_DOUBLE_EQ(both.start(2), both.perturbation(2) + 0.2);
+}

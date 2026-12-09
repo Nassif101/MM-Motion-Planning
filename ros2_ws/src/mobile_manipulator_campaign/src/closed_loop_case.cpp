@@ -1,6 +1,7 @@
 #include "mobile_manipulator_campaign/closed_loop_case.hpp"
 
 #include <algorithm>
+#include <random>
 #include <stdexcept>
 
 #include "mobile_manipulator_campaign/mujoco_plant.hpp"
@@ -85,5 +86,19 @@ mmd::ClosedLoopResult run_case(const ClosedLoopCase & c, mmm::ClosedLoopPlant & 
   co.on_plan = o.on_plan;
   co.on_cycle = o.on_cycle;
   return mmd::run_closed_loop(*b5, medium, c.b5_config, posture, c.route, c.goal, plant, bench.world(), bench.primitives(), co);
+}
+
+StartPerturbation perturbed_start(mobile_manipulator_mpc::State start, uint64_t seed, bool perturb, double nudge_rad)
+{
+  constexpr double kPerturbation = 1e-3;  // the seed's start-pose perturbation: +-1 mm, +-1 mrad (CP1)
+  StartPerturbation out{start, Eigen::Vector3d::Zero()};
+  if (perturb) {
+    std::mt19937_64 rng(seed);
+    std::uniform_real_distribution<double> u(-kPerturbation, kPerturbation);
+    for (int i = 0; i < 3; ++i) out.perturbation(i) = u(rng);
+    out.start.head<3>() += out.perturbation;
+  }
+  out.start(2) += nudge_rad;  // after the perturbation: a twin keeps the seed's noise stream
+  return out;
 }
 }  // namespace mobile_manipulator_campaign

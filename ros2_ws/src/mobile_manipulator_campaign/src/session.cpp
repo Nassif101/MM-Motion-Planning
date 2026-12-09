@@ -104,7 +104,6 @@ constexpr double kStallBaseM = 0.05, kStallYawRad = 0.1, kStallJointRad = 0.05; 
 // rotate_to_heading_min_angle in the Nav2 baselines (nav2_controllers.yaml). F2's plan cannot start with a turn on
 // the spot; B5 turns in place through the stationary route's heading goal (Task 5).
 constexpr double kTurnFirstRad = 0.785;
-constexpr double kPerturbation = 1e-3;  // the seed's start-pose perturbation: +-1 mm, +-1 mrad (CP1)
 
 double now_s() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 // Perception Task 4 review M1: how far along the tracked route its index may move in one tick (the robot covers about
@@ -510,14 +509,9 @@ void Session::reset(const std::string & scenario, const std::string & bag, std::
   }
   mmm::State start_new = c.start;
   if (start) start_new.head<3>() << start->x, start->y, start->yaw;
-  Eigen::Vector3d perturbation = Eigen::Vector3d::Zero();
-  if (config_.perturb_start) {
-    std::mt19937_64 rng(seed);
-    std::uniform_real_distribution<double> u(-kPerturbation, kPerturbation);
-    for (int i = 0; i < 3; ++i) perturbation(i) = u(rng);
-    start_new.head<3>() += perturbation;
-  }
-  start_new(2) += config_.start_nudge_rad;  // after the perturbation: a twin keeps the seed's noise stream
+  const StartPerturbation perturbed = perturbed_start(start_new, seed, config_.perturb_start, config_.start_nudge_rad);
+  start_new = perturbed.start;
+  const Eigen::Vector3d perturbation = perturbed.perturbation;
   const auto & bench = *c.bench;
   const auto profile = mmp::load_profile(profile_path_, [](const std::string & p) { return mmd::package_share(p); });
   auto plant = std::make_unique<MujocoPlant>(profile, site_mjcf_, config_.mode);
