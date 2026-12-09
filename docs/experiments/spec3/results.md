@@ -7,6 +7,12 @@ Plan: [2026-12-09-mujoco-ros2-bridge.md](../../superpowers/plans/2026-12-09-mujo
 Spec 3 checks that things work; it collects no statistics (the user's ruling, 2026-12-09). Each cell runs once with
 seed 1. The final baseline run produces B1-B4's numbers on better hardware.
 
+**Summary.** The real Nav2, MoveIt and collision monitor run on the MuJoCo plant through the bridge: B1 and B2 on four
+cells (checkpoint 1), B3 and B4 with the arm through ros2_control (checkpoint 2), and F2 + B5 run as a ROS node with
+the same outcome as in process on four cells (checkpoint 3). No run touched anything; the bridge kept up at 1x on every
+run (and B1 at 2x and 3x: 36.4 and 36.6 s against 36.0 s). Every failure is a baseline's own: B1's DWB abort near the
+chicane's goal and B2's MPPI overshoot (as in Unity), and B3/B4's stall at door B (a plant-vs-Unity difference).
+
 ## Checkpoint 1: the bridge, B1 and B2
 
 **What runs.** The real Nav2 stack (`navigation.launch.py`: Smac Lattice, the controller, the velocity smoother, the
@@ -85,6 +91,40 @@ finished.
   outcome. The first drive again ends at x 16.224 (seed 1: 16.225), so the offset is systematic for this approach on the
   plant, not the seed's start perturbation (+-1 mm); the drive through door B aborted after 35.9 s, 3.64 m, no contact.
 
+## Checkpoint 3: F2 + B5 as a ROS node (the cross-check)
+
+**What runs.** `framework_node` runs the same session code as `plant_campaign` (F2, B5, the lattice router, the
+worker policy, the stop check; perception in the perceived condition) on a `RosPlant`: the state from the bridge's
+`/odom` and `/joint_states` at each step's end, scans from `/livox/lidar`, the movers from `/scenario/movers` at their
+own stamps; `/cmd_vel` straight to the bridge (no collision monitor, as in process) and the arm stream to the real JTC.
+The bridge runs at 0.05x real time so the inline medium solve costs less than one B5 cycle of sim time.
+`tools/plant/ros_crosscheck.sh` runs each cell in process (`plant_campaign`) and then through ROS, with the same
+options (`--mode realistic --routes lattice --stop-check --seed 1`, plus `--perception perceived --lidar
+--scan-decimation 100`).
+
+**The runs** (`experiment_runs/spec3/crosscheck`; clearance and contacts from ground truth: the in-process summary, the
+bridge's `plant_truth.json`):
+
+| Cell | Condition | Reached (in process / ROS) | Time (s) | Smallest clearance (m) | Contact ticks | Late steps (ROS) |
+|---|---|---|---|---|---|---|
+| `v2_open_yard_nav` | given | yes / yes | 46.26 / 46.52 | 1.720 / 1.721 | 0 / 0 | 0 of 2326 |
+| `v2_door_105_nav` | given | yes / yes | 54.34 / 53.32 | 0.084 / 0.105 | 0 / 0 | 0 of 2666 |
+| `v2_worker_crossing_nav` | given | yes / yes | 40.10 / 40.08 | 1.041 / 1.047 | 0 / 0 | 0 of 2004 |
+| `v2_open_yard_nav` | perceived | yes / yes | 46.26 / 46.54 | 1.720 / 1.714 | 0 / 0 | 0 of 2327 |
+
+**Reading.**
+- The same outcome and end (`goal_reached`) in every cell, times within 1.02 s, smallest clearances within 0.021 m,
+  no contact. On the worker crossing the worker walked its 6 m and finished in both paths, and the smallest true
+  distance to it was 1.041 / 1.047 m. The ROS path does not change the result on these cells; the runs are not
+  identical (the arm goes through the real JTC, ROS timing, instant scans over ROS against sweep scans in process).
+- In process the runs went 3.4-5.4x real time (one job on the Mac); through ROS 0.05x, by design.
+- Two findings on the way, both fixed test-first before these runs: the review of Tasks 5-6 found the given
+  condition's mover velocity built from the session's 50 Hz cycles instead of the 20 Hz samples' stamps (C1), and the
+  session reading a state 10-20 ms older than its time (I1); the first cross-check run of the worker crossing then
+  ended in a segmentation fault (the ROS plant's empty mover-clearance list, read per mover by the session's worker
+  statistics; 866ad749). After the fixes an 8 s smoke ended 7 mm and 0.002 rad from the in-process run (before I1:
+  0.016 rad).
+
 ## Problems and decisions
 
 | Problem | Cause | Resolution |
@@ -103,3 +143,7 @@ finished.
 | A leftover Unity or mock arm stack could sit beside the bridge's controller manager (review I2) | the plant start stopped only its own processes | the plant start stops every arm control (2348664c) |
 | A stopped controller left velocity and acceleration in the servo's target (review M1) | the claim ends before the JTC zeroes its command | hold at rest on a stop (3bca3827) |
 | B3 and B4 stall at door B | the first drive ends 5 cm off the door's centre line; the 0.05 m stop zone and 0.02 m lidar noise then hold the base | recorded as a plant-vs-Unity difference, not fixed |
+| Through ROS the given condition's mover velocity alternated between 0 and 2.5x the true speed (review C1) | the 20 Hz samples were fed at every 50 Hz cycle's time | fed at their own stamps; a wrong mover count ignored (77703909) |
+| Through ROS the session read a state 10-20 ms older than its time (review I1) | the bridge publishes /clock before that step's state | a step waits for the state stamped at its end (77703909) |
+| framework_node crashed on the worker crossing (segmentation fault) | the session reads one mover clearance per mover; the ROS plant gave none | one entry per mover, distances infinite (866ad749) |
+| framework_node accepted options without effect over ROS; its summary showed ground truth it did not have (review M5, M6) | plant_campaign's options and summary reused unchanged | refused; truth keys null with a pointer to plant_truth.json (dd73895c) |
