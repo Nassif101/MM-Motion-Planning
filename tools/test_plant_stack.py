@@ -265,3 +265,10 @@ def test_a_plant_runs_context_skips_the_clock_probe():
     context = rns.machine_context(runner, probe_clock=False)  # the stack has stopped: nothing publishes /clock
     assert not any("/clock" in script for script in runner.scripts)
     assert context["real_time_factor"] is None
+
+
+def test_a_truncated_truth_file_reads_as_missing(tmp_path):
+    (tmp_path / "experiment_runs/x").mkdir(parents=True)
+    (tmp_path / "experiment_runs/x/plant_truth.json").write_text('{"plant_contacts": 0, "fini')  # cut off mid-write
+    stack = plant_stack.PlantStack(RecordingRunner(), "experiment_runs/x", "c", 1, 1.0, False, root=tmp_path)
+    assert stack.truth() == {}  # flagged as no finished ground truth, not a crash

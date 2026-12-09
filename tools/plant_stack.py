@@ -66,7 +66,10 @@ class PlantStack:
     def truth(self):
         """plant_truth.json as the bridge wrote it ({} when it is missing: the summary shows that)."""
         path = self.root / self.run_dir / "plant_truth.json"
-        return json.loads(path.read_text()) if path.exists() else {}
+        try:  # a missing or cut-off record reads as none: the run is flagged, the runner goes on
+            return json.loads(path.read_text())
+        except (OSError, ValueError):
+            return {}
 
 
 class PlantScope:

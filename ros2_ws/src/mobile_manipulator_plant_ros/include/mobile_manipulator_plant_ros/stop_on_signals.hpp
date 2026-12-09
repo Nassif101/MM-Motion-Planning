@@ -8,6 +8,6 @@
 
 namespace mobile_manipulator_plant_ros
 {
-// `flag` must outlive the handlers (until the process exits); a second call replaces the flag.
+// `flag` must outlive the handlers or be replaced first (nullptr: the signals set nothing); a second call replaces it.
 void stop_on_signals(std::atomic<bool> * flag);
 }  // namespace mobile_manipulator_plant_ros

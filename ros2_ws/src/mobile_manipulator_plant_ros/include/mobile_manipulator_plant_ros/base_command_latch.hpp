@@ -9,7 +9,7 @@ namespace mobile_manipulator_plant_ros
 class BaseCommandLatch
 {
 public:
-  void receive(double v, double omega, double t_receipt);
+  void receive(double v, double omega, double t_receipt);  // a non-finite v or omega is ignored
   // The latest command (stamp 0, zero twist before any): the arm part empty.
   mobile_manipulator_plant::PlantCommand command() const;
 

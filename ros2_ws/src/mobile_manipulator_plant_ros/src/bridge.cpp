@@ -2,6 +2,7 @@
 #include "mobile_manipulator_plant_ros/bridge.hpp"
 
 #include <chrono>
+#include <cmath>
 #include <filesystem>
 #include <optional>
 #include <thread>
@@ -89,13 +90,22 @@ struct PlantBridge::Impl
   std::shared_ptr<rclcpp::Executor> cm_executor;
   std::shared_ptr<controller_manager::ControllerManager> cm;
   std::unique_ptr<SpinThread> cm_spin;
+  bool arm_linked = false;  // arm_link() holds this bridge's callbacks
   void start_controller_manager();
   void stop_controller_manager();
+  // the whole-branch review, I8: the controller manager stopped and the link cleared however the bridge goes, also
+  // when the controller manager failed to start after the link was set
+  ~Impl()
+  {
+    stop_controller_manager();
+    if (arm_linked) arm_link() = {};
+  }
 };
 
 void PlantBridge::Impl::start_controller_manager()
 {
   // the link first: the controller manager loads MujocoArmSystem when the robot description arrives
+  arm_linked = true;
   arm_link().joint_names = arm_joints;
   arm_link().read = [this] {
     std::lock_guard<std::mutex> lock(command_mutex);
@@ -128,6 +138,7 @@ void PlantBridge::Impl::stop_controller_manager()
   cm_executor->remove_node(cm);
   cm.reset();
   arm_link() = {};
+  arm_linked = false;
 }
 
 PlantBridge::PlantBridge(rclcpp::Node::SharedPtr node, BridgeConfig config) : impl_(std::make_unique<Impl>())
@@ -135,8 +146,13 @@ PlantBridge::PlantBridge(rclcpp::Node::SharedPtr node, BridgeConfig config) : im
   Impl & s = *impl_;
   s.node = node;
   s.config = config;
+  // the whole-branch review, M6: what it cannot run with, before it loads anything
   if (config.cell.empty()) throw std::invalid_argument("plant_bridge: no cell");
-  if (!(config.real_time_factor > 0.0)) throw std::invalid_argument("plant_bridge: real_time_factor must be > 0");
+  if (config.run_dir.empty()) throw std::invalid_argument("plant_bridge: no run_dir");
+  if (!(config.real_time_factor > 0.0) || !std::isfinite(config.real_time_factor))
+    throw std::invalid_argument("plant_bridge: real_time_factor must be finite and > 0");
+  if (!(config.clock_hz > 0.0) || !std::isfinite(config.clock_hz))
+    throw std::invalid_argument("plant_bridge: clock_hz must be finite and > 0");
 
   // the cell as the in-process session builds it: the scenario's boxes and movers, its start pose and arm pose, the
   // seed's start perturbation
@@ -183,7 +199,7 @@ PlantBridge::PlantBridge(rclcpp::Node::SharedPtr node, BridgeConfig config) : im
   if (config.arm_control) s.start_controller_manager();
 }
 
-PlantBridge::~PlantBridge() { impl_->stop_controller_manager(); }
+PlantBridge::~PlantBridge() = default;
 
 void PlantBridge::run(const std::atomic<bool> * also_stop)
 {

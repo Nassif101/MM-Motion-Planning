@@ -3,7 +3,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <filesystem>
 #include <fstream>
+#include <stdexcept>
 #include <utility>
 
 namespace mobile_manipulator_plant_ros
@@ -13,7 +15,12 @@ namespace
 nlohmann::json finite_or_null(double v) { return std::isfinite(v) ? nlohmann::json(v) : nlohmann::json(nullptr); }
 }  // namespace
 
-TruthRecorder::TruthRecorder(std::string path, nlohmann::json header) : path_(std::move(path)), header_(std::move(header)) {}
+TruthRecorder::TruthRecorder(std::string path, nlohmann::json header) : path_(std::move(path)), header_(std::move(header))
+{
+  // the whole-branch review, I7: an earlier run's record in the same directory is not this run's
+  std::filesystem::remove(path_);
+  std::filesystem::remove(path_ + ".partial");
+}
 
 TruthRecorder::~TruthRecorder()
 {
@@ -61,7 +68,11 @@ nlohmann::json TruthRecorder::record() const
 
 void TruthRecorder::write() const
 {
-  std::ofstream out(path_);
-  out << record().dump(2) << "\n";
+  {  // through a .partial and a rename (the whole-branch review, I7): the record is whole or absent
+    std::ofstream out(path_ + ".partial");
+    out << record().dump(2) << "\n";
+    if (!out.flush()) throw std::runtime_error("cannot write " + path_ + ".partial");
+  }
+  std::filesystem::rename(path_ + ".partial", path_);
 }
 }  // namespace mobile_manipulator_plant_ros

@@ -19,8 +19,13 @@ builtin_interfaces::msg::Time stamp(double t)
 {
   builtin_interfaces::msg::Time s;
   const auto ns = static_cast<int64_t>(std::llround(t * 1e9));
-  s.sec = static_cast<int32_t>(ns / 1000000000);
-  s.nanosec = static_cast<uint32_t>(ns % 1000000000);
+  int64_t sec = ns / 1000000000, rem = ns % 1000000000;
+  if (rem < 0) {  // the whole-branch review, M6: before zero, as ROS splits it (nanoseconds positive)
+    rem += 1000000000;
+    --sec;
+  }
+  s.sec = static_cast<int32_t>(sec);
+  s.nanosec = static_cast<uint32_t>(rem);
   return s;
 }
 

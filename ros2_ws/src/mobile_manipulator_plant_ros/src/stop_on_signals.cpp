@@ -7,19 +7,24 @@ namespace mobile_manipulator_plant_ros
 {
 namespace
 {
-std::atomic<bool> * g_flag = nullptr;
+// the whole-branch review, M3: the pointer itself atomic, loaded once in the handler
+std::atomic<std::atomic<bool> *> g_flag{nullptr};
 static_assert(std::atomic<bool>::is_always_lock_free, "the flag is set from a signal handler");
+static_assert(std::atomic<std::atomic<bool> *>::is_always_lock_free, "the pointer is read in a signal handler");
 
 extern "C" void set_stop_flag(int)
 {
-  if (g_flag) g_flag->store(true);
+  if (std::atomic<bool> * flag = g_flag.load()) flag->store(true);
 }
 }  // namespace
 
 void stop_on_signals(std::atomic<bool> * flag)
 {
-  g_flag = flag;
-  std::signal(SIGINT, set_stop_flag);
-  std::signal(SIGTERM, set_stop_flag);
+  g_flag.store(flag);
+  struct sigaction action = {};
+  action.sa_handler = set_stop_flag;
+  sigemptyset(&action.sa_mask);
+  sigaction(SIGINT, &action, nullptr);
+  sigaction(SIGTERM, &action, nullptr);
 }
 }  // namespace mobile_manipulator_plant_ros

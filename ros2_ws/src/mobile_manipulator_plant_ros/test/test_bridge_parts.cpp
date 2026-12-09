@@ -2,7 +2,9 @@
 
 #include <gtest/gtest.h>
 
+#include <cmath>
 #include <cstdio>
+#include <limits>
 #include <filesystem>
 #include <fstream>
 #include <vector>
@@ -163,4 +165,34 @@ TEST(TruthRecorder, WritesItsFileWhenDestroyedUnfinished)
   EXPECT_TRUE(r.at("plant_substep_contacts").is_null());
   EXPECT_TRUE(r.at("first_contact_t").is_null());
   EXPECT_TRUE(r.at("plant_min_clearance_t").is_null());
+}
+
+// The whole-branch review, I6: a non-finite /cmd_vel is ignored (Unity's base controller dropped it), so it never
+// reaches MuJoCo; the previous command and its stamp stay.
+TEST(BaseCommandLatch, IgnoresANonFiniteCommand)
+{
+  mpr::BaseCommandLatch latch;
+  latch.receive(0.3, 0.1, 2.0);
+  latch.receive(std::nan(""), 0.0, 3.0);
+  latch.receive(0.2, std::numeric_limits<double>::infinity(), 4.0);
+  const auto c = latch.command();
+  EXPECT_DOUBLE_EQ(c.stamp, 2.0);
+  EXPECT_DOUBLE_EQ(c.v, 0.3);
+  EXPECT_DOUBLE_EQ(c.omega, 0.1);
+}
+
+// The whole-branch review, I7: a stale plant_truth.json from an earlier run is removed at the start, and the record is
+// written through a .partial and a rename.
+TEST(TruthRecorder, RemovesAStaleFileAtStartAndWritesAtomically)
+{
+  const std::string path = temp_path("spec3_truth_stale.json");
+  std::ofstream(path) << R"({"finished": true, "plant_contacts": 0})";
+  {
+    mpr::TruthRecorder truth(path, {{"cell", "c"}});
+    EXPECT_FALSE(std::filesystem::exists(path));  // the earlier run's record is gone before this run writes
+    truth.finish(0, {});
+  }
+  EXPECT_TRUE(std::filesystem::exists(path));
+  EXPECT_FALSE(std::filesystem::exists(path + ".partial"));
+  EXPECT_TRUE(read_json(path).at("finished").get<bool>());
 }

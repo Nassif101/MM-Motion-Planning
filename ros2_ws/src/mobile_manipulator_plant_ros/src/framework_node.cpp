@@ -57,8 +57,13 @@ int main(int argc, char ** argv)
     std::cerr << "framework_node: " << e.what() << "\n";
     status = 1;
   }
-  if (!out.empty() && std::filesystem::is_directory(out))  // also after a failure: how far the run got, and how late
-    std::ofstream(out + "/ros_timing.json") << mpr::timing_record(*timing).dump(1) << "\n";
+  if (!out.empty() && std::filesystem::is_directory(out)) {  // also after a failure: how far the run got, how late
+    {
+      std::ofstream file(out + "/ros_timing.json.partial");
+      file << mpr::timing_record(*timing).dump(1) << "\n";
+    }
+    std::filesystem::rename(out + "/ros_timing.json.partial", out + "/ros_timing.json");
+  }
   rclcpp::shutdown();
   return status;
 }

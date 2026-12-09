@@ -202,3 +202,11 @@ TEST(Conversions, AnArmStreamBecomesTheNodesJointTrajectory)
   EXPECT_EQ(t.points[1].time_from_start.nanosec, 250000000u);
   EXPECT_TRUE(t.points[1].accelerations.empty());
 }
+
+// The whole-branch review, M6: a time before zero splits into seconds and nanoseconds as ROS does (nanoseconds positive).
+TEST(Conversions, ANegativeTimeSplitsLikeRos)
+{
+  const auto c = mpr::to_clock(-0.25);
+  EXPECT_EQ(c.clock.sec, -1);
+  EXPECT_EQ(c.clock.nanosec, 750000000u);
+}

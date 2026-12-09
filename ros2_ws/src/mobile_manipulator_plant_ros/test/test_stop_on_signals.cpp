@@ -16,4 +16,6 @@ TEST(StopOnSignals, InterruptAndTerminateSetTheFlag)
   stop = false;
   ASSERT_EQ(std::raise(SIGTERM), 0);
   EXPECT_TRUE(stop.load());
+  mpr::stop_on_signals(nullptr);  // the whole-branch review, M3: no pointer to this stack frame left behind
+  ASSERT_EQ(std::raise(SIGINT), 0);  // handled (no flag), not the default action
 }
