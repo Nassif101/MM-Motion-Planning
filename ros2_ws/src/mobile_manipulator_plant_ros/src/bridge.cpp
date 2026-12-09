@@ -99,7 +99,8 @@ PlantBridge::PlantBridge(rclcpp::Node::SharedPtr node, BridgeConfig config) : im
   std::filesystem::create_directories(config.run_dir);
   s.truth = std::make_unique<TruthRecorder>(
     config.run_dir + "/plant_truth.json",
-    nlohmann::json{{"cell", config.cell}, {"seed", config.seed}, {"plant_profile", profile_path}, {"scan_mode", "instant"},
+    nlohmann::json{{"cell", config.cell}, {"seed", config.seed}, {"profile", profile_path},
+                   {"plant_profile", "mujoco-realistic"}, {"scan_mode", "instant"},
                    {"site_checksum", text_of(s.plant->model(), "site_checksum")},
                    {"start", {start.start(0), start.start(1), start.start(2)}},
                    {"real_time_factor_set", config.real_time_factor}});

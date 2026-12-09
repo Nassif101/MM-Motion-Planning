@@ -52,13 +52,16 @@ def test_truth_merges_the_shared_keys(tmp_path):
         "cell": "v2_open_yard_nav", "seed": 1, "finished": True, "plant_contacts": 2, "plant_substep_contacts": 9,
         "plant_min_clearance_m": 0.04, "plant_min_self_clearance_m": 0.16, "real_time_factor": 0.99,
         "max_lag_s": 0.02, "site_checksum": "sha256:abc", "start": [1, 2, 3], "scan_mode": "instant",
-        "steps": 20000, "late_steps": 12, "stalls": 0}))
+        "steps": 20000, "late_steps": 12, "stalls": 0, "profile": "/p/profile.yaml", "plant_profile": "mujoco-realistic",
+        "real_time_factor_set": 1.0, "sim_time_s": 40.0}))
     stack = plant_stack.PlantStack(RecordingRunner(), run_dir, "v2_open_yard_nav", 1, 1.0, False, root=tmp_path)
     truth = plant_stack.truth_summary(stack.truth())
     assert truth == {"plant_contacts": 2, "plant_substep_contacts": 9, "plant_min_clearance_m": 0.04,
                      "plant_min_self_clearance_m": 0.16, "real_time_factor": 0.99, "max_lag_s": 0.02,
                      "plant_truth_finished": True, "seed": 1, "site_checksum": "sha256:abc", "plant_start": [1, 2, 3],
-                     "scan_mode": "instant", "bridge_steps": 20000, "late_steps": 12, "stalls": 0}
+                     "scan_mode": "instant", "bridge_steps": 20000, "late_steps": 12, "stalls": 0,
+                     "cell": "v2_open_yard_nav", "profile": "/p/profile.yaml", "plant_profile": "mujoco-realistic",
+                     "real_time_factor_set": 1.0, "sim_time_s": 40.0}
 
 
 def test_a_missing_truth_file_is_reported_not_hidden(tmp_path):
@@ -128,3 +131,9 @@ def test_unitys_arm_feedforward_switches_do_not_name_plant_runs():
     assert rns.unity_arm_suffix(args) == ""
     args.sim = "unity"
     assert rns.unity_arm_suffix(args) == "-gff-mff-bff"
+
+
+def test_the_plant_summary_takes_the_truth_the_outcome_and_the_host():
+    fields = rns.plant_summary_fields({"plant_contacts": 0, "cell": "c"}, {"status": "succeeded", "time_s": 36.0},
+                                      {"host": "mac", "container": "x"})
+    assert fields == {"sim": "plant", "plant_contacts": 0, "cell": "c", "reached": True, "time_s": 36.0, "host": "mac"}

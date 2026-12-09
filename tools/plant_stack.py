@@ -20,7 +20,11 @@ TRUTH_KEYS = {"plant_contacts": "plant_contacts", "plant_substep_contacts": "pla
               "site_checksum": "site_checksum", "start": "plant_start", "scan_mode": "scan_mode",
               # the pacing: 2 ms steps, those more than 20 ms late, stalls (more than 0.1 s late; the pacer restarts
               # its schedule after one)
-              "steps": "bridge_steps", "late_steps": "late_steps", "stalls": "stalls"}
+              "steps": "bridge_steps", "late_steps": "late_steps", "stalls": "stalls",
+              # the run's identity as in-process summaries name it: profile the robot profile's path, plant_profile
+              # the plant's mode; the set factor next to the achieved one (spec 5.6: a lowered factor is not a lag)
+              "cell": "cell", "profile": "profile", "plant_profile": "plant_profile",
+              "real_time_factor_set": "real_time_factor_set", "sim_time_s": "sim_time_s"}
 
 
 class PlantStack:

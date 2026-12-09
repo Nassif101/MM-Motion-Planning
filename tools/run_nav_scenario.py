@@ -822,6 +822,12 @@ def plant_suffix(args):
     return "-plant" + (f"-s{args.seed}" if args.seed != 1 else "")
 
 
+def plant_summary_fields(contacts, task, machine):
+    """The fields a plant run adds to its summary: the plant's ground truth, the task's outcome and the host, in the
+    in-process summaries' keys (spec 3, design 5.3)."""
+    return {"sim": "plant", **contacts, **plant_stack.task_outcome(task), "host": machine.get("host")}
+
+
 def contact_line(contacts):
     """The run's contact line: Unity's contact pairs, or the plant's ground truth (spec 3)."""
     if "plant_contacts" in contacts:
@@ -1208,7 +1214,7 @@ def _run_scenario(runner, name, args, disturbances):
                "scene_source": args.scene_source if mission_steps else None, "octomap_check": octomap_check}
     if plant:
         # the measures shared with the in-process runs, in plant_campaign's keys (spec 3, design 5.3)
-        summary.update({"sim": "plant", **contacts, **plant_stack.task_outcome(task)})
+        summary.update(plant_summary_fields(contacts, task, summary["machine"]))
     (ROOT / run_dir / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
     if mission_steps:
         print(f"   mission {task['status']} in {task['total_time_s']} s (drives {task['drive_time_s']} s, "
