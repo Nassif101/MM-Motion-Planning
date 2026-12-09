@@ -81,6 +81,9 @@ finished.
   replaying the run's lidar through Nav2's own robot filter: 2-22 jamb points a scan inside the stop zone, and the
   jamb face's points average x 15.748 against the face at 15.75 (sd 0.019 m): no sensor bias, the geometry alone. A
   brittleness of the stock stack in a 1.05 m door, sensitive to where the first drive ends: recorded, not fixed.
+- **B3 with seed 2** (the user's request, 2026-12-09; `20261209T185738Z-v2_door_105_mission-rpp-plant-s2`): the same
+  outcome. The first drive again ends at x 16.224 (seed 1: 16.225), so the offset is systematic for this approach on the
+  plant, not the seed's start perturbation (+-1 mm); the drive through door B aborted after 35.9 s, 3.64 m, no contact.
 
 ## Problems and decisions
 
