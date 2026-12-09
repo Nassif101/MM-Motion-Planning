@@ -12,6 +12,7 @@
 #include <rosgraph_msgs/msg/clock.hpp>
 #include <sensor_msgs/msg/joint_state.hpp>
 #include <sensor_msgs/msg/point_cloud2.hpp>
+#include <trajectory_msgs/msg/joint_trajectory.hpp>
 
 #include "mobile_manipulator_plant/lidar.hpp"
 #include "mobile_manipulator_plant/types.hpp"
@@ -60,4 +61,10 @@ struct MoverPose
 };
 // Unity's /scenario/movers: box centres in the map frame, sorted by name.
 geometry_msgs::msg::PoseArray to_movers(double t, std::vector<MoverPose> movers);
+
+// Spec 3 Task 6: an arm stream as wholebody_mpc_node sends it to the JTC on /arm_controller/joint_trajectory: the arm
+// joints in the plant's order, stamped 0 (the JTC starts it on receipt), each point's positions, velocities and time
+// from the start.
+trajectory_msgs::msg::JointTrajectory to_joint_trajectory(const mobile_manipulator_plant::ArmReference & stream,
+                                                          const std::array<std::string, 6> & joints);
 }  // namespace mobile_manipulator_plant_ros

@@ -184,3 +184,21 @@ TEST(Conversions, MoversAreSortedByNameInTheMapFrame)
   EXPECT_DOUBLE_EQ(m.poses[1].position.y, 2.0);
   EXPECT_DOUBLE_EQ(m.poses[1].orientation.w, 1.0);
 }
+
+TEST(Conversions, AnArmStreamBecomesTheNodesJointTrajectory)
+{
+  mmp::ArmReference stream;
+  mmp::Vec6 q0 = mmp::Vec6::Constant(0.1), q1 = mmp::Vec6::Constant(0.2), v1 = mmp::Vec6::Constant(-0.5);
+  stream.points = {{0.0, q0, mmp::Vec6::Zero()}, {0.25, q1, v1}};
+  const std::array<std::string, 6> joints{"a", "b", "c", "d", "e", "f"};
+  const auto t = mpr::to_joint_trajectory(stream, joints);
+  EXPECT_EQ(t.header.stamp.sec, 0);  // start on receipt
+  EXPECT_EQ(t.header.stamp.nanosec, 0u);
+  EXPECT_EQ(t.joint_names, std::vector<std::string>(joints.begin(), joints.end()));
+  ASSERT_EQ(t.points.size(), 2u);
+  EXPECT_DOUBLE_EQ(t.points[1].positions[5], 0.2);
+  EXPECT_DOUBLE_EQ(t.points[1].velocities[0], -0.5);
+  EXPECT_EQ(t.points[1].time_from_start.sec, 0);
+  EXPECT_EQ(t.points[1].time_from_start.nanosec, 250000000u);
+  EXPECT_TRUE(t.points[1].accelerations.empty());
+}

@@ -15,12 +15,14 @@
   <depend>pluginlib</depend>
   <depend>rclcpp_lifecycle</depend>
   <depend>controller_manager</depend>
+  <depend>control_msgs</depend>
   <exec_depend>mobile_manipulator_control</exec_depend>
   <depend>ament_index_cpp</depend>
   <depend>rosgraph_msgs</depend>
   <depend>nav_msgs</depend>
   <depend>sensor_msgs</depend>
   <depend>geometry_msgs</depend>
+  <depend>trajectory_msgs</depend>
   <depend>eigen</depend>
   <depend>nlohmann-json-dev</depend>
   <exec_depend>launch_ros</exec_depend>

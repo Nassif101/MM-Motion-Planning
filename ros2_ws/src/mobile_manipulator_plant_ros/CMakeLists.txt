@@ -16,6 +16,7 @@ find_package(rosgraph_msgs REQUIRED)
 find_package(nav_msgs REQUIRED)
 find_package(sensor_msgs REQUIRED)
 find_package(geometry_msgs REQUIRED)
+find_package(trajectory_msgs REQUIRED)
 find_package(Eigen3 REQUIRED)
 find_package(nlohmann_json REQUIRED)
 find_package(mobile_manipulator_campaign REQUIRED)
@@ -25,13 +26,14 @@ find_package(hardware_interface REQUIRED)
 find_package(pluginlib REQUIRED)
 find_package(rclcpp_lifecycle REQUIRED)
 find_package(controller_manager REQUIRED)
+find_package(control_msgs REQUIRED)
 
 # Unity's message layouts for the plant's state and scans (spec 5.1).
 add_library(plant_ros_conversions STATIC src/conversions.cpp)
 target_include_directories(plant_ros_conversions PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include> $<INSTALL_INTERFACE:include>)
 target_link_libraries(plant_ros_conversions PUBLIC mobile_manipulator_plant::plant Eigen3::Eigen
-  ${rosgraph_msgs_TARGETS} ${nav_msgs_TARGETS} ${sensor_msgs_TARGETS} ${geometry_msgs_TARGETS})
+  ${rosgraph_msgs_TARGETS} ${nav_msgs_TARGETS} ${sensor_msgs_TARGETS} ${geometry_msgs_TARGETS} ${trajectory_msgs_TARGETS})
 set_target_properties(plant_ros_conversions PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 # The bridge's pacing, base-command latch and ground-truth record (spec 5.1).
@@ -73,17 +75,29 @@ if(BUILD_TESTING)
   find_package(std_msgs REQUIRED)
   ament_add_gtest(test_mujoco_arm_system test/test_mujoco_arm_system.cpp)
   target_link_libraries(test_mujoco_arm_system mujoco_arm_system)
+  ament_add_gtest(test_ros_plant test/test_ros_plant.cpp TIMEOUT 120)
+  target_link_libraries(test_ros_plant ros_plant plant_bridge)
   ament_add_gtest(test_stop_on_signals test/test_stop_on_signals.cpp)
   target_link_libraries(test_stop_on_signals plant_bridge)
   ament_add_gtest(test_spin_thread test/test_spin_thread.cpp)
   target_link_libraries(test_spin_thread plant_bridge ${std_msgs_TARGETS})
 endif()
 
+# The session's plant through ROS and the framework's ROS node (spec 5.4).
+add_library(ros_plant STATIC src/ros_plant.cpp)
+target_include_directories(ros_plant PUBLIC
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include> $<INSTALL_INTERFACE:include>)
+target_link_libraries(ros_plant PUBLIC plant_ros_conversions mobile_manipulator_campaign::campaign_cases rclcpp::rclcpp
+  tf2_ros::tf2_ros ${control_msgs_TARGETS} ${trajectory_msgs_TARGETS} ${geometry_msgs_TARGETS})
+set_target_properties(ros_plant PROPERTIES POSITION_INDEPENDENT_CODE ON)
+add_executable(framework_node src/framework_node.cpp)
+target_link_libraries(framework_node ros_plant plant_bridge)
+
 install(DIRECTORY include/ DESTINATION include)
 install(DIRECTORY launch DESTINATION share/${PROJECT_NAME})
-install(TARGETS plant_bridge_node DESTINATION lib/${PROJECT_NAME})
-install(TARGETS plant_ros_conversions plant_bridge_parts plant_bridge plant_arm_link mujoco_arm_system EXPORT export_${PROJECT_NAME}
+install(TARGETS plant_bridge_node framework_node DESTINATION lib/${PROJECT_NAME})
+install(TARGETS plant_ros_conversions plant_bridge_parts plant_bridge plant_arm_link mujoco_arm_system ros_plant EXPORT export_${PROJECT_NAME}
   ARCHIVE DESTINATION lib LIBRARY DESTINATION lib RUNTIME DESTINATION bin)
 ament_export_targets(export_${PROJECT_NAME} HAS_LIBRARY_TARGET)
-ament_export_dependencies(mobile_manipulator_plant mobile_manipulator_campaign rclcpp controller_manager hardware_interface pluginlib rclcpp_lifecycle tf2_ros ament_index_cpp nlohmann_json rosgraph_msgs nav_msgs sensor_msgs geometry_msgs Eigen3)
+ament_export_dependencies(control_msgs trajectory_msgs mobile_manipulator_plant mobile_manipulator_campaign rclcpp controller_manager hardware_interface pluginlib rclcpp_lifecycle tf2_ros ament_index_cpp nlohmann_json rosgraph_msgs nav_msgs sensor_msgs geometry_msgs Eigen3)
 ament_package()

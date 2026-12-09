@@ -155,4 +155,21 @@ geometry_msgs::msg::PoseArray to_movers(double t, std::vector<MoverPose> movers)
   }
   return m;
 }
+
+trajectory_msgs::msg::JointTrajectory to_joint_trajectory(const mmp::ArmReference & stream,
+                                                          const std::array<std::string, 6> & joints)
+{
+  trajectory_msgs::msg::JointTrajectory t;  // header.stamp 0: the JTC starts it on receipt
+  t.joint_names.assign(joints.begin(), joints.end());
+  for (const auto & p : stream.points) {
+    trajectory_msgs::msg::JointTrajectoryPoint point;
+    point.positions.assign(p.q.data(), p.q.data() + 6);
+    point.velocities.assign(p.v.data(), p.v.data() + 6);
+    const auto ns = static_cast<int64_t>(std::llround(p.t * 1e9));
+    point.time_from_start.sec = static_cast<int32_t>(ns / 1000000000);
+    point.time_from_start.nanosec = static_cast<uint32_t>(ns % 1000000000);
+    t.points.push_back(point);
+  }
+  return t;
+}
 }  // namespace mobile_manipulator_plant_ros
