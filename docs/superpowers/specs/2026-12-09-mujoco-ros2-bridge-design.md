@@ -115,7 +115,9 @@ One C++ node (new package; the name is the builder's) owns one `mobile_manipulat
     Rejected: the raw sweep with a per-point time field, which a stock Nav2 would not correct, so B1-B4 would carry a
     sensing handicap that F2/B5 do not (up to about 3 cm while driving at 0.3 m/s and 8 cm at 2 m range while turning
     at 0.4 rad/s).
-  - `/plant/movers`: the movers' true positions, for the framework node's given condition (5.4).
+  - `/scenario/movers` (`geometry_msgs/PoseArray`, `map` frame, box centres sorted by name, 20 Hz): the movers' true
+    positions, Unity's existing contract (`ScenarioMoverPublisher`). The navigate task scores mover clearance from it,
+    and the framework node's given condition reads it (5.4).
 - **Subscribes** to `/cmd_vel` (`geometry_msgs/Twist`), which becomes the plant's base command, stamped with the sim
   time of arrival. The plant's base model applies Unity's limiter, the command watchdog, lag, slip and breakaway, as
   in process.
@@ -172,7 +174,7 @@ One C++ node (new package; the name is the builder's) owns one `mobile_manipulat
   - ROS: the state from `/odom` and `/joint_states` (and the JTC's controller state for the arm reference, as
     `medium_horizon_node` reads it), scans from `/livox/lidar` (each an instant scan, taken as one batch at its
     stamp; in process the session gets sweep scans, so the perceived cross-check cell differs there by design), the
-    movers from `/plant/movers` (given condition).
+    movers from `/scenario/movers` (given condition).
     It has no ground truth; the bridge records that.
 - A C++ node hosts the session with the ROS implementation. It takes the cell at start-up, as `plant_campaign` does,
   and runs the cell's goals. It sends `/cmd_vel` directly, with no collision monitor, because the in-process stack has
