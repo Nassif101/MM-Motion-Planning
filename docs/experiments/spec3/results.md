@@ -40,7 +40,7 @@ MuJoCo's ground truth over the stack's whole life; late steps: 2 ms steps more t
 | `v2_door_130_nav` | B2 (MPPI) | no plan | no plan | 24.17 | 0.0 | 11.662 / 1.571 | - | 0 | 0 | 1.0 | 60 / 38655 | 0 | `20261209T172015Z-v2_door_130_nav-mppi-plant` |
 
 **Reading.**
-- The stack kept up on every run: no stall, at most 0.18 % late steps, achieved factor 1.0, no missed controller loop.
+- The stack kept up on every run: no stall, at most 0.21 % late steps, achieved factor 1.0, no missed controller loop.
   No run touched anything.
 - Both baselines behave as the scenario file expects on the open yard (B1), the worker crossing (both) and door A
   (both find no plan in the carry pose, as Unity recorded).
@@ -79,6 +79,9 @@ finished.
 **Reading.**
 - The arm path works on the plant: MoveIt plans and the real JTC executes the reconfiguration in both missions, the
   dynamic footprint follows the arm (B4), and nothing touches. B1 is unchanged with the JTC holding the arm.
+- Unlike checkpoint 1, the controller server missed its loop rate 4 times in each mission run (B3, B4 and B3's seed 2;
+  lowest 14.3, 16.7 and 12.5 Hz against its 20 Hz), with MoveIt running beside Nav2; the bridge itself kept up. A load
+  to watch on the final run's machine.
 - **B3 and B4 stall at door B (1.05 m)**, a difference from Unity, where B3 completed this cell in 64.6 s. The first
   drive ends within RPP's 0.15 m goal tolerance 5 cm west of the door's centre line (the plant's base dynamics); the
   third drive's lattice plan does not re-centre (it runs at x 16.221, the door's centre is 16.275); the vertical-carry
@@ -118,12 +121,37 @@ bridge's `plant_truth.json`):
   distance to it was 1.041 / 1.047 m. The ROS path does not change the result on these cells; the runs are not
   identical (the arm goes through the real JTC, ROS timing, instant scans over ROS against sweep scans in process).
 - In process the runs went 3.4-5.4x real time (one job on the Mac); through ROS 0.05x, by design.
+- Not identical, as expected: on `v2_door_105_nav` the two paths passed the door on different sides (in process right,
+  no switch; through ROS left, one switch), both reaching without contact.
+- What the four runs do not cover: the perceived open yard has no unknown obstacle and no mover (it checks the scan path
+  and that nothing phantom appears, not detection); no run exercised the worker policy's holds, detours or back-offs,
+  a mission cell, a goal script, a route invalidation, a failure or a contact, a real-time factor above 0.05, or a
+  seed other than 1. The claim is the narrow one: the ROS path runs the framework and gives the same outcome on these
+  cells.
 - Two findings on the way, both fixed test-first before these runs: the review of Tasks 5-6 found the given
   condition's mover velocity built from the session's 50 Hz cycles instead of the 20 Hz samples' stamps (C1), and the
   session reading a state 10-20 ms older than its time (I1); the first cross-check run of the worker crossing then
   ended in a segmentation fault (the ROS plant's empty mover-clearance list, read per mover by the session's worker
   statistics; 866ad749). After the fixes an 8 s smoke ended 7 mm and 0.002 rad from the in-process run (before I1:
   0.016 rad).
+
+## The whole-branch review (2026-12-10)
+
+An independent review of the whole branch found 4 Critical, 9 Important and 7 Minor findings; all were checked against
+the code, one (the framework node's clock frozen without its default group spun) did not hold (Jazzy's time source has
+its own /clock thread by default), and the rest were fixed test-first (commits a3ba9ea4 to 2aec9861 and the records).
+The ones that would have bitten: a spin thread stopped before it spun hung the bridge and the ROS plant on an early
+signal; a scan stamped after the session's time killed the framework node when the bridge ran ahead; the table script
+(`summarize_nav_runs.py`) scored plant runs with contacts as clean passes; the runner called macOS's sysctl
+unguarded, which fails on Windows; a torn read could zero a worker's velocity over ROS; the arm kept its feedforward on
+a non-finite command or a deactivation; a non-finite `/cmd_vel` reached MuJoCo; the truth file was not written
+atomically. The final run's open questions it raised are in the roadmap's decision-log follow-up and ADR 0024.
+
+Verification after the fixes: reference logs EQUAL 9 of 9; suites plant 153, plant_ros 67, control 22, tools 104;
+B1 on `v2_open_yard_nav` reached in 35.9 s (no contact, no late step); B3 on `v2_door_105_mission` as before (the
+reconfiguration through the JTC, the stall at door B); the cross-check again on the cells whose ROS paths changed:
+`v2_worker_crossing_nav` given 40.10 / 40.12 s, `v2_open_yard_nav` perceived 46.26 / 46.34 s, the same outcomes,
+no contact.
 
 ## Problems and decisions
 
@@ -147,3 +175,8 @@ bridge's `plant_truth.json`):
 | Through ROS the session read a state 10-20 ms older than its time (review I1) | the bridge publishes /clock before that step's state | a step waits for the state stamped at its end (77703909) |
 | framework_node crashed on the worker crossing (segmentation fault) | the session reads one mover clearance per mover; the ROS plant gave none | one entry per mover, distances infinite (866ad749) |
 | framework_node accepted options without effect over ROS; its summary showed ground truth it did not have (review M5, M6) | plant_campaign's options and summary reused unchanged | refused; truth keys null with a pointer to plant_truth.json (dd73895c) |
+| A spin thread destroyed before it spun hung its process (whole-branch C1) | Jazzy's Executor::cancel() does not latch | stop flag checked before spinning, cancel repeated until the thread is out (a3ba9ea4) |
+| A scan from the session's future killed framework_node (whole-branch C2) | scans arrive asynchronously; the observation pipeline refuses them | queued until the session reaches them; bad clouds dropped (9187656a) |
+| Plant runs with contacts scored as clean passes by summarize_nav_runs.py (whole-branch C3) | it read Unity's contact key only | the plant's contacts and unfinished truth count; plant runs labelled apart (06050667) |
+| The runner failed on Windows after each run (whole-branch C4) | macOS's sysctl called unguarded (pre-existing) | macOS only (7e31ca0e) |
+| The arm kept its feedforward on a non-finite command or a deactivation (whole-branch I5) | the last target was repeated with its velocity and acceleration | held at rest; the target limited as the JTC model limits its samples (5959a2a3) |

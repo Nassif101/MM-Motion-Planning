@@ -48,9 +48,14 @@ A plant bridge mode for the ROS stack (`mobile_manipulator_plant_ros`):
   process, on one plant, the same cells and seeds, ground truth from MuJoCo for both.
 - On the plant a contact does not stop a run; it is counted, as in the in-process runs (Unity's runner cancelled the
   drive at the first contact).
-- One run per plant stack; several stacks side by side need one ROS domain each and stop patterns scoped to their stack
-  (or one container per stack). The stack kept up at 3x real time for B1 on the Mac; whether 2-3x changes outcomes is
-  checked before the final run uses it.
+- One run per plant stack. Several stacks side by side need more than a ROS domain each: the runner's stop patterns
+  and its /tmp files are container-wide, and containers on one network discover each other unless each stack's
+  discovery is kept local (`ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST` with its own domain, or an isolated network). The
+  stack kept up at 3x real time for B1 on the Mac; above 1x the wall-clock budgets inside Nav2 and MoveIt (planning
+  times, transform tolerances, bond timeouts) shrink in sim time, so whether 2-3x changes outcomes is checked before the
+  final run uses it.
+- The bridge's ground truth covers the stack's whole life (Nav2's start and the teardown included); it records when the
+  first contact and the smallest clearance happened, so the final run can keep to the task's window.
 - Differences from Unity are recorded, not fixed (the plant need not match Unity): B3/B4 stall at the 1.05 m door B,
   where the first drive ends 5 cm off the door's centre line and the 0.05 m stop zone meets 0.02 m lidar noise.
 - The verified topic, frame, clock, QoS and joint-order contracts now hold across the plant/ROS boundary; the bridge's

@@ -645,7 +645,11 @@ Traps:
 - One plant stack per container: a plant start stops every `robot_state_publisher`, `static_transform_publisher`,
   `ros2_control_node`, `control_description` and spawner in the container (also Unity's or a mock test's).
 - The plant's arm hardware is still named `UnityArm`: B3's `ReconfigurePanel` server checks for that name.
-- Stacks side by side need one ROS domain each and stop patterns scoped to their stack (or one container per stack).
+- Stacks side by side need one ROS domain each, stop patterns and /tmp files scoped to their stack, and discovery kept
+  local (`ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST`, or one container per stack on an isolated network): containers on
+  one network otherwise discover each other.
+- Above a real-time factor of 1, Nav2's and MoveIt's wall-clock budgets (planning times, transform tolerances, bond
+  timeouts) shrink in sim time: compare a few cells at 1x before relying on 2-3x.
 
 ## Local costmap qualification harness
 

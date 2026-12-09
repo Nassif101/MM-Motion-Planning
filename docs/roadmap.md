@@ -1922,8 +1922,13 @@ Trade-offs / regressions: B3/B4 stall at door B on the plant (Unity's B3 complet
 the door's centre line within RPP's tolerance and the 0.05 m stop zone meets 0.02 m lidar noise; recorded, not fixed.
 B1's DWB abort near the chicane's goal and B2's MPPI overshoot are the faults Unity's baselines showed.
 Keep old variant as baseline? Unity's ROS path stays (`--sim unity`, the default), unchanged and unmaintained.
-Follow-up: the final run's planning: stacks side by side (one ROS domain and scoped stop patterns, or one container
-each), a 1x-versus-3x check per baseline before using 2-3x, whether the door-B stall needs a decision for the tables.
+Follow-up: the final run's planning (from the whole-branch review): running stacks side by side (one ROS domain each,
+stop patterns and /tmp files scoped to the stack, discovery kept local or one container per stack on an isolated
+network); the runner's container access (it calls `docker exec`: another runtime, such as Apptainer on a cluster, needs
+an option) and a resume for long batches; rosbag retention; 1x on several stacks against 2-3x on one (above 1x
+Nav2's and MoveIt's wall-clock budgets shrink in sim time; MPPI's one 3x run differed from its 1x run, which one run
+of a random sampler cannot attribute); whether contacts and clearances keep to the task's window (the truth records
+when they happened) and how substep contacts count in the tables; how B3/B4's door-B stall is reported.
 References: [spec 3 design](superpowers/specs/2026-12-09-mujoco-ros2-bridge-design.md), ADR 0024, results.md.
 
 ## 2026-12-09 - Phase 5C amendment: the back-off from a worker inside the clearance, and the swing before it

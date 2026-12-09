@@ -39,7 +39,7 @@ implementation can drive the same framework code from a node.
   z = height / 2, 20 Hz). Publishers: reliable, depth 10. Subscription: `/cmd_vel` (`geometry_msgs/Twist`).
 - Functional checks only: one run per cell, seed 1. No ensembles.
 - Run outputs under `experiment_runs/spec3/` (local); records in `docs/experiments/spec3/results.md`; reviews and
-  prompts in `docs/reviews/spec3/` (git-ignored, never cited); the ledger in `.superpowers/sdd/2026-12-09-spec3/progress.md`.
+  prompts in the git-ignored review folder (never cited in tracked documents); the ledger in the plan's workspace.
 - One Opus review per task, before any run set; fix its findings, then move on. Stop for the user at each checkpoint.
 - The fanless Mac: `caffeinate -i` for run sets; no Unity Play during runs.
 
