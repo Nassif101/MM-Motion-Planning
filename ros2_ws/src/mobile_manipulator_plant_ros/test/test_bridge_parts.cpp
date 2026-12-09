@@ -1,0 +1,127 @@
+// Spec 3 Task 2: the bridge's pacing, its base-command latch and its ground-truth record.
+
+#include <gtest/gtest.h>
+
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <vector>
+
+#include "mobile_manipulator_plant_ros/base_command_latch.hpp"
+#include "mobile_manipulator_plant_ros/pacer.hpp"
+#include "mobile_manipulator_plant_ros/truth_recorder.hpp"
+
+namespace mmp = mobile_manipulator_plant;
+namespace mpr = mobile_manipulator_plant_ros;
+
+namespace
+{
+struct FakeWall
+{
+  double now = 0.0;
+  std::vector<double> sleeps;
+  mpr::Pacer pacer(double factor)
+  {
+    return mpr::Pacer(factor, [this] { return now; }, [this](double until) {
+      sleeps.push_back(until);
+      now = until;
+    });
+  }
+};
+
+nlohmann::json read_json(const std::string & path)
+{
+  std::ifstream in(path);
+  return nlohmann::json::parse(in);
+}
+
+std::string temp_path(const std::string & name)
+{
+  return (std::filesystem::temp_directory_path() / name).string();
+}
+}  // namespace
+
+TEST(Pacer, NeverReturnsBeforeItsWallTime)
+{
+  FakeWall wall;
+  auto pacer = wall.pacer(0.5);
+  pacer.wait_for(1.0);
+  ASSERT_EQ(wall.sleeps.size(), 1u);
+  EXPECT_DOUBLE_EQ(wall.sleeps[0], 2.0);
+  EXPECT_DOUBLE_EQ(pacer.max_lag_s(), 0.0);
+  EXPECT_DOUBLE_EQ(pacer.achieved_factor(1.0), 0.5);
+}
+
+TEST(Pacer, RecordsTheLagWhenWallTimeRunsAhead)
+{
+  FakeWall wall;
+  auto pacer = wall.pacer(1.0);
+  wall.now = 3.0;  // the step took 3 s of wall time for 1 s of sim time
+  pacer.wait_for(1.0);
+  EXPECT_TRUE(wall.sleeps.empty());
+  EXPECT_DOUBLE_EQ(pacer.max_lag_s(), 2.0);
+  wall.now = 3.5;
+  pacer.wait_for(3.4);  // caught up: sleeps, the largest lag stays
+  EXPECT_DOUBLE_EQ(pacer.max_lag_s(), 2.0);
+  EXPECT_NEAR(pacer.achieved_factor(3.4), 3.4 / 3.5, 1e-12);
+}
+
+TEST(BaseCommandLatch, KeepsTheReceiptStamp)
+{
+  mpr::BaseCommandLatch latch;
+  EXPECT_DOUBLE_EQ(latch.command().stamp, 0.0);
+  EXPECT_DOUBLE_EQ(latch.command().v, 0.0);
+  latch.receive(0.3, 0.1, 2.0);
+  for (int k = 0; k < 3; ++k) {  // asked again at later steps: never restamped
+    const auto c = latch.command();
+    EXPECT_DOUBLE_EQ(c.stamp, 2.0);
+    EXPECT_DOUBLE_EQ(c.v, 0.3);
+    EXPECT_DOUBLE_EQ(c.omega, 0.1);
+    EXPECT_FALSE(c.arm.joint_velocity.has_value());
+    EXPECT_FALSE(c.arm.target.has_value());
+    EXPECT_TRUE(c.arm.points.empty());
+  }
+}
+
+TEST(TruthRecorder, CountsContactTicksAndTheSmallestClearance)
+{
+  const std::string path = temp_path("spec3_truth_counts.json");
+  std::remove(path.c_str());
+  {
+    mpr::TruthRecorder truth(path, {{"cell", "v2_open_yard_nav"}, {"seed", 1}});
+    mmp::GroundTruth a, b, c;
+    a.min_clearance_m = 0.2;
+    b.min_clearance_m = 0.05;
+    b.contacts.resize(2);
+    c.min_clearance_m = 0.1;
+    c.contacts.resize(1);
+    c.min_self_clearance_m = 0.3;
+    for (const auto & g : {a, b, c}) truth.tick(g);
+    truth.finish(7, {{"real_time_factor", 0.98}});
+  }
+  const auto r = read_json(path);
+  EXPECT_EQ(r.at("cell"), "v2_open_yard_nav");
+  EXPECT_EQ(r.at("plant_contacts"), 2);
+  EXPECT_EQ(r.at("plant_substep_contacts"), 7);
+  EXPECT_DOUBLE_EQ(r.at("plant_min_clearance_m").get<double>(), 0.05);
+  EXPECT_DOUBLE_EQ(r.at("plant_min_self_clearance_m").get<double>(), 0.3);
+  EXPECT_DOUBLE_EQ(r.at("real_time_factor").get<double>(), 0.98);
+  EXPECT_TRUE(r.at("finished").get<bool>());
+}
+
+TEST(TruthRecorder, WritesItsFileWhenDestroyedUnfinished)
+{
+  const std::string path = temp_path("spec3_truth_unfinished.json");
+  std::remove(path.c_str());
+  {
+    mpr::TruthRecorder truth(path, {{"cell", "v2_chicane_nav"}});
+    truth.tick(mmp::GroundTruth{});  // infinite clearances
+  }
+  ASSERT_TRUE(std::filesystem::exists(path));
+  const auto r = read_json(path);
+  EXPECT_FALSE(r.at("finished").get<bool>());
+  EXPECT_EQ(r.at("plant_contacts"), 0);
+  EXPECT_TRUE(r.at("plant_min_clearance_m").is_null());
+  EXPECT_TRUE(r.at("plant_min_self_clearance_m").is_null());
+  EXPECT_TRUE(r.at("plant_substep_contacts").is_null());
+}

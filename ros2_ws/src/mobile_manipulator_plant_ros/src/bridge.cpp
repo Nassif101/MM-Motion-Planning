@@ -1,0 +1,167 @@
+// Spec 3 Task 2: the plant bridge (design 5.1).
+#include "mobile_manipulator_plant_ros/bridge.hpp"
+
+#include <chrono>
+#include <filesystem>
+#include <optional>
+#include <thread>
+
+#include <ament_index_cpp/get_package_share_directory.hpp>
+#include <geometry_msgs/msg/twist.hpp>
+#include <tf2_ros/transform_broadcaster.h>
+
+#include "mobile_manipulator_campaign/closed_loop_case.hpp"
+#include "mobile_manipulator_campaign/scenario_setup.hpp"
+#include "mobile_manipulator_plant/plant.hpp"
+#include "mobile_manipulator_plant/robot_profile.hpp"
+#include "mobile_manipulator_plant_ros/base_command_latch.hpp"
+#include "mobile_manipulator_plant_ros/conversions.hpp"
+#include "mobile_manipulator_plant_ros/pacer.hpp"
+#include "mobile_manipulator_plant_ros/truth_recorder.hpp"
+
+namespace mmc = mobile_manipulator_campaign;
+namespace mmp = mobile_manipulator_plant;
+
+namespace mobile_manipulator_plant_ros
+{
+namespace
+{
+constexpr double kStepS = 0.002;   // the plant's physics step
+constexpr long kStateEvery = 10;   // 50 Hz: /odom, the transform, /joint_states, the ground truth
+constexpr long kMoversEvery = 25;  // 20 Hz: /scenario/movers
+
+std::string share(const std::string & package) { return ament_index_cpp::get_package_share_directory(package); }
+
+std::string text_of(const mjModel * m, const char * name)
+{
+  const int id = mj_name2id(m, mjOBJ_TEXT, name);
+  return id < 0 ? "" : std::string(m->text_data + m->text_adr[id]);
+}
+
+double steady_seconds()
+{
+  return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+void sleep_until_seconds(double t)
+{
+  std::this_thread::sleep_until(std::chrono::steady_clock::time_point(
+    std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(t))));
+}
+}  // namespace
+
+struct PlantBridge::Impl
+{
+  rclcpp::Node::SharedPtr node;
+  BridgeConfig config;
+  std::unique_ptr<mmp::Plant> plant;
+  mmp::ScenarioSetup setup;
+  mmp::JointTarget arm_target;  // the start joints until the controller manager writes (Task 4)
+  std::unique_ptr<TruthRecorder> truth;
+  std::unique_ptr<WheelOdometer> wheels;
+  std::mutex command_mutex;
+  BaseCommandLatch latch;
+  double sim_t = 0.0;
+
+  rclcpp::Publisher<rosgraph_msgs::msg::Clock>::SharedPtr clock_pub;
+  rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr odom_pub;
+  rclcpp::Publisher<sensor_msgs::msg::JointState>::SharedPtr joints_pub;
+  rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr lidar_pub;
+  rclcpp::Publisher<geometry_msgs::msg::PoseArray>::SharedPtr movers_pub;
+  std::unique_ptr<tf2_ros::TransformBroadcaster> tf;
+  rclcpp::Subscription<geometry_msgs::msg::Twist>::SharedPtr cmd_sub;
+};
+
+PlantBridge::PlantBridge(rclcpp::Node::SharedPtr node, BridgeConfig config) : impl_(std::make_unique<Impl>())
+{
+  Impl & s = *impl_;
+  s.node = node;
+  s.config = config;
+  if (config.cell.empty()) throw std::invalid_argument("plant_bridge: no cell");
+  if (!(config.real_time_factor > 0.0)) throw std::invalid_argument("plant_bridge: real_time_factor must be > 0");
+
+  // the cell as the in-process session builds it: the scenario's boxes and movers, its start pose and arm pose, the
+  // seed's start perturbation
+  const mmc::ClosedLoopCase c = mmc::make_case(config.cell, "");
+  s.setup = mmc::scenario_setup(c.bench->scene(), config.cell);
+  const mmc::StartPerturbation start = mmc::perturbed_start(c.start, config.seed, true, 0.0);
+  const std::string profile_path = share("mobile_manipulator_plant") + "/robots/mobile_manipulator/profile.yaml";
+  auto profile = mmp::load_profile(profile_path, share);
+  profile.lidar.scan_mode = "instant";  // the user's ruling (design 5.1): each scan cast at once, as Unity's sensor
+  s.plant = std::make_unique<mmp::Plant>(profile, share("mobile_manipulator_plant") + "/models/site_v2.xml",
+                                         mmp::PlantMode::Realistic);
+  const mmp::Vec6 q0 = start.start.segment<6>(3);
+  s.plant->reset(s.setup, {start.start(0), start.start(1), start.start(2)}, q0, config.seed);
+  s.plant->enable_lidar();
+  s.arm_target = {s.plant->state().q, mmp::Vec6::Zero(), mmp::Vec6::Zero()};
+  s.wheels = std::make_unique<WheelOdometer>(profile.effective_track_m, profile.wheel_radius_m);
+
+  std::filesystem::create_directories(config.run_dir);
+  s.truth = std::make_unique<TruthRecorder>(
+    config.run_dir + "/plant_truth.json",
+    nlohmann::json{{"cell", config.cell}, {"seed", config.seed}, {"plant_profile", profile_path}, {"scan_mode", "instant"},
+                   {"site_checksum", text_of(s.plant->model(), "site_checksum")},
+                   {"start", {start.start(0), start.start(1), start.start(2)}},
+                   {"real_time_factor_set", config.real_time_factor}});
+
+  const rclcpp::QoS qos(10);  // reliable, as the C++ ROS-TCP endpoint published Unity's topics
+  s.clock_pub = node->create_publisher<rosgraph_msgs::msg::Clock>("/clock", qos);
+  s.odom_pub = node->create_publisher<nav_msgs::msg::Odometry>("/odom", qos);
+  s.joints_pub = node->create_publisher<sensor_msgs::msg::JointState>("/joint_states", qos);
+  s.lidar_pub = node->create_publisher<sensor_msgs::msg::PointCloud2>("/livox/lidar", qos);
+  s.movers_pub = node->create_publisher<geometry_msgs::msg::PoseArray>("/scenario/movers", qos);
+  s.tf = std::make_unique<tf2_ros::TransformBroadcaster>(*node);
+  s.cmd_sub = node->create_subscription<geometry_msgs::msg::Twist>(
+    "/cmd_vel", qos, [&s](geometry_msgs::msg::Twist::ConstSharedPtr m) {
+      std::lock_guard<std::mutex> lock(s.command_mutex);
+      s.latch.receive(m->linear.x, m->angular.z, s.sim_t);
+    });
+}
+
+PlantBridge::~PlantBridge() = default;
+
+void PlantBridge::run()
+{
+  Impl & s = *impl_;
+  Pacer pacer(s.config.real_time_factor, steady_seconds, sleep_until_seconds);
+  const long clock_every = std::max(1L, std::lround(1.0 / (s.config.clock_hz * kStepS)));
+  s.clock_pub->publish(to_clock(0.0));
+  for (long k = 0; !stop_ && rclcpp::ok(); ++k) {
+    mmp::PlantCommand command;
+    {
+      std::lock_guard<std::mutex> lock(s.command_mutex);
+      command = s.latch.command();
+    }
+    command.arm.target = s.arm_target;
+    const mmp::PlantState & state = s.plant->step(command, kStepS);
+    {
+      std::lock_guard<std::mutex> lock(s.command_mutex);
+      s.sim_t = state.t;
+    }
+    s.wheels->advance(state.v, state.omega, kStepS);
+    const long n = k + 1;
+    if (n % clock_every == 0) s.clock_pub->publish(to_clock(state.t));
+    if (n % kStateEvery == 0) {
+      s.odom_pub->publish(to_odometry(state));
+      s.tf->sendTransform(to_base_transform(state));
+      s.joints_pub->publish(to_joint_state(state.t, s.wheels->angles(), state.q));
+      s.truth->tick(s.plant->ground_truth());
+    }
+    if (n % kMoversEvery == 0 && !s.setup.movers.empty()) {
+      std::vector<MoverPose> movers;
+      for (const auto & [name, p] : s.plant->mover_positions()) {
+        double height = 0.0;
+        for (const auto & spec : s.setup.movers)
+          if (name == spec.name || name == "mover/" + spec.name) height = spec.size.z();
+        movers.push_back({name, p.x(), p.y(), height / 2.0});
+      }
+      s.movers_pub->publish(to_movers(state.t, movers));
+    }
+    while (auto scan = s.plant->scan()) s.lidar_pub->publish(to_point_cloud(*scan));
+    pacer.wait_for(state.t);
+  }
+  s.truth->finish(s.plant->substep_contacts(), {{"real_time_factor", pacer.achieved_factor(s.sim_t)},
+                                                {"max_lag_s", pacer.max_lag_s()},
+                                                {"sim_time_s", s.sim_t}});
+}
+}  // namespace mobile_manipulator_plant_ros
