@@ -162,6 +162,9 @@ void PlantBridge::run()
   }
   s.truth->finish(s.plant->substep_contacts(), {{"real_time_factor", pacer.achieved_factor(s.sim_t)},
                                                 {"max_lag_s", pacer.max_lag_s()},
+                                                {"steps", pacer.steps()},
+                                                {"late_steps", pacer.late_steps()},
+                                                {"stalls", pacer.stalls()},
                                                 {"sim_time_s", s.sim_t}});
 }
 }  // namespace mobile_manipulator_plant_ros

@@ -60,10 +60,41 @@ TEST(Pacer, RecordsTheLagWhenWallTimeRunsAhead)
   pacer.wait_for(1.0);
   EXPECT_TRUE(wall.sleeps.empty());
   EXPECT_DOUBLE_EQ(pacer.max_lag_s(), 2.0);
+  // a 2 s stall: the schedule restarts from now instead of sprinting 2 s of sim time to catch up
+  EXPECT_EQ(pacer.stalls(), 1);
   wall.now = 3.5;
-  pacer.wait_for(3.4);  // caught up: sleeps, the largest lag stays
+  pacer.wait_for(3.4);  // due at 3.0 + 2.4: sleeps until 5.4
+  ASSERT_EQ(wall.sleeps.size(), 1u);
+  EXPECT_DOUBLE_EQ(wall.sleeps[0], 5.4);
   EXPECT_DOUBLE_EQ(pacer.max_lag_s(), 2.0);
-  EXPECT_NEAR(pacer.achieved_factor(3.4), 3.4 / 3.5, 1e-12);
+  EXPECT_NEAR(pacer.achieved_factor(3.4), 3.4 / 5.4, 1e-12);
+}
+
+TEST(Pacer, CountsTheLateSteps)
+{
+  FakeWall wall;
+  auto pacer = wall.pacer(1.0);
+  wall.now = 1.03;  // 30 ms late: a late step
+  pacer.wait_for(1.0);
+  wall.now = 2.01;  // 10 ms late: within the 20 ms threshold
+  pacer.wait_for(2.0);
+  pacer.wait_for(3.0);  // on time
+  EXPECT_EQ(pacer.steps(), 3);
+  EXPECT_EQ(pacer.late_steps(), 1);
+  EXPECT_EQ(pacer.stalls(), 0);
+  EXPECT_NEAR(pacer.max_lag_s(), 0.03, 1e-12);
+}
+
+TEST(Pacer, RebasesAfterALongStallInsteadOfSprinting)
+{
+  FakeWall wall;
+  auto pacer = wall.pacer(1.0);
+  wall.now = 1.5;  // a 0.5 s stall
+  pacer.wait_for(1.0);
+  EXPECT_EQ(pacer.stalls(), 1);
+  pacer.wait_for(1.1);  // 0.1 s of sim time takes 0.1 s of wall time again
+  ASSERT_EQ(wall.sleeps.size(), 1u);
+  EXPECT_NEAR(wall.sleeps[0], 1.6, 1e-12);
 }
 
 TEST(BaseCommandLatch, KeepsTheReceiptStamp)

@@ -17,7 +17,10 @@ TRUTH_KEYS = {"plant_contacts": "plant_contacts", "plant_substep_contacts": "pla
               "plant_min_clearance_m": "plant_min_clearance_m",
               "plant_min_self_clearance_m": "plant_min_self_clearance_m", "real_time_factor": "real_time_factor",
               "max_lag_s": "max_lag_s", "finished": "plant_truth_finished", "seed": "seed",
-              "site_checksum": "site_checksum", "start": "plant_start", "scan_mode": "scan_mode"}
+              "site_checksum": "site_checksum", "start": "plant_start", "scan_mode": "scan_mode",
+              # the pacing: 2 ms steps, those more than 20 ms late, stalls (more than 0.1 s late; the pacer restarts
+              # its schedule after one)
+              "steps": "bridge_steps", "late_steps": "late_steps", "stalls": "stalls"}
 
 
 class PlantStack:
