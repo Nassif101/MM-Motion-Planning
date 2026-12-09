@@ -191,3 +191,52 @@ TEST_F(ArmSystemTest, RefusesJointsThatAreNotThePlantsInItsOrder)
   mpr::arm_link().joint_names = {"j2", "j1", "j3", "j4", "j5", "j6"};
   EXPECT_EQ(init(), hardware_interface::CallbackReturn::ERROR);
 }
+
+// The whole-branch review, I5: a non-finite command while the arm moves, a deactivation and a fresh claim leave the arm
+// at rest where it was sent, never with the last velocity and acceleration still in the servo's feedforward.
+TEST_F(ArmSystemTest, ANonFiniteCommandWhileMovingHoldsAtRest)
+{
+  ASSERT_EQ(init(), hardware_interface::CallbackReturn::SUCCESS);
+  activate_and_claim();
+  set_command("j2/position", 1.5);
+  set_command("j2/velocity", 0.4);
+  set_command("j2/acceleration", 0.9);
+  ASSERT_EQ(system_.write(t_, dt_), hardware_interface::return_type::OK);
+  set_command("j2/position", std::numeric_limits<double>::quiet_NaN());
+  ASSERT_EQ(system_.write(t_, dt_), hardware_interface::return_type::OK);
+  ASSERT_EQ(writes_, 2);
+  EXPECT_DOUBLE_EQ(written_.q[1], 1.5);
+  for (int i = 0; i < 6; ++i) {
+    EXPECT_DOUBLE_EQ(written_.v[i], 0.0);
+    EXPECT_DOUBLE_EQ(written_.a[i], 0.0);
+  }
+}
+
+TEST_F(ArmSystemTest, DeactivationHoldsAtRest)
+{
+  ASSERT_EQ(init(), hardware_interface::CallbackReturn::SUCCESS);
+  activate_and_claim();
+  set_command("j4/position", 0.7);
+  set_command("j4/velocity", -0.3);
+  ASSERT_EQ(system_.write(t_, dt_), hardware_interface::return_type::OK);
+  ASSERT_EQ(system_.on_deactivate(rclcpp_lifecycle::State()), hardware_interface::CallbackReturn::SUCCESS);
+  ASSERT_EQ(writes_, 2);
+  EXPECT_DOUBLE_EQ(written_.q[3], 0.7);
+  EXPECT_DOUBLE_EQ(written_.v[3], 0.0);
+}
+
+TEST_F(ArmSystemTest, AFreshClaimForgetsThePreviousTarget)
+{
+  ASSERT_EQ(init(), hardware_interface::CallbackReturn::SUCCESS);
+  activate_and_claim();
+  set_command("j1/position", 1.25);
+  ASSERT_EQ(system_.write(t_, dt_), hardware_interface::return_type::OK);
+  std::vector<std::string> all;
+  for (const auto & [name, c] : commands_) all.push_back(name);
+  ASSERT_EQ(system_.perform_command_mode_switch({}, all), hardware_interface::return_type::OK);
+  ASSERT_EQ(system_.perform_command_mode_switch(all, {}), hardware_interface::return_type::OK);  // a new controller
+  const int before = writes_;
+  set_command("j1/position", std::numeric_limits<double>::quiet_NaN());  // its first command non-finite
+  ASSERT_EQ(system_.write(t_, dt_), hardware_interface::return_type::OK);
+  EXPECT_EQ(writes_, before);  // not the previous controller's 1.25
+}

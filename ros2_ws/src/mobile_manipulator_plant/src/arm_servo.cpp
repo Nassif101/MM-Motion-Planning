@@ -53,6 +53,13 @@ void JtcSampler::reset(const Vec6 & q)
   ticks_ = 0;
 }
 
+ArmTarget limited_target(const JointTarget & target, const Vec6 & accel_limit, const Vec6 & lo, const Vec6 & hi)
+{
+  const bool still = (target.v.array().abs() < 1e-6).all();
+  return {target.q.cwiseMax(lo).cwiseMin(hi), target.v,
+          still ? Vec6::Zero() : Vec6(target.a.cwiseMax(-accel_limit).cwiseMin(accel_limit))};
+}
+
 ArmTarget JtcSampler::sample(const ArmReference & reference, double t, const Vec6 & q_hold)
 {
   if (!started_) {

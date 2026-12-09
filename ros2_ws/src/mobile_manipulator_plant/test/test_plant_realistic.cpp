@@ -339,6 +339,21 @@ TEST(PlantRealistic, RealisticModeRefusesAVelocityAndATargetTogether)
   EXPECT_THROW(plant.step(c, 0.02), std::invalid_argument);
 }
 
+TEST(PlantRealistic, RealisticModeRefusesAStreamAndATargetTogetherOrANonFiniteTarget)
+{
+  const auto p = profile();
+  mmp::Plant plant(p, SITE_MODEL, mmp::PlantMode::Realistic);
+  plant.reset({}, kYard, p.poses.at("carry"), 1);
+  mmp::PlantCommand c = twist(0.0, 0.0, 0.0);
+  c.arm.joint_velocity.reset();
+  c.arm.target = mmp::JointTarget{p.poses.at("carry"), mmp::Vec6::Zero(), mmp::Vec6::Zero()};
+  c.arm.points = {{0.0, p.poses.at("carry"), mmp::Vec6::Zero()}};
+  EXPECT_THROW(plant.step(c, 0.02), std::invalid_argument);  // a stream and a target
+  c.arm.points.clear();
+  c.arm.target->v(2) = std::nan("");
+  EXPECT_THROW(plant.step(c, 0.02), std::invalid_argument);  // a non-finite target
+}
+
 TEST(PlantRealistic, IdealModeRefusesAJointTarget)
 {
   const auto p = profile();

@@ -20,6 +20,11 @@ struct ArmTarget
   Vec6 q, v, a;
 };
 
+// Spec 3 (the whole-branch review, M4): a joint target from the real JTC (the bridge's ros2_control plugin), limited as
+// JtcSampler limits its own samples: the feedforward acceleration capped per joint (ADR 0014), zero for a still
+// command (Unity's HoldAcceleration), the position within [lo, hi].
+ArmTarget limited_target(const JointTarget & target, const Vec6 & accel_limit, const Vec6 & lo, const Vec6 & hi);
+
 // The JTC at its update rate: each tick samples the stream (q, v) and the realized acceleration (the velocity change
 // since the last tick, capped as ADR 0014 caps it); between ticks the last sample holds (the drive's target).
 // The base's reference motion for the arm's feedforward (Unity's ArmBaseMotion.FromBaseCommand): the skid-steer

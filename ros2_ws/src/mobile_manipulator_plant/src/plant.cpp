@@ -196,8 +196,11 @@ const PlantState & Plant::step(const PlantCommand & command, double dt)
     return state_;
   };
   if (mode_ == PlantMode::Realistic) {
-    if (command.arm.joint_velocity && command.arm.target)
-      throw std::invalid_argument("plant: an arm command takes joint velocities or a joint target, not both");
+    if (command.arm.target && (command.arm.joint_velocity || !command.arm.points.empty()))
+      throw std::invalid_argument("plant: an arm command takes joint velocities, a stream or a joint target, one of them");
+    if (command.arm.target && !(command.arm.target->q.allFinite() && command.arm.target->v.allFinite() &&
+                                command.arm.target->a.allFinite()))
+      throw std::invalid_argument("plant: a non-finite joint target");
     // each part arrives after its delay; the base command keeps its stamp (the watchdog ages it from there)
     base_commands_.push(d_->time, {command.stamp, command.v, command.omega});
     arm_commands_.push(d_->time, command.arm);
@@ -280,8 +283,9 @@ void Plant::realistic_substep()
       if (q_ref_(i) != free(i)) qd(i) = 0.0;
     target = {q_ref_, qd, Vec6::Zero()};
   } else if (arm && arm->target) {
-    // spec 3: the real JTC's command (the bridge's ros2_control plugin), held until the next one
-    target = {arm->target->q, arm->target->v, arm->target->a};
+    // spec 3: the real JTC's command (the bridge's ros2_control plugin), held until the next one, limited as the JTC
+    // model limits its samples
+    target = limited_target(*arm->target, profile_.ff_accel_limit, q_lo_, q_hi_);
     q_ref_ = target.q;
   } else if (arm) {
     target = jtc_->sample(*arm, t, q_ref_);

@@ -60,8 +60,18 @@ hardware_interface::CallbackReturn MujocoArmSystem::on_init(const hardware_inter
   return hardware_interface::CallbackReturn::SUCCESS;
 }
 
+void MujocoArmSystem::hold_at_rest()
+{
+  if (!last_target_) return;
+  last_target_->v.fill(0.0);
+  last_target_->a.fill(0.0);
+  arm_link().write(*last_target_);
+  last_target_.reset();
+}
+
 void MujocoArmSystem::hold_current()
 {
+  last_target_.reset();  // a new controller starts from the measured pose, never from an earlier one's target
   measured_ = arm_link().read();
   for (std::size_t i = 0; i < 6; ++i) {
     set_command(names_[i] + "/position", measured_.q[i]);
@@ -79,7 +89,9 @@ hardware_interface::CallbackReturn MujocoArmSystem::on_activate(const rclcpp_lif
 
 hardware_interface::CallbackReturn MujocoArmSystem::on_deactivate(const rclcpp_lifecycle::State &)
 {
-  active_ = claimed_ = false;
+  hold_at_rest();
+  active_ = false;
+  claimed_ = false;
   return hardware_interface::CallbackReturn::SUCCESS;
 }
 
@@ -96,11 +108,7 @@ hardware_interface::return_type MujocoArmSystem::perform_command_mode_switch(con
     claimed_ = false;
     // the controller stops before it zeroes its own command (the review of Task 4, M1): hold where the arm was sent,
     // at rest, rather than keep the last velocity and acceleration in the servo's feedforward
-    if (!starting && last_target_) {
-      last_target_->v.fill(0.0);
-      last_target_->a.fill(0.0);
-      arm_link().write(*last_target_);
-    }
+    if (!starting) hold_at_rest();
   }
   if (starting) {
     hold_current();  // a new controller starts from where the arm is
@@ -133,6 +141,10 @@ hardware_interface::return_type MujocoArmSystem::write(const rclcpp::Time &, con
   } else if (!last_target_) {
     RCLCPP_WARN_ONCE(kLogger, "non-finite arm command before any finite one: the arm holds");
     return hardware_interface::return_type::OK;
+  } else {  // the whole-branch review, I5: hold where the arm was sent, at rest
+    RCLCPP_WARN_ONCE(kLogger, "non-finite arm command: the arm holds at its last target, at rest");
+    last_target_->v.fill(0.0);
+    last_target_->a.fill(0.0);
   }
   arm_link().write(*last_target_);
   return hardware_interface::return_type::OK;

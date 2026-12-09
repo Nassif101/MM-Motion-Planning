@@ -180,3 +180,31 @@ TEST_F(ArmServoTest, FeedforwardIncludesTheBaseMotion)
   servo.apply(d, {q, mmp::Vec6::Zero(), mmp::Vec6::Zero()}, turning);
   EXPECT_GT((d->ctrl[pan] - still) * p.kp(0), 1.0);  // more than 1 N m
 }
+
+// Spec 3 (the whole-branch review, M4): the real JTC's command into the plant is limited as the plant's own JTC model
+// limits its samples: the feedforward acceleration capped per joint and zero for a still command, the position within
+// the joint limits.
+TEST(LimitedTarget, CapsTheAccelerationAndClampsThePosition)
+{
+  mmp::Vec6 lo = mmp::Vec6::Constant(-1.0), hi = mmp::Vec6::Constant(1.0), cap = mmp::Vec6::Constant(4.0);
+  mmp::JointTarget t;
+  t.q << 0.5, 2.0, -3.0, 0.0, 0.0, 0.0;
+  t.v = mmp::Vec6::Constant(0.2);
+  t.a << 10.0, -10.0, 1.0, 0.0, 0.0, 0.0;
+  const mmp::ArmTarget r = mmp::limited_target(t, cap, lo, hi);
+  EXPECT_DOUBLE_EQ(r.q(0), 0.5);
+  EXPECT_DOUBLE_EQ(r.q(1), 1.0);
+  EXPECT_DOUBLE_EQ(r.q(2), -1.0);
+  EXPECT_DOUBLE_EQ(r.a(0), 4.0);
+  EXPECT_DOUBLE_EQ(r.a(1), -4.0);
+  EXPECT_DOUBLE_EQ(r.a(2), 1.0);
+  EXPECT_EQ(r.v, t.v);
+}
+
+TEST(LimitedTarget, HasNoAccelerationWhenStill)
+{
+  mmp::JointTarget t;
+  t.a = mmp::Vec6::Constant(2.0);  // v zero: a hold
+  const mmp::ArmTarget r = mmp::limited_target(t, mmp::Vec6::Constant(4.0), mmp::Vec6::Constant(-1.0), mmp::Vec6::Constant(1.0));
+  EXPECT_EQ(r.a, mmp::Vec6::Zero());
+}

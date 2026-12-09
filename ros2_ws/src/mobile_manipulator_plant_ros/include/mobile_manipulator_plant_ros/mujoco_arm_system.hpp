@@ -6,6 +6,7 @@
 // last target: the arm holds, it is never driven to NaN or zero.
 
 #include <array>
+#include <atomic>
 #include <optional>
 #include <string>
 #include <vector>
@@ -32,6 +33,9 @@ private:
   std::vector<std::string> names_;
   ArmLinkState measured_;
   std::optional<ArmLinkTarget> last_target_;
-  bool active_ = false, claimed_ = false;
+  // set by the lifecycle on the controller manager's threads, read by write() on the bridge's loop (the whole-branch
+  // review, I5)
+  std::atomic<bool> active_{false}, claimed_{false};
+  void hold_at_rest();  // the last target sent again with zero velocity and acceleration, then forgotten
 };
 }  // namespace mobile_manipulator_plant_ros
