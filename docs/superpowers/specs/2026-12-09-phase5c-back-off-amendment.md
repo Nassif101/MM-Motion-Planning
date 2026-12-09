@@ -78,8 +78,8 @@ The ruling named 0.3 m, the distance that restored 0.4 m in the six runs by the 
 the route search. Clear of the block by the outline (0.43 m driven, seed 13), the forward-only search still found no
 path: its first motion is a turn, and the footprint's corners sweep a circle of 0.60 m, 0.14 m more than the front
 face. The back-off therefore ends when the robot has the room to turn (B1, B2), which took 0.53 and 0.56 m in the two
-runs that made it. `backoff_m` is **0.6 m as a cap**, twice the ruling's figure. The cap and the criterion are the
-user's to confirm.
+runs that made it. `backoff_m` is **0.6 m as a cap**, twice the ruling's figure. The user confirmed the cap and
+the criterion on 2026-12-09, after the runs.
 
 ## What the six standstills show (smokes, 2026-12-09)
 
@@ -201,5 +201,5 @@ All points above are met ([results.md](../../experiments/phase5c/results.md), "A
 cut-in reaches in 20 of 20 runs (14 of 20 before): the six standstills each make one back-off of 0.51 to 0.56 m with a
 swing of 0 to 0.095 rad, with no contact and never nearer to the worker than the robot stood. The guards (the given
 cut-in, the stress cut-in and the walk-in in both conditions, 20 seeds each) and the 3-seed cells are equal to the
-closing runs frame for frame, 174 of 174 runs. The reference logs are EQUAL. Open: the user's word on the cap of
-0.6 m and on the merge.
+closing runs frame for frame, 174 of 174 runs. The reference logs are EQUAL. The user confirmed the cap of 0.6 m
+and gave the word to merge and push (2026-12-09).

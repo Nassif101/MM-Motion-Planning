@@ -770,7 +770,7 @@ the 10 s wait, the back-off, and the way round the worker.
 
 | Problem | Cause | Resolution |
 |---|---|---|
-| After 0.3 m (the ruled distance) the route search still found no path. | The search is forward-only and its first motion is a turn. The footprint's corners sweep a circle of 0.60 m, 0.14 m more than the front face. | The back-off ends when the robot has the room to turn on the spot beside the block. The cap is 0.6 m. This differs from the ruling and is the user's to confirm. |
+| After 0.3 m (the ruled distance) the route search still found no path. | The search is forward-only and its first motion is a turn. The footprint's corners sweep a circle of 0.60 m, 0.14 m more than the front face. | The back-off ends when the robot has the room to turn on the spot beside the block. The cap is 0.6 m. This differs from the first ruling; the user confirmed it on 2026-12-09, after the runs. |
 | The first check, "no deeper into any reserved box", refused a back-off that moved away from the worker, and passed one that took the panel toward the worker's lidar cells. | A box's depth is its shortest way out. A sideways drift of 4 mm counted as "deeper". | The check is the distance to the worker as the robot knows them: their own box and what stands in their reserved box. |
 | The straight back-off resolved only 2 of the 6 standstills. | In the other 4 the arm holds the panel askew beside the worker. Backing straight would take the panel past a lidar cell of the worker at 0.06 to 0.08 m. The refusal was correct. | The swing (the user's second ruling). The worker rule became "never nearer than the robot stood when the back-off began", because the swing gains room and the backing uses part of it. |
 | The first swing never moved the arm in the realistic plant, while the record said 0.3 rad. | The realistic arm follows a streamed joint trajectory only. The swing was sent as joint velocities. | The swing is sent as a hold marked to stream a short arm plan (`CycleOutput::stream_arm_plan`). |
@@ -813,3 +813,5 @@ code before the ensembles, with the same outcome as in the table above.
   (`CycleOutput::stream_arm_plan`) before the review: 592 (6 skipped) then, not run again after it.
 - The given condition's reference logs: EQUAL, 9 of 9 (3 logs, 3 repetitions), before the review and after its fixes.
 - Runs kept: `bo_perc`, `bo_given`, `bo_ctl_perc`, and the smoke `smoke_rv` (the six seeds on the fixed code).
+  Deleted on the user's word (2026-12-09): the smokes before the review's fixes (`smoke_bo5`, `smoke_sw2`) and the
+  two reference checks (`refcheck_bo`, `refcheck_rv`).

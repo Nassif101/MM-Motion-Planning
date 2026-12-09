@@ -1907,10 +1907,10 @@ crossings, the stopped worker, the hallway cells (both conditions) and the perce
 Metrics before / after: see Reason; results.md "Amendment".
 Trade-offs / regressions: the robot moves beside a person within 0.4 m of it (slowly, straight back, checked against
 the worker as it knows them). A run with a back-off takes about 20 s longer than one without a standstill. The cap is
-0.6 m against the 0.3 m first ruled (the search needs the room to turn): the user's to confirm.
+0.6 m against the 0.3 m first ruled (the search needs the room to turn): confirmed by the user 2026-12-09.
 Keep old variant as baseline? yes: `workers.backoff_m: 0` (Phase 5C as merged), `workers.backoff_swing_rad: 0` (the
 straight back-off alone).
-Follow-up: the user's word on the cap and on the merge; the swing does not check the arm's other links against the
+Follow-up: merged on the user's word (2026-12-09); the swing does not check the arm's other links against the
 base; the plant's framework only.
 References: [Phase 5C results](experiments/phase5c/results.md) "Amendment"; ADR 0023.
 
