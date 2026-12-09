@@ -1,0 +1,152 @@
+// Spec 3 Task 1: the plant's state and scans in Unity's message layouts (design 5.1).
+#include "mobile_manipulator_plant_ros/conversions.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+
+#include "mobile_manipulator_plant/base_drive.hpp"
+
+namespace mmp = mobile_manipulator_plant;
+
+namespace mobile_manipulator_plant_ros
+{
+namespace
+{
+constexpr double kGroundTruthVariance = 1e-6;  // Unity's GroundTruthBaseTfPublisher
+
+builtin_interfaces::msg::Time stamp(double t)
+{
+  builtin_interfaces::msg::Time s;
+  const auto ns = static_cast<int64_t>(std::llround(t * 1e9));
+  s.sec = static_cast<int32_t>(ns / 1000000000);
+  s.nanosec = static_cast<uint32_t>(ns % 1000000000);
+  return s;
+}
+
+geometry_msgs::msg::Quaternion yaw_quaternion(double yaw)
+{
+  geometry_msgs::msg::Quaternion q;
+  q.z = std::sin(yaw / 2.0);
+  q.w = std::cos(yaw / 2.0);
+  return q;
+}
+
+sensor_msgs::msg::PointField float_field(const std::string & name, uint32_t offset)
+{
+  sensor_msgs::msg::PointField f;
+  f.name = name;
+  f.offset = offset;
+  f.datatype = sensor_msgs::msg::PointField::FLOAT32;
+  f.count = 1;
+  return f;
+}
+}  // namespace
+
+const std::array<std::string, 10> kJointNames{
+  "front_left_wheel_joint", "front_right_wheel_joint", "rear_left_wheel_joint", "rear_right_wheel_joint",
+  "shoulder_pan_joint",     "shoulder_lift_joint",     "elbow_joint",           "wrist_1_joint",
+  "wrist_2_joint",          "wrist_3_joint"};
+
+rosgraph_msgs::msg::Clock to_clock(double t)
+{
+  rosgraph_msgs::msg::Clock c;
+  c.clock = stamp(t);
+  return c;
+}
+
+nav_msgs::msg::Odometry to_odometry(const mmp::PlantState & s)
+{
+  nav_msgs::msg::Odometry o;
+  o.header.stamp = stamp(s.t);
+  o.header.frame_id = "odom";
+  o.child_frame_id = "base_footprint";
+  o.pose.pose.position.x = s.base.x;
+  o.pose.pose.position.y = s.base.y;
+  o.pose.pose.orientation = yaw_quaternion(s.base.yaw);
+  o.twist.twist.linear.x = s.v;
+  o.twist.twist.angular.z = s.omega;
+  for (int i = 0; i < 6; ++i) {
+    o.pose.covariance[i * 7] = kGroundTruthVariance;
+    o.twist.covariance[i * 7] = kGroundTruthVariance;
+  }
+  return o;
+}
+
+geometry_msgs::msg::TransformStamped to_base_transform(const mmp::PlantState & s)
+{
+  geometry_msgs::msg::TransformStamped t;
+  t.header.stamp = stamp(s.t);
+  t.header.frame_id = "odom";
+  t.child_frame_id = "base_footprint";
+  t.transform.translation.x = s.base.x;
+  t.transform.translation.y = s.base.y;
+  t.transform.rotation = yaw_quaternion(s.base.yaw);
+  return t;
+}
+
+WheelOdometer::WheelOdometer(double effective_track_m, double wheel_radius_m)
+: track_(effective_track_m), radius_(wheel_radius_m)
+{
+}
+
+void WheelOdometer::advance(double v, double omega, double dt)
+{
+  const Eigen::Vector2d w = mmp::wheel_speeds(Eigen::Vector2d(v, omega), track_, radius_);
+  angles_[0] += w(0) * dt;
+  angles_[2] += w(0) * dt;
+  angles_[1] += w(1) * dt;
+  angles_[3] += w(1) * dt;
+}
+
+sensor_msgs::msg::JointState to_joint_state(double t, const std::array<double, 4> & wheels, const mmp::Vec6 & q)
+{
+  sensor_msgs::msg::JointState j;
+  j.header.stamp = stamp(t);
+  j.name.assign(kJointNames.begin(), kJointNames.end());
+  j.position.reserve(10);
+  j.position.insert(j.position.end(), wheels.begin(), wheels.end());
+  for (int i = 0; i < 6; ++i) j.position.push_back(q(i));
+  return j;
+}
+
+sensor_msgs::msg::PointCloud2 to_point_cloud(const mmp::PlantScan & scan)
+{
+  sensor_msgs::msg::PointCloud2 c;
+  c.header.stamp = stamp(scan.t_end);
+  c.header.frame_id = "livox_frame";
+  c.height = 1;
+  c.width = static_cast<uint32_t>(scan.rays);
+  c.fields = {float_field("y", 0), float_field("z", 4), float_field("x", 8), float_field("intensity", 12)};
+  c.is_bigendian = false;
+  c.point_step = 16;
+  c.row_step = c.point_step * c.width;
+  c.is_dense = true;
+  c.data.assign(static_cast<std::size_t>(c.row_step), 0);
+  for (std::size_t i = 0; i < scan.points.size(); ++i) {
+    const int ray = scan.ray.at(i);
+    if (ray < 0 || ray >= scan.rays) continue;
+    const Eigen::Vector3f & p = scan.points[i];
+    const float slot[4] = {p.y(), p.z(), p.x(), 0.0F};
+    std::memcpy(c.data.data() + static_cast<std::size_t>(ray) * c.point_step, slot, sizeof slot);
+  }
+  return c;
+}
+
+geometry_msgs::msg::PoseArray to_movers(double t, std::vector<MoverPose> movers)
+{
+  std::sort(movers.begin(), movers.end(), [](const MoverPose & a, const MoverPose & b) { return a.name < b.name; });
+  geometry_msgs::msg::PoseArray m;
+  m.header.stamp = stamp(t);
+  m.header.frame_id = "map";
+  for (const MoverPose & mover : movers) {
+    geometry_msgs::msg::Pose p;
+    p.position.x = mover.x;
+    p.position.y = mover.y;
+    p.position.z = mover.z;
+    p.orientation.w = 1.0;
+    m.poses.push_back(p);
+  }
+  return m;
+}
+}  // namespace mobile_manipulator_plant_ros
