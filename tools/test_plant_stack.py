@@ -137,3 +137,25 @@ def test_the_plant_summary_takes_the_truth_the_outcome_and_the_host():
     fields = rns.plant_summary_fields({"plant_contacts": 0, "cell": "c"}, {"status": "succeeded", "time_s": 36.0},
                                       {"host": "mac", "container": "x"})
     assert fields == {"sim": "plant", "plant_contacts": 0, "cell": "c", "reached": True, "time_s": 36.0, "host": "mac"}
+
+
+def test_a_failure_after_the_start_stops_nav2_and_the_stack(tmp_path):
+    runner = RecordingRunner()
+    with pytest.raises(RuntimeError, match="Nav2 failed"):
+        with plant_stack.PlantScope(runner, [("nav", ["[n]av2"]), ("moveit", ["[m]ove_group"])]) as scope:
+            stack = plant_stack.PlantStack(runner, "r", "c", 1, 1.0, False, root=tmp_path)
+            scope.track(stack)
+            stack.start()
+            raise RuntimeError("Nav2 failed to start twice")
+    names = [name for name, _ in runner.stopped]
+    assert names == ["plant", "nav", "moveit", "plant"]  # leftovers at the start; then Nav2, MoveIt, the stack
+
+
+def test_a_stack_stopped_by_its_run_is_not_stopped_again(tmp_path):
+    runner = RecordingRunner()
+    with plant_stack.PlantScope(runner, [("nav", ["[n]av2"])]) as scope:
+        stack = plant_stack.PlantStack(runner, "r", "c", 1, 1.0, False, root=tmp_path)
+        scope.track(stack)
+        stack.start()
+        stack.stop()
+    assert [name for name, _ in runner.stopped] == ["plant", "plant"]

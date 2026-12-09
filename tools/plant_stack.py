@@ -31,10 +31,12 @@ class PlantStack:
     def __init__(self, runner, run_dir, cell, seed, real_time_factor, arm_control, root=ROOT):
         self.runner, self.run_dir, self.cell, self.seed = runner, run_dir, cell, seed
         self.real_time_factor, self.arm_control, self.root = real_time_factor, arm_control, Path(root)
+        self.running = False
 
     def start(self):
         """Start the stack on the cell and wait until the bridge publishes the robot's state."""
         self.runner.stop("plant", PLANT_PROCESSES)  # an interrupted run's stack
+        self.running = True  # from here on a failure must stop it (PlantScope)
         self.runner.start("plant", "ros2 launch mobile_manipulator_plant_ros plant_stack.launch.py "
                           f"cell:={self.cell} seed:={self.seed} real_time_factor:={self.real_time_factor} "
                           f"run_dir:={WORKSPACE}/{self.run_dir} arm_control:={'true' if self.arm_control else 'false'}")
@@ -44,11 +46,37 @@ class PlantStack:
     def stop(self):
         """Stop the stack; the bridge writes its ground truth on the way out."""
         self.runner.stop("plant", PLANT_PROCESSES)
+        self.running = False
 
     def truth(self):
         """plant_truth.json as the bridge wrote it ({} when it is missing: the summary shows that)."""
         path = self.root / self.run_dir / "plant_truth.json"
         return json.loads(path.read_text()) if path.exists() else {}
+
+
+class PlantScope:
+    """Stops a run's processes and its plant stack however the run ends (the review of Tasks 1-3, I1): a run that
+    fails after the stack started (the /odom wait, a check, Nav2 failing to start) must not leave the bridge stepping
+    MuJoCo and casting scans on the host. `also_stop`: (name, patterns) pairs stopped first, Nav2 and MoveIt."""
+
+    def __init__(self, runner, also_stop):
+        self.runner, self.also_stop, self.stack = runner, also_stop, None
+
+    def __enter__(self):
+        return self
+
+    def track(self, stack):
+        self.stack = stack
+
+    def __exit__(self, *exc):
+        if self.stack is not None and self.stack.running:
+            try:
+                for name, patterns in self.also_stop:
+                    self.runner.stop(name, patterns)
+                self.stack.stop()
+            except Exception as error:  # must not replace the run's own exception
+                print(f"   WARNING: could not stop the plant stack: {error}", flush=True)
+        return False
 
 
 def truth_summary(truth):

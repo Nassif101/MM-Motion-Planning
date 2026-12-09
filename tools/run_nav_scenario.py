@@ -851,11 +851,12 @@ def run_task(runner, plant, script, timeout):
 
 
 def run_scenario(runner, name, args):
-    with DisturbanceScope(runner) as disturbances:
-        return _run_scenario(runner, name, args, disturbances)
+    with DisturbanceScope(runner) as disturbances, \
+            plant_stack.PlantScope(runner, [("nav", NAV_PROCESSES), ("moveit", MOVEIT_PROCESSES)]) as plant_scope:
+        return _run_scenario(runner, name, args, disturbances, plant_scope)
 
 
-def _run_scenario(runner, name, args, disturbances):
+def _run_scenario(runner, name, args, disturbances, plant_scope):
     # With --arm-pose the scenario is resolved (start, goal and obstacle checks) in that pose's profile.
     resolved = runner.ros(spec_command(name, args.arm_pose), check=False)
     spec = last_json(resolved, f"scenario_spec {name}")
@@ -916,6 +917,7 @@ def _run_scenario(runner, name, args, disturbances):
         # obstacles and movers (spec 3, design 5.3).
         arm_restarts, recovered_by_new_epoch = 0, False
         stack = plant_stack.PlantStack(runner, run_dir, name, args.seed, args.real_time_factor, arm_control=False)
+        plant_scope.track(stack)
         stack.start()
     else:
         arm_restarts = 0
