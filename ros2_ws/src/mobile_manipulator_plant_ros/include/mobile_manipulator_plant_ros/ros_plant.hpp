@@ -80,7 +80,8 @@ public:
   const mobile_manipulator_plant::RobotProfile & profile() const override { return profile_; }
   std::vector<std::pair<std::string, Eigen::Vector2d>> mover_positions() const override;
   std::vector<mobile_manipulator_plant::Plant::MoverStatus> mover_status() const override;
-  std::vector<mobile_manipulator_plant::MoverClearance> mover_clearances() const override { return {}; }
+  // one per mover in mover_status()'s order, the distances infinite (no ground truth over ROS)
+  std::vector<mobile_manipulator_plant::MoverClearance> mover_clearances() const override;
   std::vector<std::pair<std::string, int>> mover_geoms() const override;
   int scenario_geom(const std::string &) const override { return -1; }
   std::vector<mobile_manipulator_plant::Plant::BodyPose> reserved_positions() const override { return {}; }

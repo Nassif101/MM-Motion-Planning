@@ -43,6 +43,7 @@ public:
   virtual const mobile_manipulator_plant::RobotProfile & profile() const = 0;
   virtual std::vector<std::pair<std::string, Eigen::Vector2d>> mover_positions() const = 0;
   virtual std::vector<mobile_manipulator_plant::Plant::MoverStatus> mover_status() const = 0;
+  // one per mover, in mover_status()'s order (the session indexes them together)
   virtual std::vector<mobile_manipulator_plant::MoverClearance> mover_clearances() const = 0;
   virtual std::vector<std::pair<std::string, int>> mover_geoms() const = 0;
   virtual int scenario_geom(const std::string & box) const = 0;  // a scenario box's geom (a lidar return's label), -1: none

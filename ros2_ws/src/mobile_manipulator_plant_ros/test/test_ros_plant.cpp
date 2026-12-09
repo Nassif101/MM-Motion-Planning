@@ -2,6 +2,7 @@
 #include <gtest/gtest.h>
 
 #include <chrono>
+#include <cmath>
 #include <future>
 #include <thread>
 
@@ -250,6 +251,28 @@ TEST_F(RosPlantTest, MoverVelocityFollowsTheSamplesStamps)
     const auto states = world.mover_states(t);
     ASSERT_EQ(states.size(), 1u);
     EXPECT_NEAR(states[0].velocity.x(), 0.8, 1e-6) << "at " << t;
+  }
+}
+
+// The cross-check (v2_worker_crossing_nav): the session reads mover_clearances()[i] for each mover_status() entry
+// near the robot, so the ROS plant gives one entry per mover in that order (no ground truth: infinite distances).
+TEST_F(RosPlantTest, MoverClearancesHaveOneEntryPerMover)
+{
+  make_plant();
+  mmp::ScenarioSetup setup;
+  setup.movers.resize(2);
+  setup.movers[0].name = "w2";
+  setup.movers[1].name = "w1";
+  reset_at(1.0, 0.0, 0.0, 0.0, mmp::Vec6::Zero(), setup);
+  movers_->publish(mpr::to_movers(1.0, {{"w1", 3.0, 4.0, 0.9}, {"w2", -1.0, 2.0, 0.9}}));
+  ASSERT_TRUE(eventually([&] { return !plant_->mover_positions().empty(); }));
+  const auto status = plant_->mover_status();
+  const auto clearances = plant_->mover_clearances();
+  ASSERT_EQ(clearances.size(), status.size());
+  for (std::size_t i = 0; i < status.size(); ++i) {
+    EXPECT_EQ(clearances[i].name, status[i].name);
+    EXPECT_TRUE(std::isinf(clearances[i].robot_m));
+    EXPECT_TRUE(std::isinf(clearances[i].panel_m));
   }
 }
 

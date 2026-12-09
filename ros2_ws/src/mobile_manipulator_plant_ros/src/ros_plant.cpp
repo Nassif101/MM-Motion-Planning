@@ -371,6 +371,17 @@ std::vector<mmp::Plant::MoverStatus> RosPlant::mover_status() const
   return out;
 }
 
+std::vector<mmp::MoverClearance> RosPlant::mover_clearances() const
+{
+  std::vector<mmp::MoverClearance> out;
+  for (const auto & m : mover_status()) {
+    mmp::MoverClearance c;  // robot_m and panel_m stay +inf: the bridge's truth file has the real ones
+    c.name = m.name;
+    out.push_back(c);
+  }
+  return out;
+}
+
 std::vector<std::pair<std::string, int>> RosPlant::mover_geoms() const
 {
   std::vector<std::pair<std::string, int>> out;
