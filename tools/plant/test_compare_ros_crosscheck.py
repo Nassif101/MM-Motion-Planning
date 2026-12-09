@@ -48,3 +48,14 @@ def test_the_table_is_markdown_in_run_order(tmp_path):
     lines = crc.table(tmp_path).splitlines()
     assert lines[0].startswith("| Cell | Condition |") and len(lines) == 4
     assert "| a | perceived |" in lines[2]
+
+
+def test_the_same_outcome_needs_the_bridges_finished_truth(tmp_path):
+    run = tmp_path / "v2_open_yard_nav-given"
+    write(run / "inprocess" / "summary.json", {"reached": True, "end_status": "goal_reached"})
+    write(run / "ros" / "summary.json", {"reached": True, "end_status": "goal_reached"})
+    assert crc.row(run)["same_outcome"] == "no"  # no plant_truth.json: contacts not known
+    write(run / "ros" / "plant_truth.json", {"finished": False})
+    assert crc.row(run)["same_outcome"] == "no"
+    write(run / "ros" / "plant_truth.json", {"finished": True, "plant_contacts": 0})
+    assert crc.row(run)["same_outcome"] == "yes"

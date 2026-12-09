@@ -39,9 +39,11 @@ def row(run):
             "late_steps": f"{timing.get('late_steps', '-')} of {timing.get('steps', '-')}",
             "max_late_s": timing.get("max_late_s"),
             "entry_lag_s": pair(timing.get("max_entry_lag_s"), timing.get("mean_entry_lag_s")),
-            # the same outcome: reached or not, and ended the same way (stalled is not timeout)
-            "same_outcome": "yes" if ros and inproc.get("reached") == ros.get("reached")
-            and inproc.get("end_status") == ros.get("end_status") else "no"}
+            # the same outcome: both runs there, the bridge's ground truth finished, reached or not alike, ended the same
+            # way (stalled is not timeout)
+            "same_outcome": "yes" if inproc and ros and truth.get("finished") is True
+            and inproc.get("reached") == ros.get("reached") and inproc.get("end_status") == ros.get("end_status")
+            else "no"}
 
 
 def table(root):
