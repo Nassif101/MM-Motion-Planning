@@ -193,3 +193,12 @@ def test_stopping_keeps_the_bridge_log_with_the_run(tmp_path):
 def test_the_movers_status_comes_from_the_truth():
     assert plant_stack.truth_summary({"movers": [{"name": "w1", "walked_m": 4.0}]})["plant_movers"] == [
         {"name": "w1", "walked_m": 4.0}]
+
+
+def test_with_arm_control_the_stack_waits_for_the_arm_controllers(tmp_path):
+    runner = RecordingRunner()
+    stack = plant_stack.PlantStack(runner, "experiment_runs/x", "c", 1, 1.0, True, root=tmp_path)
+    stack.start()
+    assert "arm_control:=true" in runner.started[0][1].split()
+    waits = [script for script in runner.scripts if "list_controllers" in script]
+    assert waits and "arm_controller" in waits[0] and "arm_joint_state_broadcaster" in waits[0]

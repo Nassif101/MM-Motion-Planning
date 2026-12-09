@@ -44,6 +44,11 @@ class PlantStack:
                           f"run_dir:={WORKSPACE}/{self.run_dir} arm_control:={'true' if self.arm_control else 'false'}")
         self.runner.ros("for i in $(seq 1 60); do timeout 3 ros2 topic echo --once /odom >/dev/null 2>&1 && exit 0; "
                         "sleep 1; done; tail -30 /tmp/mm_plant.log; exit 1", timeout=120)
+        if self.arm_control:  # the JTC holds the arm, as arm control did in Unity (spec 3, Task 4)
+            self.runner.ros("for i in $(seq 1 60); do out=$(timeout 5 ros2 control list_controllers 2>/dev/null); "
+                            "echo \"$out\" | grep -q 'arm_controller .*active' && "
+                            "echo \"$out\" | grep -q 'arm_joint_state_broadcaster .*active' && exit 0; sleep 1; done; "
+                            "tail -30 /tmp/mm_plant.log; exit 1", timeout=150)
 
     def stop(self):
         """Stop the stack; the bridge writes its ground truth on the way out. Its log goes with the run."""

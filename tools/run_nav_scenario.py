@@ -936,7 +936,7 @@ def _run_scenario(runner, name, args, disturbances, plant_scope):
         # A fresh plant stack per run: the bridge loads the cell's start (with the seed's perturbation), arm pose,
         # obstacles and movers (spec 3, design 5.3).
         arm_restarts, recovered_by_new_epoch = 0, False
-        stack = plant_stack.PlantStack(runner, run_dir, name, args.seed, args.real_time_factor, arm_control=False)
+        stack = plant_stack.PlantStack(runner, run_dir, name, args.seed, args.real_time_factor, arm_control=True)
         plant_scope.track(stack)
         stack.start()
     else:
