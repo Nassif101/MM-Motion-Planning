@@ -1,8 +1,11 @@
 #pragma once
-// Spec 3 (the review of Tasks 1-3, I2): a node's executor spun on its own thread, cancelled and joined however the
-// scope ends. A bare std::thread still joinable when an exception unwinds calls std::terminate: the exception's text
-// and the bridge's unfinished ground truth would be lost.
+// Spec 3 (the review of Tasks 1-3, I2; the whole-branch review, C1): an executor spun on its own thread, stopped and
+// joined however the scope ends. A bare std::thread still joinable when an exception unwinds calls std::terminate; and
+// Jazzy's Executor::cancel() does not latch, so a cancel that comes before the thread enters spin() is lost and the
+// spin never ends. The thread checks a stop flag before spinning, and the destructor cancels again until it is done.
 
+#include <atomic>
+#include <memory>
 #include <thread>
 
 #include <rclcpp/rclcpp.hpp>
@@ -12,13 +15,16 @@ namespace mobile_manipulator_plant_ros
 class SpinThread
 {
 public:
-  explicit SpinThread(rclcpp::Node::SharedPtr node);
+  explicit SpinThread(rclcpp::Node::SharedPtr node);                // its own single-threaded executor with the node
+  explicit SpinThread(std::shared_ptr<rclcpp::Executor> executor);  // an executor the caller set up
   ~SpinThread();
   SpinThread(const SpinThread &) = delete;
   SpinThread & operator=(const SpinThread &) = delete;
 
 private:
-  rclcpp::executors::SingleThreadedExecutor executor_;
+  void start();
+  std::shared_ptr<rclcpp::Executor> executor_;
+  std::atomic<bool> stop_{false}, done_{false};
   std::thread thread_;
 };
 }  // namespace mobile_manipulator_plant_ros

@@ -34,6 +34,7 @@
 
 #include "mobile_manipulator_campaign/arm_command_path.hpp"
 #include "mobile_manipulator_campaign/session_plant.hpp"
+#include "mobile_manipulator_plant_ros/spin_thread.hpp"
 
 namespace mobile_manipulator_plant_ros
 {
@@ -137,7 +138,7 @@ private:
   rclcpp::OnShutdownCallbackHandle shutdown_handle_;
   // the subscriptions' own group and thread (declared last; the destructor joins the thread first)
   rclcpp::CallbackGroup::SharedPtr group_;
-  std::unique_ptr<rclcpp::executors::SingleThreadedExecutor> executor_;
-  std::thread spin_;
+  std::shared_ptr<rclcpp::executors::SingleThreadedExecutor> executor_;
+  std::unique_ptr<SpinThread> spin_;
 };
 }  // namespace mobile_manipulator_plant_ros

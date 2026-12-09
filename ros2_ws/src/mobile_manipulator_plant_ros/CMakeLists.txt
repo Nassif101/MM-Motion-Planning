@@ -55,12 +55,18 @@ target_link_libraries(mujoco_arm_system PUBLIC plant_arm_link hardware_interface
 pluginlib_export_plugin_description_file(hardware_interface mujoco_arm_plugin.xml)
 
 # The bridge node: the plant on one cell, on sim time, with Unity's topics (spec 5.1).
-add_library(plant_bridge STATIC src/bridge.cpp src/spin_thread.cpp src/stop_on_signals.cpp)
+# An executor on its own thread, stopped however the scope ends (the bridge's and the ROS plant's).
+add_library(plant_ros_spin STATIC src/spin_thread.cpp)
+target_include_directories(plant_ros_spin PUBLIC
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include> $<INSTALL_INTERFACE:include>)
+target_link_libraries(plant_ros_spin PUBLIC rclcpp::rclcpp)
+set_target_properties(plant_ros_spin PROPERTIES POSITION_INDEPENDENT_CODE ON)
+add_library(plant_bridge STATIC src/bridge.cpp src/stop_on_signals.cpp)
 target_include_directories(plant_bridge PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include> $<INSTALL_INTERFACE:include>)
 target_link_libraries(plant_bridge PUBLIC plant_ros_conversions plant_bridge_parts
   mobile_manipulator_campaign::campaign_cases rclcpp::rclcpp tf2_ros::tf2_ros ament_index_cpp::ament_index_cpp
-  ${geometry_msgs_TARGETS} plant_arm_link controller_manager::controller_manager)
+  ${geometry_msgs_TARGETS} plant_arm_link plant_ros_spin controller_manager::controller_manager)
 set_target_properties(plant_bridge PROPERTIES POSITION_INDEPENDENT_CODE ON)
 add_executable(plant_bridge_node src/plant_bridge_main.cpp)
 set_target_properties(plant_bridge_node PROPERTIES OUTPUT_NAME plant_bridge)
@@ -89,7 +95,7 @@ endif()
 add_library(ros_plant STATIC src/ros_plant.cpp src/framework_options.cpp)
 target_include_directories(ros_plant PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include> $<INSTALL_INTERFACE:include>)
-target_link_libraries(ros_plant PUBLIC plant_ros_conversions mobile_manipulator_campaign::campaign_cases rclcpp::rclcpp
+target_link_libraries(ros_plant PUBLIC plant_ros_conversions plant_ros_spin mobile_manipulator_campaign::campaign_cases rclcpp::rclcpp
   tf2_ros::tf2_ros ${control_msgs_TARGETS} ${trajectory_msgs_TARGETS} ${geometry_msgs_TARGETS})
 set_target_properties(ros_plant PROPERTIES POSITION_INDEPENDENT_CODE ON)
 add_executable(framework_node src/framework_node.cpp)
@@ -98,7 +104,7 @@ target_link_libraries(framework_node ros_plant plant_bridge)
 install(DIRECTORY include/ DESTINATION include)
 install(DIRECTORY launch DESTINATION share/${PROJECT_NAME})
 install(TARGETS plant_bridge_node framework_node DESTINATION lib/${PROJECT_NAME})
-install(TARGETS plant_ros_conversions plant_bridge_parts plant_bridge plant_arm_link mujoco_arm_system ros_plant EXPORT export_${PROJECT_NAME}
+install(TARGETS plant_ros_conversions plant_bridge_parts plant_ros_spin plant_bridge plant_arm_link mujoco_arm_system ros_plant EXPORT export_${PROJECT_NAME}
   ARCHIVE DESTINATION lib LIBRARY DESTINATION lib RUNTIME DESTINATION bin)
 ament_export_targets(export_${PROJECT_NAME} HAS_LIBRARY_TARGET)
 ament_export_dependencies(control_msgs trajectory_msgs mobile_manipulator_plant mobile_manipulator_campaign rclcpp controller_manager hardware_interface pluginlib rclcpp_lifecycle tf2_ros ament_index_cpp nlohmann_json rosgraph_msgs nav_msgs sensor_msgs geometry_msgs Eigen3)

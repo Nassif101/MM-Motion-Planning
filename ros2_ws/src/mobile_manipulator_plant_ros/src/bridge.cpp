@@ -19,6 +19,7 @@
 #include "mobile_manipulator_plant_ros/base_command_latch.hpp"
 #include "mobile_manipulator_plant_ros/conversions.hpp"
 #include "mobile_manipulator_plant_ros/pacer.hpp"
+#include "mobile_manipulator_plant_ros/spin_thread.hpp"
 #include "mobile_manipulator_plant_ros/truth_recorder.hpp"
 
 namespace mmc = mobile_manipulator_campaign;
@@ -79,7 +80,7 @@ struct PlantBridge::Impl
   // so it goes before the plant
   std::shared_ptr<rclcpp::Executor> cm_executor;
   std::shared_ptr<controller_manager::ControllerManager> cm;
-  std::thread cm_thread;
+  std::unique_ptr<SpinThread> cm_spin;
   void start_controller_manager();
   void stop_controller_manager();
 };
@@ -109,14 +110,13 @@ void PlantBridge::Impl::start_controller_manager()
   cm_executor = std::make_shared<rclcpp::executors::MultiThreadedExecutor>();
   cm = std::make_shared<controller_manager::ControllerManager>(cm_executor, "controller_manager", "", options);
   cm_executor->add_node(cm);
-  cm_thread = std::thread([this] { cm_executor->spin(); });
+  cm_spin = std::make_unique<SpinThread>(cm_executor);
 }
 
 void PlantBridge::Impl::stop_controller_manager()
 {
   if (!cm) return;
-  cm_executor->cancel();
-  if (cm_thread.joinable()) cm_thread.join();
+  cm_spin.reset();  // stopped and joined, even if it had not started spinning yet
   cm_executor->remove_node(cm);
   cm.reset();
   arm_link() = {};

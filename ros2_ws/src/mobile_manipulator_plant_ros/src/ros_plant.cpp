@@ -101,16 +101,15 @@ RosPlant::RosPlant(rclcpp::Node::SharedPtr node, mmp::RobotProfile profile, doub
   tf_listener_ = std::make_shared<tf2_ros::TransformListener>(*tf_buffer_, node_, true);  // its own thread
   shutdown_handle_ = node_->get_node_base_interface()->get_context()->add_on_shutdown_callback(
     [this] { clock_cv_.notify_all(); });  // a wait ends on shutdown (the review of Tasks 5-6, M4)
-  executor_ = std::make_unique<rclcpp::executors::SingleThreadedExecutor>();
+  executor_ = std::make_shared<rclcpp::executors::SingleThreadedExecutor>();
   executor_->add_callback_group(group_, node_->get_node_base_interface());
-  spin_ = std::thread([this] { executor_->spin(); });
+  spin_ = std::make_unique<SpinThread>(executor_);
 }
 
 RosPlant::~RosPlant()
 {
   node_->get_node_base_interface()->get_context()->remove_on_shutdown_callback(shutdown_handle_);
-  executor_->cancel();
-  if (spin_.joinable()) spin_.join();
+  spin_.reset();  // stopped and joined before any member the callbacks touch goes
   // the base stops when commands stop (the plant's watchdog); a last zero command makes it immediate
   if (rclcpp::ok()) cmd_pub_->publish(geometry_msgs::msg::Twist());
 }
