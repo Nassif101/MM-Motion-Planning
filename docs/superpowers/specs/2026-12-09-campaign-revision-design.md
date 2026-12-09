@@ -174,8 +174,10 @@ tilted cells.
 those. A tilt label is added only if the ensembles show the plan flipping between a tilted and an untilted
 candidate, and then so that plans in existing cells keep their labels.
 
-**Acceptance (ensembles of 20 seeds, in the one condition Phase 5C's ensembles used: the common arguments of
-`docs/experiments/phase5c/ensembles.sh`).**
+**Acceptance (ensembles of 20 seeds, in one condition: realistic plant, perceived, lidar and stop check on, each
+cell on its own `route:` as E3's cells are).** A generated route could go around a free-standing lane, and B5 alone
+has no generated-route mode; one given route also makes the three runs like for like (amended with the plan,
+2026-12-09).
 - F2 passes each tilted cell in at least 18 of 20 runs with no contact, and the panel's measured orientation at the
   passage shows the tilt.
 - F2 with the 4-joint mask (`medium_4joint.yaml`), same cells and seeds: expected not to pass. A cell it passes in
