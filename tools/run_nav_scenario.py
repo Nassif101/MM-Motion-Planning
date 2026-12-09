@@ -795,7 +795,11 @@ PLANT_SITE = "construction_site_v2"
 def check_plant_args(args):
     """--sim plant runs B1-B4 on the MuJoCo plant (spec 3): site V2 only, no Unity epochs, B5 in process."""
     if getattr(args, "sim", "unity") != "plant":
+        if getattr(args, "domain", None) is not None:
+            sys.exit("--domain is for --sim plant (the Unity path's contact watch runs in the default domain)")
         return
+    if args.arm_pose:
+        sys.exit("--sim plant starts the arm in the cell's own pose; --arm-pose would give Nav2 another footprint")
     if args.new_epoch:
         sys.exit("--sim plant starts a fresh plant stack for every run; --new-epoch is for Unity")
     if args.controller == "wholebody":
@@ -815,6 +819,18 @@ def unity_arm_suffix(args):
             + friction_feedforward_suffix(args.base_friction_feedforward))
 
 
+def check_plant_spec(spec):
+    """A plant run's scenario must be a site V2 cell (a V1 scenario named with --site construction_site_v2 would only
+    fail inside the bridge, after the stack's wait)."""
+    if spec["site"] != PLANT_SITE:
+        raise RuntimeError(f"--sim plant runs site V2 cells; this scenario is on {spec['site']}")
+
+
+def plant_flagged(contacts):
+    """A plant run to look at: a robot contact, or no finished ground truth (a missing file is not 'no contact')."""
+    return bool(contacts.get("plant_contacts")) or contacts.get("plant_truth_finished") is not True
+
+
 def plant_suffix(args):
     """The run name's simulator and seed: -plant, -plant-s<N> for a seed other than 1; Unity runs none."""
     if getattr(args, "sim", "unity") != "plant":
@@ -831,10 +847,13 @@ def plant_summary_fields(contacts, task, machine):
 def contact_line(contacts):
     """The run's contact line: Unity's contact pairs, or the plant's ground truth (spec 3)."""
     if "plant_contacts" in contacts:
+        if contacts.get("plant_truth_finished") is not True:
+            return "   WARNING: no finished plant ground truth (plant_truth.json missing or unfinished)"
         return (f"   plant: contact ticks {contacts['plant_contacts']}, substep contacts "
                 f"{contacts['plant_substep_contacts']}, min clearance {contacts['plant_min_clearance_m']} m, self "
                 f"{contacts['plant_min_self_clearance_m']} m; real-time factor {contacts['real_time_factor']}, "
-                f"max lag {contacts['max_lag_s']} s")
+                f"max lag {contacts['max_lag_s']} s, late steps {contacts['late_steps']} of {contacts['bridge_steps']}, "
+                f"stalls {contacts['stalls']}")
     if contacts["contact"]:
         worst = contacts["contacts"][0]
         return (f"   CONTACT: {worst['robot']} with {worst['other']}, {worst['maxPenetration']} m at "
@@ -888,6 +907,7 @@ def _run_scenario(runner, name, args, disturbances, plant_scope):
     # After the argument checks above, so a rejected invocation switches nothing; a new epoch when the
     # scene changes, before the stops below.
     if plant:
+        check_plant_spec(spec)
         runner.site = spec["site"]  # no Unity scene: the bridge builds the cell
     else:
         runner.ensure_scene(spec["scene"], spec["site"])
@@ -1293,7 +1313,7 @@ def _run_scenario(runner, name, args, disturbances, plant_scope):
         print(f"   3D clearance {clearance['min_distance_m']} m ({clearance['link']} to {clearance['obstacle']}) "
               f"at t={clearance['time_s']} s", flush=True)
     if plant:
-        return run_dir, bool(contacts and contacts["plant_contacts"])
+        return run_dir, plant_flagged(contacts)
     return run_dir, bool(contacts and contacts["contact"])
 
 
@@ -1440,7 +1460,8 @@ def main():
     print("Runs written:", *(run for run, _ in runs), sep="\n  ")
     touched = [run for run, contact in runs if contact]
     if touched:
-        sys.exit("Robot-environment contact in: " + ", ".join(touched))
+        sys.exit(("Robot-environment contact or no finished plant ground truth in: " if args.sim == "plant"
+                  else "Robot-environment contact in: ") + ", ".join(touched))
 
 
 if __name__ == "__main__":

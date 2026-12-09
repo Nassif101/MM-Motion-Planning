@@ -61,7 +61,7 @@ def test_truth_merges_the_shared_keys(tmp_path):
                      "plant_truth_finished": True, "seed": 1, "site_checksum": "sha256:abc", "plant_start": [1, 2, 3],
                      "scan_mode": "instant", "bridge_steps": 20000, "late_steps": 12, "stalls": 0,
                      "cell": "v2_open_yard_nav", "profile": "/p/profile.yaml", "plant_profile": "mujoco-realistic",
-                     "real_time_factor_set": 1.0, "sim_time_s": 40.0}
+                     "real_time_factor_set": 1.0, "sim_time_s": 40.0, "plant_movers": None}
 
 
 def test_a_missing_truth_file_is_reported_not_hidden(tmp_path):
@@ -76,13 +76,15 @@ def test_the_task_gives_reached_and_time():
 
 
 def plant_args(**overrides):
-    values = dict(sim="plant", new_epoch=False, controller="dwb", site="construction_site_v2", seed=1)
+    values = dict(sim="plant", new_epoch=False, controller="dwb", site="construction_site_v2", seed=1, arm_pose=None,
+                  domain=None)
     values.update(overrides)
     return argparse.Namespace(**values)
 
 
 @pytest.mark.parametrize("overrides", [{"new_epoch": True}, {"controller": "wholebody"},
-                                       {"site": "construction_site"}])
+                                       {"site": "construction_site"}, {"arm_pose": "vertical_carry"},
+                                       {"sim": "unity", "domain": 3}])
 def test_plant_refuses_what_it_cannot_run(overrides):
     with pytest.raises(SystemExit):
         rns.check_plant_args(plant_args(**overrides))
@@ -92,7 +94,9 @@ def test_plant_accepts_b1_to_b4_on_site_v2():
     for controller in ("dwb", "mppi", "rpp"):
         rns.check_plant_args(plant_args(controller=controller))
     rns.check_plant_args(argparse.Namespace(sim="unity", new_epoch=True, controller="wholebody",
-                                            site="construction_site", seed=1))  # Unity: not checked here
+                                            site="construction_site", seed=1, arm_pose="home",
+                                            domain=None))  # Unity: not checked here
+    rns.check_plant_args(plant_args(domain=3))
 
 
 def test_plant_runs_are_named_by_simulator_and_seed():
@@ -116,9 +120,10 @@ def test_the_domain_prefixes_every_container_command(monkeypatch):
 
 def test_the_contact_line_reports_the_plants_ground_truth():
     line = rns.contact_line({"plant_contacts": 0, "plant_substep_contacts": 0, "plant_min_clearance_m": None,
-                             "plant_min_self_clearance_m": 0.163, "real_time_factor": 0.9998, "max_lag_s": 0.017})
+                             "plant_min_self_clearance_m": 0.163, "real_time_factor": 0.9998, "max_lag_s": 0.017,
+                             "late_steps": 3, "bridge_steps": 20000, "stalls": 0, "plant_truth_finished": True})
     assert line == ("   plant: contact ticks 0, substep contacts 0, min clearance None m, self 0.163 m; "
-                    "real-time factor 0.9998, max lag 0.017 s")
+                    "real-time factor 0.9998, max lag 0.017 s, late steps 3 of 20000, stalls 0")
     assert rns.contact_line({"contact": False}) == "   no robot-environment contact"
     unity = rns.contact_line({"contact": True, "contacts": [
         {"robot": "panel", "other": "post", "maxPenetration": 0.01, "firstTime": 3.0}]})
@@ -159,3 +164,32 @@ def test_a_stack_stopped_by_its_run_is_not_stopped_again(tmp_path):
         stack.start()
         stack.stop()
     assert [name for name, _ in runner.stopped] == ["plant", "plant"]
+
+
+def test_a_scenario_from_another_site_is_refused_before_the_stack_starts():
+    rns.check_plant_spec({"site": "construction_site_v2"})
+    with pytest.raises(RuntimeError, match="site V2"):
+        rns.check_plant_spec({"site": "construction_site"})
+
+
+def test_a_run_without_a_finished_ground_truth_is_flagged():
+    truth = plant_stack.truth_summary({})
+    assert rns.contact_line(truth).startswith("   WARNING: no finished plant ground truth")
+    assert rns.plant_flagged(truth)
+    clean = {"plant_contacts": 0, "plant_truth_finished": True}
+    assert not rns.plant_flagged(clean)
+    assert rns.plant_flagged({"plant_contacts": 3, "plant_truth_finished": True})
+
+
+def test_stopping_keeps_the_bridge_log_with_the_run(tmp_path):
+    runner = RecordingRunner()
+    stack = plant_stack.PlantStack(runner, "experiment_runs/x", "c", 1, 1.0, False, root=tmp_path)
+    stack.start()
+    stack.stop()
+    assert any("cp /tmp/mm_plant.log /workspaces/mm-motion-planning/experiment_runs/x/plant.log" in script
+               for script in runner.scripts)
+
+
+def test_the_movers_status_comes_from_the_truth():
+    assert plant_stack.truth_summary({"movers": [{"name": "w1", "walked_m": 4.0}]})["plant_movers"] == [
+        {"name": "w1", "walked_m": 4.0}]

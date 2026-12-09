@@ -24,7 +24,9 @@ TRUTH_KEYS = {"plant_contacts": "plant_contacts", "plant_substep_contacts": "pla
               # the run's identity as in-process summaries name it: profile the robot profile's path, plant_profile
               # the plant's mode; the set factor next to the achieved one (spec 5.6: a lowered factor is not a lag)
               "cell": "cell", "profile": "profile", "plant_profile": "plant_profile",
-              "real_time_factor_set": "real_time_factor_set", "sim_time_s": "sim_time_s"}
+              "real_time_factor_set": "real_time_factor_set", "sim_time_s": "sim_time_s",
+              # each mover's end state (name, position, walked_m, blocked_s, triggered, finished)
+              "movers": "plant_movers"}
 
 
 class PlantStack:
@@ -44,9 +46,10 @@ class PlantStack:
                         "sleep 1; done; tail -30 /tmp/mm_plant.log; exit 1", timeout=120)
 
     def stop(self):
-        """Stop the stack; the bridge writes its ground truth on the way out."""
+        """Stop the stack; the bridge writes its ground truth on the way out. Its log goes with the run."""
         self.runner.stop("plant", PLANT_PROCESSES)
         self.running = False
+        self.runner.ros(f"cp /tmp/mm_plant.log {WORKSPACE}/{self.run_dir}/plant.log", check=False)
 
     def truth(self):
         """plant_truth.json as the bridge wrote it ({} when it is missing: the summary shows that)."""
