@@ -692,7 +692,8 @@ The three failures this phase began with, 20 seeds each, before against now:
   the stress cell's 6 of 20 (a worker who does not give way, inside the lidar's blind window; before: 20 of 20).
 - **What it costs:** 2.9 to 4.4 s at a crossing. With perception, 6 of 20 runs of the yielding cut-in end standing in
   front of the worker: the worker stops inside the robot's clearance before the lidar has it, and the robot does not
-  back up. Whether it should turn away there is asked of the user.
+  back up. Whether it should turn away there is asked of the user. (Answered and built the same day: the amendment
+  below. With the back-off the perceived yielding cut-in reaches in 20 of 20.)
 - **Not built:** the panel-distance preference (Task 6, cut by the user). **Limits:** the re-plan when a worker
   leaves during a long way is acted on with ground truth only and exercised by no run; a worker-sized static shape is
   treated as a person (two control cells, no outcome changed); the ROS 2 medium node and Unity do not have the policy.
@@ -702,3 +703,113 @@ The three failures this phase began with, 20 seeds each, before against now:
   the user's word (2026-12-09): the checkpoints' sets (`c1*`, `c2_*`, `ctl*`), the smokes and the reference checks;
   their console logs stay. Checkpoint 2's table is repeated by the closing runs; checkpoint 1's rows (Task 4) can no
   longer be recomputed from runs.
+
+## Amendment: backing off from a worker inside the clearance (2026-12-09)
+
+Design note: [the back-off amendment](../../superpowers/specs/2026-12-09-phase5c-back-off-amendment.md). Branch
+`phase5c-turn-away`.
+
+### The case and the rulings
+
+With perception, 6 of 20 runs of the yielding cut-in ended with the robot standing 0.10 m from a worker until the
+deadline (the phase summary above). The worker stops inside the robot's 0.4 m clearance before the lidar has them. The
+robot had no way to regain the distance: it does not back up, and the route search could not start from inside the
+worker's block. The user ruled twice on 2026-12-09: first a slow straight back-off after the 10 s wait, then, when
+that resolved 2 of the 6, a swing of the arm before it ("Try the swing then").
+
+### What was built
+
+- **The back-off.** At the moment "blocked" would be reported, a robot without the room to turn on the spot beside a
+  worker's block backs straight off at 0.15 m/s until it has that room, at most `workers.backoff_m` (0.6 m). The
+  route is then searched again at once. `backoff_m: 0` is Phase 5C as merged.
+- **The swing.** When the back-off's command is refused because the panel, held askew, would pass too near the
+  worker, the arm's first joint turns the panel away first (0.2 rad/s, at most `workers.backoff_swing_rad`, 0.3 rad).
+  The base stands while the arm swings, and the arm stands while the base backs.
+- **The checks, on every command held for 0.5 s.** The robot is in no walking worker's path. It comes no nearer to a
+  worker, as it knows them, than it stood when the back-off began. It comes no nearer to anything that is then closer
+  than 0.10 m. The stop check is asked. A refusal brakes the robot and ends the back-off.
+- **Records.** Events `worker_backoff_start` and `worker_backoff` (distance, swing, why it ended, which check
+  refused); the summary's `worker_policy` has `backoffs`, `backoff_m` and `backoff_swing_rad`.
+
+### Results (`bo_perc`, `bo_given`, `bo_ctl_perc`; run once, after the review and its fixes)
+
+180 runs. The base is Phase 5C's closing runs (`final_*`).
+
+| Cell | Seeds | Reached, closing / now | Runs equal to the closing run, frame for frame |
+|---|---|---|---|
+| Yielding cut-in, perceived | 20 | 14/20 / **20/20** | 14 of 20 (the other 6 are the 6 standstills) |
+| Yielding cut-in, given | 20 | 20/20 / 20/20 | 20 of 20 |
+| Stress cut-in (the worker does not give way), both conditions | 20 each | 20/20 / 20/20 | 40 of 40 |
+| Walk-in, both conditions | 20 each | 20/20 / 20/20 | 40 of 40 |
+| Crossings and the stopped worker, both conditions | 3 each | unchanged | 18 of 18 |
+| The three hallway cells, both conditions | 3 each | unchanged | 18 of 18 |
+| Controls without workers, perceived | 3 each | unchanged | 24 of 24 |
+
+- **The six standstills are resolved.** Each of the six runs makes one back-off and reaches the goal. No "blocked"
+  report, no contact, and no worker is held longer than 20 s (6 runs before, 0 now; the longest hold is 17.3 s). The
+  one-sided Fisher test of 14/20 against 20/20 gives p = 0.010: the loss the closing runs recorded is taken back.
+- **The robot never comes nearer to the worker than it stood.** In each of the six runs the smallest true distance
+  to the worker over the whole run equals the standing run's (0.098 to 0.100 m). The smallest distance between the
+  panel and the robot's own body is 0.152 m or more (standing runs: 0.152 to 0.153 m).
+- **Nothing else changed.** A back-off happens in no other run. All 174 other runs are equal to the closing runs frame
+  for frame.
+
+| Seed | Swing (as the joint turned) | Back-off | Goal reached after |
+|---|---|---|---|
+| 13 | none | 0.53 m | 59.4 s |
+| 20 | none | 0.56 m | 59.3 s |
+| 4 | 0.046 rad | 0.53 m | 59.6 s |
+| 15 | 0.064 rad | 0.51 m | 59.5 s |
+| 14 | 0.081 rad | 0.54 m | 62.6 s |
+| 5 | 0.095 rad | 0.53 m | 61.3 s |
+
+The 14 runs without a standstill take 40.7 s at the median, as before. A run with a back-off takes about 20 s longer:
+the 10 s wait, the back-off, and the way round the worker.
+
+### Problems and decisions
+
+| Problem | Cause | Resolution |
+|---|---|---|
+| After 0.3 m (the ruled distance) the route search still found no path. | The search is forward-only and its first motion is a turn. The footprint's corners sweep a circle of 0.60 m, 0.14 m more than the front face. | The back-off ends when the robot has the room to turn on the spot beside the block. The cap is 0.6 m. This differs from the ruling and is the user's to confirm. |
+| The first check, "no deeper into any reserved box", refused a back-off that moved away from the worker, and passed one that took the panel toward the worker's lidar cells. | A box's depth is its shortest way out. A sideways drift of 4 mm counted as "deeper". | The check is the distance to the worker as the robot knows them: their own box and what stands in their reserved box. |
+| The straight back-off resolved only 2 of the 6 standstills. | In the other 4 the arm holds the panel askew beside the worker. Backing straight would take the panel past a lidar cell of the worker at 0.06 to 0.08 m. The refusal was correct. | The swing (the user's second ruling). The worker rule became "never nearer than the robot stood when the back-off began", because the swing gains room and the backing uses part of it. |
+| The first swing never moved the arm in the realistic plant, while the record said 0.3 rad. | The realistic arm follows a streamed joint trajectory only. The swing was sent as joint velocities. | The swing is sent as a hold marked to stream a short arm plan (`CycleOutput::stream_arm_plan`). |
+| My first "never nearer" table for the user was wrong. | It measured the base outline only and left out the panel. | Corrected to the user and in the design note. All distances here are the true clearance of the whole robot. |
+
+### The review (one, before the runs)
+
+The review found nothing that leads to a contact. It found two things that change what the robot does, and smaller
+ones. Each was fixed with a test that failed first.
+
+| Problem | Cause | Resolution |
+|---|---|---|
+| The robot backed inside a walking worker's path (0.27 m in 2 s in the test). | The back-off never asked the path rule (people first: in a walking worker's path the robot stops). The distance rule cannot see it from inside a strip. | A walking worker's path refuses the back-off and the swing. |
+| On the realistic arm the base began to back 0.17 s before the arm had stopped. The swing on record was short by up to 0.02 rad (seed 5: 0.080 rad on record, 0.095 rad turned). | The stepper judged "at rest" and the swing's total on its own commands. The realistic arm follows its own stop of 0.5 s. | Rest is what the plant's arm does. The limit and the record count the joint's travel, the stop included. |
+| The panel was swung past a lidar reading at 0.060 m that it stood 0.071 m from. | Only the end of the 0.5 s look was checked. A corner swung past something is nearest on the way. | The checks look at four states along the way. |
+| "Refused" could be reported with the base still moving. A base moving forward when the back-off began ended it. | The refusal was reported at once. | The hold brakes first. "Refused" is reported at rest. |
+| A base that did not answer the backward command was commanded back until the goal's deadline. | Nothing checked the way made. | The back-off ends after 1 s without a centimeter of way (`stalled`). |
+| A back-off cut off by its goal's end left no record. Nothing marked a back-off's start. | The record was written at the normal ends only. | The start event, and the end `goal`. |
+| Lidar readings beside a walking worker's strip counted as the worker. Readings along it did not. | "In the reserved box" was judged by the world's axes, and a strip is aligned with the walk. | The box's own frame. |
+| After a back-off the medium planner planned on every tick until its schedule caught up (5 plans after 2 s). | The schedule stood still during the back-off. | It moves with the back-off. |
+
+No second review was made after the fixes (one review per task). The six standstill seeds were run again on the fixed
+code before the ensembles, with the same outcome as in the table above.
+
+### Limits recorded, not fixed
+
+- The swing checks the panel against the base and every part of the robot against the world. It does not check the
+  arm's other links against the base (B5 has no such row either). The swings are 0.1 rad or less here; the limit is
+  0.3 rad.
+- A refused attempt counts for the rule "no second back-off within 1 m". After a refusal the robot reports "blocked"
+  and does not try again on that spot.
+- "Blocked" follows any back-off that ended before the robot moved a centimeter, also one whose block lifted at once.
+- No run exercises a second back-off, a back-off refused for a walking worker's path, or a stalled one. Tests cover
+  the last two.
+- The back-off exists in the plant's framework only, as the worker policy does.
+
+### Verification
+
+- Suites: medium 350, campaign 405 (18 skipped). `mobile_manipulator_mpc` was changed by one field
+  (`CycleOutput::stream_arm_plan`) before the review: 592 (6 skipped) then, not run again after it.
+- The given condition's reference logs: EQUAL, 9 of 9 (3 logs, 3 repetitions), before the review and after its fixes.
+- Runs kept: `bo_perc`, `bo_given`, `bo_ctl_perc`, and the smoke `smoke_rv` (the six seeds on the fixed code).

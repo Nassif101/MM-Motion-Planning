@@ -194,3 +194,12 @@ back-off that ended before the robot moved a centimetre (B4). Not tested: a seco
 - The six standstill seeds as a smoke before the review: how many the swing resolves, no contact, never nearer.
 
 One review before the runs. Merge and push on the user's word.
+
+## Outcome (runs of 2026-12-09, after the review's fixes)
+
+All points above are met ([results.md](../../experiments/phase5c/results.md), "Amendment"). The perceived yielding
+cut-in reaches in 20 of 20 runs (14 of 20 before): the six standstills each make one back-off of 0.51 to 0.56 m with a
+swing of 0 to 0.095 rad, with no contact and never nearer to the worker than the robot stood. The guards (the given
+cut-in, the stress cut-in and the walk-in in both conditions, 20 seeds each) and the 3-seed cells are equal to the
+closing runs frame for frame, 174 of 174 runs. The reference logs are EQUAL. Open: the user's word on the cap of
+0.6 m and on the merge.

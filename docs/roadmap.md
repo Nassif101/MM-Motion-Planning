@@ -731,8 +731,10 @@ thesis statistics, not as products. Campaign A showed the 3D clearance shortfall
      crossings (F2 keeps clear of where a walking worker may be, and waits short of it), a 0.4 m clearance to workers
      in F2 and the route planner, a standing worker in the way as a block in the route map (a short way round at once,
      a long way after 10 s, "blocked" as a report with the goal kept), no backing up, and standing people as workers
-     with perception too. B5 and the stop check are unchanged. Open: a worker who stops inside the robot's clearance
-     leaves it standing (the perceived yielding cut-in, 6 of 20); conditional triggers were not part of this phase.
+     with perception too. B5 and the stop check are unchanged. Conditional triggers were not part of this phase.
+   - **Amended (2026-12-09, ADR 0023's last section).** A worker who stopped inside the robot's clearance left it
+     standing (the perceived yielding cut-in, 6 of 20). Now the robot backs straight off after the wait until it can
+     turn, at most 0.6 m, and turns the panel away first when it is in the way. 20 of 20 reach; nothing else changed.
 6. **Perception:** lidar to a local distance field (ESDF or voxel map) in C++ inside the framework, feeding B5's
    whole-body collision rows (base, arm, panel) and the medium layer's persistent part, in the **known world plus
    perceived obstacles** (the known boxes stay the map; perception adds what it does not know); a 3D safety check beside
@@ -1595,6 +1597,7 @@ like-for-like numbers; the entries stay as the record of what changed.
 | 2026-12-09 | Phase 5C ([ADR 0023](adr/0023-workers-in-the-medium-and-route-layers.md)): the worker policy is the shipped default (`workers.policy: true` in `medium.yaml`, `medium_5hz.yaml`, `medium_4joint.yaml`; `plant_campaign --no-worker-policy` for a run without it). With it F2's planning world holds reserved boxes for workers (a walking worker's strips, 0.4 m around every worker), the stepper holds for workers, and the route map has a layer of standing workers' blocks | every plant run with movers after it against the perception phase and earlier (the stopped worker 15/20 -> 20/20 given, 14/20 -> 20/20 perceived; the yielding cut-in 0/20 -> 20/20 given, 20/20 -> 14/20 perceived; crossings 2.9-4.4 s slower). Given runs without movers and every run with `--no-worker-policy`: frame-equal, the reference logs EQUAL. Perceived runs with a worker-sized unknown static shape can differ (`v2_unknown_pallet_nav`, `v2_gate_right_swing_nav`: 4 of 18 control runs, all reached) | provisional |
 | 2026-12-09 | Phase 5C: a goal can report "blocked" (`GoalEventKind::Blocked`, the summary's `worker_policy`): a report, not an end; the goal keeps its state and deadline. A wait for a worker is not a stall | runs in which a worker stays in the way now end at the goal's deadline (`timeout`) with a "blocked" report where they ended `failed` (stalled) before; counts of stalls and timeouts in worker cells are not comparable across the change | provisional |
 | 2026-12-09 | Phase 5C: scenario movers can pause at their ends (the dwell) and yield or not (`--movers-no-yield`); new cells `v2_worker_cuts_in_nav` (yielding), `v2_worker_walks_in_nav`, `v2_worker_hallway_leaves_nav`, `v2_worker_hallway_stays_nav`, `v2_worker_hallway_detour_nav`; the summary's `worker_stats` (contacts while the robot moved or stood, distances) | new cells have no earlier runs: their baselines are this phase's policy-off sets (`b_given`, `b_perc`, `final_off_*`); the existing scenarios are unchanged (28 scenarios in site V2) | provisional |
+| 2026-12-09 | Phase 5C amendment (ADR 0023): after the wait a robot inside a standing worker's block backs straight off (at most `workers.backoff_m` 0.6 m) and may turn the panel away first (`workers.backoff_swing_rad` 0.3 rad); events `worker_backoff_start`, `worker_backoff`; the summary's `worker_policy` gains `backoffs`, `backoff_m`, `backoff_swing_rad` | the perceived yielding cut-in: 6 of 20 runs differ from the closing runs (14/20 -> 20/20 reached); every other run of the amendment's set (174) is frame-equal; `backoff_m: 0` is Phase 5C as merged | provisional |
 | 2026-12-08 | Phase 5C whole-branch review: the tracker keeps a worker known standing as a worker when they step aside and are seen partly (829eac6e); not behind the policy switch. Cycles held for a worker are no longer counted as stop-check refusals (8e52db78) | perceived runs with a standing worker, also with the policy off (the 12 policy-off control runs of the closing set: frame-equal); stop-check refusal and ghost-hold counts in worker cells against checkpoint 2 and earlier | provisional |
 
 # 11. Decision/benchmark log template
@@ -1874,6 +1877,42 @@ Trade-offs / regressions: a same-goal route update no longer solves every seed a
 Keep old variant as baseline? the representation and backend options remain in `medium.yaml` and `medium_bench`.
 Follow-up: Task 12 (closed loop): motion quality for both arm masks; Phase 6: tilted openings, contact points.
 References: [phase5a.md](experiments/medium-horizon/phase5a.md) "Open-loop bench, solver and seeds".
+
+## 2026-12-09 - Phase 5C amendment: the back-off from a worker inside the clearance, and the swing before it
+
+Phase: 5C, amendment (the user's rulings of 2026-12-09 on the whole-branch review's C3)
+Component: `mobile_manipulator_medium` (`ClosedLoopStepper::step_backing_off`, `workers.hpp`: `backoff_*` keys,
+`over_footprint`), `mobile_manipulator_campaign` (the session's back-off, `turn_room`, `ArmCommandPath`'s marked
+hold), `mobile_manipulator_mpc` (`CycleOutput::stream_arm_plan`); records: ADR 0023 "Amendment",
+[design note](superpowers/specs/2026-12-09-phase5c-back-off-amendment.md)
+Problem / hypothesis: with perception, 6 of 20 runs of the yielding cut-in ended standing 0.10 m from a worker. The
+worker stops inside the 0.4 m clearance before the lidar has them; the route search cannot start inside their block;
+the robot did not back up.
+Variants considered: stand and report (Phase 5C as merged); a turn on the spot (rejected: a corner swings past the
+worker nearer than the robot stands); a straight back-off alone (built first: 2 of 6, the panel held askew is in the
+way in the other 4); the back-off with a swing of the arm's first joint before it (chosen); a reversing route planner
+(rejected).
+Decision: after the 10 s wait a robot without the room to turn beside a worker's block backs straight off at
+0.15 m/s until it has that room, at most 0.6 m (`workers.backoff_m`); the arm's first joint turns the panel away
+first when it is in the way, at most 0.3 rad (`workers.backoff_swing_rad`); base and arm never move together. Checks
+on every command: no walking worker's path, never nearer to a worker than the robot stood, no nearer to anything then
+closer than 0.10 m, the stop check. One review before the runs; its two behavior findings (the walking worker's path;
+rest and the swing's total judged on the plant's arm) and the smaller ones were fixed test-first.
+Reason: the runs (`bo_perc`, `bo_given`, `bo_ctl_perc`, 180 runs against the closing runs): the perceived yielding
+cut-in 14/20 -> 20/20 (one-sided Fisher p = 0.010), six back-offs of 0.51 to 0.56 m with swings of 0 to 0.095 rad, no
+contact, the smallest true distance to the worker equal to the standing runs' in each; the other 174 runs equal to
+the closing runs frame for frame.
+Benchmark scenario(s): 20 seeds of the cut-in, the stress cut-in and the walk-in in both conditions; 3 seeds of the
+crossings, the stopped worker, the hallway cells (both conditions) and the perceived controls.
+Metrics before / after: see Reason; results.md "Amendment".
+Trade-offs / regressions: the robot moves beside a person within 0.4 m of it (slowly, straight back, checked against
+the worker as it knows them). A run with a back-off takes about 20 s longer than one without a standstill. The cap is
+0.6 m against the 0.3 m first ruled (the search needs the room to turn): the user's to confirm.
+Keep old variant as baseline? yes: `workers.backoff_m: 0` (Phase 5C as merged), `workers.backoff_swing_rad: 0` (the
+straight back-off alone).
+Follow-up: the user's word on the cap and on the merge; the swing does not check the arm's other links against the
+base; the plant's framework only.
+References: [Phase 5C results](experiments/phase5c/results.md) "Amendment"; ADR 0023.
 
 ## 2026-12-09 - Phase 5C: workers in the robot's way (people first, a clearance, a way round, "blocked")
 
