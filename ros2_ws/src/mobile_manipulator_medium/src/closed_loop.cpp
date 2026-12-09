@@ -451,9 +451,10 @@ bool ClosedLoopStepper::step_holding()
 bool ClosedLoopStepper::step_backing_off(double speed_mps, double swing_radps, double swing_max_rad)
 {
   // The back-off amendment (B2, B3, B6-B9). A hold's tick with one part replaced: the base straight back from rest,
-  // ramped at the envelope's acceleration to speed_mps, or the arm's first joint turned (the swing), never both. A
-  // base still moving forward or turning is braked first (the hold's own braking). The arm's part is otherwise the
-  // hold's (its checked stop, then rest).
+  // ramped at the envelope's acceleration to speed_mps, or the arm's first joint turned (the swing), never both, and
+  // neither while the other still moves. Every other tick is the plain hold: it brakes a base still moving and stops
+  // the arm (its checked stop: after a swing from the swing's rate, what the realistic arm path sends at the first
+  // plain hold). Refused is said only with base and arm at rest (the amendment's review, I-2 and M-2).
   constexpr double kLookS = 0.5, kCloserM = 1e-3, kNearM = 0.10;
   constexpr double kArmReachM = 1.3;  // no part of the arm is farther from the first joint's axis: a swing's travel
   const double t = time();
@@ -467,9 +468,18 @@ bool ClosedLoopStepper::step_backing_off(double speed_mps, double swing_radps, d
   }
   const mmm::Limits & l = medium_.problem().limits();
   const Eigen::Vector2d base_before = last_command_.head<2>();
+  const bool swinging = backoff_begun_ && backoff_swing_rate_ != 0.0;  // the last tick was a swing's
+  if (swinging) holding_ = false;  // the hold from here: the arm's checked stop from the swing's rate (B7)
   const mmm::CycleOutput hold = holding_output(mmm::CycleStatus::Holding, last_model_);
   mmm::CycleOutput out = hold;
   const mmm::State & x = plant_.state();
+  // At rest is what the plant's arm does (I-2): the realistic arm follows its own braking hold after a swing (0.5 s
+  // at least), whatever this stepper's command says; the hold's stop here has the same length (mmm::safe_arm_hold)
+  constexpr double kRestRadps = 1e-6;
+  const auto streamed = plant_.previous_arm_velocity();
+  const bool arm_at_rest =
+    !swinging && hold.command.tail<6>().isZero() && (!streamed || streamed->cwiseAbs().maxCoeff() < kRestRadps);
+  const bool base_at_rest = base_before.isZero();
   const std::vector<mmm::ObstacleBox> obstacles = world_.at(0.0, t);
   const bool first_tick = !backoff_begun_;  // of this back-off (the ticks since the last step or hold): where the robot stood
   backoff_begun_ = true;
@@ -526,6 +536,8 @@ bool ClosedLoopStepper::step_backing_off(double speed_mps, double swing_radps, d
     backoff_stood_.clear();
     backoff_swung_ = backoff_swing_rate_ = 0.0;
     backoff_swing_side_ = 0;
+    backoff_swing_from_ = x(3);
+    backoff_swing_spent_ = false;
   }
   const auto guard_allows = [&](const mmm::CycleOutput & command) {
     if (!o_.command_guard) return true;
@@ -557,34 +569,37 @@ bool ClosedLoopStepper::step_backing_off(double speed_mps, double swing_radps, d
   std::string why;
   std::vector<mmm::ObstacleBox> what;
   bool swing_answers = false;  // refused by a worker's or an obstacle's distance: what the swing is for (B6)
-  if (!(speed_mps > 0.0) || base_before(0) > 0.0 || base_before(1) != 0.0) {
-    why = "moving";
+  const bool base_astray = base_before(0) > 0.0 || base_before(1) != 0.0;  // forward or turning: braked first
+  if (!(speed_mps > 0.0)) {
+    why = "no speed";
   } else if (!path.empty()) {
     why = "worker path: " + path;
-  } else {
+  } else if (!base_astray) {
     mmm::State ahead = x;  // the command held for kLookS at the speed it ramps to: the look does not grow with the ramp
     ahead(0) -= speed_mps * std::cos(x(2)) * kLookS;
     ahead(1) -= speed_mps * std::sin(x(2)) * kLookS;
     why = refusal(ahead, speed_mps * kLookS, &what);
     swing_answers = !why.empty();
   }
-  enum class Tick { Back, Swing, Stop, Refused } tick = Tick::Refused;
+  enum class Tick { Back, Swing, Stop, Refused } tick = Tick::Stop;
   double swing_rate = 0.0;
-  if (why.empty() && backoff_swing_rate_ != 0.0) {
-    tick = Tick::Stop;  // the back-off may go on: the arm is stopped first
-    swing_rate = ramped(0.0);
-  } else if (why.empty()) {
+  if (why.empty() && !base_astray && arm_at_rest) {
     out.command(0) = std::max(-speed_mps, base_before(0) - l.accel * dt_);
     out.command(1) = 0.0;
     if (guard_allows(out)) tick = Tick::Back;  // the stop check, as for every command
     else why = "stop_check";
-  } else if (swing_answers && swing_radps > 0.0 && swing_max_rad > 0.0) {
-    // B6-B9: the back-off's command is refused by a worker or an obstacle: the swing, base and arm at rest
+  }  // else, with nothing against the back-off: the hold brakes the base or stops the arm first
+  if (!why.empty()) {
+    // The back-off's command is refused. By a worker or an obstacle, base at rest and the arm at rest or swinging:
+    // the swing (B6-B9). Else the hold, until base and arm are at rest, and then the end.
     std::string no_swing;
-    if (base_before(0) != 0.0 || !hold.command.tail<6>().isZero()) {
-      tick = Tick::Stop;  // the base is braked, or the arm's own stop runs, first
-    } else {
-      const double look = swing_radps * kLookS;
+    if (swing_answers && swing_radps > 0.0 && swing_max_rad > 0.0 && base_at_rest && (swinging || arm_at_rest)) {
+      // what is sent is a plan of `stages` at the rate and the stream's braking tail (the arm's stop, at least
+      // kArmHoldMinS): the rate is kept to what stops in that tail, and the checks look as far as that goes
+      const double rate_max = std::min({swing_radps, mmm::kArmHoldMinS * l.qdd_max(0), l.qd_max(0)});
+      const auto stop_rad = [&](double rate) { return 0.5 * rate * std::max(mmm::kArmHoldMinS, rate / l.qdd_max(0)); };
+      const int stages = std::max(1, static_cast<int>(std::floor(0.5 * kLookS / b5_config_.dt + 1e-9)));
+      const double look = std::max(rate_max * kLookS, rate_max * stages * b5_config_.dt + stop_rad(rate_max));
       const auto swung_to = [&](double dq) {
         mmm::State at = x;
         at(3) += dq;
@@ -601,7 +616,9 @@ bool ClosedLoopStepper::step_backing_off(double speed_mps, double swing_radps, d
       }
       const double side = backoff_swing_side_;
       const mmm::State there = swung_to(side * look);
-      if (backoff_swing_side_ == 0) {
+      if (backoff_swing_spent_) {
+        no_swing = "limit";
+      } else if (backoff_swing_side_ == 0) {
         no_swing = "no side";
       } else if (there(3) < l.q_min(0) || there(3) > l.q_max(0)) {
         no_swing = "joint limit";
@@ -610,62 +627,64 @@ bool ClosedLoopStepper::step_backing_off(double speed_mps, double swing_radps, d
                  base_then < kNearM && base_then < clearance_.panel_base_distance(x) - kCloserM) {
         no_swing = "base: " + std::to_string(base_then);
       } else {
-        // the fastest of: on towards the swing's rate, as it is, slower; that the rest of the limit still stops
-        const double before = std::abs(backoff_swing_rate_);
+        // on towards the swing's rate, or as it is: the faster that the rest of the limit still stops, the joint's
+        // travel so far and the arm's stop from that rate counted (I-2: the joint, not this stepper's commands)
+        const double before = std::abs(backoff_swing_rate_), swung = std::abs(x(3) - backoff_swing_from_);
         double rate = 0.0;
-        for (const double candidate : {std::abs(ramped(side * swing_radps)), before, std::max(0.0, before - qdd_dt)})
-          if (backoff_swung_ + candidate * dt_ + candidate * candidate / (2.0 * l.qdd_max(0)) <= swing_max_rad) {
+        for (const double candidate : {std::abs(ramped(side * rate_max)), before})
+          if (candidate > 0.0 && swung + candidate * dt_ + stop_rad(candidate) <= swing_max_rad) {
             rate = candidate;
             break;
           }
         if (rate > 0.0) {
-          out.command(2) = side * rate;
-          if (guard_allows(out)) {
+          // The realistic plant's arm follows a streamed plan, never the command's joint velocities: the swing goes
+          // out as a hold whose arm part is a short plan at the swing's rate from the joints now
+          mmm::CycleOutput swing = hold;
+          swing.command.tail<6>().setZero();
+          swing.command(2) = side * rate;
+          swing.stream_arm_plan = true;
+          swing.plan = mmm::Plan{};
+          mmm::Control stage = mmm::Control::Zero();
+          stage(2) = side * rate;
+          mmm::State at = x;
+          swing.plan.x.push_back(at);
+          for (int k = 0; k < stages; ++k) {
+            at(3) += side * rate * b5_config_.dt;
+            swing.plan.u.push_back(stage);
+            swing.plan.x.push_back(at);
+          }
+          if (guard_allows(swing)) {
             tick = Tick::Swing;
             swing_rate = side * rate;
+            out = swing;
           } else {
             no_swing = "stop_check";
           }
-        } else if (before == 0.0) {
+        } else {
           no_swing = "limit";
+          backoff_swing_spent_ = true;  // no further swing in this back-off (not a creep up to the limit in bursts)
         }
       }
-      if (tick != Tick::Swing && backoff_swing_rate_ != 0.0) {
-        tick = Tick::Stop;  // no further swing: the arm is stopped, then the back-off ends refused
-        swing_rate = ramped(0.0);
-      } else if (tick != Tick::Swing) {
-        why += "; no swing: " + no_swing;
+    }
+    if (tick != Tick::Swing) {
+      out = hold;
+      if (base_at_rest && arm_at_rest) {
+        tick = Tick::Refused;
+        if (!no_swing.empty()) why += "; no swing: " + no_swing;
+      } else {
+        tick = Tick::Stop;
       }
     }
   }
-  if (tick != Tick::Back) out = hold;
-  out.command(2) += swing_rate;
-  if (tick == Tick::Swing) {
-    // The realistic plant's arm follows a streamed plan, never the command's joint velocities: the swing goes out as
-    // a hold whose arm part is a short plan at the swing's rate from the joints now. It spans half the look; the
-    // stream's braking tail (0.5 s at half the rate) is the other half, so what is sent is what was checked. The tick
-    // after the swing is a plain hold: the arm's braking stop.
-    out.stream_arm_plan = true;
-    out.plan = mmm::Plan{};
-    const int stages = std::max(1, static_cast<int>(std::floor(0.5 * kLookS / b5_config_.dt + 1e-9)));
-    mmm::Control stage = mmm::Control::Zero();
-    stage(2) = swing_rate;
-    mmm::State at = x;
-    out.plan.x.push_back(at);
-    for (int k = 0; k < stages; ++k) {
-      at(3) += swing_rate * b5_config_.dt;
-      out.plan.u.push_back(stage);
-      out.plan.x.push_back(at);
-    }
-  }
+  if (tick == Tick::Stop) out = hold;
   backoff_swing_rate_ = swing_rate;
-  backoff_swung_ += std::abs(swing_rate) * dt_;
-  if (tick != Tick::Back && swing_rate == 0.0 && o_.hold_observer) o_.hold_observer(t, plant_.state());
+  if ((tick == Tick::Stop || tick == Tick::Refused) && o_.hold_observer) o_.hold_observer(t, plant_.state());
   backing_off_ = tick != Tick::Refused;
   backoff_refusal_ = backing_off_ ? "" : why;
   last_status_ = out.status;
   last_command_ = out.command;
   plant_.step(out.command, out, t, dt_);
+  backoff_swung_ = std::abs(plant_.state()(3) - backoff_swing_from_);  // B10: the joint's travel
   b5_.record_external_command(t, out.command);
   if (o_.on_cycle) o_.on_cycle(t, plant_.state());
   account_safety(t, false);

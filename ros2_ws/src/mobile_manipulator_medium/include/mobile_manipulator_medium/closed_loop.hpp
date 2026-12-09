@@ -144,20 +144,23 @@ public:
   // turn, the arm as in a hold, no B5 solve. Sent only when the command, held for 0.5 s, does not take the robot
   // nearer to a worker than it stood when the back-off began, within their reserved box's reach (the worker: the box
   // the reserved one was grown from and what stands in the reserved box; the distance the least over the robot's
-  // parts), brings it no nearer to anything then closer than 0.10 m, and the command guard allows it; else the hold
-  // is sent. A back-off is the run of these ticks since the last step or hold.
+  // parts), brings it no nearer to anything then closer than 0.10 m, the robot is in no walking worker's path (G3),
+  // and the command guard allows it; else the hold is sent. A base still moving forward or turning is braked first
+  // (the hold). A back-off is the run of these ticks since the last step or hold.
   // The swing (B6-B9): with swing_radps > 0 and swing_max_rad > 0, a back-off command refused by the worker check or
   // the 0.10 m check is answered, base and arm at rest, by turning the arm's first joint at swing_radps to the side
   // on which the distance to what refused it grows, under the same checks, the joint's limits and the panel's
-  // distance to the base, at most swing_max_rad per back-off (the ticks since the last step or hold). The base stands
-  // while the arm swings and the arm while the base backs. backing_off() is then: the back-off goes on (backing,
-  // swinging, or stopping the base or the arm for the other); false once it is refused with base and arm at rest.
+  // distance to the base, at most swing_max_rad per back-off (the ticks since the last step or hold; the joint's
+  // travel, the arm's stop after the swing included). The base stands while the arm swings and the arm while the base
+  // backs: at rest is what the plant's arm does (previous_arm_velocity(), where the plant streams the arm) and the
+  // hold's checked stop. backing_off(): the back-off goes on (backing, swinging, or the hold that brakes the base or
+  // stops the arm for the other); false once it is refused, which is said only with base and arm at rest.
   bool step_backing_off(double speed_mps, double swing_radps = 0.0, double swing_max_rad = 0.0);
   bool backing_off() const { return backing_off_; }
-  double backoff_swung() const { return backoff_swung_; }  // rad the first joint was turned in this back-off
-  // Why the last step_backing_off sent the hold: "" (it sent the back-off), "moving" (the base is still braking),
-  // "worker: <reserved box> (<robot link>)", "obstacle: <name> (<robot link>)" or "stop_check"; with the swing on,
-  // followed by "; no swing: <limit | no side | joint limit | base: <m> | worker: ... | obstacle: ... | stop_check>".
+  double backoff_swung() const { return backoff_swung_; }  // rad the first joint has turned in this back-off (the plant's)
+  // Why the back-off ended refused: "" (it goes on), "worker path: <reserved strip>", "worker: <reserved box> (<robot
+  // link>)", "obstacle: <name> (<robot link>)", "stop_check" or "no speed"; with the swing on, a worker's or an
+  // obstacle's is followed by "; no swing: <limit | no side | joint limit | base: <m> | worker: ... | obstacle: ... | stop_check>".
   const std::string & backoff_refusal() const { return backoff_refusal_; }
   uint64_t route_id() const { return route_id_; }
   bool done() const { return done_; }
@@ -271,6 +274,8 @@ private:
   double backoff_swung_ = 0.0;
   double backoff_swing_rate_ = 0.0;  // the swing's rate sent last (signed), 0 when the arm is not swinging
   int backoff_swing_side_ = 0;       // the side chosen for this back-off's swing (0: not yet)
+  double backoff_swing_from_ = 0.0;  // the first joint when the back-off began
+  bool backoff_swing_spent_ = false; // the swing was stopped for its limit: no further swing in this back-off
   std::map<std::string, double> backoff_stood_;  // per reserved box: the distance to its worker when the back-off began
   double worker_hold_until_ = -std::numeric_limits<double>::infinity();
   // The command must not be sent: the robot is in a walking worker's strip (or was within kWorkerHoldS), or at the

@@ -1277,6 +1277,163 @@ TEST(ClosedLoop, TheStopCheckIsAskedAboutTheSwing)
   EXPECT_LT((plant.state() - f.start).cwiseAbs().maxCoeff(), 1e-9);
 }
 
+namespace
+{
+// A plant whose arm goes as the realistic plant's (the amendment's review, I-2): it follows what the arm command path
+// sends, never the command's joint velocities. A hold marked to stream its plan: the first joint at the plan's rate.
+// The first plain hold after it: the path's braking hold, a constant deceleration over mmm::kArmHoldMinS (0.5 s; the
+// travel a quarter of the rate, in rad). The state's joints are that reference, previous_arm_velocity() its velocity.
+class StreamedArmPlant : public mmm::KinematicClosedLoop
+{
+public:
+  using mmm::KinematicClosedLoop::KinematicClosedLoop;
+  void step(const mmm::Control & command, const mmm::CycleOutput & cycle, double t, double dt) override
+  {
+    const double before = v_;
+    double travel = 0.0;
+    if (cycle.stream_arm_plan && !cycle.plan.u.empty()) {
+      v_ = cycle.plan.u.front()(2);
+      stop_left_s_ = 0.0;
+      travel = v_ * dt;
+    } else if (v_ != 0.0) {
+      if (!(stop_left_s_ > 0.0)) {  // the braking hold, sent once
+        stop_left_s_ = mmm::kArmHoldMinS;
+        decel_ = v_ / mmm::kArmHoldMinS;
+      }
+      const double step_s = std::min(dt, stop_left_s_);
+      travel = v_ * step_s - 0.5 * decel_ * step_s * step_s;
+      stop_left_s_ -= step_s;
+      v_ = stop_left_s_ > 1e-12 ? v_ - decel_ * step_s : 0.0;
+    }
+    arm_moved = before != 0.0 || v_ != 0.0;
+    mmm::Control executed = command;
+    executed.tail<6>().setZero();
+    executed(2) = travel / dt;
+    mmm::KinematicClosedLoop::step(executed, cycle, t, dt);
+  }
+  std::optional<Eigen::Matrix<double, 6, 1>> previous_arm_velocity() const override
+  {
+    Eigen::Matrix<double, 6, 1> v = Eigen::Matrix<double, 6, 1>::Zero();
+    v(0) = v_;
+    return v;
+  }
+  bool arm_moved = false;  // in the last step
+
+private:
+  double v_ = 0.0, stop_left_s_ = 0.0, decel_ = 0.0;
+};
+}  // namespace
+
+TEST(ClosedLoop, TheBaseBacksOnlyOnceTheStreamedArmIsAtRest)
+{
+  // I-2: "the arm stands while the base backs" (B6) on the arm the realistic plant has. Its braking hold after the
+  // swing lasts 0.5 s; the stepper's own ramp to zero lasted 0.33 s, and the base backed for the rest. Rest is what the
+  // plant's arm does, and the swing on record is the joint's travel. Mutant: rest judged on the stepper's own command
+  Rig rig(mmd::load_medium_config(share("mobile_manipulator_medium") + "/config/medium.yaml"));
+  const mmm::CollisionModel collision(primitives(), rig.b5_config.collision);
+  const SwingFixture f;
+  mmd::ClosedLoopOptions o;
+  o.timeout_s = 120.0;
+  StreamedArmPlant plant(f.start, rig.medium->problem().limits().breakaway);
+  mmd::ClosedLoopStepper stepper(*rig.b5, *rig.medium, rig.b5_config, rig.posture, straight_route(0.0, 8.0), {8.0, 0.0, 0.0},
+                                 plant, f.world(), primitives(), o);
+  stepper.set_worker_inputs(f.inputs);
+  const double d0 = f.to_worker(collision, f.start);
+  for (int k = 0; k < 400; ++k) {
+    ASSERT_TRUE(stepper.step_backing_off(0.15, 0.2, 0.3));
+    ASSERT_TRUE(stepper.backing_off()) << k << " " << stepper.backoff_refusal();
+    EXPECT_FALSE(stepper.last_command()(0) != 0.0 && plant.arm_moved) << k << ": the base backed while the arm moved";
+    EXPECT_GT(f.to_worker(collision, plant.state()), d0 - 0.005) << k;
+  }
+  const double swung = std::abs(plant.state()(3) - f.start(3));
+  EXPECT_GT(swung, 0.03);
+  EXPECT_LE(swung, 0.3 + 1e-6);
+  EXPECT_NEAR(stepper.backoff_swung(), swung, 1e-6);  // B10: the swing on record is the joint's
+  EXPECT_LT(plant.state()(0), -0.6);
+}
+
+TEST(ClosedLoop, TheSwingsLimitCountsTheStreamedArmsStop)
+{
+  // I-2: the limit (here 0.03 rad, less than this case needs) holds for the joint, the arm's braking hold after the
+  // swing included (a quarter of the rate in rad, more than the stepper's own ramp took), and the back-off ends
+  // refused only with that arm at rest
+  Rig rig(mmd::load_medium_config(share("mobile_manipulator_medium") + "/config/medium.yaml"));
+  const SwingFixture f;
+  mmd::ClosedLoopOptions o;
+  o.timeout_s = 120.0;
+  StreamedArmPlant plant(f.start, rig.medium->problem().limits().breakaway);
+  mmd::ClosedLoopStepper stepper(*rig.b5, *rig.medium, rig.b5_config, rig.posture, straight_route(0.0, 8.0), {8.0, 0.0, 0.0},
+                                 plant, f.world(), primitives(), o);
+  stepper.set_worker_inputs(f.inputs);
+  int alive = 0;
+  for (int k = 0; k < 300; ++k) {
+    ASSERT_TRUE(stepper.step_backing_off(0.15, 0.2, 0.03));
+    if (!stepper.backing_off()) break;
+    ++alive;
+  }
+  EXPECT_GT(alive, 10);
+  ASSERT_FALSE(stepper.backing_off());
+  EXPECT_FALSE(plant.arm_moved);  // refused only once the arm is at rest
+  EXPECT_NE(stepper.backoff_refusal().find("no swing: limit"), std::string::npos) << stepper.backoff_refusal();
+  const double swung = std::abs(plant.state()(3) - f.start(3));
+  EXPECT_GT(swung, 0.02);  // and the limit is used: the stop's travel is counted, not guessed generously
+  EXPECT_LE(swung, 0.03 + 1e-6);
+  EXPECT_NEAR(stepper.backoff_swung(), swung, 1e-6);
+  EXPECT_NEAR(plant.state()(0), 0.0, 1e-9);
+}
+
+TEST(ClosedLoop, ABackOffTheStopCheckRefusesMidwayEndsAtRest)
+{
+  // the review's M-2: "refused" is said with the base at rest. The stop check refuses the backward command after a
+  // second of backing: the base is braked first (the hold), then the back-off ends
+  Rig rig(mmd::load_medium_config(share("mobile_manipulator_medium") + "/config/medium.yaml"));
+  const mmm::State start = state(0.0, 0.0, 0.0, pose("carry"));
+  mmd::ClosedLoopOptions o;
+  o.timeout_s = 120.0;
+  int asked = 0;
+  o.command_guard = [&](double, const mmm::State &, const mmm::CycleOutput & out) { return ++asked <= 50 || out.command(0) >= 0.0; };
+  mmm::KinematicClosedLoop plant(start, rig.medium->problem().limits().breakaway);
+  mmd::ClosedLoopStepper stepper(*rig.b5, *rig.medium, rig.b5_config, rig.posture, straight_route(0.0, 8.0), {8.0, 0.0, 0.0},
+                                 plant, mmm::World{}, primitives(), o);
+  stepper.set_worker_inputs(mmd::WorkerPlanInputs{});
+  int alive = 0;
+  for (int k = 0; k < 200; ++k) {
+    ASSERT_TRUE(stepper.step_backing_off(0.15));
+    if (!stepper.backing_off()) break;
+    ++alive;
+  }
+  EXPECT_GT(alive, 50);  // the ticks the base took to stop are the back-off's
+  ASSERT_FALSE(stepper.backing_off());
+  EXPECT_EQ(stepper.backoff_refusal(), "stop_check");
+  EXPECT_EQ(stepper.last_command().head<2>().norm(), 0.0);
+  EXPECT_EQ(plant.executed().head<2>().norm(), 0.0);
+  EXPECT_LT(plant.state()(0), -0.05);
+}
+
+TEST(ClosedLoop, ABackOffFromAMovingBaseBrakesFirst)
+{
+  // M-2: a base still moving forward when the back-off begins is braked first (the hold's braking), then backed; it
+  // was the back-off's end ("moving": refused, and reported "blocked")
+  Rig rig(mmd::load_medium_config(share("mobile_manipulator_medium") + "/config/medium.yaml"));
+  const mmm::State start = state(0.0, 0.0, 0.0, pose("carry"));
+  mmd::ClosedLoopOptions o;
+  o.timeout_s = 120.0;
+  o.initial_command(0) = 0.2;
+  mmm::KinematicClosedLoop plant(start, rig.medium->problem().limits().breakaway);
+  mmd::ClosedLoopStepper stepper(*rig.b5, *rig.medium, rig.b5_config, rig.posture, straight_route(0.0, 8.0), {8.0, 0.0, 0.0},
+                                 plant, mmm::World{}, primitives(), o);
+  stepper.set_worker_inputs(mmd::WorkerPlanInputs{});
+  double v = 0.2;
+  for (int k = 0; k < 100; ++k) {
+    ASSERT_TRUE(stepper.step_backing_off(0.15));
+    ASSERT_TRUE(stepper.backing_off()) << k << " " << stepper.backoff_refusal();
+    EXPECT_LE(stepper.last_command()(0), v + 1e-12) << k;  // braked, then backed: never faster forward
+    v = stepper.last_command()(0);
+  }
+  EXPECT_NEAR(stepper.last_command()(0), -0.15, 1e-9);
+  EXPECT_LT(plant.state()(0), -0.05);
+}
+
 TEST(ClosedLoop, ABackOffTheGuardRefusesIsAHold)
 {
   // B3: the stop check is asked about the back-off's command as about every command; its refusal sends the hold
