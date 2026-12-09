@@ -1,0 +1,5 @@
+<library path="mujoco_arm_system">
+  <class name="mobile_manipulator_plant_ros/MujocoArmSystem" type="mobile_manipulator_plant_ros::MujocoArmSystem" base_class_type="hardware_interface::SystemInterface">
+    <description>The arm on the MuJoCo plant inside the plant bridge's process (spec 3, design 5.2).</description>
+  </class>
+</library>

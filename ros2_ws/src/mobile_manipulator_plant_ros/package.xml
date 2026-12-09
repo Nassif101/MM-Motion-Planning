@@ -11,6 +11,9 @@
   <depend>mobile_manipulator_campaign</depend>
   <depend>rclcpp</depend>
   <depend>tf2_ros</depend>
+  <depend>hardware_interface</depend>
+  <depend>pluginlib</depend>
+  <depend>rclcpp_lifecycle</depend>
   <depend>ament_index_cpp</depend>
   <depend>rosgraph_msgs</depend>
   <depend>nav_msgs</depend>
