@@ -548,6 +548,22 @@ private:
   bool applying_worker_layer_ = false;  // apply_route_layer runs because the blocks changed
   long worker_block_count_ = 0, worker_replans_ = 0, worker_passes_beside_ = 0, worker_detours_ = 0,
        worker_blocked_events_ = 0, worker_no_route_ = 0, worker_resumes_ = 0;
+  long worker_backoffs_ = 0;       // the back-off amendment: back-offs that moved the robot
+  double worker_backoff_m_ = 0.0;  // and how far in all
+  // The back-off amendment (docs/superpowers/specs/2026-12-09-phase5c-back-off-amendment.md): after the wait a robot
+  // without the room to turn beside a worker's block backs straight off until it has it (the route search can start).
+  struct Backoff
+  {
+    Eigen::Vector2d from;  // where it began
+  };
+  std::optional<Backoff> backoff_;                  // in progress: the stepper backs off in place of its hold or step
+  std::optional<Eigen::Vector2d> last_backoff_at_;  // where the last one ended: again only once the robot is 1 m on
+  bool backoff_report_owed_ = false;    // a back-off took a "blocked" report's place: sent if the next search finds no route
+  bool backoff_replan_pending_ = false; // a tracked route is planned again from where the back-off ended
+  // The room the robot has to turn on the spot beside the nearest worker block (turn_room; +infinity: no block).
+  double worker_turn_room() const;
+  bool start_backoff();  // B1: true when a back-off began (in place of the "blocked" report that was due)
+  void end_backoff(const std::string & why);
   double first_block_s_ = std::numeric_limits<double>::quiet_NaN(), first_blocked_s_ = first_block_s_,
          first_detour_s_ = first_block_s_;
   std::vector<mobile_manipulator_routing::Cell> composed_route_layer() const;

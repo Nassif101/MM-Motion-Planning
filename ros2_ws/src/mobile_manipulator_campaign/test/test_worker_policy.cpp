@@ -602,3 +602,24 @@ TEST(BlockedReport, ANewWaitIsReportedAgain)
   EXPECT_EQ(reports, 2);
 }
 
+TEST(TurnRoom, IsTheRoomBetweenTheFootprintsTurningCircleAndABox)
+{
+  // the back-off amendment (B1, B2): a robot that is to go round a worker's block must be able to turn where it
+  // stands: the circle its footprint sweeps in a turn on the spot (its farthest corner) against the block's box.
+  // Negative: the circle reaches into the box
+  const std::vector<Eigen::Vector2d> rect = {{-0.46, -0.385}, {0.46, -0.385}, {0.46, 0.385}, {-0.46, 0.385}};
+  const double reach = std::hypot(0.46, 0.385);
+  const Eigen::Vector2d half(0.2, 0.3);
+  using mobile_manipulator_campaign::turn_room;
+  EXPECT_NEAR(turn_room(rect, {0.0, 0.0}, {1.5, 0.0}, half), 1.5 - 0.2 - reach, 1e-12);    // the box ahead
+  EXPECT_NEAR(turn_room(rect, {0.0, 0.0}, {0.0, -1.5}, half), 1.5 - 0.3 - reach, 1e-12);   // beside
+  EXPECT_NEAR(turn_room(rect, {2.0, 3.0}, {3.5, 3.0}, half), 1.5 - 0.2 - reach, 1e-12);    // the robot elsewhere
+  EXPECT_NEAR(turn_room(rect, {0.0, 0.0}, {1.2, 1.3}, half), std::hypot(1.0, 1.0) - reach, 1e-12);  // off a corner
+  // the cut-in's standstill: the front face 0.1 m from the box, its corner circle 0.04 m into it
+  EXPECT_NEAR(turn_room(rect, {0.0, 0.0}, {0.46 + 0.1 + 0.2, 0.0}, half), 0.46 + 0.1 - reach, 1e-12);
+  EXPECT_NEAR(turn_room(rect, {0.0, 0.0}, {0.1, 0.0}, half), -reach, 1e-12);  // the centre inside the box
+  // a footprint that is not centred turns about the robot's origin: its farthest corner counts
+  EXPECT_NEAR(turn_room({{-0.2, -0.3}, {0.9, -0.3}, {0.9, 0.3}, {-0.2, 0.3}}, {0.0, 0.0}, {2.0, 0.0}, half),
+              2.0 - 0.2 - std::hypot(0.9, 0.3), 1e-12);
+  EXPECT_TRUE(std::isinf(turn_room({}, {0.0, 0.0}, {1.0, 0.0}, half)));
+}

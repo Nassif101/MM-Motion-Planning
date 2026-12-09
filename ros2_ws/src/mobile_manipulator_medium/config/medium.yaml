@@ -106,3 +106,5 @@ workers:
   reach_m: 6.0            # ... within this distance along the route ahead
   slow_pass_scale: 0.5    # the speed share at most this where the route band comes within slow_pass_m of a standing worker
   slow_pass_m: 1.0
+  backoff_m: 0.6          # after wait_s without the room to turn beside a standing worker's block: straight back until it has it, at most this far (0: off)
+  backoff_speed_mps: 0.15

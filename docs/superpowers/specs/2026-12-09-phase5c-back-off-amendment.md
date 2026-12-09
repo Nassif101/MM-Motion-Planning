@@ -29,32 +29,70 @@ Measured on the six runs' final poses, with the base outline the route planner u
 
 ## Decision
 
-After the wait, a robot that stands inside a standing worker's clearance backs straight off until the route search
-can start again, then goes on by the normal ladder. A narrow exception to "no backing up": the route planner stays
+After the wait, a robot that stands inside a standing worker's clearance backs straight off until it has the room to
+turn where it stands, then goes on by the normal ladder. A narrow exception to "no backing up": the route planner stays
 forward-only, and nothing else reverses.
 
 - **B1. When.** The policy is on, routes are generated, and the moment has come at which "blocked" would be reported
-  (the wait's end, 10 s). The robot's routing footprint is inside a worker's block of the route map. The robot has not
-  backed off since it last moved on by 1 m (it does not back down a lane step by step). Then the back-off is made in
+  (the wait's end, 10 s). The robot does not have the room to turn on the spot beside a worker's block of the route
+  map: the circle its routing footprint sweeps in a turn (0.60 m, its farthest corner) is within two map cells
+  (0.10 m) of the block. The robot has not backed off since it last moved on by 1 m (it does not back down a lane
+  step by step). Then the back-off is made in
   place of the report.
 - **B2. The motion.** Straight back at `workers.backoff_speed_mps` (0.15 m/s), no turning, the arm held as in any
-  hold. It ends when the footprint is clear of every worker block by one map cell, or after `workers.backoff_m`, or
+  hold. It ends when the robot has that room to turn beside every worker block, or after `workers.backoff_m`, or
   when a check refuses the next command. `backoff_m: 0` switches it off (Phase 5C as merged).
-- **B3. Checks, every cycle, before the command is sent.** The command, held for 0.5 s, must not take the robot
-  deeper into any reserved box (a walking worker's strip behind the robot included), and must not bring it nearer to
-  any obstacle that is then closer than 0.10 m. The stop check, when it is on, is asked as for every command. A
-  refusal is a hold.
+- **B3. Checks, every cycle, before the command is sent.** The command is looked at as held for 0.5 s.
+  - *No nearer to a worker.* The worker as the robot knows them is the box their reserved box was grown from (their
+    own box, or a walking worker's strip) together with everything that stands in the reserved box (with the lidar:
+    their cells). Within the reserved box's reach, the robot's distance to that, the least over all its parts, the
+    arm and the panel included, must not shrink.
+  - *No nearer to anything else* that is then closer than 0.10 m.
+  - The stop check, when it is on, is asked as for every command.
+
+  A refusal is a hold. (First built as "no deeper into any reserved box". That measure is the box's shortest way
+  out: it called a sideways drift of 4 mm "deeper" while the robot backed away from the worker, and "less deep"
+  while the panel neared the worker's cells. Found on the six standstills, replaced by the distance.)
 - **B4. Afterwards.** The route is searched again at once. A route found is taken (the wait is over). With no route,
   or a back-off that was refused before it moved, "blocked" is reported as before.
 - **B5. Records.** The summary's `worker_policy` gains `backoffs` and `backoff_m`; an event `worker_backoff` with the
-  distance and why it ended.
+  distance, why it ended (`clear`, `limit`, `refused`) and, when refused, by which check against what (`by`).
 
 ## The bound
 
-The ruling named 0.3 m, the distance that restored 0.4 m in the six runs by the base outline. The search needs a
-little more: the block is drawn on a 0.05 m grid and the plant's geometry is 2 to 4 cm larger than the outline, so
-from 0.10 m the robot needs up to about 0.40 m. `backoff_m` is therefore **0.5 m as a cap**; the motion stops as soon
-as the search can start. The distances driven are reported, and the cap is the user's to change.
+The ruling named 0.3 m, the distance that restored 0.4 m in the six runs by the base outline. That is not enough for
+the route search. Clear of the block by the outline (0.43 m driven, seed 13), the forward-only search still found no
+path: its first motion is a turn, and the footprint's corners sweep a circle of 0.60 m, 0.14 m more than the front
+face. The back-off therefore ends when the robot has the room to turn (B1, B2), which took 0.53 and 0.56 m in the two
+runs that made it. `backoff_m` is **0.6 m as a cap**, twice the ruling's figure. The cap and the criterion are the
+user's to confirm.
+
+## What the six standstills show (smokes, 2026-12-09)
+
+The six seeds of the closing runs that stood (4, 5, 13, 14, 15, 20), rerun with the back-off as built:
+
+| Seeds | What happens |
+|---|---|
+| 13, 20 | Back-off of 0.53 and 0.56 m, a route round the worker, the goal reached. No contact; the robot is never nearer to the worker than where it stood (0.10 m). |
+| 4, 5, 15 | Refused before the robot moves; "blocked" as in Phase 5C. |
+| 14 | Refused after 0.04 m; "blocked". |
+
+All four refusals are the same check against the same thing: the panel and a lidar cell of the worker. By the time
+the worker stopped, the arm had the panel swung to the far side (the shoulder 0.4 to 0.5 rad from its carry
+position), and the panel stands askew beside them. Against the worker's real box, backing straight is away the whole time (0.10 m to 0.32 m over
+0.6 m, measured with the collision model on seeds 5, 14, 15). But the lidar marks a 0.1 m cell just outside that
+box at the panel's height, and the askew panel passes this cell at 0.06 to 0.08 m before it clears it (the same
+three seeds). The robot
+cannot know the cell is empty, so the refusal stands.
+
+The table under "What was considered" was measured with the base outline only. With the arm and the panel counted,
+"never nearer" holds for the straight back-off in two of the six runs as the robot perceives them.
+
+**Open, for the user.** A probe on seeds 5, 14 and 15: with the shoulder swung a further 0.10 to 0.20 rad away
+first, no part of the robot is nearer at any time than where it stood, and the 0.6 m back-off after it stays 0.15 m
+or more from both the worker and the cell. That is an arm motion beside a person and not part of the ruling. The
+choices: the straight back-off as built (two of six), the swing added before it, or no back-off (Phase 5C as
+merged). No review and no ensemble before that is ruled.
 
 ## Done when
 

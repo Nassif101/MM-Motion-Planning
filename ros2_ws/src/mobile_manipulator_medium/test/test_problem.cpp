@@ -200,6 +200,8 @@ TEST(MediumConfig, LoadsTheWorkersBlock)
   EXPECT_DOUBLE_EQ(d.reach_m, 6.0);
   EXPECT_DOUBLE_EQ(d.slow_pass_scale, 0.5);
   EXPECT_DOUBLE_EQ(d.slow_pass_m, 1.0);
+  EXPECT_DOUBLE_EQ(d.backoff_m, 0.0);  // a config that does not name it backs off from no one
+  EXPECT_DOUBLE_EQ(d.backoff_speed_mps, 0.15);
   // every shipped profile names the block, on since the phase's closing runs (the whole-branch review: the 4-joint
   // profile too, so that the three stay in step); a config that does not name it has the policy off (above)
   for (const char * name : {"medium.yaml", "medium_5hz.yaml", "medium_4joint.yaml"}) {
@@ -208,6 +210,8 @@ TEST(MediumConfig, LoadsTheWorkersBlock)
     EXPECT_TRUE(w.policy) << name;
     EXPECT_DOUBLE_EQ(w.clearance_m, 0.4) << name;
     EXPECT_DOUBLE_EQ(w.wait_s, 10.0) << name;
+    EXPECT_DOUBLE_EQ(w.backoff_m, 0.6) << name;  // the back-off amendment
+    EXPECT_DOUBLE_EQ(w.backoff_speed_mps, 0.15) << name;
     std::stringstream text;
     text << std::ifstream(path).rdbuf();
     EXPECT_NE(text.str().find("\nworkers:\n  policy: true"), std::string::npos) << name;
@@ -227,6 +231,8 @@ TEST(MediumConfig, LoadsTheWorkersBlock)
   // values that make no sense: a clearance below F2's arm margin, a slow pass that speeds up, walking slower than still
   EXPECT_THROW(load("medium_workers_c", "workers:\n  clearance_m: 0.01\n"), std::runtime_error);
   EXPECT_THROW(load("medium_workers_s", "workers:\n  slow_pass_scale: 1.5\n"), std::runtime_error);
+  EXPECT_THROW(load("medium_workers_b", "workers:\n  backoff_speed_mps: 0.0\n"), std::runtime_error);
+  EXPECT_THROW(load("medium_workers_c", "workers:\n  backoff_m: -0.1\n"), std::runtime_error);
   // Task 6 (the panel-distance term) was cut: its keys are unknown, as any other unknown key
   EXPECT_THROW(load("medium_workers_pr", "workers:\n  panel_range_m: 1.0\n"), std::runtime_error);
   EXPECT_THROW(load("medium_workers_pw", "workers:\n  panel_weight: 0.0\n"), std::runtime_error);

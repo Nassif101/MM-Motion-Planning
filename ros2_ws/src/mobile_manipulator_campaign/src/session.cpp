@@ -332,9 +332,68 @@ bool Session::worker_keeps_goal(const std::string & why)
   worker_search_failed_revision_ = routing_inputs_->grid->revision();
   ++worker_no_route_;
   event("worker_no_route", {{"reason", why}, {"blocks", worker_blocks_.size()}});
+  if (backoff_report_owed_) {  // the back-off amendment (B4): backed off, and still no route: "blocked" after all
+    backoff_report_owed_ = false;
+    worker_blocked_pending_ = true;
+  }
   search_.reset();
   adoption_check_.reset();
   return true;
+}
+
+// The back-off amendment (B1, B2). To go round a block the robot must be able to turn where it stands: the circle its
+// footprint sweeps against the block's box. The block is drawn on the route map's grid and the search places its
+// start on a cell's centre: two cells of room are "clear", less is "no room to turn".
+namespace
+{
+constexpr double kBackoffClearCells = 2.0;
+constexpr double kBackoffAgainM = 1.0;    // no second back-off before the robot is this far from where the last ended
+constexpr double kBackoffMovedM = 0.01;   // less than this: nothing came of it
+}  // namespace
+
+double Session::worker_turn_room() const
+{
+  double room = std::numeric_limits<double>::infinity();
+  if (worker_blocks_.empty() || !routing_inputs_ || !plant_) return room;
+  const Eigen::Vector2d at = plant_->state().head<2>();
+  for (const auto * polygon : {&routing_inputs_->footprint, &routing_inputs_->costmap_footprint}) {
+    std::vector<Eigen::Vector2d> footprint;
+    for (const auto & p : *polygon) footprint.emplace_back(p.x, p.y);
+    for (const RouteBlock & block : worker_blocks_) room = std::min(room, turn_room(footprint, at, block.center, block.half));
+  }
+  return room;
+}
+
+bool Session::start_backoff()
+{
+  const mmd::WorkerConfig & w = case_.bench->config().workers;
+  if (!config_.generated_routes || !goal_manager_ || backoff_ || !(w.backoff_m > 0.0)) return false;
+  const auto & goal = goal_manager_->current();
+  if (!goal || (goal->state != GoalState::Planning && goal->state != GoalState::Tracking)) return false;
+  const Eigen::Vector2d at = plant_->state().head<2>();
+  if (last_backoff_at_ && (at - *last_backoff_at_).norm() < kBackoffAgainM) return false;
+  if (worker_turn_room() >= kBackoffClearCells * routing_inputs_->grid->resolution()) return false;
+  backoff_ = Backoff{at};
+  search_.reset();  // a search from where the robot stands is of no use: it starts again where the back-off ends
+  adoption_check_.reset();
+  return true;
+}
+
+void Session::end_backoff(const std::string & why)
+{
+  const double travelled = (plant_->state().head<2>() - backoff_->from).norm();
+  event("worker_backoff", {{"m", travelled}, {"why", why}, {"by", stepper_ ? stepper_->backoff_refusal() : ""}});
+  backoff_.reset();
+  last_backoff_at_ = plant_->state().head<2>();
+  worker_search_retry_at_ = -std::numeric_limits<double>::infinity();  // B4: the route is searched again at once
+  if (travelled < kBackoffMovedM) {  // refused before it moved: the report it took the place of
+    backoff_report_owed_ = false;
+    worker_blocked_pending_ = true;
+    return;
+  }
+  ++worker_backoffs_;
+  worker_backoff_m_ += travelled;
+  backoff_replan_pending_ = true;
 }
 
 void Session::before_medium_plan(double t, mmd::ClosedLoopStepper & stepper)
@@ -672,6 +731,11 @@ void Session::reset(const std::string & scenario, const std::string & bag, std::
   first_block_s_ = first_blocked_s_ = first_detour_s_ = std::numeric_limits<double>::quiet_NaN();
   worker_block_count_ = worker_replans_ = worker_passes_beside_ = worker_detours_ = worker_blocked_events_ = worker_no_route_ = 0;
   worker_resumes_ = 0;
+  worker_backoffs_ = 0;
+  worker_backoff_m_ = 0.0;
+  backoff_.reset();
+  last_backoff_at_.reset();
+  backoff_report_owed_ = backoff_replan_pending_ = false;
   perception_note_.reset();
   perception_ms_.clear();
   perception_boxes_max_ = perception_unexplained_ = route_layers_ = routes_invalidated_ = route_refusal_retries_ = 0;
@@ -1219,7 +1283,10 @@ bool Session::execute_cycle(bool holding)
   const double wall0 = now_s();
   const long b5_before = stepper_->b5_cycles_stepped();
   if (worker_policy_) plan_for_workers(time(), *stepper_);  // phase 5C Tasks 4, 5: tracking and holding alike
-  const bool stepped = holding ? stepper_->step_holding() : stepper_->step();
+  // the back-off amendment (B2): while a back-off runs, its step in place of the hold's or B5's
+  const bool backing = backoff_.has_value();
+  const bool stepped = backing ? stepper_->step_backing_off(case_.bench->config().workers.backoff_speed_mps)
+                               : holding ? stepper_->step_holding() : stepper_->step();
   const double executed = now_s() - wall0;
   wall_s_ += executed;
   execution_wall_s_ += executed;  // a goal's wall_s counts execution work only (Task 14 review M1)
@@ -1252,8 +1319,8 @@ bool Session::execute_cycle(bool holding)
       const auto & goal = goal_manager_->current();
       state_header["goal_id"] = goal ? goal->search_token.goal : 0;
       state_header["request_id"] = goal ? goal->search_token.request : 0;
-      state_header["route_id"] = !holding && goal ? goal->route_id : 0;
-      state_header["execution"] = holding ? "holding" : "tracking";
+      state_header["route_id"] = !holding && !backing && goal ? goal->route_id : 0;
+      state_header["execution"] = holding || backing ? "holding" : "tracking";
     }
     if (case_.b5_config.slack_gate.depth_guard_m >= 0.0)  // E1 CP3: the guard on: [held 0/1, deepest measured depth m]
       state_header["guard"] = {stepper_->last_gate().guard_tripped ? 1 : 0, stepper_->last_gate().guard_depth};
@@ -1326,9 +1393,19 @@ bool Session::execute_cycle(bool holding)
     // with a route still tracked: the search has nothing to say). One report per wait, the policy's or the hold's
     // (the whole-branch review's I2: BlockedReport)
     if (worker_policy_) {
+      if (backoff_) {  // the back-off amendment (B2): it ends refused, clear of the blocks, or at its cap
+        const mmd::WorkerConfig & w = case_.bench->config().workers;
+        const double travelled = (plant_->state().head<2>() - backoff_->from).norm();
+        if (!stepper_->backing_off()) end_backoff("refused");
+        else if (worker_turn_room() >= kBackoffClearCells * routing_inputs_->grid->resolution()) end_backoff("clear");
+        else if (travelled >= w.backoff_m - 1e-9) end_backoff("limit");
+      }
       const bool held = stepper_->last_worker_hold();
-      if (blocked_report_.update(time(), held, held || worker_policy_->blocked(), worker_policy_event_))
-        worker_blocked_pending_ = true;
+      if (blocked_report_.update(time(), held, held || worker_policy_->blocked(), worker_policy_event_)) {
+        // B1: a robot inside a worker's block backs off in place of the report; the report follows if no route is found
+        if (start_backoff()) backoff_report_owed_ = true;
+        else worker_blocked_pending_ = true;
+      }
       worker_policy_event_ = false;
       // with recorded routes no goal manager takes the report (advance() does it otherwise): an event of the run
       if (worker_blocked_pending_ && !config_.generated_routes) {
@@ -1682,6 +1759,9 @@ void Session::publish_goal_events()
       worker_policy_->new_goal();
       blocked_report_.reset();
       worker_blocked_pending_ = worker_policy_event_ = worker_replan_pending_ = false;
+      backoff_.reset();  // the back-off amendment: a back-off belongs to its goal
+      last_backoff_at_.reset();
+      backoff_report_owed_ = backoff_replan_pending_ = false;
       blocked_remainder_m_ = std::numeric_limits<double>::infinity();
       worker_search_retry_at_ = -std::numeric_limits<double>::infinity();
     }
@@ -1764,6 +1844,7 @@ void Session::advance_search()
   // changed, or after the wait
   if (!search_ && worker_policy_ && time() < worker_search_retry_at_ - 1e-9 &&
       routing_inputs_->grid->revision() == worker_search_failed_revision_) return;
+  if (!search_ && backoff_) return;  // the back-off amendment: the search starts where the back-off ends
   if (!search_) {
     if (!route_layer_.empty()) {  // a route layer has arrived (the perception's, or a worker's block)
       prepare_route_planner();
@@ -1888,6 +1969,7 @@ void Session::advance_search()
       if (detour) worker_policy_->detour_taken();  // I3: when these blocks lift, the robot plans again (G2)
     }
     worker_policy_->route_found();
+    backoff_report_owed_ = false;  // the back-off amendment (B4): a route was found, nothing to report
     worker_search_retry_at_ = -std::numeric_limits<double>::infinity();
   }
   tracked_route_ = adoption_poses_;  // perception plan Task 4: checked again when the route map changes
@@ -1972,6 +2054,11 @@ bool Session::advance()
     if (goal_manager_->current() && goal_manager_->current()->state == GoalState::Tracking &&
         goal_manager_->request_replan().action == GoalAction::Applied)
       ++worker_resumes_;
+    publish_goal_events();
+  }
+  if (backoff_replan_pending_) {  // the back-off amendment (B4): a route still tracked is planned again from here
+    backoff_replan_pending_ = false;
+    if (goal_manager_->current() && goal_manager_->current()->state == GoalState::Tracking) goal_manager_->request_replan();
     publish_goal_events();
   }
   if (worker_blocked_pending_) {  // phase 5C Task 5: "blocked", a report: the goal stays as it is
@@ -2450,6 +2537,8 @@ json Session::summary() const
                           {"passes_beside", worker_passes_beside_}, {"detours", worker_detours_},
                           {"no_route", worker_no_route_}, {"blocked_events", worker_blocked_events_},
                           {"resumes", worker_resumes_},  // re-plans because a long way's blocks lifted
+                          // the back-off amendment: back-offs from a worker inside the clearance, and their length
+                          {"backoffs", worker_backoffs_}, {"backoff_m", worker_backoff_m_},
                           {"first_block_s", finite_or_null(first_block_s_)},
                           {"first_blocked_s", finite_or_null(first_blocked_s_)},
                           {"first_detour_s", finite_or_null(first_detour_s_)}};

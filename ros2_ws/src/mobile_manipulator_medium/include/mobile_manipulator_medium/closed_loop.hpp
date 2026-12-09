@@ -139,6 +139,17 @@ public:
   // goal's result is unchanged; time(), the plant and the last-cycle diagnostics advance. Returns true.
   bool step_holding();
   bool holding() const { return holding_; }  // the last tick sent the executor's hold (step_holding or the guard)
+  // The back-off amendment (docs/superpowers/specs/2026-12-09-phase5c-back-off-amendment.md, B2, B3): one cycle of a
+  // straight back-off at `speed_mps` (> 0) in place of a hold: the base straight back within the envelope's rates, no
+  // turn, the arm as in a hold, no B5 solve. Sent only when the command, held for 0.5 s, does not shrink the robot's
+  // distance to a worker within their reserved box's reach (the worker: the box the reserved one was grown from and
+  // what stands in the reserved box), brings it no nearer to another obstacle then closer than 0.10 m, and the
+  // command guard allows it; else the hold is sent. backing_off(): the last tick sent the back-off's command.
+  bool step_backing_off(double speed_mps);
+  bool backing_off() const { return backing_off_; }
+  // Why the last step_backing_off sent the hold: "" (it sent the back-off), "moving" (the base is still braking),
+  // "worker: <reserved box> (<robot link>)", "obstacle: <name> (<robot link>)" or "stop_check".
+  const std::string & backoff_refusal() const { return backoff_refusal_; }
   uint64_t route_id() const { return route_id_; }
   bool done() const { return done_; }
   bool timed_out() const { return timed_out_; }  // ended by the timeout (result().end_status keeps B5's last status)
@@ -245,6 +256,8 @@ private:
   std::optional<WorkerPlanInputs> worker_inputs_;  // phase 5C Task 4
   long worker_hold_cycles_ = 0;
   bool last_worker_hold_ = false;
+  bool backing_off_ = false;
+  std::string backoff_refusal_;
   double worker_hold_until_ = -std::numeric_limits<double>::infinity();
   // The command must not be sent: the robot is in a walking worker's strip (or was within kWorkerHoldS), or at the
   // end of a plan that stops at a reserved box, or deep inside a standing worker's clearance and `command` would

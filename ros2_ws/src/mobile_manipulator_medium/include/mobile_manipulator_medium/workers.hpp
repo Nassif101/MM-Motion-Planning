@@ -33,6 +33,10 @@ struct WorkerConfig
   double reach_m = 6.0;           // ... within this distance along the route
   double slow_pass_scale = 0.5;   // the speed share at most this where the route band comes within ...
   double slow_pass_m = 1.0;       // ... this distance of a standing worker's box
+  // the back-off amendment (2026-12-09): after wait_s inside a standing worker's block of the route map, straight back
+  // until the route search can start again, at most this far; 0: no back-off (Phase 5C as merged)
+  double backoff_m = 0.0;
+  double backoff_speed_mps = 0.15;
 };
 
 // A worker as the policy and F2 use it: its box's centre and half extents on the ground plane, its velocity, its

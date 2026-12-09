@@ -58,6 +58,12 @@ struct PolicyOutput
 bool meets_route_band(const std::vector<Eigen::Vector2d> & route, const Eigen::Vector2d & center, const Eigen::Vector2d & half,
                       double band_half_m, double reach_m);
 
+// The back-off amendment (docs/superpowers/specs/2026-12-09-phase5c-back-off-amendment.md, B1, B2): the room between the
+// circle the robot's footprint (a polygon in the robot's frame) sweeps in a turn on the spot at `position` and the
+// axis-aligned box (centre, half extents). Negative: the circle reaches into the box. +infinity without a footprint.
+double turn_room(const std::vector<Eigen::Vector2d> & footprint, const Eigen::Vector2d & position,
+                 const Eigen::Vector2d & center, const Eigen::Vector2d & half);
+
 class WorkerPolicy
 {
 public:

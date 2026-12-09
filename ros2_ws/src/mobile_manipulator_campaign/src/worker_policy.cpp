@@ -220,6 +220,16 @@ void WorkerPolicy::reset()
   new_goal();
 }
 
+double turn_room(const std::vector<Eigen::Vector2d> & footprint, const Eigen::Vector2d & position,
+                 const Eigen::Vector2d & center, const Eigen::Vector2d & half)
+{
+  if (footprint.empty()) return std::numeric_limits<double>::infinity();
+  double reach = 0.0;
+  for (const Eigen::Vector2d & p : footprint) reach = std::max(reach, p.norm());
+  const Eigen::Vector2d outside = ((position - center).cwiseAbs() - half).cwiseMax(0.0);  // from the box to the centre
+  return outside.norm() - reach;
+}
+
 bool BlockedReport::update(double t, bool held, bool waiting, bool policy_event)
 {
   constexpr double kEps = 1e-9;

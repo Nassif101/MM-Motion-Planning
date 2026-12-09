@@ -2392,6 +2392,68 @@ TEST(Session, TheWorkerPolicyCanBeSwitchedOffAgainstTheConfig)
   EXPECT_TRUE(policy_on(off, true));
 }
 
+// ---- The back-off amendment (docs/superpowers/specs/2026-12-09-phase5c-back-off-amendment.md) ----
+namespace
+{
+// The cut-in through the lidar with a worker who gives way, seed 13 (one of the closing runs' six standstills): the
+// worker stops 0.10 m off the robot's front corner before the lidar has it, and its block covers the robot's footprint.
+WorkerRun perceived_cut_in(const std::string & medium_config)
+{
+  auto c = worker_cell(true);
+  c.lidar = true;
+  c.perception = mmc::PerceptionCondition::Perceived;
+  c.medium_config = medium_config;
+  mmc::Session s(c);
+  s.reset("v2_worker_cuts_in_nav", "", std::nullopt, 13);
+  WorkerRun r;
+  run_until(s, 100.0, r.events);
+  r.summary = s.summary();
+  return r;
+}
+}  // namespace
+
+TEST(Session, AWorkerWhoStopsInsideTheClearanceIsBackedAwayFrom)
+{
+  // B1-B4: after the 10 s the robot backs straight off until it has the room to turn, goes round the worker
+  // and reaches. One back-off, within the cap, not before the wait's end; no contact; never nearer to the worker than
+  // it stood; no "blocked" (a route was found). Before: the robot stood to the deadline (the test below)
+  const WorkerRun r = perceived_cut_in("");
+  const json & p = r.summary.at("worker_policy");
+  EXPECT_EQ(p.at("backoffs").get<long>(), 1) << p.dump();
+  EXPECT_GT(p.at("backoff_m").get<double>(), 0.2) << p.dump();
+  EXPECT_LE(p.at("backoff_m").get<double>(), 0.6 + 0.02) << p.dump();
+  EXPECT_EQ(r.count("worker_backoff"), 1);
+  EXPECT_GE(r.first("worker_backoff"), p.at("first_block_s").get<double>() + 10.0 - 0.05);
+  EXPECT_EQ(r.count("goal_reached"), 1) << (r.events.empty() ? std::string("no event") : r.events.back().dump());
+  EXPECT_EQ(r.count("blocked"), 0);
+  EXPECT_EQ(r.summary.at("plant_contacts").get<long>(), 0);
+  EXPECT_EQ(r.summary.at("plant_substep_contacts").get<long>(), 0);
+  EXPECT_GE(r.summary.at("worker_stats").front().at("min_robot_m").get<double>(), 0.09);
+}
+
+TEST(Session, WithoutTheBackOffTheRobotStandsInsideTheClearance)
+{
+  // backoff_m: 0 is Phase 5C as merged: the robot stands, reports "blocked" once and the goal ends at its deadline
+  const WorkerRun r = perceived_cut_in(medium_config_with("backoff_off.yaml", "\n  backoff_m: 0.6", "\n  backoff_m: 0.0"));
+  const json & p = r.summary.at("worker_policy");
+  EXPECT_EQ(p.at("backoffs").get<long>(), 0) << p.dump();
+  EXPECT_EQ(r.count("worker_backoff"), 0);
+  EXPECT_EQ(r.count("blocked"), 1);
+  EXPECT_EQ(r.count("goal_reached"), 0);
+  EXPECT_EQ(r.count("timeout"), 1);
+  EXPECT_EQ(r.summary.at("plant_contacts").get<long>(), 0);
+}
+
+TEST(Session, AWorkerOutsideTheClearanceIsNotBackedAwayFrom)
+{
+  // B1: the hallway worker who stays stands 2.3 m from the waiting robot: "blocked" as before, no back-off
+  const WorkerRun r = run_worker_goal("v2_worker_hallway_stays_nav", 80.0);
+  const json & p = r.summary.at("worker_policy");
+  EXPECT_EQ(p.at("backoffs").get<long>(), 0) << p.dump();
+  EXPECT_DOUBLE_EQ(p.at("backoff_m").get<double>(), 0.0);
+  EXPECT_EQ(p.at("blocked_events").get<long>(), 1);
+}
+
 TEST(Session, AGoalThatEndsLeavesNoWorkerBlockBehind)
 {
   // I1 (anti-goal 4): the goal waiting behind the hallway's worker is canceled. Its block leaves the route map with

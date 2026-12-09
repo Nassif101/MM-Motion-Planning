@@ -214,7 +214,7 @@ MediumConfig load_medium_config(const std::string & yaml_path)
     const std::string in = where + ": workers";
     only(m, {"policy", "clearance_m", "still_s", "wait_s", "detour_ratio", "detour_m", "reserve_ahead_s", "reserve_back_s",
              "still_speed_mps", "walk_speed_mps", "walk_s", "walk_m", "band_half_m", "reach_m", "slow_pass_scale",
-             "slow_pass_m"},
+             "slow_pass_m", "backoff_m", "backoff_speed_mps"},
          in);
     WorkerConfig & w = c.workers;
     w.policy = boolean(m, "policy", w.policy, in);
@@ -233,12 +233,15 @@ MediumConfig load_medium_config(const std::string & yaml_path)
     w.reach_m = number(m, "reach_m", w.reach_m, in);
     w.slow_pass_scale = number(m, "slow_pass_scale", w.slow_pass_scale, in);
     w.slow_pass_m = number(m, "slow_pass_m", w.slow_pass_m, in);
+    w.backoff_m = number(m, "backoff_m", w.backoff_m, in);
+    w.backoff_speed_mps = number(m, "backoff_speed_mps", w.backoff_speed_mps, in);
     for (const double v : {w.clearance_m, w.still_s, w.wait_s, w.detour_ratio, w.detour_m, w.reserve_ahead_s, w.reserve_back_s,
                            w.still_speed_mps, w.walk_speed_mps, w.walk_s, w.walk_m, w.band_half_m, w.reach_m,
-                           w.slow_pass_scale, w.slow_pass_m})
+                           w.slow_pass_scale, w.slow_pass_m, w.backoff_m, w.backoff_speed_mps})
       if (!(std::isfinite(v) && v >= 0.0)) throw std::runtime_error(in + ": values must be finite and >= 0");
     if (!(w.clearance_m >= c.arm_margin_m)) throw std::runtime_error(in + ": clearance_m must not be below margins.arm");
     if (!(w.slow_pass_scale > 0.0 && w.slow_pass_scale <= 1.0)) throw std::runtime_error(in + ": slow_pass_scale must be in (0, 1]");
+    if (!(w.backoff_speed_mps > 0.0)) throw std::runtime_error(in + ": backoff_speed_mps must be above 0");
     if (!(w.walk_speed_mps > w.still_speed_mps)) throw std::runtime_error(in + ": walk_speed_mps must be above still_speed_mps");
     if (!(w.band_half_m > 0.0 && w.reach_m > 0.0)) throw std::runtime_error(in + ": band_half_m and reach_m must be > 0");
   }

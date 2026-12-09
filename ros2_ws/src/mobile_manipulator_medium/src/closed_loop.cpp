@@ -322,6 +322,7 @@ bool ClosedLoopStepper::step()
   // (the whole-branch review's I5): such a command is never sent, so the guard is not asked about it (its refusal
   // would be counted and ask for a re-plan); the hold is shown to the hold observer, as the goal manager's holds are.
   bool allowed = true;
+  backing_off_ = false;
   last_worker_hold_ = worker_hold(t, out.command);
   if (last_worker_hold_) {
     allowed = false;
@@ -427,6 +428,7 @@ bool ClosedLoopStepper::step_holding()
   plant_.update_world(world_, t);  // the movers, and the world the realistic arm path checks its hold against
   clear_cycle_diagnostics();
   last_worker_hold_ = false;
+  backing_off_ = false;
   // Task 7 review I2: as in step(), the previous interval's arm part becomes the velocity the plant actually streamed
   // (the realistic arm path sends its own checked stop), before this tick appends it to B5's delay history
   if (const auto v = plant_.previous_arm_velocity()) {
@@ -442,6 +444,102 @@ bool ClosedLoopStepper::step_holding()
   b5_.record_external_command(t, held.command);
   if (o_.on_cycle) o_.on_cycle(t, plant_.state());
   account_safety(t, false);  // no goal is tracked: run-level evidence only
+  ++k_;
+  return true;
+}
+
+bool ClosedLoopStepper::step_backing_off(double speed_mps)
+{
+  // The back-off amendment (B2, B3). A hold's tick with the base's part replaced: from rest straight back, ramped at
+  // the envelope's acceleration to speed_mps; a base still moving forward or turning is braked first (the hold's own
+  // braking). The arm's part is the hold's (its checked stop, then rest).
+  constexpr double kLookS = 0.5, kCloserM = 1e-3, kNearM = 0.10;
+  const double t = time();
+  plant_.update_world(world_, t);
+  clear_cycle_diagnostics();
+  last_worker_hold_ = false;
+  if (const auto v = plant_.previous_arm_velocity()) {  // as in step_holding: the arm part the plant streamed
+    mmm::Control previous = b5_.last_command();
+    previous.tail<6>() = *v;
+    b5_.reset_command(previous);
+  }
+  const mmm::Limits & l = medium_.problem().limits();
+  const Eigen::Vector2d base_before = last_command_.head<2>();
+  mmm::CycleOutput out = holding_output(mmm::CycleStatus::Holding, last_model_);
+  const mmm::CycleOutput hold = out;
+  const bool at_rest = base_before(0) <= 0.0 && base_before(1) == 0.0;
+  bool back = speed_mps > 0.0 && at_rest;
+  backoff_refusal_ = back ? "" : "moving";
+  if (back) {
+    out.command(0) = std::max(-speed_mps, base_before(0) - l.accel * dt_);
+    out.command(1) = 0.0;
+    // B3: the command held for kLookS (at the speed it ramps to: the look does not grow with the ramp)
+    const mmm::State & x = plant_.state();
+    mmm::State ahead = x;
+    ahead(0) -= speed_mps * std::cos(x(2)) * kLookS;
+    ahead(1) -= speed_mps * std::sin(x(2)) * kLookS;
+    const std::vector<mmm::ObstacleBox> obstacles = world_.at(0.0, t);
+    if (worker_inputs_) {
+      // No nearer to any worker. The worker as the robot knows them: the box their reserved box was grown from (their
+      // own, or a walking worker's strip) and what stands in the reserved box (with the lidar their cells, which
+      // reach a cell beyond the box the track gives them). Within the reserved box's reach the robot's distance to
+      // that, the least over its parts, must not shrink. (Not "no deeper into the reserved box": a box's depth is
+      // measured by its shortest way out, which calls a sideways drift of millimetres "deeper" while the robot backs
+      // away from the worker, and "less deep" while the panel nears their cells: the smoke on the six standstills.)
+      const double reach = std::max(0.0, worker_inputs_->grown_m) + kNearM;
+      for (const mmm::ObstacleBox & box : worker_inputs_->reserved) {
+        if (!back) break;
+        std::vector<mmm::ObstacleBox> worker(1, box);
+        worker[0].size.head<2>() = (box.size.head<2>().array() - 2.0 * worker_inputs_->grown_m).max(0.01).matrix();
+        for (const mmm::ObstacleBox & o : obstacles) {
+          const Eigen::Vector3d off = (o.pose.translation() - box.pose.translation()).cwiseAbs();
+          if (off.x() <= 0.5 * box.size.x() && off.y() <= 0.5 * box.size.y()) worker.push_back(o);
+        }
+        // nearest_each's entries beyond exact_below are lower bounds beyond it: the least is exact when it is below
+        const auto least = [&](const mmm::State & at, double exact_below) {
+          mmm::NearestPair best;
+          best.distance = std::numeric_limits<double>::infinity();
+          for (const mmm::NearestPair & pair : clearance_.nearest_each(at, worker, exact_below))
+            if (pair.distance < best.distance) best = pair;
+          return best;
+        };
+        const mmm::NearestPair then = least(ahead, reach);
+        if (then.distance >= reach) continue;
+        if (then.distance < least(x, reach + speed_mps * kLookS).distance - kCloserM) {
+          back = false;
+          backoff_refusal_ = "worker: " + box.name + " (" + then.link + ")";
+        }
+      }
+    }
+    if (back) {  // and no nearer to anything else that is then closer than kNearM
+      const auto now = clearance_.nearest_each(x, obstacles, 2.0 * kNearM + speed_mps * kLookS);
+      const auto then = clearance_.nearest_each(ahead, obstacles, 2.0 * kNearM);
+      for (std::size_t i = 0; back && i < then.size() && i < now.size(); ++i)
+        if (then[i].distance < kNearM && then[i].distance < now[i].distance - kCloserM) {
+          back = false;
+          backoff_refusal_ = "obstacle: " + obstacles[i].name + " (" + then[i].link + ")";
+        }
+    }
+    if (back && o_.command_guard) {  // the stop check, as for every command
+      try {
+        back = o_.command_guard(t, x, out);
+      } catch (...) {
+        back = false;
+      }
+      if (!back) backoff_refusal_ = "stop_check";
+    }
+  }
+  if (!back) {
+    out = hold;
+    if (o_.hold_observer) o_.hold_observer(t, plant_.state());
+  }
+  backing_off_ = back;
+  last_status_ = out.status;
+  last_command_ = out.command;
+  plant_.step(out.command, out, t, dt_);
+  b5_.record_external_command(t, out.command);
+  if (o_.on_cycle) o_.on_cycle(t, plant_.state());
+  account_safety(t, false);
   ++k_;
   return true;
 }
