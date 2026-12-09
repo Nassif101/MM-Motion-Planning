@@ -127,8 +127,10 @@ TEST(TruthRecorder, CountsContactTicksAndTheSmallestClearance)
     c.min_clearance_m = 0.1;
     c.contacts.resize(1);
     c.min_self_clearance_m = 0.3;
-    for (const auto & g : {a, b, c}) truth.tick(g);
-    truth.finish(7, {{"real_time_factor", 0.98}});
+    truth.tick(a, 1.0);
+    truth.tick(b, 1.02);
+    truth.tick(c, 1.04);
+    truth.finish(7, {{"real_time_factor", 0.98}, {"movers", nlohmann::json::array()}});
   }
   const auto r = read_json(path);
   EXPECT_EQ(r.at("cell"), "v2_open_yard_nav");
@@ -137,7 +139,11 @@ TEST(TruthRecorder, CountsContactTicksAndTheSmallestClearance)
   EXPECT_DOUBLE_EQ(r.at("plant_min_clearance_m").get<double>(), 0.05);
   EXPECT_DOUBLE_EQ(r.at("plant_min_self_clearance_m").get<double>(), 0.3);
   EXPECT_DOUBLE_EQ(r.at("real_time_factor").get<double>(), 0.98);
+  EXPECT_TRUE(r.at("movers").is_array());
   EXPECT_TRUE(r.at("finished").get<bool>());
+  // when: the first tick with a contact and the tick of the smallest clearance (sim time)
+  EXPECT_DOUBLE_EQ(r.at("first_contact_t").get<double>(), 1.02);
+  EXPECT_DOUBLE_EQ(r.at("plant_min_clearance_t").get<double>(), 1.02);
 }
 
 TEST(TruthRecorder, WritesItsFileWhenDestroyedUnfinished)
@@ -146,7 +152,7 @@ TEST(TruthRecorder, WritesItsFileWhenDestroyedUnfinished)
   std::remove(path.c_str());
   {
     mpr::TruthRecorder truth(path, {{"cell", "v2_chicane_nav"}});
-    truth.tick(mmp::GroundTruth{});  // infinite clearances
+    truth.tick(mmp::GroundTruth{}, 0.02);  // infinite clearances
   }
   ASSERT_TRUE(std::filesystem::exists(path));
   const auto r = read_json(path);
@@ -155,4 +161,6 @@ TEST(TruthRecorder, WritesItsFileWhenDestroyedUnfinished)
   EXPECT_TRUE(r.at("plant_min_clearance_m").is_null());
   EXPECT_TRUE(r.at("plant_min_self_clearance_m").is_null());
   EXPECT_TRUE(r.at("plant_substep_contacts").is_null());
+  EXPECT_TRUE(r.at("first_contact_t").is_null());
+  EXPECT_TRUE(r.at("plant_min_clearance_t").is_null());
 }

@@ -24,17 +24,23 @@ TruthRecorder::~TruthRecorder()
   }
 }
 
-void TruthRecorder::tick(const mobile_manipulator_plant::GroundTruth & g)
+void TruthRecorder::tick(const mobile_manipulator_plant::GroundTruth & g, double t)
 {
-  if (!g.contacts.empty()) ++contact_ticks_;
-  min_clearance_ = std::min(min_clearance_, g.min_clearance_m);
+  if (!g.contacts.empty()) {
+    ++contact_ticks_;
+    if (!first_contact_t_) first_contact_t_ = t;
+  }
+  if (g.min_clearance_m < min_clearance_) {
+    min_clearance_ = g.min_clearance_m;
+    min_clearance_t_ = t;
+  }
   min_self_clearance_ = std::min(min_self_clearance_, g.min_self_clearance_m);
 }
 
-void TruthRecorder::finish(long substep_contacts, nlohmann::json timing)
+void TruthRecorder::finish(long substep_contacts, nlohmann::json extra)
 {
   substep_contacts_ = substep_contacts;
-  timing_ = std::move(timing);
+  timing_ = std::move(extra);
   finished_ = true;
   write();
 }
@@ -46,6 +52,8 @@ nlohmann::json TruthRecorder::record() const
   r["plant_substep_contacts"] = substep_contacts_ ? nlohmann::json(*substep_contacts_) : nlohmann::json(nullptr);
   r["plant_min_clearance_m"] = finite_or_null(min_clearance_);
   r["plant_min_self_clearance_m"] = finite_or_null(min_self_clearance_);
+  r["first_contact_t"] = first_contact_t_ ? nlohmann::json(*first_contact_t_) : nlohmann::json(nullptr);
+  r["plant_min_clearance_t"] = min_clearance_t_ ? nlohmann::json(*min_clearance_t_) : nlohmann::json(nullptr);
   for (const auto & [key, value] : timing_.items()) r[key] = value;
   r["finished"] = finished_;
   return r;

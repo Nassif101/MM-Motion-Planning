@@ -66,5 +66,5 @@ install(TARGETS plant_bridge_node DESTINATION lib/${PROJECT_NAME})
 install(TARGETS plant_ros_conversions plant_bridge_parts plant_bridge EXPORT export_${PROJECT_NAME}
   ARCHIVE DESTINATION lib LIBRARY DESTINATION lib RUNTIME DESTINATION bin)
 ament_export_targets(export_${PROJECT_NAME} HAS_LIBRARY_TARGET)
-ament_export_dependencies(mobile_manipulator_plant mobile_manipulator_campaign tf2_ros ament_index_cpp nlohmann_json rosgraph_msgs nav_msgs sensor_msgs geometry_msgs Eigen3)
+ament_export_dependencies(mobile_manipulator_plant mobile_manipulator_campaign rclcpp tf2_ros ament_index_cpp nlohmann_json rosgraph_msgs nav_msgs sensor_msgs geometry_msgs Eigen3)
 ament_package()

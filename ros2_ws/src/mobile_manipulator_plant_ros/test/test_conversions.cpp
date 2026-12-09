@@ -91,9 +91,10 @@ TEST(Conversions, BaseTransformIsOdomToBaseFootprint)
 
 TEST(Conversions, JointStateHasUnitysTenJointsInOrder)
 {
-  mmp::Vec6 q;
+  mmp::Vec6 q, qd;
   q << 0.1, 0.2, 0.3, 0.4, 0.5, 0.6;
-  const auto j = mpr::to_joint_state(3.0, {1.0, 2.0, 3.0, 4.0}, q);
+  qd << -0.1, -0.2, -0.3, -0.4, -0.5, -0.6;
+  const auto j = mpr::to_joint_state(3.0, {1.0, 2.0, 3.0, 4.0}, {5.0, 6.0, 7.0, 8.0}, q, qd);
   const std::vector<std::string> expected{"front_left_wheel_joint", "front_right_wheel_joint", "rear_left_wheel_joint",
                                           "rear_right_wheel_joint",  "shoulder_pan_joint",      "shoulder_lift_joint",
                                           "elbow_joint",             "wrist_1_joint",           "wrist_2_joint",
@@ -104,7 +105,11 @@ TEST(Conversions, JointStateHasUnitysTenJointsInOrder)
   EXPECT_DOUBLE_EQ(j.position[3], 4.0);
   EXPECT_DOUBLE_EQ(j.position[4], 0.1);
   EXPECT_DOUBLE_EQ(j.position[9], 0.6);
-  EXPECT_TRUE(j.velocity.empty());
+  ASSERT_EQ(j.velocity.size(), 10u);  // positions and velocities, as Unity's publisher sends them
+  EXPECT_DOUBLE_EQ(j.velocity[0], 5.0);
+  EXPECT_DOUBLE_EQ(j.velocity[3], 8.0);
+  EXPECT_DOUBLE_EQ(j.velocity[4], -0.1);
+  EXPECT_DOUBLE_EQ(j.velocity[9], -0.6);
   EXPECT_TRUE(j.effort.empty());
   EXPECT_DOUBLE_EQ(seconds(j.header.stamp), 3.0);
 }
@@ -115,6 +120,7 @@ TEST(Conversions, WheelOdometerIntegratesTheSkidSteerSpeeds)
   mpr::WheelOdometer straight(b, r);
   for (int i = 0; i < 100; ++i) straight.advance(0.3, 0.0, 0.01);
   for (double a : straight.angles()) EXPECT_NEAR(a, 0.3 / r, 1e-9);
+  for (double w : straight.speeds()) EXPECT_NEAR(w, 0.3 / r, 1e-9);
 
   mpr::WheelOdometer turning(b, r);
   turning.advance(0.0, 0.4, 1.0);

@@ -36,15 +36,18 @@ public:
   WheelOdometer(double effective_track_m, double wheel_radius_m);
   void advance(double v, double omega, double dt);
   std::array<double, 4> angles() const { return angles_; }
+  std::array<double, 4> speeds() const { return speeds_; }  // the last advance's wheel speeds (rad/s)
 
 private:
   double track_, radius_;
-  std::array<double, 4> angles_{};
+  std::array<double, 4> angles_{}, speeds_{};
 };
 
-// Positions only, as Unity published them.
+// Positions and velocities, as Unity's MobileManipulatorJointStatePublisher sent them (no efforts).
 sensor_msgs::msg::JointState to_joint_state(double t, const std::array<double, 4> & wheels,
-                                            const mobile_manipulator_plant::Vec6 & q);
+                                            const std::array<double, 4> & wheel_speeds,
+                                            const mobile_manipulator_plant::Vec6 & q,
+                                            const mobile_manipulator_plant::Vec6 & qd);
 
 // UnitySensors' PointXYZI layout (y@0, z@4, x@8, intensity@12, FLOAT32, point_step 16), one slot per ray of the scan,
 // rays without a hit all zeros as Unity wrote them, intensity 0, in livox_frame, stamped at the scan's end.

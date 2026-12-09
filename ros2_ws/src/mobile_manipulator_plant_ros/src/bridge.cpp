@@ -145,15 +145,15 @@ void PlantBridge::run()
     if (n % kStateEvery == 0) {
       s.odom_pub->publish(to_odometry(state));
       s.tf->sendTransform(to_base_transform(state));
-      s.joints_pub->publish(to_joint_state(state.t, s.wheels->angles(), state.q));
-      s.truth->tick(s.plant->ground_truth());
+      s.joints_pub->publish(to_joint_state(state.t, s.wheels->angles(), s.wheels->speeds(), state.q, state.qd));
+      s.truth->tick(s.plant->ground_truth(), state.t);
     }
-    if (n % kMoversEvery == 0 && !s.setup.movers.empty()) {
+    if (n % kMoversEvery == 0) {  // an empty array on cells without movers, as Unity published
       std::vector<MoverPose> movers;
       for (const auto & [name, p] : s.plant->mover_positions()) {
         double height = 0.0;
         for (const auto & spec : s.setup.movers)
-          if (name == spec.name || name == "mover/" + spec.name) height = spec.size.z();
+          if (name == spec.name) height = spec.size.z();
         movers.push_back({name, p.x(), p.y(), height / 2.0});
       }
       s.movers_pub->publish(to_movers(state.t, movers));
@@ -161,7 +161,12 @@ void PlantBridge::run()
     while (auto scan = s.plant->scan()) s.lidar_pub->publish(to_point_cloud(*scan));
     pacer.wait_for(state.t);
   }
-  s.truth->finish(s.plant->substep_contacts(), {{"real_time_factor", pacer.achieved_factor(s.sim_t)},
+  nlohmann::json movers = nlohmann::json::array();
+  for (const auto & m : s.plant->mover_status())
+    movers.push_back({{"name", m.name}, {"x", m.position.x()}, {"y", m.position.y()}, {"walked_m", m.walked},
+                      {"blocked_s", m.blocked_s}, {"triggered", m.triggered}, {"finished", m.finished}});
+  s.truth->finish(s.plant->substep_contacts(), {{"movers", movers},
+                                                {"real_time_factor", pacer.achieved_factor(s.sim_t)},
                                                 {"max_lag_s", pacer.max_lag_s()},
                                                 {"steps", pacer.steps()},
                                                 {"late_steps", pacer.late_steps()},

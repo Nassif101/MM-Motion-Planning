@@ -93,20 +93,26 @@ WheelOdometer::WheelOdometer(double effective_track_m, double wheel_radius_m)
 void WheelOdometer::advance(double v, double omega, double dt)
 {
   const Eigen::Vector2d w = mmp::wheel_speeds(Eigen::Vector2d(v, omega), track_, radius_);
+  speeds_ = {w(0), w(1), w(0), w(1)};
   angles_[0] += w(0) * dt;
   angles_[2] += w(0) * dt;
   angles_[1] += w(1) * dt;
   angles_[3] += w(1) * dt;
 }
 
-sensor_msgs::msg::JointState to_joint_state(double t, const std::array<double, 4> & wheels, const mmp::Vec6 & q)
+sensor_msgs::msg::JointState to_joint_state(double t, const std::array<double, 4> & wheels,
+                                            const std::array<double, 4> & wheel_speeds, const mmp::Vec6 & q,
+                                            const mmp::Vec6 & qd)
 {
   sensor_msgs::msg::JointState j;
   j.header.stamp = stamp(t);
   j.name.assign(kJointNames.begin(), kJointNames.end());
-  j.position.reserve(10);
-  j.position.insert(j.position.end(), wheels.begin(), wheels.end());
-  for (int i = 0; i < 6; ++i) j.position.push_back(q(i));
+  j.position.assign(wheels.begin(), wheels.end());
+  j.velocity.assign(wheel_speeds.begin(), wheel_speeds.end());
+  for (int i = 0; i < 6; ++i) {
+    j.position.push_back(q(i));
+    j.velocity.push_back(qd(i));
+  }
   return j;
 }
 
