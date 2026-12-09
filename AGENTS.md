@@ -4,8 +4,8 @@
 
 - Run the Unity Editor natively on the host and control it through Unity CLI plus the `com.unity.pipeline` package. Do not configure or use Unity MCP.
 - Run ROS 2 Jazzy, Gazebo Harmonic, Nav2, MoveIt 2, ROS-TCP-Endpoint, and ROS-MCP in the Linux development container.
-- ROS 2 owns robot navigation, motion planning, and control policy. Unity owns rendering, physics, simulated sensors, and visualization.
-- Preserve verified ROS topic, frame, clock, QoS, and joint-order contracts across the Unity/ROS boundary.
+- ROS 2 owns robot navigation, motion planning, and control policy. For the ROS stack, the MuJoCo plant owns physics, simulated sensors and the arm's ros2_control hardware through the plant bridge (`mobile_manipulator_plant_ros`, ADR 0024); Unity owns rendering and visualization. Unity's own ROS simulator path (ROS-TCP-Endpoint, `UnityArmSystem`, its scenes) stays in the repository unchanged and unmaintained.
+- Preserve verified ROS topic, frame, clock, QoS, and joint-order contracts across the simulator/ROS boundary: the plant bridge publishes the contracts Unity published.
 - Plant viewer mode (ADR 0020) differs: MuJoCo owns physics and lidar, the ROS-free framework (`mobile_manipulator_campaign`) owns planning and control, and Unity only renders `Assets/Scenes/PlantViewer.unity` and sends explicit user requests over the stream protocol. Keep ROS, physics, sensor and controller components out of that scene.
 
 ## Skill routing

@@ -777,8 +777,9 @@ thesis statistics, not as products. Campaign A showed the 3D clearance shortfall
    (Phase 6 scope, decision log).
 8. **Phase 6** (what remains), then the final baseline run. A statistics and ablation phase on the finished pipeline,
    with no new implementation (user decision 2026-12-05; scope in the Phase 6 section).
-- Also to place: the RViz click-to-goal demo (after step 1 or 3; on the plant through spec 3). The MuJoCo ROS 2
-  bridge is required: MuJoCo carries the final thesis tables (user decision 2026-11-07).
+- The RViz click-to-goal demo is dropped (user, 2026-12-09): the Unity plant viewer is the demo of the main pipeline,
+  and F2 + B5 through ROS is a functional proof only (spec 3). The MuJoCo ROS 2 bridge is required: MuJoCo carries the
+  final thesis tables (user decision 2026-11-07); built in spec 3 (2026-12-09, ADR 0024).
 - **The plant's remaining specs (user decisions 2026-11-07, refined 2026-11-18), each before the step that needs it:**
   spec 2 (our own ROS-free route planner, costmap and lidar self-filter) now precedes spec 4 for destination-first
   interactive demos; 5C needs its replanning and perception builds on its costmap. Recorded routes remain an explicit
@@ -794,6 +795,17 @@ thesis statistics, not as products. Campaign A showed the 3D clearance shortfall
   spec 4 (done), the medium-planner diagnosis, 5B, perception, 5C, spec 3, the campaign revision (with E5's B5 re-freeze),
   Phase 6 and the final baseline run. E5's Unity check is decided when the thesis's results chapter is planned. The
   Husky second robot is deferred to later (user, 2026-11-07).
+- **Spec 3 outcome (2026-12-09, branch `spec3-ros-bridge`; [ADR 0024](adr/0024-live-ros-stack-on-the-plant.md),
+  [results](experiments/spec3/results.md)).** The real Nav2, MoveIt and collision monitor run on the MuJoCo plant
+  through `plant_bridge` (Unity's topic contracts, the arm's controller manager inside the bridge's physics loop, instant
+  scans; user rulings 2026-12-09: functional checks only, one run per cell; the Unity viewer stays the demo).
+  B1/B2 on four cells, B3/B4 on `v2_door_105_mission`, and F2 + B5 as a ROS node (`framework_node`, the same session
+  code) beside in-process runs on four cells with the same outcomes (times within 1.02 s, clearances within 0.021 m); no
+  contact anywhere; the stack kept up at 1x (B1 also at 2x and 3x). Failures are the baselines' own: B1's DWB abort near
+  the chicane's goal and B2's MPPI overshoot (as in Unity), B3/B4's stall at door B (a plant-vs-Unity difference: a
+  first drive ending 5 cm off centre, the 0.05 m stop zone, 0.02 m lidar noise). The runner (`run_nav_scenario.py
+  --sim plant`) is ready for the final baseline run; running stacks side by side and a 1x-versus-3x check are the final
+  run's planning.
 - **Spec 4A outcome (2026-11-20, branch `plant-routing-unity-viewer`, not merged).** The plant viewer runs as a
   macOS player of the live MuJoCo/F2/B5 backend (ADR 0020). It offers minimap destinations, cancel, run, pause,
   step, speed, reset, four cameras, a HUD and a view journal. It met the 30 FPS target at the Balanced level (p99
@@ -1599,6 +1611,7 @@ like-for-like numbers; the entries stay as the record of what changed.
 | 2026-12-09 | Phase 5C: scenario movers can pause at their ends (the dwell) and yield or not (`--movers-no-yield`); new cells `v2_worker_cuts_in_nav` (yielding), `v2_worker_walks_in_nav`, `v2_worker_hallway_leaves_nav`, `v2_worker_hallway_stays_nav`, `v2_worker_hallway_detour_nav`; the summary's `worker_stats` (contacts while the robot moved or stood, distances) | new cells have no earlier runs: their baselines are this phase's policy-off sets (`b_given`, `b_perc`, `final_off_*`); the existing scenarios are unchanged (28 scenarios in site V2) | provisional |
 | 2026-12-09 | Phase 5C amendment (ADR 0023): after the wait a robot inside a standing worker's block backs straight off (at most `workers.backoff_m` 0.6 m) and may turn the panel away first (`workers.backoff_swing_rad` 0.3 rad); events `worker_backoff_start`, `worker_backoff`; the summary's `worker_policy` gains `backoffs`, `backoff_m`, `backoff_swing_rad` | the perceived yielding cut-in: 6 of 20 runs differ from the closing runs (14/20 -> 20/20 reached); every other run of the amendment's set (174) is frame-equal; `backoff_m: 0` is Phase 5C as merged | provisional |
 | 2026-12-08 | Phase 5C whole-branch review: the tracker keeps a worker known standing as a worker when they step aside and are seen partly (829eac6e); not behind the policy switch. Cycles held for a worker are no longer counted as stop-check refusals (8e52db78) | perceived runs with a standing worker, also with the policy off (the 12 policy-off control runs of the closing set: frame-equal); stop-check refusal and ghost-hold counts in worker cells against checkpoint 2 and earlier | provisional |
+| 2026-12-09 | Spec 3 ([ADR 0024](adr/0024-live-ros-stack-on-the-plant.md)): B1-B4 run on the MuJoCo plant through the ROS 2 bridge (`run_nav_scenario.py --sim plant`): the plant's base, arm servo and lidar (instant scans) instead of Unity's; the real JTC holds the arm; a contact no longer cancels the drive (counted, as in the in-process runs); the plant's ground truth (`plant_contacts`, `plant_min_clearance_m`) in place of Unity's contacts. In-process F2/B5 unchanged (reference logs EQUAL). | every B1-B4 comparison against B5/F2: the final baseline run moves B1-B4 to the plant (Unity's recorded runs become the cross-simulator check) | provisional until the final baseline run |
 
 # 11. Decision/benchmark log template
 
@@ -1877,6 +1890,41 @@ Trade-offs / regressions: a same-goal route update no longer solves every seed a
 Keep old variant as baseline? the representation and backend options remain in `medium.yaml` and `medium_bench`.
 Follow-up: Task 12 (closed loop): motion quality for both arm masks; Phase 6: tilted openings, contact points.
 References: [phase5a.md](experiments/medium-horizon/phase5a.md) "Open-loop bench, solver and seeds".
+
+## 2026-12-09 - Spec 3: the ROS stack on the MuJoCo plant through a ROS 2 bridge
+
+Phase: spec 3 (the user's rulings of 2026-12-09)
+Component: `mobile_manipulator_plant_ros` (new: `plant_bridge`, `MujocoArmSystem`, `RosPlant`, `framework_node`),
+`mobile_manipulator_plant` (`ArmReference::target`), `mobile_manipulator_campaign` (`SessionPlant`, `plant_factory`,
+`campaign_args`, `perturbed_start`), `mobile_manipulator_control` (`arm_control.launch.py plant_hardware`),
+`tools/run_nav_scenario.py --sim plant`, `tools/plant_stack.py`, `tools/plant/ros_crosscheck.sh`; records:
+[ADR 0024](adr/0024-live-ros-stack-on-the-plant.md), [results](experiments/spec3/results.md)
+Problem / hypothesis: the final tables need B1-B4 (the real Nav2, MoveIt and collision monitor) on the same plant as F2
+and B5 (decision 2026-11-07); Unity's recorded B1-B4 runs cannot be reused (another simulator, site V1, other
+compute).
+Variants considered: the bridge only, with the runner and B1-B4 in the campaign revision (rejected: one spec in slices
+with checkpoints); ensembles in spec 3 (rejected: functional checks only, one run per cell; the final baseline run on
+better hardware gives the data); a separate ros2_control_node talking to the bridge (rejected: its own timer apart from
+physics); an off-the-shelf MuJoCo-ROS package (rejected: bypasses the plant); today's wholebody_mpc_node and
+medium_horizon_node for the B5 cross-check (rejected: they lack 5B's fixes, perception, the worker policy and the
+back-off); sweep scans with a per-point time field for Nav2 (rejected: a sensing handicap F2/B5 do not have).
+Decision: one bridge process owns the plant (realistic mode, the profile, instant scans) and embeds the arm's
+controller manager in its physics loop on sim time; the runner's plant backend starts a fresh plant stack per run and
+counts contacts instead of canceling the drive (the plant campaign's rule); the session's plant goes behind an
+interface so the same framework code runs as a ROS node (`framework_node`) as a functional proof; the RViz
+click-to-goal demo is dropped (the Unity viewer is the demo); B1-B4 keep their frozen settings.
+Reason: checkpoints 1-3 (results.md): B1/B2 on four cells, B3/B4 on `v2_door_105_mission`, F2 + B5 through ROS beside
+in-process runs; the stack kept up at 1x (and B1 at 2x and 3x) with no stall; no contact anywhere.
+Benchmark scenario(s): `v2_open_yard_nav`, `v2_chicane_nav`, `v2_worker_crossing_nav`, `v2_door_130_nav` (B1, B2);
+`v2_door_105_mission` (B3, B4); `v2_open_yard_nav`, `v2_door_105_nav`, `v2_worker_crossing_nav` (F2 + B5 through ROS).
+Metrics before / after: see results.md (one run per cell, seed 1).
+Trade-offs / regressions: B3/B4 stall at door B on the plant (Unity's B3 completed it): the first drive ends 5 cm off
+the door's centre line within RPP's tolerance and the 0.05 m stop zone meets 0.02 m lidar noise; recorded, not fixed.
+B1's DWB abort near the chicane's goal and B2's MPPI overshoot are the faults Unity's baselines showed.
+Keep old variant as baseline? Unity's ROS path stays (`--sim unity`, the default), unchanged and unmaintained.
+Follow-up: the final run's planning: stacks side by side (one ROS domain and scoped stop patterns, or one container
+each), a 1x-versus-3x check per baseline before using 2-3x, whether the door-B stall needs a decision for the tables.
+References: [spec 3 design](superpowers/specs/2026-12-09-mujoco-ros2-bridge-design.md), ADR 0024, results.md.
 
 ## 2026-12-09 - Phase 5C amendment: the back-off from a worker inside the clearance, and the swing before it
 

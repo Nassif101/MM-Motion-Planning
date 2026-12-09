@@ -596,6 +596,57 @@ A macOS player that renders the MuJoCo plant's live session and sends only the u
      time (s) and the simulation time drawn.
    - `-fps N`: caps the frame rate in place of vsync; `-fps 30` is the vsync lock instead.
 
+## The ROS stack on the MuJoCo plant (spec 3)
+
+Since spec 3 ([ADR 0024](adr/0024-live-ros-stack-on-the-plant.md)) the ROS stack can run on the MuJoCo plant instead
+of Unity: `plant_bridge` steps the plant on sim time and publishes Unity's contracts (`/clock`, `/odom` and
+`odom -> base_footprint`, `/joint_states`, `/livox/lidar`, `/scenario/movers`); `/cmd_vel` drives the base; the arm's
+controller manager runs inside the bridge. No Unity, no ROS-TCP endpoint. One run per plant stack: start a fresh one
+for every run.
+
+```bash
+# In the container: the plant stack on one cell (the bridge, the description, arm control)
+ros2 launch mobile_manipulator_plant_ros plant_stack.launch.py cell:=v2_open_yard_nav run_dir:=/tmp/run \
+    arm_control:=true [seed:=1] [real_time_factor:=1.0]
+# Then any ROS consumer, for example Nav2 as the runner starts it; Ctrl-C writes /tmp/run/plant_truth.json
+```
+
+B1-B4 through the runner, from a host terminal (every run starts its own plant stack; contacts are counted, not
+canceled; runs are named `-plant`):
+
+```bash
+python3 tools/run_nav_scenario.py --site construction_site_v2 --sim plant --controller dwb v2_open_yard_nav
+python3 tools/run_nav_scenario.py --site construction_site_v2 --sim plant --controller rpp v2_door_105_mission  # B3
+python3 tools/run_nav_scenario.py --site construction_site_v2 --sim plant --controller rpp --footprint-mode dynamic \
+    v2_door_105_mission  # B4
+# --seed N (the plant's seed), --real-time-factor F (1.0; B1 kept up at 3x on the Mac), --domain N (ROS_DOMAIN_ID)
+```
+
+The summary adds the plant's ground truth (`plant_contacts`, `plant_min_clearance_m`, ...), `reached` and `time_s`
+in the in-process summaries' keys, and the bridge's pacing (`real_time_factor`, `late_steps`, `stalls`). `--sim plant`
+refuses `--new-epoch`, `--controller wholebody` (B5 runs in process), `--arm-pose` and sites other than V2.
+
+F2 + B5 as a ROS node on the bridge (a functional proof; their numbers come from `plant_campaign`):
+
+```bash
+# plant_campaign's options; start the plant stack on the same cell first (a low real-time factor, see below)
+ros2 run mobile_manipulator_plant_ros framework_node --scenario v2_open_yard_nav --mode realistic --routes lattice \
+    --stop-check --seed 1 --out /tmp/ros_run
+# the cross-check: per cell, plant_campaign in process, then the plant stack at 0.05x and framework_node; a table
+tools/plant/ros_crosscheck.sh experiment_runs/spec3/crosscheck [v2_open_yard_nav:given ...]
+```
+
+The framework node solves the medium plan inline, as in process, so the bridge runs slowly enough that a solve costs
+less than one B5 cycle of sim time (0.05x on the Mac). It refuses options without effect over ROS (`--map-error`,
+`--profile`, `--start-nudge`, `--movers-no-yield`); its summary's ground-truth keys are null (the bridge's
+`plant_truth.json` has them).
+
+Traps:
+- One plant stack per container: a plant start stops every `robot_state_publisher`, `static_transform_publisher`,
+  `ros2_control_node`, `control_description` and spawner in the container (also Unity's or a mock test's).
+- The plant's arm hardware is still named `UnityArm`: B3's `ReconfigurePanel` server checks for that name.
+- Stacks side by side need one ROS domain each and stop patterns scoped to their stack (or one container per stack).
+
 ## Local costmap qualification harness
 
 `local_costmap.launch.py footprint_profile:=<profile>` runs the Livox robot filter and a
