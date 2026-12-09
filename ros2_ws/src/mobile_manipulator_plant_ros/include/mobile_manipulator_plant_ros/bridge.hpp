@@ -32,8 +32,8 @@ public:
   ~PlantBridge();
   PlantBridge(const PlantBridge &) = delete;
   PlantBridge & operator=(const PlantBridge &) = delete;
-  // Steps until stop() or rclcpp shutdown, then writes the ground truth.
-  void run();
+  // Steps until stop(), `also_stop` (the executable's signal flag) or rclcpp shutdown, then writes the ground truth.
+  void run(const std::atomic<bool> * also_stop = nullptr);
   void stop() { stop_ = true; }
 
 private:

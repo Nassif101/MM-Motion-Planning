@@ -3,6 +3,10 @@
 use_mock_hardware:=true replaces the Unity arm with ros2_control's mock GenericSystem on
 wall time, for MoveIt tests in the container without Unity (mock_stack.launch.py in
 mobile_manipulator_moveit_config supplies TF and the full /joint_states).
+
+plant_hardware:=true is the arm on the MuJoCo plant (spec 3): the plant bridge hosts the
+controller manager and its MujocoArmSystem, so this launch starts only the description topic
+and the spawners (mobile_manipulator_plant_ros plant_stack.launch.py arm_control:=true).
 """
 from pathlib import Path
 import tempfile
@@ -29,6 +33,9 @@ def without_sim_time(config_path):
 
 def launch_setup(context):
     mock = LaunchConfiguration('use_mock_hardware').perform(context).lower() == 'true'
+    plant = LaunchConfiguration('plant_hardware').perform(context).lower() == 'true'
+    if mock and plant:
+        raise RuntimeError('use_mock_hardware and plant_hardware are exclusive')
     description = Path(get_package_share_directory('mobile_manipulator_description'))
     control = Path(get_package_share_directory('mobile_manipulator_control'))
     robot = ET.parse(description / 'urdf/mobile_manipulator.urdf').getroot()
@@ -36,6 +43,8 @@ def launch_setup(context):
     hardware = ET.SubElement(system, 'hardware')
     if mock:
         ET.SubElement(hardware, 'plugin').text = 'mock_components/GenericSystem'
+    elif plant:
+        ET.SubElement(hardware, 'plugin').text = 'mobile_manipulator_plant_ros/MujocoArmSystem'
     else:
         ET.SubElement(hardware, 'plugin').text = 'mobile_manipulator_control/UnityArmSystem'
         for name, value in {'command_topic': '/arm/command', 'state_topic': '/arm/state', 'state_timeout': '0.5'}.items():
@@ -60,15 +69,16 @@ def launch_setup(context):
     nodes = [
         Node(package='mobile_manipulator_control', executable='control_description',
              parameters=[{'robot_description': ET.tostring(robot, encoding='unicode')}]),
-        Node(package='controller_manager', executable='ros2_control_node', output='screen',
-             remappings=[('robot_description', '/arm/robot_description')],
-             parameters=[without_sim_time(controllers) if mock else controllers,
-                         {'use_sim_time': not mock}]),
         Node(package='controller_manager', executable='spawner',
              arguments=['arm_joint_state_broadcaster', 'arm_controller', '--controller-manager-timeout', '30'],
              output='screen'),
     ]
-    if not mock:
+    if not plant:  # the plant bridge hosts its own controller manager
+        nodes.insert(1, Node(package='controller_manager', executable='ros2_control_node', output='screen',
+                             remappings=[('robot_description', '/arm/robot_description')],
+                             parameters=[without_sim_time(controllers) if mock else controllers,
+                                         {'use_sim_time': not mock}]))
+    if not mock and not plant:
         # Re-activates the arm after a stale-feedback pause; a new epoch still needs a restart.
         nodes.append(Node(package='mobile_manipulator_control', executable='arm_recovery_supervisor',
                           output='screen'))
@@ -79,5 +89,7 @@ def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument('use_mock_hardware', default_value='false',
                               description='Mock GenericSystem on wall time instead of the Unity arm'),
+        DeclareLaunchArgument('plant_hardware', default_value='false',
+                              description='The arm on the MuJoCo plant: the plant bridge hosts the controller manager'),
         OpaqueFunction(function=launch_setup),
     ])

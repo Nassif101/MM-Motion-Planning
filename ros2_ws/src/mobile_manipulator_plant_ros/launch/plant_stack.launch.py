@@ -7,6 +7,7 @@ gave them. One run per launch.
 """
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription
+from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
 from launch_ros.actions import Node
@@ -33,4 +34,9 @@ def generate_launch_description():
         }])
     description = IncludeLaunchDescription(PythonLaunchDescriptionSource(PathJoinSubstitution(
         [FindPackageShare("mobile_manipulator_description"), "launch", "simulation.launch.py"])))
-    return LaunchDescription(arguments + [bridge, description])
+    # the arm's description topic and spawners; the bridge hosts the controller manager (design 5.2)
+    arm_control = IncludeLaunchDescription(
+        PythonLaunchDescriptionSource(PathJoinSubstitution(
+            [FindPackageShare("mobile_manipulator_control"), "launch", "arm_control.launch.py"])),
+        launch_arguments={"plant_hardware": "true"}.items(), condition=IfCondition(LaunchConfiguration("arm_control")))
+    return LaunchDescription(arguments + [bridge, description, arm_control])

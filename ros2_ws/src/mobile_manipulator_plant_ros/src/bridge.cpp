@@ -7,6 +7,7 @@
 #include <thread>
 
 #include <ament_index_cpp/get_package_share_directory.hpp>
+#include <controller_manager/controller_manager.hpp>
 #include <geometry_msgs/msg/twist.hpp>
 #include <tf2_ros/transform_broadcaster.h>
 
@@ -14,6 +15,7 @@
 #include "mobile_manipulator_campaign/scenario_setup.hpp"
 #include "mobile_manipulator_plant/plant.hpp"
 #include "mobile_manipulator_plant/robot_profile.hpp"
+#include "mobile_manipulator_plant_ros/arm_link.hpp"
 #include "mobile_manipulator_plant_ros/base_command_latch.hpp"
 #include "mobile_manipulator_plant_ros/conversions.hpp"
 #include "mobile_manipulator_plant_ros/pacer.hpp"
@@ -59,9 +61,10 @@ struct PlantBridge::Impl
   mmp::JointTarget arm_target;  // the start joints until the controller manager writes (Task 4)
   std::unique_ptr<TruthRecorder> truth;
   std::unique_ptr<WheelOdometer> wheels;
-  std::mutex command_mutex;
+  std::mutex command_mutex;  // the /cmd_vel callback, the arm link (the controller manager's threads) and the loop
   BaseCommandLatch latch;
   double sim_t = 0.0;
+  ArmLinkState arm_measured;  // the plant's measured arm after the last step, for the hardware plugin
 
   rclcpp::Publisher<rosgraph_msgs::msg::Clock>::SharedPtr clock_pub;
   rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr odom_pub;
@@ -70,7 +73,52 @@ struct PlantBridge::Impl
   rclcpp::Publisher<geometry_msgs::msg::PoseArray>::SharedPtr movers_pub;
   std::unique_ptr<tf2_ros::TransformBroadcaster> tf;
   rclcpp::Subscription<geometry_msgs::msg::Twist>::SharedPtr cmd_sub;
+
+  // Task 4 (design 5.2): the arm's controller manager in this process, stepped by the loop on sim time; declared last
+  // so it goes before the plant
+  std::shared_ptr<rclcpp::Executor> cm_executor;
+  std::shared_ptr<controller_manager::ControllerManager> cm;
+  std::thread cm_thread;
+  void start_controller_manager();
+  void stop_controller_manager();
 };
+
+void PlantBridge::Impl::start_controller_manager()
+{
+  // the link first: the controller manager loads MujocoArmSystem when the robot description arrives
+  arm_link().read = [this] {
+    std::lock_guard<std::mutex> lock(command_mutex);
+    return arm_measured;
+  };
+  arm_link().write = [this](const ArmLinkTarget & t) {
+    std::lock_guard<std::mutex> lock(command_mutex);
+    for (int i = 0; i < 6; ++i) {
+      arm_target.q(i) = t.q[i];
+      arm_target.v(i) = t.v[i];
+      arm_target.a(i) = t.a[i];
+    }
+  };
+  // as arm_control.launch.py starts ros2_control_node: controllers.yaml, sim time, the arm's description topic; not
+  // the bridge's own arguments (its node name, its parameters)
+  rclcpp::NodeOptions options = controller_manager::get_cm_node_options();
+  options.use_global_arguments(false);
+  options.arguments({"--ros-args", "--params-file", share("mobile_manipulator_control") + "/config/controllers.yaml",
+                     "-p", "use_sim_time:=true", "-r", "robot_description:=/arm/robot_description"});
+  cm_executor = std::make_shared<rclcpp::executors::MultiThreadedExecutor>();
+  cm = std::make_shared<controller_manager::ControllerManager>(cm_executor, "controller_manager", "", options);
+  cm_executor->add_node(cm);
+  cm_thread = std::thread([this] { cm_executor->spin(); });
+}
+
+void PlantBridge::Impl::stop_controller_manager()
+{
+  if (!cm) return;
+  cm_executor->cancel();
+  if (cm_thread.joinable()) cm_thread.join();
+  cm_executor->remove_node(cm);
+  cm.reset();
+  arm_link() = {};
+}
 
 PlantBridge::PlantBridge(rclcpp::Node::SharedPtr node, BridgeConfig config) : impl_(std::make_unique<Impl>())
 {
@@ -94,6 +142,10 @@ PlantBridge::PlantBridge(rclcpp::Node::SharedPtr node, BridgeConfig config) : im
   s.plant->reset(s.setup, {start.start(0), start.start(1), start.start(2)}, q0, config.seed);
   s.plant->enable_lidar();
   s.arm_target = {s.plant->state().q, mmp::Vec6::Zero(), mmp::Vec6::Zero()};
+  for (int i = 0; i < 6; ++i) {
+    s.arm_measured.q[i] = s.plant->state().q(i);
+    s.arm_measured.qd[i] = s.plant->state().qd(i);
+  }
   s.wheels = std::make_unique<WheelOdometer>(profile.effective_track_m, profile.wheel_radius_m);
 
   std::filesystem::create_directories(config.run_dir);
@@ -117,32 +169,45 @@ PlantBridge::PlantBridge(rclcpp::Node::SharedPtr node, BridgeConfig config) : im
       std::lock_guard<std::mutex> lock(s.command_mutex);
       s.latch.receive(m->linear.x, m->angular.z, s.sim_t);
     });
+  if (config.arm_control) s.start_controller_manager();
 }
 
-PlantBridge::~PlantBridge() = default;
+PlantBridge::~PlantBridge() { impl_->stop_controller_manager(); }
 
-void PlantBridge::run()
+void PlantBridge::run(const std::atomic<bool> * also_stop)
 {
   Impl & s = *impl_;
   Pacer pacer(s.config.real_time_factor, steady_seconds, sleep_until_seconds);
   const long clock_every = std::max(1L, std::lround(1.0 / (s.config.clock_hz * kStepS)));
   s.clock_pub->publish(to_clock(0.0));
-  for (long k = 0; !stop_ && rclcpp::ok(); ++k) {
+  for (long k = 0; !stop_ && !(also_stop && also_stop->load()) && rclcpp::ok(); ++k) {
     mmp::PlantCommand command;
     {
       std::lock_guard<std::mutex> lock(s.command_mutex);
       command = s.latch.command();
+      command.arm.target = s.arm_target;
     }
-    command.arm.target = s.arm_target;
     const mmp::PlantState & state = s.plant->step(command, kStepS);
     {
       std::lock_guard<std::mutex> lock(s.command_mutex);
       s.sim_t = state.t;
+      for (int i = 0; i < 6; ++i) {
+        s.arm_measured.q[i] = state.q(i);
+        s.arm_measured.qd[i] = state.qd(i);
+      }
     }
     s.wheels->advance(state.v, state.omega, kStepS);
     const long n = k + 1;
     if (n % clock_every == 0) s.clock_pub->publish(to_clock(state.t));
     if (n % kStateEvery == 0) {
+      // the JTC at its 50 Hz on sim time, in this loop (the arm loop stays in step with physics at any factor)
+      if (s.cm && s.cm->is_resource_manager_initialized()) {
+        const rclcpp::Time now(static_cast<int64_t>(std::llround(state.t * 1e9)), RCL_ROS_TIME);
+        const auto period = rclcpp::Duration::from_seconds(kStateEvery * kStepS);
+        s.cm->read(now, period);
+        s.cm->update(now, period);
+        s.cm->write(now, period);
+      }
       s.odom_pub->publish(to_odometry(state));
       s.tf->sendTransform(to_base_transform(state));
       s.joints_pub->publish(to_joint_state(state.t, s.wheels->angles(), s.wheels->speeds(), state.q, state.qd));

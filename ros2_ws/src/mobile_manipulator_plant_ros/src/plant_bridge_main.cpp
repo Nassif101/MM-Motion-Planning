@@ -1,13 +1,19 @@
 // Spec 3 Task 2: the plant bridge's executable. Parameters: cell, seed (1), real_time_factor (1.0), clock_hz (100),
 // run_dir, arm_control (false). The bridge is the clock: its own node runs on wall time.
+#include <atomic>
+
 #include <rclcpp/rclcpp.hpp>
 
 #include "mobile_manipulator_plant_ros/bridge.hpp"
 #include "mobile_manipulator_plant_ros/spin_thread.hpp"
+#include "mobile_manipulator_plant_ros/stop_on_signals.hpp"
 
 int main(int argc, char ** argv)
 {
-  rclcpp::init(argc, argv);
+  // the bridge stops on SIGINT/SIGTERM by its own flag and shuts ROS down last (stop_on_signals.hpp)
+  rclcpp::init(argc, argv, rclcpp::InitOptions(), rclcpp::SignalHandlerOptions::None);
+  static std::atomic<bool> signalled{false};  // outlives everything the handlers could still see
+  mobile_manipulator_plant_ros::stop_on_signals(&signalled);
   auto node = std::make_shared<rclcpp::Node>("plant_bridge");
   mobile_manipulator_plant_ros::BridgeConfig config;
   config.cell = node->declare_parameter<std::string>("cell", "");
@@ -24,7 +30,7 @@ int main(int argc, char ** argv)
     mobile_manipulator_plant_ros::SpinThread spin(node);
     RCLCPP_INFO(node->get_logger(), "plant_bridge: %s, seed %lu, real-time factor %.3f", config.cell.c_str(),
                 static_cast<unsigned long>(config.seed), config.real_time_factor);
-    bridge.run();
+    bridge.run(&signalled);
   } catch (const std::exception & e) {
     RCLCPP_FATAL(node->get_logger(), "plant_bridge: %s", e.what());
     status = 1;
