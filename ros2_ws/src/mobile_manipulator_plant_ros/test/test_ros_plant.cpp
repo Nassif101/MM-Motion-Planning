@@ -67,6 +67,10 @@ protected:
   void publish_state(double t, double x, double y, double yaw, const mmp::Vec6 & q)
   {
     clock_->publish(mpr::to_clock(t));
+    publish_odom_joints(t, x, y, yaw, q);
+  }
+  void publish_odom_joints(double t, double x, double y, double yaw, const mmp::Vec6 & q)
+  {
     mmp::PlantState s;
     s.t = t;
     s.base = {x, y, yaw};
@@ -120,9 +124,10 @@ TEST_F(RosPlantTest, StepPublishesTheCommandAndWaitsForSimTime)
     EXPECT_DOUBLE_EQ(last_cmd_->angular.z, -0.1);
   }
   clock_->publish(mpr::to_clock(11.03));
+  publish_odom_joints(11.04, 0.0, 0.0, 0.0, mmp::Vec6::Zero());  // the state at the step's end (20 ms grid)
   EXPECT_EQ(stepped.wait_for(2s), std::future_status::ready);
   stepped.get();
-  EXPECT_NEAR(plant_->true_state().t, 1.03, 1e-9);
+  EXPECT_NEAR(plant_->true_state().t, 1.04, 1e-9);  // the state's own time
 }
 
 TEST_F(RosPlantTest, StateFollowsOdomAndJointStates)
@@ -204,6 +209,102 @@ TEST_F(RosPlantTest, MoveBodyIsRefused)
 {
   make_plant();
   EXPECT_THROW(plant_->move_body("reserved/0", Eigen::Vector3d::Zero(), 0.0), std::logic_error);
+}
+
+// The review of Tasks 5-6, I1: a step ends with the state at its end, not with the clock alone (the bridge publishes
+// /clock before /odom and /joint_states of the same step).
+TEST_F(RosPlantTest, StepEndsWithTheStateAtItsEndNotTheClockAlone)
+{
+  make_plant();
+  reset_at(10.0, 0.0, 0.0, 0.0, mmp::Vec6::Zero());
+  auto stepped = std::async(std::launch::async, [&] { plant_->step(mmm::Control::Zero(), mmm::CycleOutput{}, 0.0, 0.02); });
+  clock_->publish(mpr::to_clock(10.03));
+  EXPECT_EQ(stepped.wait_for(300ms), std::future_status::timeout);  // the clock is there, the state at 10.02 is not
+  mmp::Vec6 q = mmp::Vec6::Constant(0.2);
+  publish_odom_joints(10.02, 1.5, 0.0, 0.0, q);
+  ASSERT_EQ(stepped.wait_for(2s), std::future_status::ready);
+  stepped.get();
+  EXPECT_DOUBLE_EQ(plant_->state()(0), 1.5);
+  EXPECT_DOUBLE_EQ(plant_->state()(3), 0.2);
+  EXPECT_NEAR(plant_->true_state().t, 0.02, 1e-9);
+}
+
+// The review of Tasks 5-6, C1: the movers' velocity comes from their samples' own stamps, not from the session's cycles
+// (/scenario/movers at 20 Hz, update_world at 50 Hz).
+TEST_F(RosPlantTest, MoverVelocityFollowsTheSamplesStamps)
+{
+  make_plant();
+  mmp::ScenarioSetup setup;
+  setup.movers.resize(1);
+  setup.movers[0].name = "w1";
+  setup.movers[0].size = {0.5, 0.5, 1.8};
+  reset_at(10.0, 0.0, 0.0, 0.0, mmp::Vec6::Zero(), setup);
+  mmm::World world;
+  movers_->publish(mpr::to_movers(10.0, {{"w1", 2.0, 0.0, 0.9}}));
+  ASSERT_TRUE(eventually([&] { return !plant_->mover_positions().empty(); }));
+  plant_->update_world(world, 0.0);
+  movers_->publish(mpr::to_movers(10.05, {{"w1", 2.04, 0.0, 0.9}}));  // 0.8 m/s
+  ASSERT_TRUE(eventually([&] { return std::abs(plant_->mover_positions().at(0).second.x() - 2.04) < 1e-9; }));
+  for (double t : {0.06, 0.08, 0.10}) {  // session cycles after the sample, none bringing a new one
+    plant_->update_world(world, t);
+    const auto states = world.mover_states(t);
+    ASSERT_EQ(states.size(), 1u);
+    EXPECT_NEAR(states[0].velocity.x(), 0.8, 1e-6) << "at " << t;
+  }
+}
+
+// The review of Tasks 5-6, M3: a scan's robot state (the self-filter's) is the one at its stamp.
+TEST_F(RosPlantTest, ScanTakesTheRobotStateAtItsStamp)
+{
+  make_plant();
+  tf2_ros::StaticTransformBroadcaster tf(node_);
+  geometry_msgs::msg::TransformStamped sensor;
+  sensor.header.frame_id = "map";
+  sensor.child_frame_id = "livox_frame";
+  sensor.transform.rotation.w = 1.0;
+  tf.sendTransform(sensor);
+  reset_at(5.0, 0.0, 0.0, 0.0, mmp::Vec6::Zero());
+  plant_->enable_lidar();
+  publish_odom_joints(5.10, 1.0, 0.0, 0.0, mmp::Vec6::Zero());
+  publish_odom_joints(5.12, 2.0, 0.0, 0.0, mmp::Vec6::Zero());
+  std::this_thread::sleep_for(200ms);
+  mmp::PlantScan scan;
+  scan.t_end = 5.10;
+  scan.rays = 2;
+  scan.points.push_back(Eigen::Vector3f(1.0F, 0.0F, 0.0F));
+  scan.ray.push_back(0);
+  lidar_->publish(mpr::to_point_cloud(scan));
+  std::optional<mmp::PlantScan> got;
+  ASSERT_TRUE(eventually([&] { return (got = plant_->scan()).has_value(); }));
+  EXPECT_DOUBLE_EQ(got->batches.at(0).robot.x, 1.0);  // not the latest (2.0)
+}
+
+// The review of Tasks 5-6, M10: malformed input is skipped, not read out of bounds or half-applied.
+TEST_F(RosPlantTest, MalformedInputIsSkipped)
+{
+  make_plant();
+  tf2_ros::StaticTransformBroadcaster tf(node_);
+  geometry_msgs::msg::TransformStamped sensor;
+  sensor.header.frame_id = "map";
+  sensor.child_frame_id = "livox_frame";
+  sensor.transform.rotation.w = 1.0;
+  tf.sendTransform(sensor);
+  mmp::ScenarioSetup setup;
+  setup.movers.resize(2);
+  setup.movers[0].name = "w1";
+  setup.movers[1].name = "w2";
+  reset_at(5.0, 0.0, 0.0, 0.0, mmp::Vec6::Zero(), setup);
+  plant_->enable_lidar();
+  mmp::PlantScan scan;
+  scan.t_end = 5.0;
+  scan.rays = 100;
+  auto cloud = mpr::to_point_cloud(scan);
+  cloud.data.resize(16 * 10);  // shorter than width x point_step
+  lidar_->publish(cloud);
+  movers_->publish(mpr::to_movers(5.0, {{"w1", 1.0, 1.0, 0.9}}));  // one mover where the scenario has two
+  std::this_thread::sleep_for(300ms);
+  EXPECT_FALSE(plant_->scan().has_value());
+  EXPECT_TRUE(plant_->mover_positions().empty());
 }
 
 int main(int argc, char ** argv)
