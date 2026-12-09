@@ -88,11 +88,35 @@ cannot know the cell is empty, so the refusal stands.
 The table under "What was considered" was measured with the base outline only. With the arm and the panel counted,
 "never nearer" holds for the straight back-off in two of the six runs as the robot perceives them.
 
-**Open, for the user.** A probe on seeds 5, 14 and 15: with the shoulder swung a further 0.10 to 0.20 rad away
-first, no part of the robot is nearer at any time than where it stood, and the 0.6 m back-off after it stays 0.15 m
-or more from both the worker and the cell. That is an arm motion beside a person and not part of the ruling. The
-choices: the straight back-off as built (two of six), the swing added before it, or no back-off (Phase 5C as
-merged). No review and no ensemble before that is ruled.
+A probe on seeds 5, 14 and 15: with the shoulder swung a further 0.10 to 0.20 rad away first, no part of the robot
+is nearer at any time than where it stood, and the 0.6 m back-off after it stays 0.15 m or more from both the worker
+and the cell. Put to the user as three choices (the straight back-off as built, the swing before it, no back-off).
+
+## The swing (the user's ruling 2026-12-09: "Try the swing then")
+
+- **B6. When.** A back-off is running (B1), the back-off's command is refused by the worker check or the 0.10 m
+  check (not by the stop check), and the base and the arm are at rest. Then the arm's first joint (the shoulder pan,
+  which turns the whole arm and the panel about the vertical) turns away, and the back-off goes on when its command
+  is allowed. The base stands while the arm swings; the arm stands while the base backs. If the back-off is refused
+  again further back, the arm may swing again within the same limit.
+- **B7. The motion.** At `workers.backoff_swing_radps` (0.2 rad/s), ramped at the joint's acceleration limit, to the
+  side on which the robot's distance to what refused the back-off grows (looked at 0.5 s, 0.1 rad, ahead; no side
+  grows it: no swing). At most `workers.backoff_swing_rad` (0.3 rad) per back-off; `0` switches the swing off (the
+  straight back-off alone).
+- **B8. Checks, every cycle, on the swing's command held for 0.5 s.** The back-off's own (B3): the robot's distance to
+  a worker as it knows them must not shrink, no nearer to anything else then closer than 0.10 m, the stop check
+  asked. And: the joint stays within its limits, and the panel comes no nearer to the base when it is then closer
+  than 0.10 m to it. Turning the first joint does not change the panel's distance to the arm's own links.
+- **B9. What ends it.** The back-off's command is allowed (the arm is stopped, then the base backs); or a check
+  refuses the swing, or its limit is reached, with the back-off still refused: the arm is stopped and the back-off
+  ends "refused" as before ("blocked" if the robot has not moved). The arm stays where the swing left it; when a
+  route is taken, B5 moves it as on any route.
+- **B10. Records.** The event `worker_backoff` gains `swung` (rad); the summary's `worker_policy` gains
+  `backoff_swing_rad`.
+
+Limit, recorded: the swing checks the panel against the base and everything against the world; the arm's other
+links against the base are not checked (B5 has no such row either). 0.3 rad of the first joint from a posture B5
+held is taken as safe for them.
 
 ## Done when
 
@@ -103,5 +127,6 @@ merged). No review and no ensemble before that is ruled.
 - Frame for frame equal to the closing runs at 3 seeds: the crossings, the stopped worker, the three hallway cells in
   both conditions, and the perceived controls. A cell that is not equal gets its 20 seeds.
 - With `backoff_m: 0`: equal to the closing runs. The given condition's reference logs EQUAL.
+- The six standstill seeds as a smoke before the review: how many the swing resolves, no contact, never nearer.
 
 One review before the runs. Merge and push on the user's word.
