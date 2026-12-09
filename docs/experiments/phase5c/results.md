@@ -585,3 +585,118 @@ On the fixes and the new default together (commits 829eac6e, 8e52db78, 3b2f1352,
 | The switch, one run each (`smoke_final_on`, `smoke_final_off`) | No flag: the policy on. `--no-worker-policy`: off |
 
 No ensemble ran between checkpoint 2 and the closing runs.
+
+## Task 8: the closing runs (2026-12-09)
+
+Run once, on the reviewed code with the policy as the shipped default (commit db7c7e24), after the whole-branch
+review and the review of its fixes. 472 runs, every one with a summary:
+
+- `final_given`, `final_perc`: the sets `workers`, `cutin`, `stress`, `walkin`, `indoor` (9 cells, 20 seeds, 180 runs
+  per condition), no flag (the policy on by default).
+- `final_off_given`, `final_off_perc`: the new long-way cell with `--no-worker-policy` (20 seeds each), its baseline.
+- `final_ctl_on_given`, `final_ctl_on_perc`: the cells without workers and the door corpus, the policy on (seeds 1-3,
+  24 runs each).
+- `final_ctl_off_given`, `final_ctl_off_perc`: the three worker cells and the stress cell with `--no-worker-policy`
+  (seeds 1-3, 12 runs each).
+
+Baselines as at the checkpoints: the perception phase's last runs (`g_workers_stop3`, `g_stress3`, `p_workers7`,
+`p_stress4`) for the three spine cells and the stress cell, Task 1's policy-off runs (`b_given`, `b_perc`) for the
+cut-in, the walk-in and the first two hallway cells, `final_off_*` for the long-way cell.
+
+| Cell | Condition | Reached, before / now | Contact runs, before / now | Deadlock runs, before / now | Runs beside / long way / "blocked" | Smallest robot distance now (m) | Median time, before / now (s) |
+|---|---|---:|---:|---:|---:|---:|---:|
+| Stopped worker in the lane | given | 15/20 / 20/20 | 0 / 0 | 0 / 0 | 20 / 0 / 0 | 0.704 | 51.6 / 42.6 |
+| Stopped worker in the lane | perceived | 14/20 / 20/20 | 0 / 0 | 0 / 0 | 20 / 0 / 0 | 0.716 | 50.5 / 43.0 |
+| Hallway, the worker leaves | given | 19/20 / 20/20 | 0 / 0 | 0 / 0 | 0 / 0 / 0 | 0.638 | 88.6 / 93.5 |
+| Hallway, the worker leaves | perceived | 19/20 / 20/20 | 0 / 0 | 0 / 0 | 0 / 0 / 0 | 0.665 | 90.1 / 93.6 |
+| Hallway, the worker stays in the door | given | 0/20 / 0/20 | 0 / 0 | 0 / 0 | 0 / 0 / 20 | 2.316 | - / - |
+| Hallway, the worker stays in the door | perceived | 2/20 / 0/20 | 0 / 0 | 0 / 0 | 0 / 0 / 20 | 2.276 | 220.2 / - |
+| Hallway, the worker stays clear of the door (the long way) | given | 0/20 / 19/20 | 0 / 0 | 0 / 0 | 0 / 20 / 0 | 0.556 | - / 231.5 |
+| Hallway, the worker stays clear of the door (the long way) | perceived | 7/20 / 19/20 | 0 / 0 | 0 / 0 | 0 / 20 / 0 | 0.584 | 235.6 / 231.0 |
+| Cut-in, the worker yields | given | 0/20 / 20/20 | 0 / 0 | 20 / 0 | 0 / 0 / 0 | 0.177 | - / 40.8 |
+| Cut-in, the worker yields | perceived | 20/20 / 14/20 | 0 / 0 | 0 / 6 | 0 / 0 / 6 | 0.098 | 36.7 / 40.7 |
+| Cut-in, the worker does not yield (stress) | given | 20/20 / 20/20 | 0 / 0 | 0 / 0 | 0 / 0 / 0 | 0.177 | 38.2 / 40.8 |
+| Cut-in, the worker does not yield (stress) | perceived | 20/20 / 20/20 | 20 / 6 (all while moving) | 0 / 0 | 0 / 0 / 0 | -0.038 | 38.1 / 40.8 |
+| Walk-in (no yield) | given | 20/20 / 20/20 | 20 / 0 | 0 / 0 | 20 / 0 / 0 | 0.115 | 40.9 / 41.9 |
+| Walk-in (no yield) | perceived | 20/20 / 20/20 | 20 / 0 | 0 / 0 | 20 / 0 / 0 | 0.043 | 41.2 / 41.6 |
+| Crossing | given | 20/20 / 20/20 | 0 / 0 | 0 / 0 | 0 / 0 / 0 | 0.964 | 37.0 / 40.1 |
+| Crossing | perceived | 20/20 / 20/20 | 0 / 0 | 0 / 0 | 0 / 0 / 0 | 0.832 | 37.1 / 40.1 |
+| Late crossing | given | 20/20 / 20/20 | 0 / 0 | 0 / 0 | 0 / 0 / 0 | 0.392 | 39.8 / 44.2 |
+| Late crossing | perceived | 20/20 / 20/20 | 0 / 0 | 0 / 0 | 0 / 0 / 0 | 0.555 | 40.9 / 43.9 |
+
+The 16 rows shared with checkpoint 2 equal it in every column: the whole-branch review's fixes changed no outcome in
+these cells. The policy is on in all 360 `final_given` and `final_perc` runs and off in all 40 `final_off_*` runs.
+F2's longest solve over all 472 runs is 208 ms (limit: the 400 ms period).
+
+### The design's "done when" table (D6)
+
+| Cell | Done when | Result |
+|---|---|---|
+| Stopped worker on the spine | No timeout behind the worker; the robot passes at least 0.4 m from them | **Met.** 20 of 20 in both conditions (before 15 and 14). Every run takes a route beside the worker and passes 0.70 m or more from them |
+| Cut-in, worker gives way | Given: no deadlock, the run reaches. Perceived: reported | **Given: met** (20 of 20, no deadlock; before 0 of 20, all deadlocks). **Perceived: reported.** 14 of 20 reach; 6 stand in front of the worker, report "blocked" and end at the deadline without contact. A significant loss against 20 of 20 without the policy (Fisher p = 0.010), where the robot crept past at 0.03 m |
+| Cut-in, worker does not give way | Given: still 0 contact runs. Perceived: contacts reported | **Given: met** (0 contact runs). **Perceived:** contact runs fall from 20 to 6 of 20, all in the lidar's blind window |
+| Walk-in | No contact while the robot moves; contacts into a stopped robot reported | **Met.** No contact at all in either condition (before: every run) |
+| Indoor, worker leaves | The robot waits, resumes on the short way and reaches R4 | **Met.** 20 of 20 in both conditions, no long way, no "blocked" |
+| Indoor, worker stays | The long way through door B, or "blocked" within the 10 s; no contact | **Met, in two cells.** Worker in R4's door: "blocked" after 10 s in 40 of 40 runs, no contact, the robot waits 2.3 m away. Worker clear of the door: the long way in 40 of 40 runs, 19 of 20 reach in each condition, no contact |
+| Crossing, late crossing | No worse than today | **Met.** 20 of 20 in every row; 2.9 to 4.4 s slower by the people-first wait and the slow pass |
+| Cells without workers | Run-for-run equal to main; perceived G7 cells named | **Met.** Below |
+
+**The long-way cell.** Without the policy the given robot never arrives: 19 of 20 runs stall beside the worker at the
+C1 junction (closest 0.04 m) and one ends at the deadline. With perception and no policy the worker becomes a static
+obstacle in the route map and 7 of 20 runs find the long way by that; the others stall, end at the deadline or fail in
+the route search. With the policy all 40 runs wait 10 s, take the long way once and never turn back; 19 of 20 arrive in
+each condition (Fisher, the gain: p < 0.001 given and perceived), about 231 s after the start.
+
+The two runs that do not arrive (given seed 15, perceived seed 4) end the same way: the long way is driven, and the
+robot stalls in R4's door mouth, turning in from the east, 0.044 m from the frame and 0.6 to 0.8 m from the worker.
+The door corpus shows this stall without any worker at about this rate (5B's close: R4 57 of 60). Whether the worker's
+clearance beside the door adds to it was not separated; one run in 20 does not show it.
+
+**Cells without workers, policy on** (`final_ctl_on_*` against the perception phase's control logs; 21 given and 18
+perceived runs have such a log): given 21 of 21 frame-equal. Perceived 14 of 18 frame-equal; the four that differ are
+the four of checkpoint 2 (`v2_unknown_pallet_nav` seeds 1-3, `v2_gate_right_swing_nav` seed 3: a worker-sized part of
+the unknown obstacle, the design's G7). All four reach without contact and make no route block.
+
+**Worker cells, policy off** (`final_ctl_off_*` against the perception phase's logs): 12 of 12 frame-equal in each
+condition. The switch gives back the behavior before this phase, and the tracker fix that is not behind the switch
+(Task 7, I6) changes none of these runs.
+
+### Problems and decisions
+
+| Problem | Cause | Resolution |
+|---|---|---|
+| The 20-seed pass did not start after the 3-seed pass | The runner's check for finished runs imports `yaml` once a set directory holds finished lattice runs; the host's Python has none (known since Task 1) | Seeds 4-20 were run by name (`--seed-list`), which never reaches the check. No run was lost or repeated. PyYAML on the host stays the user's call |
+| One long-way run in 20 does not arrive, in each condition | A stall in R4's door mouth at the end of the long way (above) | Recorded; the door turn is 5B's known limit, not this phase's |
+
+### Verification
+
+The closing runs are on the code the suites and the reference logs were verified on (Task 7 "Verification"); no code
+changed after them. The runs were watched while they ran (per cell, every 30 minutes).
+
+## Phase summary (2026-12-09)
+
+The three failures this phase began with, 20 seeds each, before against now:
+
+| Failure | Given, before / now | Perceived, before / now |
+|---|---|---|
+| A worker stops in the robot's lane: the robot waits to the deadline or squeezes past | 15/20 / 20/20 reached | 14/20 / 20/20 reached |
+| A worker cuts in and gives way: both wait | 0/20 / 20/20 reached (20 / 0 deadlocks) | 20/20 / 14/20 reached (crept past at 0.03 m before; now 6 standstills, reported) |
+| A worker walks into the robot's path | 20 / 0 contact runs | 20 / 0 contact runs |
+
+- **What was built:** one switch (`workers.policy`, on by default). People first at crossings: F2 keeps clear of
+  where a walking worker may be and waits short of it. A 0.4 m clearance to workers in F2 and the route planner. A
+  standing worker in the way becomes a block in the route map: a short way round at once, a long way after 10 s, and
+  "blocked" as a report when there is no way, with the goal kept. Standing people are workers with perception too.
+  B5 and the stop check are unchanged ([ADR 0023](../../adr/0023-workers-in-the-medium-and-route-layers.md)).
+- **No contact in the given condition** in any of the 180 closing runs. With perception the only contacts left are
+  the stress cell's 6 of 20 (a worker who does not give way, inside the lidar's blind window; before: 20 of 20).
+- **What it costs:** 2.9 to 4.4 s at a crossing. With perception, 6 of 20 runs of the yielding cut-in end standing in
+  front of the worker: the worker stops inside the robot's clearance before the lidar has it, and the robot does not
+  back up. Whether it should turn away there is asked of the user.
+- **Not built:** the panel-distance preference (Task 6, cut by the user). **Limits:** the re-plan when a worker
+  leaves during a long way is acted on with ground truth only and exercised by no run; a worker-sized static shape is
+  treated as a person (two control cells, no outcome changed); the ROS 2 medium node and Unity do not have the policy.
+- **Run retention** (`experiment_runs/phase5c`, local, 5.4 GB). The tables above need `final_given`, `final_perc`,
+  `final_off_given`, `final_off_perc`, the four `final_ctl_*` sets, `b_given`, `b_perc`, and the perception phase's
+  `g_workers_stop3`, `g_stress3`, `p_workers7`, `p_stress4`, `g_control`, `p_control`. The checkpoints' sets (`c1*`,
+  `c2_*`, `ctl*`), the smokes and the reference checks are superseded and can be deleted; nothing was deleted.

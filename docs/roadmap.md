@@ -726,6 +726,13 @@ thesis statistics, not as products. Campaign A showed the 3D clearance shortfall
      0.4 m clearance the panel already stays 0.83 m or more from a crossing worker, and the close cases are the
      too-late ones, where a pose preference cannot act. Future work; contribution 3 of the thesis introduction is
      reworded to what is built.
+   - **Built (Phase 5C, 2026-12-07 to 2026-12-09; [ADR 0023](adr/0023-workers-in-the-medium-and-route-layers.md),
+     [results](experiments/phase5c/results.md)).** One switch (`workers.policy`, on by default): people first at
+     crossings (F2 keeps clear of where a walking worker may be, and waits short of it), a 0.4 m clearance to workers
+     in F2 and the route planner, a standing worker in the way as a block in the route map (a short way round at once,
+     a long way after 10 s, "blocked" as a report with the goal kept), no backing up, and standing people as workers
+     with perception too. B5 and the stop check are unchanged. Open: a worker who stops inside the robot's clearance
+     leaves it standing (the perceived yielding cut-in, 6 of 20); conditional triggers were not part of this phase.
 6. **Perception:** lidar to a local distance field (ESDF or voxel map) in C++ inside the framework, feeding B5's
    whole-body collision rows (base, arm, panel) and the medium layer's persistent part, in the **known world plus
    perceived obstacles** (the known boxes stay the map; perception adds what it does not know); a 3D safety check beside
@@ -1585,6 +1592,10 @@ like-for-like numbers; the entries stay as the record of what changed.
 | 2026-12-06 | Perception Task 8 (D1-D3): F2 places movers where they are when the robot arrives at the nominal speed; F2's passage logic sees the static geometry only; movers are predicted at most 2 s ahead, then held | every run with movers (the given worker cells: the stopping worker 12/20 -> 15/20, 0 contacts); runs without movers and the reference logs byte for byte unchanged | provisional |
 | 2026-12-04 | Perception Task 6b step 3a (29e12b73): the robot model's self-contact pairs (the panel and the arm links against the arm and the base, in robot.xml and robot_wheels.xml) | every plant run: a self-contact now collides and counts in plant_contacts and plant_substep_contacts (none in the recorded runs: the smallest self clearance 4.9 cm); added after the whole-branch review's I7 | provisional |
 | 2026-12-04/05 | Perception Task 6b steps 1b-1e (d65b6f50, a485a155, cff3c27d): the route search's refusal retries spare the start's marks (Leg::retry), the adoption connector is checked directly within 1 mm, the blocked connectors capped | lattice runs with a refusal retry or a connector, given and perceived; the reference logs EQUAL; added after the whole-branch review's I7 | provisional |
+| 2026-12-09 | Phase 5C ([ADR 0023](adr/0023-workers-in-the-medium-and-route-layers.md)): the worker policy is the shipped default (`workers.policy: true` in `medium.yaml`, `medium_5hz.yaml`, `medium_4joint.yaml`; `plant_campaign --no-worker-policy` for a run without it). With it F2's planning world holds reserved boxes for workers (a walking worker's strips, 0.4 m around every worker), the stepper holds for workers, and the route map has a layer of standing workers' blocks | every plant run with movers after it against the perception phase and earlier (the stopped worker 15/20 -> 20/20 given, 14/20 -> 20/20 perceived; the yielding cut-in 0/20 -> 20/20 given, 20/20 -> 14/20 perceived; crossings 2.9-4.4 s slower). Given runs without movers and every run with `--no-worker-policy`: frame-equal, the reference logs EQUAL. Perceived runs with a worker-sized unknown static shape can differ (`v2_unknown_pallet_nav`, `v2_gate_right_swing_nav`: 4 of 18 control runs, all reached) | provisional |
+| 2026-12-09 | Phase 5C: a goal can report "blocked" (`GoalEventKind::Blocked`, the summary's `worker_policy`): a report, not an end; the goal keeps its state and deadline. A wait for a worker is not a stall | runs in which a worker stays in the way now end at the goal's deadline (`timeout`) with a "blocked" report where they ended `failed` (stalled) before; counts of stalls and timeouts in worker cells are not comparable across the change | provisional |
+| 2026-12-09 | Phase 5C: scenario movers can pause at their ends (the dwell) and yield or not (`--movers-no-yield`); new cells `v2_worker_cuts_in_nav` (yielding), `v2_worker_walks_in_nav`, `v2_worker_hallway_leaves_nav`, `v2_worker_hallway_stays_nav`, `v2_worker_hallway_detour_nav`; the summary's `worker_stats` (contacts while the robot moved or stood, distances) | new cells have no earlier runs: their baselines are this phase's policy-off sets (`b_given`, `b_perc`, `final_off_*`); the existing scenarios are unchanged (28 scenarios in site V2) | provisional |
+| 2026-12-08 | Phase 5C whole-branch review: the tracker keeps a worker known standing as a worker when they step aside and are seen partly (829eac6e); not behind the policy switch. Cycles held for a worker are no longer counted as stop-check refusals (8e52db78) | perceived runs with a standing worker, also with the policy off (the 12 policy-off control runs of the closing set: frame-equal); stop-check refusal and ghost-hold counts in worker cells against checkpoint 2 and earlier | provisional |
 
 # 11. Decision/benchmark log template
 
@@ -1863,6 +1874,49 @@ Trade-offs / regressions: a same-goal route update no longer solves every seed a
 Keep old variant as baseline? the representation and backend options remain in `medium.yaml` and `medium_bench`.
 Follow-up: Task 12 (closed loop): motion quality for both arm masks; Phase 6: tilted openings, contact points.
 References: [phase5a.md](experiments/medium-horizon/phase5a.md) "Open-loop bench, solver and seeds".
+
+## 2026-12-09 - Phase 5C: workers in the robot's way (people first, a clearance, a way round, "blocked")
+
+Phase: 5C (design 2026-12-07, plan Tasks 1-8; Task 6 cut)
+Component: `mobile_manipulator_medium` (`workers.hpp`: reservations; the stepper's holds in `closed_loop.cpp`),
+`mobile_manipulator_campaign` (`WorkerPolicy`, `BlockedReport`, the session's worker layer and re-plans,
+`GoalEventKind::Blocked`), `mobile_manipulator_perception` (standing workers from the tracker),
+`mobile_manipulator_navigation` (five cells, the dwell), `tools/plant/phase5c_stats.py`; records:
+[ADR 0023](adr/0023-workers-in-the-medium-and-route-layers.md), roadmap step 5
+Problem / hypothesis: after the perception phase three behaviours around workers failed in both conditions: a worker
+stopped in the lane (the robot waited to the deadline in 5 and 6 of 20 runs), a worker who cut in and gave way (both
+waited: 20 of 20 deadlocks, given), a worker walking into the robot's path (a contact in every run). The planners
+treated a worker as a moving box; the route planner did not know workers; B5 drives on at the end of a medium plan.
+Variants considered: the behaviour in B5's rows (rejected: B5 is frozen and its horizon is 2 s) or in F2 and the route
+layer (chosen); the robot first when it would be across first, or people first (chosen, the user); push past, back up,
+or wait then another forward route then "blocked" (chosen); standing people with perception as obstacles or as workers
+(chosen); a panel-distance preference (designed, cut by the user at checkpoint 2).
+Decision: one switch, `workers.policy`, on by default since the closing runs. People first with reserved strips in
+F2's planning world; 0.4 m clearance in F2 and the route planner only; stops for workers as holds in the stepper; a
+standing worker in the way as a route-map block with the ladder short way / long way after 10 s / "blocked"; no
+backing up. The whole-branch review (4 Critical, 7 Important as labelled; re-graded by effect) was fixed before the
+closing runs; a third indoor cell was added because the worker of the "stays" cell also closes R4's door.
+Reason: the closing runs (20 seeds, both conditions): the stopped worker 15/20 -> 20/20 given and 14/20 -> 20/20
+perceived, passed at 0.70 m or more; the yielding cut-in 0/20 -> 20/20 given; the walk-in 20 -> 0 contact runs in both
+conditions; no contact in the given condition in 180 runs; the stress cut-in's perceived contact runs 20 -> 6 of 20; a
+worker who stays: "blocked" in 40 of 40 runs where no way exists, the long way in 40 of 40 where one does (19 of 20
+arrive in each condition; without the policy 0 and 7 of 20).
+Benchmark scenario(s): `final_given`, `final_perc` (sets workers, cutin, stress, walkin, indoor), `final_off_*` (the
+long-way cell, policy off), `final_ctl_*` (controls); baselines `b_given`, `b_perc` and the perception phase's
+`g_workers_stop3`, `g_stress3`, `p_workers7`, `p_stress4`.
+Metrics before / after: see Reason; results.md "Task 8" and "Phase summary".
+Trade-offs / regressions: a crossing takes 2.9 to 4.4 s longer. With perception the yielding cut-in falls from 20 to
+14 of 20 (Fisher p = 0.010): the worker stops inside the robot's clearance before the lidar has them, the robot does
+not back up and reports "blocked" (before it crept past at 0.03 m). A worker-sized part of an unknown obstacle is
+treated as a person (4 of 18 perceived control runs differ, all reach). The re-plan when a worker leaves during a long
+way is acted on with ground truth only (a perceived standing worker's track wanders while half hidden) and no run
+exercises it. One long-way run in 20 stalls in R4's door mouth in each condition (the door turn, 5B's limit).
+Keep old variant as baseline? yes: `--no-worker-policy` (frame-equal to the perception phase in 24 of 24 control
+runs); the given condition's reference logs EQUAL with the policy on.
+Follow-up: the user's ruling on whether the robot should turn away from a worker inside its clearance; the ROS 2
+medium node and Unity do not have the policy; the panel-distance preference and conditional triggers are future work;
+contribution 3 of the thesis introduction is reworded to what is built (the author). The merge on the user's word.
+References: [Phase 5C results](experiments/phase5c/results.md) "Task 8", "Phase summary"; ADR 0023.
 
 ## 2026-12-07 - Perception Task 10 (checkpoint 4): map error, the panel's shadow, timing; the phase's summary
 
