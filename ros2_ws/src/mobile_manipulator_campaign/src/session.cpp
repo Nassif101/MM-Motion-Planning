@@ -382,7 +382,9 @@ bool Session::start_backoff()
 void Session::end_backoff(const std::string & why)
 {
   const double travelled = (plant_->state().head<2>() - backoff_->from).norm();
-  event("worker_backoff", {{"m", travelled}, {"why", why}, {"by", stepper_ ? stepper_->backoff_refusal() : ""}});
+  const double swung = stepper_ ? stepper_->backoff_swung() : 0.0;  // B10: the arm's swing before or between the backing
+  worker_backoff_swing_rad_ += swung;
+  event("worker_backoff", {{"m", travelled}, {"swung", swung}, {"why", why}, {"by", stepper_ ? stepper_->backoff_refusal() : ""}});
   backoff_.reset();
   last_backoff_at_ = plant_->state().head<2>();
   worker_search_retry_at_ = -std::numeric_limits<double>::infinity();  // B4: the route is searched again at once
@@ -732,7 +734,7 @@ void Session::reset(const std::string & scenario, const std::string & bag, std::
   worker_block_count_ = worker_replans_ = worker_passes_beside_ = worker_detours_ = worker_blocked_events_ = worker_no_route_ = 0;
   worker_resumes_ = 0;
   worker_backoffs_ = 0;
-  worker_backoff_m_ = 0.0;
+  worker_backoff_m_ = worker_backoff_swing_rad_ = 0.0;
   backoff_.reset();
   last_backoff_at_.reset();
   backoff_report_owed_ = backoff_replan_pending_ = false;
@@ -1285,7 +1287,8 @@ bool Session::execute_cycle(bool holding)
   if (worker_policy_) plan_for_workers(time(), *stepper_);  // phase 5C Tasks 4, 5: tracking and holding alike
   // the back-off amendment (B2): while a back-off runs, its step in place of the hold's or B5's
   const bool backing = backoff_.has_value();
-  const bool stepped = backing ? stepper_->step_backing_off(case_.bench->config().workers.backoff_speed_mps)
+  const mmd::WorkerConfig & backoff = case_.bench->config().workers;
+  const bool stepped = backing ? stepper_->step_backing_off(backoff.backoff_speed_mps, backoff.backoff_swing_radps, backoff.backoff_swing_rad)
                                : holding ? stepper_->step_holding() : stepper_->step();
   const double executed = now_s() - wall0;
   wall_s_ += executed;
@@ -2538,7 +2541,7 @@ json Session::summary() const
                           {"no_route", worker_no_route_}, {"blocked_events", worker_blocked_events_},
                           {"resumes", worker_resumes_},  // re-plans because a long way's blocks lifted
                           // the back-off amendment: back-offs from a worker inside the clearance, and their length
-                          {"backoffs", worker_backoffs_}, {"backoff_m", worker_backoff_m_},
+                          {"backoffs", worker_backoffs_}, {"backoff_m", worker_backoff_m_}, {"backoff_swing_rad", worker_backoff_swing_rad_},
                           {"first_block_s", finite_or_null(first_block_s_)},
                           {"first_blocked_s", finite_or_null(first_blocked_s_)},
                           {"first_detour_s", finite_or_null(first_detour_s_)}};

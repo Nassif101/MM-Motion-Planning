@@ -188,6 +188,9 @@ struct CycleOutput
   // velocities (u). Braking, failed and goal plans hold the arm (zero joint velocities); a holding
   // plan follows the arm's braking hold (from the joint velocities sent last to zero).
   Plan plan;
+  // A hold whose arm part is `plan`, to be sent to the arm as a tracking cycle's plan is (the back-off's swing,
+  // ClosedLoopStepper::step_backing_off). B5 never sets it: its holds carry a plan and send the arm's braking hold.
+  bool stream_arm_plan = false;
   CycleTiming timing;
   CollisionStats collision;
   int iterations = 0;

@@ -550,6 +550,7 @@ private:
        worker_blocked_events_ = 0, worker_no_route_ = 0, worker_resumes_ = 0;
   long worker_backoffs_ = 0;       // the back-off amendment: back-offs that moved the robot
   double worker_backoff_m_ = 0.0;  // and how far in all
+  double worker_backoff_swing_rad_ = 0.0;  // B10: and how far the arm's first joint was turned for them in all
   // The back-off amendment (docs/superpowers/specs/2026-12-09-phase5c-back-off-amendment.md): after the wait a robot
   // without the room to turn beside a worker's block backs straight off until it has it (the route search can start).
   struct Backoff

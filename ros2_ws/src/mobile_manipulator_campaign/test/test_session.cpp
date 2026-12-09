@@ -2397,14 +2397,14 @@ namespace
 {
 // The cut-in through the lidar with a worker who gives way, seed 13 (one of the closing runs' six standstills): the
 // worker stops 0.10 m off the robot's front corner before the lidar has it, and its block covers the robot's footprint.
-WorkerRun perceived_cut_in(const std::string & medium_config)
+WorkerRun perceived_cut_in(const std::string & medium_config, int seed = 13)
 {
   auto c = worker_cell(true);
   c.lidar = true;
   c.perception = mmc::PerceptionCondition::Perceived;
   c.medium_config = medium_config;
   mmc::Session s(c);
-  s.reset("v2_worker_cuts_in_nav", "", std::nullopt, 13);
+  s.reset("v2_worker_cuts_in_nav", "", std::nullopt, seed);
   WorkerRun r;
   run_until(s, 100.0, r.events);
   r.summary = s.summary();
@@ -2429,6 +2429,41 @@ TEST(Session, AWorkerWhoStopsInsideTheClearanceIsBackedAwayFrom)
   EXPECT_EQ(r.summary.at("plant_contacts").get<long>(), 0);
   EXPECT_EQ(r.summary.at("plant_substep_contacts").get<long>(), 0);
   EXPECT_GE(r.summary.at("worker_stats").front().at("min_robot_m").get<double>(), 0.09);
+}
+
+TEST(Session, APanelInTheWayOfTheBackOffIsSwungAwayFirst)
+{
+  // B6-B10, seed 5 (one of the four standstills the straight back-off does not resolve: the arm holds the panel askew
+  // beside the worker, and backing straight would take it past a lidar cell of theirs at 0.06 m). The arm's first
+  // joint turns the panel away, the robot backs off, goes round the worker and reaches. No contact, never nearer to
+  // the worker than it stood, the swing within its limit and on record
+  const WorkerRun r = perceived_cut_in("", 5);
+  const json & p = r.summary.at("worker_policy");
+  EXPECT_EQ(p.at("backoffs").get<long>(), 1) << p.dump();
+  EXPECT_GT(p.at("backoff_swing_rad").get<double>(), 0.02) << p.dump();
+  EXPECT_LE(p.at("backoff_swing_rad").get<double>(), 0.3 + 1e-6) << p.dump();
+  EXPECT_LE(p.at("backoff_m").get<double>(), 0.6 + 0.02) << p.dump();
+  ASSERT_EQ(r.count("worker_backoff"), 1);
+  for (const json & e : r.events)
+    if (e.value("event", "") == "worker_backoff") EXPECT_NEAR(e.at("swung").get<double>(), p.at("backoff_swing_rad").get<double>(), 1e-9);
+  EXPECT_EQ(r.count("goal_reached"), 1) << (r.events.empty() ? std::string("no event") : r.events.back().dump());
+  EXPECT_EQ(r.count("blocked"), 0);
+  EXPECT_EQ(r.summary.at("plant_contacts").get<long>(), 0);
+  EXPECT_EQ(r.summary.at("plant_substep_contacts").get<long>(), 0);
+  EXPECT_GE(r.summary.at("worker_stats").front().at("min_robot_m").get<double>(), 0.09);
+}
+
+TEST(Session, WithoutTheSwingThePanelInTheWayLeavesTheRobotStanding)
+{
+  // backoff_swing_rad: 0 is the straight back-off alone: on seed 5 it is refused before the robot moves, "blocked"
+  const WorkerRun r = perceived_cut_in(medium_config_with("swing_off.yaml", "\n  backoff_swing_rad: 0.3", "\n  backoff_swing_rad: 0.0"), 5);
+  const json & p = r.summary.at("worker_policy");
+  EXPECT_EQ(p.at("backoffs").get<long>(), 0) << p.dump();
+  EXPECT_DOUBLE_EQ(p.at("backoff_swing_rad").get<double>(), 0.0);
+  EXPECT_EQ(r.count("worker_backoff"), 1);
+  EXPECT_EQ(r.count("blocked"), 1);
+  EXPECT_EQ(r.count("goal_reached"), 0);
+  EXPECT_EQ(r.summary.at("plant_contacts").get<long>(), 0);
 }
 
 TEST(Session, WithoutTheBackOffTheRobotStandsInsideTheClearance)

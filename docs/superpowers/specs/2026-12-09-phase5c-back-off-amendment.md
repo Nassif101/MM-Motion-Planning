@@ -43,10 +43,12 @@ forward-only, and nothing else reverses.
   hold. It ends when the robot has that room to turn beside every worker block, or after `workers.backoff_m`, or
   when a check refuses the next command. `backoff_m: 0` switches it off (Phase 5C as merged).
 - **B3. Checks, every cycle, before the command is sent.** The command is looked at as held for 0.5 s.
-  - *No nearer to a worker.* The worker as the robot knows them is the box their reserved box was grown from (their
-    own box, or a walking worker's strip) together with everything that stands in the reserved box (with the lidar:
-    their cells). Within the reserved box's reach, the robot's distance to that, the least over all its parts, the
-    arm and the panel included, must not shrink.
+  - *No nearer to a worker than the robot stood.* The worker as the robot knows them is the box their reserved box
+    was grown from (their own box, or a walking worker's strip) together with everything that stands in the
+    reserved box (with the lidar: their cells). Within the reserved box's reach, the robot's distance to that, the
+    least over all its parts, the arm and the panel included, must not fall below what it was when the back-off
+    began. (Built first as "must not shrink at any time"; with the swing the rule is the standing distance: the
+    swing gains room, and the backing may use part of it.)
   - *No nearer to anything else* that is then closer than 0.10 m.
   - The stop check, when it is on, is asked as for every command.
 
@@ -102,7 +104,10 @@ and the cell. Put to the user as three choices (the straight back-off as built, 
 - **B7. The motion.** At `workers.backoff_swing_radps` (0.2 rad/s), ramped at the joint's acceleration limit, to the
   side on which the robot's distance to what refused the back-off grows (looked at 0.5 s, 0.1 rad, ahead; no side
   grows it: no swing). At most `workers.backoff_swing_rad` (0.3 rad) per back-off; `0` switches the swing off (the
-  straight back-off alone).
+  straight back-off alone). The arm follows a streamed joint trajectory and nothing else (the realistic plant, as
+  the real controller): each swing cycle is a hold marked to stream a short arm plan (`CycleOutput::stream_arm_plan`),
+  half the look long, the stream's braking tail being the other half; the cycle after the swing is a plain hold,
+  the arm's checked braking stop. (The first build sent joint velocities: the arm never moved.)
 - **B8. Checks, every cycle, on the swing's command held for 0.5 s.** The back-off's own (B3): the robot's distance to
   a worker as it knows them must not shrink, no nearer to anything else then closer than 0.10 m, the stop check
   asked. And: the joint stays within its limits, and the panel comes no nearer to the base when it is then closer
@@ -117,6 +122,22 @@ and the cell. Put to the user as three choices (the straight back-off as built, 
 Limit, recorded: the swing checks the panel against the base and everything against the world; the arm's other
 links against the base are not checked (B5 has no such row either). 0.3 rad of the first joint from a posture B5
 held is taken as safe for them.
+
+### The six standstills with the swing (smoke, 2026-12-09)
+
+| Seed | Swing | Back-off | Outcome |
+|---|---|---|---|
+| 13 | none | 0.53 m | reached |
+| 20 | none | 0.56 m | reached |
+| 14 | 0.024 rad | 0.54 m | reached |
+| 4 | 0.030 rad | 0.53 m | reached |
+| 15 | 0.048 rad | 0.51 m | reached |
+| 5 | 0.080 rad | 0.53 m | reached |
+
+Six of six reach the goal, each with one back-off and no "blocked". No contact. In every run the smallest true
+distance to the worker over the whole run equals the standing run's (0.098 to 0.100 m): neither the swing, the
+back-off nor the pass round the worker brought the robot nearer than it stood. The smallest self-distance is 0.151 m
+or more (standing runs: 0.152 to 0.153 m). The swings are 1.4 to 4.6 degrees of the first joint.
 
 ## Done when
 

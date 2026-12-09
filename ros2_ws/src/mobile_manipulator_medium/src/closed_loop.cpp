@@ -322,7 +322,7 @@ bool ClosedLoopStepper::step()
   // (the whole-branch review's I5): such a command is never sent, so the guard is not asked about it (its refusal
   // would be counted and ask for a re-plan); the hold is shown to the hold observer, as the goal manager's holds are.
   bool allowed = true;
-  backing_off_ = false;
+  backing_off_ = backoff_begun_ = false;
   last_worker_hold_ = worker_hold(t, out.command);
   if (last_worker_hold_) {
     allowed = false;
@@ -428,7 +428,7 @@ bool ClosedLoopStepper::step_holding()
   plant_.update_world(world_, t);  // the movers, and the world the realistic arm path checks its hold against
   clear_cycle_diagnostics();
   last_worker_hold_ = false;
-  backing_off_ = false;
+  backing_off_ = backoff_begun_ = false;
   // Task 7 review I2: as in step(), the previous interval's arm part becomes the velocity the plant actually streamed
   // (the realistic arm path sends its own checked stop), before this tick appends it to B5's delay history
   if (const auto v = plant_.previous_arm_velocity()) {
@@ -448,12 +448,14 @@ bool ClosedLoopStepper::step_holding()
   return true;
 }
 
-bool ClosedLoopStepper::step_backing_off(double speed_mps)
+bool ClosedLoopStepper::step_backing_off(double speed_mps, double swing_radps, double swing_max_rad)
 {
-  // The back-off amendment (B2, B3). A hold's tick with the base's part replaced: from rest straight back, ramped at
-  // the envelope's acceleration to speed_mps; a base still moving forward or turning is braked first (the hold's own
-  // braking). The arm's part is the hold's (its checked stop, then rest).
+  // The back-off amendment (B2, B3, B6-B9). A hold's tick with one part replaced: the base straight back from rest,
+  // ramped at the envelope's acceleration to speed_mps, or the arm's first joint turned (the swing), never both. A
+  // base still moving forward or turning is braked first (the hold's own braking). The arm's part is otherwise the
+  // hold's (its checked stop, then rest).
   constexpr double kLookS = 0.5, kCloserM = 1e-3, kNearM = 0.10;
+  constexpr double kArmReachM = 1.3;  // no part of the arm is farther from the first joint's axis: a swing's travel
   const double t = time();
   plant_.update_world(world_, t);
   clear_cycle_diagnostics();
@@ -465,30 +467,26 @@ bool ClosedLoopStepper::step_backing_off(double speed_mps)
   }
   const mmm::Limits & l = medium_.problem().limits();
   const Eigen::Vector2d base_before = last_command_.head<2>();
-  mmm::CycleOutput out = holding_output(mmm::CycleStatus::Holding, last_model_);
-  const mmm::CycleOutput hold = out;
-  const bool at_rest = base_before(0) <= 0.0 && base_before(1) == 0.0;
-  bool back = speed_mps > 0.0 && at_rest;
-  backoff_refusal_ = back ? "" : "moving";
-  if (back) {
-    out.command(0) = std::max(-speed_mps, base_before(0) - l.accel * dt_);
-    out.command(1) = 0.0;
-    // B3: the command held for kLookS (at the speed it ramps to: the look does not grow with the ramp)
-    const mmm::State & x = plant_.state();
-    mmm::State ahead = x;
-    ahead(0) -= speed_mps * std::cos(x(2)) * kLookS;
-    ahead(1) -= speed_mps * std::sin(x(2)) * kLookS;
-    const std::vector<mmm::ObstacleBox> obstacles = world_.at(0.0, t);
+  const mmm::CycleOutput hold = holding_output(mmm::CycleStatus::Holding, last_model_);
+  mmm::CycleOutput out = hold;
+  const mmm::State & x = plant_.state();
+  const std::vector<mmm::ObstacleBox> obstacles = world_.at(0.0, t);
+  const bool first_tick = !backoff_begun_;  // of this back-off (the ticks since the last step or hold): where the robot stood
+  backoff_begun_ = true;
+
+  // B3, B8: may a command that takes the robot from x to `then` within kLookS (no part moving farther than travel_m)
+  // be sent? "" when it may; else the check and the pair, and in `what` the boxes it is about.
+  const auto refusal = [&](const mmm::State & then, double travel_m, std::vector<mmm::ObstacleBox> * what) -> std::string {
     if (worker_inputs_) {
-      // No nearer to any worker. The worker as the robot knows them: the box their reserved box was grown from (their
-      // own, or a walking worker's strip) and what stands in the reserved box (with the lidar their cells, which
-      // reach a cell beyond the box the track gives them). Within the reserved box's reach the robot's distance to
-      // that, the least over its parts, must not shrink. (Not "no deeper into the reserved box": a box's depth is
-      // measured by its shortest way out, which calls a sideways drift of millimetres "deeper" while the robot backs
-      // away from the worker, and "less deep" while the panel nears their cells: the smoke on the six standstills.)
+      // No nearer to any worker than the robot stood. The worker as the robot knows them: the box their reserved
+      // box was grown from (their own, or a walking worker's strip) and what stands in the reserved box (with the
+      // lidar their cells, which reach a cell beyond the box the track gives them). Within the reserved box's reach
+      // the robot's distance to that, the least over its parts, must not shrink below what it was when the back-off
+      // began. (Not "no deeper into the reserved box": a box's depth is measured by its shortest way out, which
+      // calls a sideways drift of millimetres "deeper" while the robot backs away from the worker, and "less deep"
+      // while the panel nears their cells: the smoke on the six standstills.)
       const double reach = std::max(0.0, worker_inputs_->grown_m) + kNearM;
       for (const mmm::ObstacleBox & box : worker_inputs_->reserved) {
-        if (!back) break;
         std::vector<mmm::ObstacleBox> worker(1, box);
         worker[0].size.head<2>() = (box.size.head<2>().array() - 2.0 * worker_inputs_->grown_m).max(0.01).matrix();
         for (const mmm::ObstacleBox & o : obstacles) {
@@ -503,37 +501,149 @@ bool ClosedLoopStepper::step_backing_off(double speed_mps)
             if (pair.distance < best.distance) best = pair;
           return best;
         };
-        const mmm::NearestPair then = least(ahead, reach);
-        if (then.distance >= reach) continue;
-        if (then.distance < least(x, reach + speed_mps * kLookS).distance - kCloserM) {
-          back = false;
-          backoff_refusal_ = "worker: " + box.name + " (" + then.link + ")";
+        const auto stood = backoff_stood_.find(box.name);
+        const double floor = stood != backoff_stood_.end() ? stood->second
+                                                           : (backoff_stood_[box.name] = least(x, std::numeric_limits<double>::infinity()).distance);
+        const mmm::NearestPair there = least(then, reach);
+        if (there.distance >= reach) continue;
+        if (there.distance < floor - kCloserM && there.distance < least(x, reach + travel_m).distance - kCloserM) {
+          if (what) *what = worker;
+          return "worker: " + box.name + " (" + there.link + ")";
         }
       }
     }
-    if (back) {  // and no nearer to anything else that is then closer than kNearM
-      const auto now = clearance_.nearest_each(x, obstacles, 2.0 * kNearM + speed_mps * kLookS);
-      const auto then = clearance_.nearest_each(ahead, obstacles, 2.0 * kNearM);
-      for (std::size_t i = 0; back && i < then.size() && i < now.size(); ++i)
-        if (then[i].distance < kNearM && then[i].distance < now[i].distance - kCloserM) {
-          back = false;
-          backoff_refusal_ = "obstacle: " + obstacles[i].name + " (" + then[i].link + ")";
-        }
-    }
-    if (back && o_.command_guard) {  // the stop check, as for every command
-      try {
-        back = o_.command_guard(t, x, out);
-      } catch (...) {
-        back = false;
+    // and no nearer to anything that is then closer than kNearM
+    const auto now = clearance_.nearest_each(x, obstacles, 2.0 * kNearM + travel_m);
+    const auto there = clearance_.nearest_each(then, obstacles, 2.0 * kNearM);
+    for (std::size_t i = 0; i < there.size() && i < now.size(); ++i)
+      if (there[i].distance < kNearM && there[i].distance < now[i].distance - kCloserM) {
+        if (what) *what = {obstacles[i]};
+        return "obstacle: " + obstacles[i].name + " (" + there[i].link + ")";
       }
-      if (!back) backoff_refusal_ = "stop_check";
+    return "";
+  };
+  if (first_tick) {
+    backoff_stood_.clear();
+    backoff_swung_ = backoff_swing_rate_ = 0.0;
+    backoff_swing_side_ = 0;
+  }
+  const auto guard_allows = [&](const mmm::CycleOutput & command) {
+    if (!o_.command_guard) return true;
+    try {
+      return o_.command_guard(t, x, command);
+    } catch (...) {
+      return false;
+    }
+  };
+  const double qdd_dt = l.qdd_max(0) * dt_;
+  const auto ramped = [&](double target) { return std::clamp(target, backoff_swing_rate_ - qdd_dt, backoff_swing_rate_ + qdd_dt); };
+
+  // the back-off's own command: from rest, or going on
+  std::string why;
+  std::vector<mmm::ObstacleBox> what;
+  if (!(speed_mps > 0.0) || base_before(0) > 0.0 || base_before(1) != 0.0) {
+    why = "moving";
+  } else {
+    mmm::State ahead = x;  // the command held for kLookS at the speed it ramps to: the look does not grow with the ramp
+    ahead(0) -= speed_mps * std::cos(x(2)) * kLookS;
+    ahead(1) -= speed_mps * std::sin(x(2)) * kLookS;
+    why = refusal(ahead, speed_mps * kLookS, &what);
+  }
+  enum class Tick { Back, Swing, Stop, Refused } tick = Tick::Refused;
+  double swing_rate = 0.0;
+  if (why.empty() && backoff_swing_rate_ != 0.0) {
+    tick = Tick::Stop;  // the back-off may go on: the arm is stopped first
+    swing_rate = ramped(0.0);
+  } else if (why.empty()) {
+    out.command(0) = std::max(-speed_mps, base_before(0) - l.accel * dt_);
+    out.command(1) = 0.0;
+    if (guard_allows(out)) tick = Tick::Back;  // the stop check, as for every command
+    else why = "stop_check";
+  } else if (why != "moving" && swing_radps > 0.0 && swing_max_rad > 0.0) {
+    // B6-B9: the back-off's command is refused by a worker or an obstacle: the swing, base and arm at rest
+    std::string no_swing;
+    if (base_before(0) != 0.0 || !hold.command.tail<6>().isZero()) {
+      tick = Tick::Stop;  // the base is braked, or the arm's own stop runs, first
+    } else {
+      const double look = swing_radps * kLookS;
+      const auto swung_to = [&](double dq) {
+        mmm::State at = x;
+        at(3) += dq;
+        return at;
+      };
+      if (backoff_swing_side_ == 0) {  // the side on which the distance to what refused the back-off grows
+        const auto least = [&](const mmm::State & at) {
+          double d = std::numeric_limits<double>::infinity();
+          for (const mmm::NearestPair & pair : clearance_.nearest_each(at, what)) d = std::min(d, pair.distance);
+          return d;
+        };
+        const double here = least(x), left = least(swung_to(look)), right = least(swung_to(-look));
+        if (std::max(left, right) > here + kCloserM) backoff_swing_side_ = left > right ? 1 : -1;
+      }
+      const double side = backoff_swing_side_;
+      const mmm::State there = swung_to(side * look);
+      if (backoff_swing_side_ == 0) {
+        no_swing = "no side";
+      } else if (there(3) < l.q_min(0) || there(3) > l.q_max(0)) {
+        no_swing = "joint limit";
+      } else if (!(no_swing = refusal(there, look * kArmReachM, nullptr)).empty()) {
+      } else if (const double base_then = clearance_.panel_base_distance(there);
+                 base_then < kNearM && base_then < clearance_.panel_base_distance(x) - kCloserM) {
+        no_swing = "base: " + std::to_string(base_then);
+      } else {
+        // the fastest of: on towards the swing's rate, as it is, slower; that the rest of the limit still stops
+        const double before = std::abs(backoff_swing_rate_);
+        double rate = 0.0;
+        for (const double candidate : {std::abs(ramped(side * swing_radps)), before, std::max(0.0, before - qdd_dt)})
+          if (backoff_swung_ + candidate * dt_ + candidate * candidate / (2.0 * l.qdd_max(0)) <= swing_max_rad) {
+            rate = candidate;
+            break;
+          }
+        if (rate > 0.0) {
+          out.command(2) = side * rate;
+          if (guard_allows(out)) {
+            tick = Tick::Swing;
+            swing_rate = side * rate;
+          } else {
+            no_swing = "stop_check";
+          }
+        } else if (before == 0.0) {
+          no_swing = "limit";
+        }
+      }
+      if (tick != Tick::Swing && backoff_swing_rate_ != 0.0) {
+        tick = Tick::Stop;  // no further swing: the arm is stopped, then the back-off ends refused
+        swing_rate = ramped(0.0);
+      } else if (tick != Tick::Swing) {
+        why += "; no swing: " + no_swing;
+      }
     }
   }
-  if (!back) {
-    out = hold;
-    if (o_.hold_observer) o_.hold_observer(t, plant_.state());
+  if (tick != Tick::Back) out = hold;
+  out.command(2) += swing_rate;
+  if (tick == Tick::Swing) {
+    // The realistic plant's arm follows a streamed plan, never the command's joint velocities: the swing goes out as
+    // a hold whose arm part is a short plan at the swing's rate from the joints now. It spans half the look; the
+    // stream's braking tail (0.5 s at half the rate) is the other half, so what is sent is what was checked. The tick
+    // after the swing is a plain hold: the arm's braking stop.
+    out.stream_arm_plan = true;
+    out.plan = mmm::Plan{};
+    const int stages = std::max(1, static_cast<int>(std::floor(0.5 * kLookS / b5_config_.dt + 1e-9)));
+    mmm::Control stage = mmm::Control::Zero();
+    stage(2) = swing_rate;
+    mmm::State at = x;
+    out.plan.x.push_back(at);
+    for (int k = 0; k < stages; ++k) {
+      at(3) += swing_rate * b5_config_.dt;
+      out.plan.u.push_back(stage);
+      out.plan.x.push_back(at);
+    }
   }
-  backing_off_ = back;
+  backoff_swing_rate_ = swing_rate;
+  backoff_swung_ += std::abs(swing_rate) * dt_;
+  if (tick != Tick::Back && swing_rate == 0.0 && o_.hold_observer) o_.hold_observer(t, plant_.state());
+  backing_off_ = tick != Tick::Refused;
+  backoff_refusal_ = backing_off_ ? "" : why;
   last_status_ = out.status;
   last_command_ = out.command;
   plant_.step(out.command, out, t, dt_);

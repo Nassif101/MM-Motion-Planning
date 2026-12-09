@@ -100,6 +100,33 @@ TEST(ArmCommandPath, HoldsOnceOnBraking)
   EXPECT_FALSE(f.path.command(f.moving(x, mmm::CycleStatus::GoalReached), x, 10.26, nullptr, Eigen::Vector2d::Zero()));
 }
 
+TEST(ArmCommandPath, AHoldMarkedToStreamItsArmPlanStreamsIt)
+{
+  // The back-off amendment (B6-B9): the swing is a hold whose arm part is a short plan (stream_arm_plan). The arm
+  // follows a streamed trajectory only, so the path streams it as a tracking cycle's; the hold after it is the one
+  // braking hold again. A hold that merely carries a plan (B5's holds do) is still held (HoldsOnceOnBraking)
+  Fixture f;
+  const mmm::State x = f.carry();
+  ASSERT_TRUE(f.path.command(f.moving(x, mmm::CycleStatus::Holding), x, 10.0, nullptr, Eigen::Vector2d::Zero()));   // the hold
+  ASSERT_FALSE(f.path.command(f.moving(x, mmm::CycleStatus::Holding), x, 10.02, nullptr, Eigen::Vector2d::Zero()));  // held
+  mmm::CycleOutput swing = f.moving(x, mmm::CycleStatus::Holding);
+  swing.stream_arm_plan = true;
+  const auto sent = f.path.command(swing, x, 10.04, nullptr, Eigen::Vector2d::Zero());
+  ASSERT_TRUE(sent.has_value());
+  EXPECT_GE(sent->points.size(), 3u);
+  EXPECT_GT(sent->points.back().q(0), x(3) + 0.2 * f.config.horizon * f.config.dt);  // the plan and its braking tail
+  EXPECT_EQ(sent->points.back().v, mmp::Vec6::Zero());
+  EXPECT_NEAR(f.path.b5_state(x, 10.14)(3), x(3) + 0.2 * 0.1, 1e-6);  // B5's state follows the streamed reference
+  const auto hold = f.path.command(f.moving(x, mmm::CycleStatus::Holding), x, 10.14, nullptr, Eigen::Vector2d::Zero());
+  ASSERT_TRUE(hold.has_value());  // the swing over: the braking hold, once
+  EXPECT_EQ(hold->points.size(), 2u);
+  EXPECT_FALSE(f.path.command(f.moving(x, mmm::CycleStatus::Holding), x, 10.16, nullptr, Eigen::Vector2d::Zero()));
+  mmm::CycleOutput empty;  // marked, but no stages: nothing to stream, the hold's rule
+  empty.status = mmm::CycleStatus::Holding;
+  empty.stream_arm_plan = true;
+  EXPECT_FALSE(f.path.command(empty, x, 10.18, nullptr, Eigen::Vector2d::Zero()));
+}
+
 TEST(ArmCommandPath, AnEmptyPlanSendsNothing)
 {
   Fixture f;

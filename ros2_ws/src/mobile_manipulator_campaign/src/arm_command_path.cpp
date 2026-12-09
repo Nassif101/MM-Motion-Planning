@@ -71,6 +71,14 @@ std::optional<mmp::ArmReference> ArmCommandPath::command(const mmm::CycleOutput 
     case mmm::CycleStatus::StaleState:
     case mmm::CycleStatus::Holding:
     case mmm::CycleStatus::Blocked:
+      // the back-off's swing (the amendment's B6-B9): a hold marked to stream its arm plan, as a tracking cycle's
+      if (out.status == mmm::CycleStatus::Holding && out.stream_arm_plan && !out.plan.u.empty() &&
+          out.plan.x.size() == out.plan.u.size() + 1) {
+        sent_ = stream(out.plan);
+        sent_at_ = t;
+        held_ = false;
+        return sent_;
+      }
       if (held_) return std::nullopt;  // one braking hold per hold
       sent_ = hold(measured, t, world, base_vw, out.tracking_model);  // the cycle's model, as the node (review I3)
       sent_at_ = t;

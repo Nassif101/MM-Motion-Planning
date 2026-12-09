@@ -970,25 +970,37 @@ TEST(ClosedLoop, ABackOffComesNoNearerToTheWorkerAsTheRobotKnowsThem)
   // B3, from the same smoke (seed 14): the lidar marks a cell just outside the worker's own box at the panel's
   // height, and the arm holds the panel swung to that side. Backing straight is away from the worker's own box the
   // whole time, but the panel passes the cell before it clears it. The robot cannot know the cell is empty: the
-  // worker is their box and what stands in their reserved box, and the robot's distance to that never shrinks.
-  // Mutant: only the worker's own box and what is then closer than 0.10 m count (the panel is backed past the cell)
+  // worker is their box and what stands in their reserved box, and the robot comes no nearer to that than it stood.
+  // Here the robot stands 0.35 m further back than the run's, and the reading is small: the panel would pass it at
+  // more than 0.10 m, nearer than the robot stands. Mutant: only the worker's own box and what is then closer than
+  // 0.10 m count (the panel is backed past the reading)
   Rig rig(mmd::load_medium_config(share("mobile_manipulator_medium") + "/config/medium.yaml"));
   const mmm::CollisionModel collision(primitives(), rig.b5_config.collision);
   Eigen::Matrix<double, 6, 1> q;
   q << -0.508605, 1.28522, -1.42792, -0.303066, 1.08473, 0.292254;  // the arm as the run held it
-  const double yaw = 0.0348608;
-  const mmm::State start = state(0.0, 0.0, yaw, q);
-  // the worker the run's robot stood before: 0.87 m ahead, 0.58 m to the left, 0.5 m wide; a reading 0.3 m below
-  // their middle, beside them (smaller than the run's 0.1 m cell, so that the panel passes it at more than 0.10 m)
+  const double yaw = 0.0348608, back = 0.35;
+  const mmm::State start = state(-back * std::cos(yaw), -back * std::sin(yaw), yaw, q);
+  // the worker 0.87 m ahead of where the run's robot stood, 0.58 m to the left, 0.5 m wide; the reading where the
+  // run's cell was for a robot 0.35 m further on
   mmm::ObstacleBox own{"own", Eigen::Isometry3d::Identity(), Eigen::Vector3d(0.5, 0.5, 1.8)};
   own.pose.translation() = Eigen::Vector3d(0.8685, 0.5807, 0.9);
   mmm::ObstacleBox cell{"perceived/1", Eigen::Isometry3d::Identity(), Eigen::Vector3d(0.02, 0.02, 0.02)};
-  cell.pose.translation() = Eigen::Vector3d(0.6685, 0.2867, 0.95);
+  cell.pose.translation() = Eigen::Vector3d(0.6685 - back * std::cos(yaw), 0.2867 - back * std::sin(yaw), 0.95);
   const mmm::World world = world_of({mmn::Box{"perceived/1", cell.pose.translation(), cell.size, 0.0}});
-  const auto to_worker = [&](const mmm::State & x) {
+  const auto to = [&](const mmm::State & x) {
     const auto n = collision.nearest_each(x, {own, cell});
     return std::pair<double, double>{std::min(n[0].distance, n[1].distance), n[1].distance};
   };
+  const double stood = to(start).first;
+  double nearest_cell = to(start).second;
+  for (double d = 0.0; d <= 0.4; d += 0.01) {
+    mmm::State x = start;
+    x(0) -= d * std::cos(yaw);
+    x(1) -= d * std::sin(yaw);
+    nearest_cell = std::min(nearest_cell, to(x).second);
+  }
+  ASSERT_GT(nearest_cell, 0.10) << "the fixture: the 0.10 m rule alone does not stop this";
+  ASSERT_LT(nearest_cell, stood - 0.02) << "the fixture: backed past the reading, the panel is nearer than the robot stands";
   mmd::ClosedLoopOptions o;
   o.timeout_s = 120.0;
   mmm::KinematicClosedLoop plant(start, rig.medium->problem().limits().breakaway);
@@ -998,19 +1010,215 @@ TEST(ClosedLoop, ABackOffComesNoNearerToTheWorkerAsTheRobotKnowsThem)
   inputs.reserved = {reserved_box("reserve/stood/1/stop", 0.8685 - 0.6, 0.8685 + 0.6, 0.5807 - 0.6, 0.5807 + 0.6)};
   inputs.grown_m = 0.35;
   stepper.set_worker_inputs(inputs);
-  double best = to_worker(start).first, nearest_cell = to_worker(start).second;
   for (int k = 0; k < 200; ++k) {  // 4 s: 0.6 m at 0.15 m/s
     ASSERT_TRUE(stepper.step_backing_off(0.15));
-    const auto [d, d_cell] = to_worker(plant.state());
-    EXPECT_GT(d, best - 0.005) << k;  // never nearer to the worker than it has been
-    best = std::max(best, d);
-    nearest_cell = std::min(nearest_cell, d_cell);
+    EXPECT_GT(to(plant.state()).first, stood - 0.005) << k;  // never nearer to the worker than it stood
   }
-  EXPECT_GT(nearest_cell, 0.10) << "the fixture: the 0.10 m rule alone does not stop this";
-  EXPECT_LT(plant.state()(0), -0.01);  // it backed off while that took it away from the worker
-  EXPECT_GT(plant.state()(0), -0.25);  // and stopped when the panel would have neared the cell
+  EXPECT_GT(plant.state()(0), start(0) - 0.15);  // it stopped before the panel was nearer to the reading
   EXPECT_FALSE(stepper.backing_off());
   EXPECT_EQ(stepper.backoff_refusal(), "worker: reserve/stood/1/stop (panel)");
+}
+
+namespace
+{
+// The swing's fixture (the amendment's B6-B9), from the smoke on the six standstills (seed 5): the robot as it stood,
+// the arm as the run held it (the panel askew beside the worker), the worker's own box 0.84 m ahead and 0.59 m to
+// the left, and the lidar's cell just outside it at the panel's height. Backing straight takes the panel from 0.10 m
+// to 0.06 m from the cell: the straight back-off is refused before the robot moves.
+struct SwingFixture
+{
+  double yaw = 0.0288853;
+  mmm::State start;
+  mmm::ObstacleBox own{"own", Eigen::Isometry3d::Identity(), Eigen::Vector3d(0.5, 0.5, 1.8)};
+  mmm::ObstacleBox cell{"perceived/1", Eigen::Isometry3d::Identity(), Eigen::Vector3d(0.1, 0.1, 0.1)};
+  mmd::WorkerPlanInputs inputs;
+  SwingFixture()
+  {
+    Eigen::Matrix<double, 6, 1> q;
+    q << -0.496034, 1.28066, -1.43959, -0.319336, 1.07883, 0.292718;
+    start = state(0.0, 0.0, yaw, q);
+    own.pose.translation() = Eigen::Vector3d(0.8403, 0.5932, 0.9);
+    cell.pose.translation() = Eigen::Vector3d(0.6403, 0.2872, 1.05);
+    inputs.reserved = {reserved_box("reserve/stood/1/stop", 0.8403 - 0.6, 0.8403 + 0.6, 0.5932 - 0.6, 0.5932 + 0.6)};
+    inputs.grown_m = 0.35;
+  }
+  mmm::World world() const { return world_of({mmn::Box{cell.name, cell.pose.translation(), cell.size, 0.0}}); }
+  // the robot's distance to the worker as it knows them: their own box and the cell, the least over its parts
+  double to_worker(const mmm::CollisionModel & collision, const mmm::State & x) const
+  {
+    const auto n = collision.nearest_each(x, {own, cell});
+    return std::min(n[0].distance, n[1].distance);
+  }
+};
+}  // namespace
+
+namespace
+{
+// A kinematic plant that keeps the cycle it was last stepped with (the realistic plant's arm follows the cycle's
+// streamed plan, not the command's joint velocities)
+class CycleKeepingPlant : public mmm::KinematicClosedLoop
+{
+public:
+  using mmm::KinematicClosedLoop::KinematicClosedLoop;
+  void step(const mmm::Control & command, const mmm::CycleOutput & cycle, double t, double dt) override
+  {
+    last_cycle = cycle;
+    mmm::KinematicClosedLoop::step(command, cycle, t, dt);
+  }
+  mmm::CycleOutput last_cycle;
+};
+}  // namespace
+
+TEST(ClosedLoop, WithoutTheSwingThePanelInTheWayRefusesTheBackOff)
+{
+  // the fixture is the case: the straight back-off alone is refused before the robot moves
+  Rig rig(mmd::load_medium_config(share("mobile_manipulator_medium") + "/config/medium.yaml"));
+  const SwingFixture f;
+  mmd::ClosedLoopOptions o;
+  o.timeout_s = 120.0;
+  mmm::KinematicClosedLoop plant(f.start, rig.medium->problem().limits().breakaway);
+  mmd::ClosedLoopStepper stepper(*rig.b5, *rig.medium, rig.b5_config, rig.posture, straight_route(0.0, 8.0), {8.0, 0.0, 0.0},
+                                 plant, f.world(), primitives(), o);
+  stepper.set_worker_inputs(f.inputs);
+  for (int k = 0; k < 50; ++k) ASSERT_TRUE(stepper.step_backing_off(0.15));
+  EXPECT_FALSE(stepper.backing_off());
+  EXPECT_EQ(stepper.backoff_refusal().rfind("worker: reserve/stood/1/stop (panel)", 0), 0u) << stepper.backoff_refusal();
+  EXPECT_LT((plant.state() - f.start).cwiseAbs().maxCoeff(), 1e-9);
+}
+
+TEST(ClosedLoop, APanelInTheWayOfTheBackOffIsSwungAwayFirst)
+{
+  // B6-B9: the arm's first joint turns the panel away, then the base backs. The base stands while the arm swings and
+  // the arm stands while the base backs; only the first joint moves; the robot is never nearer to the worker as it
+  // knows them than it stood; the swing keeps to 0.3 rad. Mutants: no swing (the test above), the swing to the
+  // other side (nearer at once), base and arm moved together
+  Rig rig(mmd::load_medium_config(share("mobile_manipulator_medium") + "/config/medium.yaml"));
+  const mmm::CollisionModel collision(primitives(), rig.b5_config.collision);
+  const SwingFixture f;
+  mmd::ClosedLoopOptions o;
+  o.timeout_s = 120.0;
+  CycleKeepingPlant plant(f.start, rig.medium->problem().limits().breakaway);
+  mmd::ClosedLoopStepper stepper(*rig.b5, *rig.medium, rig.b5_config, rig.posture, straight_route(0.0, 8.0), {8.0, 0.0, 0.0},
+                                 plant, f.world(), primitives(), o);
+  stepper.set_worker_inputs(f.inputs);
+  const double d0 = f.to_worker(collision, f.start);
+  int streamed = 0;
+  for (int k = 0; k < 350; ++k) {  // 7 s: the swing, then 0.6 m and more at 0.15 m/s
+    ASSERT_TRUE(stepper.step_backing_off(0.15, 0.2, 0.3));
+    ASSERT_TRUE(stepper.backing_off()) << k << " " << stepper.backoff_refusal();
+    const mmm::Control & u = stepper.last_command();
+    EXPECT_FALSE(u(0) != 0.0 && u(2) != 0.0) << k << ": base and arm moved together";
+    EXPECT_EQ(u(1), 0.0) << k;
+    EXPECT_EQ(u.tail<5>().norm(), 0.0) << k;  // only the first joint
+    EXPECT_LE(std::abs(u(2)), 0.2 + 1e-9) << k;
+    // the swing goes to the arm as a short plan to stream (the realistic plant's arm follows nothing else): from
+    // the joints now, at the command's rate, no farther than half the 0.1 rad the checks looked at (the stream adds
+    // a braking tail); every other tick is a plain hold or the back-off, with nothing to stream
+    const mmm::CycleOutput & cycle = plant.last_cycle;
+    if (u(2) == 0.0) EXPECT_FALSE(cycle.stream_arm_plan) << k;
+    if (cycle.stream_arm_plan) {
+      ++streamed;
+      EXPECT_EQ(cycle.status, mmm::CycleStatus::Holding) << k;
+      ASSERT_EQ(cycle.plan.x.size(), cycle.plan.u.size() + 1) << k;
+      const double span = cycle.plan.x.back()(3) - cycle.plan.x.front()(3);
+      EXPECT_NEAR(span, u(2) * rig.b5_config.dt * static_cast<double>(cycle.plan.u.size()), 1e-9) << k;
+      EXPECT_LE(std::abs(span), 0.05 + 1e-9) << k;
+      EXPECT_GT(std::abs(span), 0.0) << k;
+      for (const mmm::Control & stage : cycle.plan.u) EXPECT_EQ(stage(2), u(2)) << k;
+      EXPECT_LT((cycle.plan.x.back().head<3>() - cycle.plan.x.front().head<3>()).norm(), 1e-12) << k;  // the base stands
+    }
+    EXPECT_GT(f.to_worker(collision, plant.state()), d0 - 0.005) << k;  // never nearer than it stood
+  }
+  EXPECT_GT(streamed, 5);
+  const double swung = std::abs(plant.state()(3) - f.start(3));
+  EXPECT_GT(swung, 0.03);
+  EXPECT_LE(swung, 0.3 + 1e-6);
+  EXPECT_NEAR(stepper.backoff_swung(), swung, 1e-6);
+  EXPECT_LT(plant.state()(3), f.start(3));  // away from the worker on the left: the side the probe found
+  EXPECT_LT(plant.state()(0), -0.6);        // and the base backed off
+  EXPECT_LT((plant.state().tail<5>() - f.start.tail<5>()).cwiseAbs().maxCoeff(), 1e-9);
+  EXPECT_GT(f.to_worker(collision, plant.state()), d0 + 0.15);
+}
+
+TEST(ClosedLoop, TheSwingKeepsToItsLimitAndEndsAtRest)
+{
+  // B7, B9: a limit too small for this case (0.02 rad): the arm swings that far, is stopped, and the back-off ends
+  // refused with the arm at rest and the base where it stood
+  Rig rig(mmd::load_medium_config(share("mobile_manipulator_medium") + "/config/medium.yaml"));
+  const SwingFixture f;
+  mmd::ClosedLoopOptions o;
+  o.timeout_s = 120.0;
+  mmm::KinematicClosedLoop plant(f.start, rig.medium->problem().limits().breakaway);
+  mmd::ClosedLoopStepper stepper(*rig.b5, *rig.medium, rig.b5_config, rig.posture, straight_route(0.0, 8.0), {8.0, 0.0, 0.0},
+                                 plant, f.world(), primitives(), o);
+  stepper.set_worker_inputs(f.inputs);
+  int alive = 0;
+  for (int k = 0; k < 200; ++k) {
+    ASSERT_TRUE(stepper.step_backing_off(0.15, 0.2, 0.02));
+    if (!stepper.backing_off()) break;
+    ++alive;
+  }
+  EXPECT_GT(alive, 2);
+  EXPECT_LT(alive, 100);
+  EXPECT_FALSE(stepper.backing_off());
+  EXPECT_NE(stepper.backoff_refusal().find("no swing: limit"), std::string::npos) << stepper.backoff_refusal();
+  EXPECT_EQ(stepper.last_command().norm(), 0.0);  // refused only once the arm is at rest
+  const double swung = std::abs(plant.state()(3) - f.start(3));
+  EXPECT_GT(swung, 0.005);
+  EXPECT_LE(swung, 0.02 + 1e-6);
+  EXPECT_NEAR(plant.state()(0), 0.0, 1e-9);
+}
+
+TEST(ClosedLoop, ASwingTowardsAnotherWorkerIsNotMade)
+{
+  // B8: a second worker on the side the panel would swing to: the swing would take the panel nearer to them, so it
+  // is not made and the back-off ends refused, nothing moved. Mutant: the swing unchecked
+  Rig rig(mmd::load_medium_config(share("mobile_manipulator_medium") + "/config/medium.yaml"));
+  const mmm::CollisionModel collision(primitives(), rig.b5_config.collision);
+  SwingFixture f;
+  mmm::ObstacleBox second{"second", Eigen::Isometry3d::Identity(), Eigen::Vector3d(0.5, 0.5, 1.8)};
+  second.pose.translation() = Eigen::Vector3d(0.95, -0.62, 0.9);
+  f.inputs.reserved.push_back(reserved_box("reserve/stood/2/stop", 0.95 - 0.6, 0.95 + 0.6, -0.62 - 0.6, -0.62 + 0.6));
+  mmm::State swung = f.start;
+  swung(3) -= 0.1;
+  const double d_now = collision.nearest_each(f.start, {second}).front().distance;
+  const double d_swung = collision.nearest_each(swung, {second}).front().distance;
+  ASSERT_GT(d_swung, 0.02) << "the fixture: no contact with the second worker";
+  ASSERT_LT(d_swung, 0.40) << "the fixture: the second worker is within reach";
+  ASSERT_LT(d_swung, d_now - 0.01) << "the fixture: the swing nears the second worker";
+  mmd::ClosedLoopOptions o;
+  o.timeout_s = 120.0;
+  mmm::KinematicClosedLoop plant(f.start, rig.medium->problem().limits().breakaway);
+  mmd::ClosedLoopStepper stepper(*rig.b5, *rig.medium, rig.b5_config, rig.posture, straight_route(0.0, 8.0), {8.0, 0.0, 0.0},
+                                 plant, f.world(), primitives(), o);
+  stepper.set_worker_inputs(f.inputs);
+  for (int k = 0; k < 100; ++k) ASSERT_TRUE(stepper.step_backing_off(0.15, 0.2, 0.3));
+  EXPECT_FALSE(stepper.backing_off());
+  EXPECT_NE(stepper.backoff_refusal().find("no swing: worker: reserve/stood/2/stop"), std::string::npos) << stepper.backoff_refusal();
+  EXPECT_LT((plant.state() - f.start).cwiseAbs().maxCoeff(), 1e-9);
+}
+
+TEST(ClosedLoop, TheStopCheckIsAskedAboutTheSwing)
+{
+  // B8: the swing's command goes to the stop check as every command does; refused there, no swing
+  Rig rig(mmd::load_medium_config(share("mobile_manipulator_medium") + "/config/medium.yaml"));
+  const SwingFixture f;
+  mmd::ClosedLoopOptions o;
+  o.timeout_s = 120.0;
+  int asked_swing = 0;
+  o.command_guard = [&](double, const mmm::State &, const mmm::CycleOutput & out) {
+    if (out.command(2) != 0.0) ++asked_swing;
+    return out.command(2) == 0.0;
+  };
+  mmm::KinematicClosedLoop plant(f.start, rig.medium->problem().limits().breakaway);
+  mmd::ClosedLoopStepper stepper(*rig.b5, *rig.medium, rig.b5_config, rig.posture, straight_route(0.0, 8.0), {8.0, 0.0, 0.0},
+                                 plant, f.world(), primitives(), o);
+  stepper.set_worker_inputs(f.inputs);
+  for (int k = 0; k < 50; ++k) ASSERT_TRUE(stepper.step_backing_off(0.15, 0.2, 0.3));
+  EXPECT_GT(asked_swing, 0);
+  EXPECT_FALSE(stepper.backing_off());
+  EXPECT_NE(stepper.backoff_refusal().find("no swing: stop_check"), std::string::npos) << stepper.backoff_refusal();
+  EXPECT_LT((plant.state() - f.start).cwiseAbs().maxCoeff(), 1e-9);
 }
 
 TEST(ClosedLoop, ABackOffTheGuardRefusesIsAHold)

@@ -141,14 +141,23 @@ public:
   bool holding() const { return holding_; }  // the last tick sent the executor's hold (step_holding or the guard)
   // The back-off amendment (docs/superpowers/specs/2026-12-09-phase5c-back-off-amendment.md, B2, B3): one cycle of a
   // straight back-off at `speed_mps` (> 0) in place of a hold: the base straight back within the envelope's rates, no
-  // turn, the arm as in a hold, no B5 solve. Sent only when the command, held for 0.5 s, does not shrink the robot's
-  // distance to a worker within their reserved box's reach (the worker: the box the reserved one was grown from and
-  // what stands in the reserved box), brings it no nearer to another obstacle then closer than 0.10 m, and the
-  // command guard allows it; else the hold is sent. backing_off(): the last tick sent the back-off's command.
-  bool step_backing_off(double speed_mps);
+  // turn, the arm as in a hold, no B5 solve. Sent only when the command, held for 0.5 s, does not take the robot
+  // nearer to a worker than it stood when the back-off began, within their reserved box's reach (the worker: the box
+  // the reserved one was grown from and what stands in the reserved box; the distance the least over the robot's
+  // parts), brings it no nearer to anything then closer than 0.10 m, and the command guard allows it; else the hold
+  // is sent. A back-off is the run of these ticks since the last step or hold.
+  // The swing (B6-B9): with swing_radps > 0 and swing_max_rad > 0, a back-off command refused by the worker check or
+  // the 0.10 m check is answered, base and arm at rest, by turning the arm's first joint at swing_radps to the side
+  // on which the distance to what refused it grows, under the same checks, the joint's limits and the panel's
+  // distance to the base, at most swing_max_rad per back-off (the ticks since the last step or hold). The base stands
+  // while the arm swings and the arm while the base backs. backing_off() is then: the back-off goes on (backing,
+  // swinging, or stopping the base or the arm for the other); false once it is refused with base and arm at rest.
+  bool step_backing_off(double speed_mps, double swing_radps = 0.0, double swing_max_rad = 0.0);
   bool backing_off() const { return backing_off_; }
+  double backoff_swung() const { return backoff_swung_; }  // rad the first joint was turned in this back-off
   // Why the last step_backing_off sent the hold: "" (it sent the back-off), "moving" (the base is still braking),
-  // "worker: <reserved box> (<robot link>)", "obstacle: <name> (<robot link>)" or "stop_check".
+  // "worker: <reserved box> (<robot link>)", "obstacle: <name> (<robot link>)" or "stop_check"; with the swing on,
+  // followed by "; no swing: <limit | no side | joint limit | base: <m> | worker: ... | obstacle: ... | stop_check>".
   const std::string & backoff_refusal() const { return backoff_refusal_; }
   uint64_t route_id() const { return route_id_; }
   bool done() const { return done_; }
@@ -257,7 +266,12 @@ private:
   long worker_hold_cycles_ = 0;
   bool last_worker_hold_ = false;
   bool backing_off_ = false;
+  bool backoff_begun_ = false;  // a back-off's ticks run since the last step or hold
   std::string backoff_refusal_;
+  double backoff_swung_ = 0.0;
+  double backoff_swing_rate_ = 0.0;  // the swing's rate sent last (signed), 0 when the arm is not swinging
+  int backoff_swing_side_ = 0;       // the side chosen for this back-off's swing (0: not yet)
+  std::map<std::string, double> backoff_stood_;  // per reserved box: the distance to its worker when the back-off began
   double worker_hold_until_ = -std::numeric_limits<double>::infinity();
   // The command must not be sent: the robot is in a walking worker's strip (or was within kWorkerHoldS), or at the
   // end of a plan that stops at a reserved box, or deep inside a standing worker's clearance and `command` would

@@ -37,6 +37,10 @@ struct WorkerConfig
   // until the route search can start again, at most this far; 0: no back-off (Phase 5C as merged)
   double backoff_m = 0.0;
   double backoff_speed_mps = 0.15;
+  // The swing before the back-off (the amendment's B6-B9): the arm's first joint turns the panel away when it is in
+  // the back-off's way, at most backoff_swing_rad per back-off (0: no swing) at backoff_swing_radps.
+  double backoff_swing_rad = 0.0;
+  double backoff_swing_radps = 0.2;
 };
 
 // A worker as the policy and F2 use it: its box's centre and half extents on the ground plane, its velocity, its

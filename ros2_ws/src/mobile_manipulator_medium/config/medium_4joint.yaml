@@ -105,3 +105,5 @@ workers:
   slow_pass_m: 1.0
   backoff_m: 0.6          # after wait_s without the room to turn beside a standing worker's block: straight back until it has it, at most this far (0: off)
   backoff_speed_mps: 0.15
+  backoff_swing_rad: 0.3  # a panel in the back-off's way: the arm's first joint turns it away first, at most this far per back-off (0: no swing)
+  backoff_swing_radps: 0.2
