@@ -14,7 +14,8 @@ from pathlib import Path
 
 COLUMNS = [("cell", "Cell"), ("condition", "Condition"), ("reached", "Reached (in process / ROS)"),
            ("end", "End"), ("time_s", "Time (s)"), ("clearance_m", "Smallest clearance (m)"), ("contacts", "Contact ticks"),
-           ("late_steps", "Late steps (ROS)"), ("max_late_s", "Largest lateness (s)"), ("same_outcome", "Same outcome")]
+           ("late_steps", "Late steps (ROS)"), ("max_late_s", "Largest lateness (s)"),
+           ("entry_lag_s", "Step-entry lag, max / mean (s, ROS)"), ("same_outcome", "Same outcome")]
 
 
 def load(path):
@@ -35,8 +36,12 @@ def row(run):
             "time_s": pair(inproc.get("time_s"), ros.get("time_s")),
             "clearance_m": pair(inproc.get("plant_min_clearance_m"), truth.get("plant_min_clearance_m")),
             "contacts": pair(inproc.get("plant_contacts"), truth.get("plant_contacts")),
-            "late_steps": pair(timing.get("late_steps"), timing.get("steps")), "max_late_s": timing.get("max_late_s"),
-            "same_outcome": bool(ros) and inproc.get("reached") == ros.get("reached")}
+            "late_steps": f"{timing.get('late_steps', '-')} of {timing.get('steps', '-')}",
+            "max_late_s": timing.get("max_late_s"),
+            "entry_lag_s": pair(timing.get("max_entry_lag_s"), timing.get("mean_entry_lag_s")),
+            # the same outcome: reached or not, and ended the same way (stalled is not timeout)
+            "same_outcome": "yes" if ros and inproc.get("reached") == ros.get("reached")
+            and inproc.get("end_status") == ros.get("end_status") else "no"}
 
 
 def table(root):

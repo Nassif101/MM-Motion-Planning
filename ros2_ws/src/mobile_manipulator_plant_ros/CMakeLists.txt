@@ -77,6 +77,8 @@ if(BUILD_TESTING)
   target_link_libraries(test_mujoco_arm_system mujoco_arm_system)
   ament_add_gtest(test_ros_plant test/test_ros_plant.cpp TIMEOUT 120)
   target_link_libraries(test_ros_plant ros_plant plant_bridge)
+  ament_add_gtest(test_framework_options test/test_framework_options.cpp)
+  target_link_libraries(test_framework_options ros_plant)
   ament_add_gtest(test_stop_on_signals test/test_stop_on_signals.cpp)
   target_link_libraries(test_stop_on_signals plant_bridge)
   ament_add_gtest(test_spin_thread test/test_spin_thread.cpp)
@@ -84,7 +86,7 @@ if(BUILD_TESTING)
 endif()
 
 # The session's plant through ROS and the framework's ROS node (spec 5.4).
-add_library(ros_plant STATIC src/ros_plant.cpp)
+add_library(ros_plant STATIC src/ros_plant.cpp src/framework_options.cpp)
 target_include_directories(ros_plant PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include> $<INSTALL_INTERFACE:include>)
 target_link_libraries(ros_plant PUBLIC plant_ros_conversions mobile_manipulator_campaign::campaign_cases rclcpp::rclcpp

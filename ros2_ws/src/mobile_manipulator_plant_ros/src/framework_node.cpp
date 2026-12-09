@@ -2,8 +2,9 @@
 // code (F2, B5, the router, perception, the worker policy, the stop check) on a RosPlant, against the plant bridge:
 //   ros2 run mobile_manipulator_plant_ros framework_node --scenario CELL --mode realistic --routes lattice --stop-check
 //       [--perception perceived --lidar --scan-decimation 100] --seed N --out DIR
-// It writes DIR/summary.json and DIR/run.mmlog as plant_campaign does, and DIR/ros_timing.json (the steps, the late
-// ones and the largest lateness). Ground truth comes from the bridge's plant_truth.json.
+// It writes DIR/summary.json and DIR/run.mmlog as plant_campaign does (the ground-truth keys null: the bridge's
+// plant_truth.json has them), and DIR/ros_timing.json (the steps, the late ones, the session's compute in sim time),
+// also when the run fails. Options without effect over ROS are refused (framework_options.hpp).
 #include <fstream>
 #include <iostream>
 #include <memory>
@@ -13,9 +14,11 @@
 #include <nlohmann/json.hpp>
 #include <rclcpp/rclcpp.hpp>
 
+#include <filesystem>
+
 #include "mobile_manipulator_campaign/campaign_args.hpp"
+#include "mobile_manipulator_plant_ros/framework_options.hpp"
 #include "mobile_manipulator_plant_ros/ros_plant.hpp"
-#include "mobile_manipulator_plant_ros/spin_thread.hpp"
 
 namespace mmc = mobile_manipulator_campaign;
 namespace mmp = mobile_manipulator_plant;
@@ -28,24 +31,28 @@ int main(int argc, char ** argv)
   std::vector<char *> plain_argv;
   for (auto & a : plain) plain_argv.push_back(a.data());
   int status = 0;
+  std::string out;
+  auto timing = std::make_shared<mpr::RosPlant::Timing>();
   try {
     auto node = std::make_shared<rclcpp::Node>("framework_node",
                                                rclcpp::NodeOptions().parameter_overrides({{"use_sim_time", true}}));
-    mpr::SpinThread spin(node);
     mmc::CampaignArgs args = mmc::parse_campaign_args(static_cast<int>(plain_argv.size()), plain_argv.data());
-    if (args.config.mode != mmp::PlantMode::Realistic) throw std::invalid_argument("framework_node: --mode realistic");
-    auto timing = std::make_shared<mpr::RosPlant::Timing>();
+    mpr::refuse_options_without_effect(args);
+    out = args.out;
     args.config.plant_factory = [&](const mmp::RobotProfile & profile, const std::string &, mmp::PlantMode) {
       return std::unique_ptr<mmc::SessionPlant>(std::make_unique<mpr::RosPlant>(node, profile, 30.0, timing));
     };
     status = mmc::run_campaign(args);
-    std::ofstream(args.out + "/ros_timing.json")
-      << nlohmann::json{{"steps", timing->steps}, {"late_steps", timing->late_steps}, {"max_late_s", timing->max_late_s}}.dump(1)
-      << "\n";
+    const std::string summary = out + "/summary.json";  // the ground truth is the bridge's (plant_truth.json)
+    const nlohmann::json marked = mpr::without_ground_truth(nlohmann::json::parse(std::ifstream(summary)));
+    std::ofstream(summary + ".partial") << marked.dump(1) << "\n";
+    std::filesystem::rename(summary + ".partial", summary);
   } catch (const std::exception & e) {
     std::cerr << "framework_node: " << e.what() << "\n";
     status = 1;
   }
+  if (!out.empty() && std::filesystem::is_directory(out))  // also after a failure: how far the run got, and how late
+    std::ofstream(out + "/ros_timing.json") << mpr::timing_record(*timing).dump(1) << "\n";
   rclcpp::shutdown();
   return status;
 }

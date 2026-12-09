@@ -34,7 +34,11 @@ for run in "${RUNS[@]}"; do
   stop_stack
   C "pkill -f '[c]ontrol_description' || true"
   docker exec -d "$CONTAINER" bash -lc "source /opt/ros/jazzy/setup.bash && cd $WS/ros2_ws && source install/setup.bash && ros2 launch mobile_manipulator_plant_ros plant_stack.launch.py cell:=$cell seed:=1 real_time_factor:=$RTF arm_control:=true run_dir:=$WS/$dir/ros > /tmp/mm_xcheck_stack.log 2>&1"
-  C "for i in \$(seq 1 90); do out=\$(RCUTILS_COLORIZED_OUTPUT=0 timeout 5 ros2 control list_controllers 2>/dev/null); echo \"\$out\" | grep -Eq '^arm_controller +[^ ]+ +active *\$' && exit 0; sleep 1; done; tail -20 /tmp/mm_xcheck_stack.log; exit 1"
+  if ! C "for i in \$(seq 1 90); do out=\$(RCUTILS_COLORIZED_OUTPUT=0 timeout 5 ros2 control list_controllers 2>/dev/null); echo \"\$out\" | grep -Eq '^arm_controller +[^ ]+ +active *\$' && exit 0; sleep 1; done; tail -20 /tmp/mm_xcheck_stack.log; exit 1"; then
+    echo "   the arm controllers did not come up: skipping the ROS run"  # the review of Tasks 5-6, M9: the others go on
+    stop_stack
+    continue
+  fi
   C "ros2 run mobile_manipulator_plant_ros framework_node $opts --out $WS/$dir/ros" || echo "   ROS run failed"
   stop_stack
   C "cp /tmp/mm_xcheck_stack.log $WS/$dir/ros/plant_stack.log" || true
