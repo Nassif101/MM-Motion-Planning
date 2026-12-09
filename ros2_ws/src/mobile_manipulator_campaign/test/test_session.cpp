@@ -2410,14 +2410,72 @@ WorkerRun perceived_cut_in(const std::string & medium_config, int seed = 13)
   r.summary = s.summary();
   return r;
 }
+
+// The same run watched tick by tick while it backs off (the amendment's review: what the plant did, not what the
+// stepper says it sent). `cancel_after_s` >= 0: the goal is canceled that long after the back-off began.
+struct BackoffTrace : WorkerRun
+{
+  double stood_m = std::numeric_limits<double>::quiet_NaN();  // the true clearance when the back-off began
+  double nearest_m = std::numeric_limits<double>::infinity();  // its smallest value while the robot backed off
+  double turned_rad = 0.0;  // the first joint's measured travel over the back-off
+  int ticks = 0;            // of the back-off
+  int together = 0;         // of them: the base moved while the arm's reference did
+};
+BackoffTrace traced_cut_in(int seed, double cancel_after_s = -1.0)
+{
+  auto c = worker_cell(true);
+  c.lidar = true;
+  c.perception = mmc::PerceptionCondition::Perceived;
+  mmc::Session s(c);
+  s.reset("v2_worker_cuts_in_nav", "", std::nullopt, seed);
+  BackoffTrace r;
+  bool ended = false, backing = false, canceled = false;
+  int idle = 0;
+  double q_from = 0.0, began = 0.0, stop_at = 100.0;
+  while (s.time() < stop_at && !ended && idle < 3) {
+    idle = s.advance() ? 0 : idle + 1;
+    for (auto & e : s.take_events()) {
+      const std::string name = e.at("event");
+      ended |= name == "goal_reached" || name == "failed" || name == "timeout";
+      if (name == "worker_backoff_start") {
+        backing = true;
+        began = s.time();
+        q_from = s.plant().measured()(3);
+        r.stood_m = s.plant().true_min_clearance().value_or(r.stood_m);
+      } else if (name == "worker_backoff") {
+        backing = false;
+        r.turned_rad = std::abs(s.plant().measured()(3) - q_from);
+      }
+      r.events.push_back(std::move(e));
+    }
+    if (backing) {
+      ++r.ticks;
+      r.nearest_m = std::min(r.nearest_m, s.plant().true_min_clearance().value_or(r.nearest_m));
+      const mmm::Control & u = s.plant().executed();  // the base's measured velocity, the arm reference's
+      r.together += std::abs(u(0)) > 0.005 && std::abs(u(2)) > 1e-4;
+      if (cancel_after_s >= 0.0 && !canceled && s.time() >= began + cancel_after_s) {
+        canceled = true;
+        s.cancel_goal();
+        stop_at = s.time() + 1.0;
+      }
+    }
+  }
+  r.summary = s.summary();
+  return r;
+}
 }  // namespace
 
 TEST(Session, AWorkerWhoStopsInsideTheClearanceIsBackedAwayFrom)
 {
   // B1-B4: after the 10 s the robot backs straight off until it has the room to turn, goes round the worker
-  // and reaches. One back-off, within the cap, not before the wait's end; no contact; never nearer to the worker than
-  // it stood; no "blocked" (a route was found). Before: the robot stood to the deadline (the test below)
-  const WorkerRun r = perceived_cut_in("");
+  // and reaches. One back-off, within the cap, not begun before the wait's end; no contact; never nearer to the worker
+  // than it stood when it began (the true clearance, to 2 mm); no "blocked" (a route was found). Before: the robot
+  // stood to the deadline (the test below)
+  const BackoffTrace r = traced_cut_in(13);
+  EXPECT_EQ(r.count("worker_backoff_start"), 1);
+  EXPECT_GE(r.first("worker_backoff_start"), r.summary.at("worker_policy").at("first_block_s").get<double>() + 10.0 - 0.05);
+  EXPECT_LT(r.stood_m, 0.15);
+  EXPECT_GE(r.nearest_m, r.stood_m - 0.002);
   const json & p = r.summary.at("worker_policy");
   EXPECT_EQ(p.at("backoffs").get<long>(), 1) << p.dump();
   EXPECT_GT(p.at("backoff_m").get<double>(), 0.2) << p.dump();
@@ -2436,8 +2494,17 @@ TEST(Session, APanelInTheWayOfTheBackOffIsSwungAwayFirst)
   // B6-B10, seed 5 (one of the four standstills the straight back-off does not resolve: the arm holds the panel askew
   // beside the worker, and backing straight would take it past a lidar cell of theirs at 0.06 m). The arm's first
   // joint turns the panel away, the robot backs off, goes round the worker and reaches. No contact, never nearer to
-  // the worker than it stood, the swing within its limit and on record
-  const WorkerRun r = perceived_cut_in("", 5);
+  // the worker than it stood (the true clearance, to 2 mm), the swing within its limit and on record. The review's
+  // I-2, on the realistic plant: the base does not move while the arm's reference does, and the swing on record is
+  // what the joint turned (to its tracking error). Mutant: the arm at rest as soon as the stepper's swing ends (the
+  // base backs while the arm's braking hold still runs)
+  const BackoffTrace r = traced_cut_in(5);
+  EXPECT_EQ(r.count("worker_backoff_start"), 1);
+  EXPECT_GT(r.ticks, 100);
+  EXPECT_EQ(r.together, 0);
+  EXPECT_LT(r.stood_m, 0.15);
+  EXPECT_GE(r.nearest_m, r.stood_m - 0.002);
+  EXPECT_NEAR(r.summary.at("worker_policy").at("backoff_swing_rad").get<double>(), r.turned_rad, 0.01);
   const json & p = r.summary.at("worker_policy");
   EXPECT_EQ(p.at("backoffs").get<long>(), 1) << p.dump();
   EXPECT_GT(p.at("backoff_swing_rad").get<double>(), 0.02) << p.dump();
@@ -2451,6 +2518,24 @@ TEST(Session, APanelInTheWayOfTheBackOffIsSwungAwayFirst)
   EXPECT_EQ(r.summary.at("plant_contacts").get<long>(), 0);
   EXPECT_EQ(r.summary.at("plant_substep_contacts").get<long>(), 0);
   EXPECT_GE(r.summary.at("worker_stats").front().at("min_robot_m").get<double>(), 0.09);
+}
+
+TEST(Session, AGoalThatEndsInABackOffLeavesItOnRecord)
+{
+  // the review's M-3: the goal is canceled a second into the back-off. The back-off ends with it and is on record
+  // (before: no event and nothing counted, the robot's backing unexplained in the log)
+  const BackoffTrace r = traced_cut_in(13, 1.0);
+  ASSERT_EQ(r.count("worker_backoff_start"), 1);
+  ASSERT_EQ(r.count("worker_backoff"), 1);
+  for (const json & e : r.events)
+    if (e.value("event", "") == "worker_backoff") {
+      EXPECT_EQ(e.at("why").get<std::string>(), "goal");
+      EXPECT_GT(e.at("m").get<double>(), 0.02);
+    }
+  const json & p = r.summary.at("worker_policy");
+  EXPECT_EQ(p.at("backoffs").get<long>(), 1) << p.dump();
+  EXPECT_GT(p.at("backoff_m").get<double>(), 0.02) << p.dump();
+  EXPECT_EQ(r.count("blocked"), 0);
 }
 
 TEST(Session, WithoutTheSwingThePanelInTheWayLeavesTheRobotStanding)

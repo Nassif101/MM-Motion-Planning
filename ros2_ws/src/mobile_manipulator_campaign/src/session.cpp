@@ -374,6 +374,8 @@ bool Session::start_backoff()
   if (last_backoff_at_ && (at - *last_backoff_at_).norm() < kBackoffAgainM) return false;
   if (worker_turn_room() >= kBackoffClearCells * routing_inputs_->grid->resolution()) return false;
   backoff_ = Backoff{at};
+  // on record from its first tick (the amendment's review): the state frames say "holding" while the robot backs
+  event("worker_backoff_start", {{"room", worker_turn_room()}});
   search_.reset();  // a search from where the robot stands is of no use: it starts again where the back-off ends
   adoption_check_.reset();
   return true;
@@ -1759,6 +1761,7 @@ void Session::publish_goal_events()
     if (worker_policy_ && (item.kind == GoalEventKind::Accepted || item.kind == GoalEventKind::Reached ||
                            item.kind == GoalEventKind::Failed || item.kind == GoalEventKind::TimedOut ||
                            item.kind == GoalEventKind::Superseded || item.kind == GoalEventKind::Canceled)) {
+      if (backoff_) end_backoff("goal");  // the review's M-3: a back-off the goal's end cuts off is on record too
       worker_policy_->new_goal();
       blocked_report_.reset();
       worker_blocked_pending_ = worker_policy_event_ = worker_replan_pending_ = false;
