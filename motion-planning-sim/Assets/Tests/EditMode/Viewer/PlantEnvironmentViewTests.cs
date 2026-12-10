@@ -41,6 +41,20 @@ namespace MotionPlanningSim.Tests.Viewer
         }
 
         [Test]
+        public void ABoxWithANullOrShortRpyIsDrawnByItsYaw()
+        {
+            // the second whole-branch review's M4: rpy is three angles or it is not read (a short array threw while
+            // the session was being applied); view_run.py does the same
+            var env = NewView();
+            env.ApplySession(JObject.Parse(
+                "{\"scenario\":\"s\",\"boxes\":[" +
+                "{\"name\":\"short\",\"center\":[1,2,0.5],\"size\":[0.4,0.6,1.0],\"yaw\":0.5,\"rpy\":[0.2,-0.1]}," +
+                "{\"name\":\"none\",\"center\":[3,2,0.5],\"size\":[0.4,0.6,1.0],\"yaw\":0.5,\"rpy\":null}]}"));
+            foreach (var name in new[] { "short", "none" })
+                Assert.Less(Quaternion.Angle(RosMapPose.ToUnityRotation(0.5), env.transform.Find("box/" + name).rotation), 1e-4f, name);
+        }
+
+        [Test]
         public void AHelloBoxWithoutRpyIsDrawnAsBefore()
         {
             var env = NewView();

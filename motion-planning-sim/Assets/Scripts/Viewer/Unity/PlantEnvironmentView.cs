@@ -36,7 +36,7 @@ namespace MotionPlanningSim.Viewer
                     var box = Box(boxRoot, name, Size(b["size"]));
                     if (BoxMaterial != null) box.GetComponent<MeshRenderer>().sharedMaterial = BoxMaterial;
                     // a tilted box carries rpy = [roll, pitch, yaw] beside its yaw (the box turns about its centre)
-                    var rotation = b["rpy"] is JArray rpy
+                    var rotation = b["rpy"] is JArray rpy && rpy.Count == 3
                         ? RosMapPose.ToUnityRotation((double)rpy[0], (double)rpy[1], (double)rpy[2])
                         : RosMapPose.ToUnityRotation((double?)b["yaw"] ?? 0.0);
                     box.SetPositionAndRotation(
