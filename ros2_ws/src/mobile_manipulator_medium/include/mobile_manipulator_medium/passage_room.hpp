@@ -56,7 +56,7 @@ struct PostureSearch
                                  // arm rows, when the model has them), and the lowest arm point off the floor, at least
   unsigned seed = 1;             // of the search's own random sequence (the same search gives the same postures)
   // a posture the caller refuses is left out (the planner's torque and self-collision rows; the state is the posture
-  // at the passage's first route point); empty: every posture counts
+  // with the base at the middle of the span); empty: every posture counts
   std::function<bool(const mobile_manipulator_mpc::State &)> admissible;
 };
 

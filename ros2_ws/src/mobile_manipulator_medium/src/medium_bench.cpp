@@ -11,7 +11,8 @@
 // fresh planner, full multi-start) and warm (one planner carried along the snapshots, as the node would, with its
 // periodic full multi-starts). synthetic: the scenario's start-to-goal straight line, snapshots every --spacing-m on
 // it at the start pose's arm (the cells without a recording). Options: --backend hpipm|osqp|daqp, --tolerance X,
-// --segments N, --horizon-s T, --collision-dt D, --torque-dt D, --joints 4|6, --config FILE (medium.yaml), --cap-s S
+// --segments N, --horizon-s T, --collision-dt D, --torque-dt D, --joints 4|6 (6 sets the six-joint mask;
+// 4 only names the config's and is refused when it plans another), --config FILE (medium.yaml), --cap-s S
 // (default 10: the bench measures uncapped work), --oracle (open: also an "oracle" record per snapshot, the SCP seeded
 // with the motion B5 then executed, fitted to the recorded states over the horizon: Task 9 CP, whether the infeasible
 // plans are the seeds' or the formulation's), --warm-only (only the warm planner: with --spacing-s 0.2 the node's 5 Hz
@@ -157,6 +158,11 @@ mmd::MediumConfig config_of(const Options & o)
     c.arm_joints = {"shoulder_pan_joint", "shoulder_lift_joint", "elbow_joint", "wrist_1_joint", "wrist_2_joint", "wrist_3_joint"};
   else if (o.joints != -1 && o.joints != 4)
     throw std::invalid_argument("--joints must be 4 or 6");
+  // (campaign revision, Task 5 review) --joints 4 names the config's mask, it does not set one: medium.yaml plans six
+  // joints since 2026-10-30, and a run asked for four that planned six would be read as a four-joint result
+  if (o.joints == 4 && c.arm_joints.size() != 4)
+    throw std::invalid_argument("--joints 4: the config plans " + std::to_string(c.arm_joints.size()) +
+                                " arm joints (the four-joint mask is --config .../medium_4joint.yaml)");
   // the open modes measure uncapped work (10 s) unless given; closed runs the node's cap (medium.yaml) unless given
   if (o.cap_s > 0.0) c.solve_cap_s = o.cap_s;
   else if (o.mode != "closed") c.solve_cap_s = 10.0;
@@ -579,16 +585,19 @@ Json run_postures(const Options & o, const Bench & bench)
   if (!o.start.empty()) {  // --start a,b,c,d,e,f: the search's first posture (and the joints not searched)
     std::stringstream in(o.start);
     std::string item;
-    for (int j = 0; j < 6; ++j) {
-      if (!std::getline(in, item, ',')) throw std::invalid_argument("--start takes six joint angles a,b,c,d,e,f");
-      q0(j) = std::stod(item);
-    }
+    std::vector<double> values;
+    while (std::getline(in, item, ',')) values.push_back(std::stod(item));
+    if (values.size() != 6) throw std::invalid_argument("--start takes six joint angles a,b,c,d,e,f");
+    for (int j = 0; j < 6; ++j) q0(j) = values[j];
   }
   Json records = Json::array();
   for (const auto & p : mmd::best_postures(model, obstacles, route, s0, s1, q0, search)) {
+    // the search's settings in every record (the options name the bench's): what the result depends on
     Json r = {{"q", std::vector<double>(p.q.data(), p.q.data() + 6)}, {"room_m", p.room_m}, {"at_s", p.at_s},
               {"link", p.link}, {"obstacle", p.obstacle}, {"lateral_m", p.lateral_m}, {"span", {s0, s1}},
-              {"free", search.free}};
+              {"free", search.free}, {"around", o.around}, {"start", std::vector<double>(q0.data(), q0.data() + 6)},
+              {"samples", search.samples}, {"finalists", search.finalists}, {"refine_steps", search.refine_steps},
+              {"lateral_max_m", search.lateral_max_m}, {"seed", search.seed}};
     if (records.size() < 3) {
       const mmd::PassageRoom full = mmd::passage_room(model, obstacles, route, s0, s1, p.q);
       r["passage_room_m"] = full.room_m;
@@ -644,7 +653,8 @@ int main(int argc, char ** argv)
     out["options"] = {{"mode", o.mode}, {"bag", o.bag}, {"scenario", o.scenario}, {"backend", c.qp_backend},
                       {"tolerance", c.qp_tolerance}, {"segments", c.bezier.segments}, {"horizon_s", c.bezier.horizon_s},
                       {"collision_dt", c.collision_dt}, {"torque_dt", c.torque_dt},
-                      {"joints", static_cast<int>(c.arm_joints.size())}, {"cap_s", c.solve_cap_s}};
+                      {"joints", static_cast<int>(c.arm_joints.size())}, {"cap_s", c.solve_cap_s},
+                      {"config", o.config}};
     out["records"] = o.mode == "open"     ? run_open(o, bench)
                      : o.mode == "qpgap"  ? run_qpgap(o, bench)
                      : o.mode == "closed" ? run_closed(o, bench)

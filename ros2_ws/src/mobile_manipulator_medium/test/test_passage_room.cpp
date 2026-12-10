@@ -115,6 +115,21 @@ TEST(BestPostures, WithoutFreeJointsTheStartPoseIsScored)
   EXPECT_EQ(found[0].obstacle, "beam");
 }
 
+TEST(BestPostures, TheRoomIsTheLeastOverTheWholeSpanNotAtItsMiddle)
+{
+  // the beam at the span's first point (s 2 of 2.0 to 3.8): carry's panel trails the base and is under the beam with
+  // the base at s 2.6; from the span's middle on it is clear. The room is the one under the beam
+  const auto found = mmd::best_postures(model(), beam(1.19), route(), 2.0, 3.8, pose("carry"), search_of({}));
+  ASSERT_EQ(found.size(), 1u);
+  const auto under = mmd::best_postures(model(), beam(1.19), route(), 1.1, 2.9, pose("carry"), search_of({}));
+  EXPECT_NEAR(found[0].room_m, under[0].room_m, 1e-9);
+  EXPECT_LT(found[0].room_m, 0.0);
+  EXPECT_NEAR(found[0].at_s, 2.6, 1e-9);
+  EXPECT_NEAR(under[0].at_s, 2.6, 1e-9);
+  // from the middle on (s 2.9 to 3.8) the posture is clear of the beam
+  EXPECT_GT(mmd::best_postures(model(), beam(1.19), route(), 2.9, 3.8, pose("carry"), search_of({}))[0].room_m, 0.05);
+}
+
 TEST(BestPostures, ALowBeamIsPassedByAPostureTheSearchFinds)
 {
   // 1.0 m: every qualified pose but level_extension meets the beam; lift, elbow and wrist_2 free, the search finds a
