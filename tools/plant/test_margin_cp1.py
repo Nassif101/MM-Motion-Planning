@@ -128,10 +128,13 @@ def test_the_report_takes_the_obstacles_to_report():
     pooled = cp.markdown(data)
     assert "Rows against every obstacle of the world" in pooled
     assert "Obstacle rows kept: " in pooled and "by obstacle: brace_left 48000, lane_wall_south 48000." in pooled
+    assert "in the cache" not in pooled  # every row of the cache is kept: one count
     only = cp.markdown(data, obstacles=["brace_left"])
     assert "Rows against brace_left only" in only
+    # the whole-branch review's M5: beside the rows kept, the counts of the whole cache are named as such
     assert only.split("## Size")[1] == cp.markdown(data_of()).split("## Size")[1].replace(
-        "by obstacle: brace_left 48000.", "by obstacle: brace_left 48000, lane_wall_south 48000.")
+        "by obstacle: brace_left 48000.", "by obstacle: brace_left 48000; "
+        "in the cache, kept or not: brace_left 48000, lane_wall_south 48000.")
     assert pooled.split("## Size")[1] != only.split("## Size")[1]
     with pytest.raises(ValueError):
         cp.markdown(data, obstacles=["sloped_beam"])  # no row against it: a misspelt name is refused

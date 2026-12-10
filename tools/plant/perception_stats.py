@@ -41,23 +41,29 @@ ROOT = Path(__file__).resolve().parents[2]
 BUDGET_MS = 30.0
 
 
-RUN_CELL = re.compile(r"^(?P<cell>.+?)-(?:f2|b5)-(?:ideal|realistic)(?:-|$)")
+RUN_CELL = re.compile(r"^(?P<cell>.+?)-(?P<kind>f2|b5)-(?:ideal|realistic)(?:-|$)")
 
 
 def summaries(directory):
     """{cell: [summary, ...]} of the runs under a set's directory. A run directory without a readable summary (the run
-    died) is a None entry under the cell its name gives (Task 4-5 review I3: it counts, as a run not reached)."""
+    died) is a None entry under the cell its name gives (Task 4-5 review I3: it counts, as a run not reached).
+    A directory with F2's and B5 alone's runs of one cell is refused (the campaign revision's whole-branch review: both
+    kinds run on every cell of the final run, and the statistics here are by cell)."""
     cells = {}
+    kinds = {}
     root = Path(directory)
     if not root.is_dir():
         return cells
     for run_dir in sorted(p for p in root.iterdir() if p.is_dir()):
+        m = RUN_CELL.match(run_dir.name)
         try:
             summary = json.loads((run_dir / "summary.json").read_text())
         except (OSError, ValueError):
-            m = RUN_CELL.match(run_dir.name)
-            cells.setdefault(m.group("cell") if m else re.sub(r"-s\d+(-n)?$", "", run_dir.name), []).append(None)
+            cell = m.group("cell") if m else re.sub(r"-s\d+(-n)?$", "", run_dir.name)
+            cells.setdefault(cell, []).append(None)
+            kinds.setdefault(cell, set()).add(m.group("kind") if m else None)
             continue
+        kinds.setdefault(summary.get("cell", run_dir.name), set()).add(summary.get("kind") or (m.group("kind") if m else None))
         check = summary.get("stop_check")
         if check is not None and "incident_episodes" not in check:  # a run from before the split (Task 7)
             check["incident_cycles"] = check.pop("incidents", 0)
@@ -67,6 +73,11 @@ def summaries(directory):
                 check["incident_episodes"] = 0
                 check["incident_episodes_unknown"] = True
         cells.setdefault(summary.get("cell", run_dir.name), []).append(summary)
+    mixed = {cell: sorted(k for k in found if k) for cell, found in kinds.items() if len(found - {None}) > 1}
+    if mixed:
+        raise ValueError(f"{root}: runs of more than one kind under one cell ("
+                         + "; ".join(f"{cell}: {' and '.join(found)}" for cell, found in sorted(mixed.items()))
+                         + "): the statistics are by cell, give each kind its own directory")
     return cells
 
 

@@ -275,3 +275,25 @@ def test_an_own_route_cell_has_a_route_in_the_scenario_file():
             assert len(known[cell["scenario"]]["route"]) >= 2, cell["cell"]
         if "_straight_" in cell["cell"]:
             assert "route" not in known[cell["scenario"]], cell["cell"]
+
+
+def test_a_mission_cell_says_what_f2_and_b5_drive():
+    # the whole-branch review's I1: the in-process runs never read a mission's steps. Without a goal script F2 and B5
+    # alone drive to the scenario's goal only (so since Phase 4B; campaign B's recorded routes were that drive), which
+    # is not the mission B3 and B4 run. The cell says so, or names the script of the mission's legs
+    known = scenarios()
+    for cell in final():
+        if known[cell["scenario"]]["task"] == "mission":
+            assert cell.get("goals") or cell.get("f2_b5_drive") == "final_goal", cell["cell"]
+        else:
+            assert "f2_b5_drive" not in cell, cell["cell"]
+
+
+def test_blocked_is_expected_only_of_a_method_that_can_report_it():
+    # the whole-branch review's M2: "blocked" is the worker policy's report and the policy needs the medium layer; B5
+    # alone holds for the standing worker until its time is up: not reached
+    stays = [cell for cell in final() if "blocked" in cell["expected"].values()]
+    assert [cell["cell"] for cell in stays] == ["v2_worker_hallway_stays_nav"]
+    for cell in stays:
+        assert [m for m, outcome in cell["expected"].items() if outcome == "blocked"] == ["f2"], cell["cell"]
+        assert cell["expected"]["b5"] == "not_reached", cell["cell"]

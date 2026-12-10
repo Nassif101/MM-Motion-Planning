@@ -159,7 +159,7 @@ def markdown(data, obstacles=None):
     """The report. `obstacles` (campaign revision Task 10): the names whose rows it holds; by default every obstacle
     of the world, which in E3's cells is the cell's own (the beam, or the two braces) and in a tilted cell is the
     lane's walls as well."""
-    names = by_obstacle(data)
+    names = cache = by_obstacle(data)
     if obstacles:
         missing = [name for name in obstacles if name not in names]
         if missing:
@@ -167,6 +167,7 @@ def markdown(data, obstacles=None):
                              f"{', '.join(sorted('unnamed rows' if n is None else n for n in names))}")
         data = {**data, "rows": {run: [row for row in rows if len(row) > 14 and row[14] in obstacles]
                                  for run, rows in data["rows"].items()}}
+        names = by_obstacle(data)  # the rows kept (the whole-branch review's M5)
     against = f"{', '.join(obstacles)} only" if obstacles else "every obstacle of the world"
     sets = run_sets(data)
     lines = [f"# CP1 tables, leg {data['tag']} (E3 Task 5)", "",
@@ -265,9 +266,14 @@ def markdown(data, obstacles=None):
     for rows in data["rows"].values():
         for row in rows:
             kept[(row[0], row[1])] = kept.get((row[0], row[1]), 0) + 1
+
+    def counts(found):
+        return ", ".join(f"{'unnamed' if name is None else name} {n}"
+                         for name, n in sorted(found.items(), key=lambda kv: str(kv[0])))
+
     lines += ["", "Obstacle rows kept: " + ", ".join(f"{k} {la:g} s {n}" for (k, la), n in sorted(kept.items()))
-              + "; by obstacle: " + ", ".join(f"{'unnamed' if name is None else name} {n}"
-                                              for name, n in sorted(names.items(), key=lambda kv: str(kv[0]))) + "."]
+              + "; by obstacle: " + counts(names)
+              + (f"; in the cache, kept or not: {counts(cache)}" if obstacles else "") + "."]
     return "\n".join(lines) + "\n"
 
 

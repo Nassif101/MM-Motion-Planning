@@ -3,6 +3,8 @@ import json
 import struct
 import zlib
 
+import pytest
+
 import perception_stats as pst
 import plant_stream as ps
 
@@ -302,3 +304,30 @@ def test_a_legacy_run_without_its_log_is_no_crash_and_the_curve_counts_a_script(
     check = cells["a_me05"][0]["stop_check"]
     assert check["incident_episodes"] == 0 and check["incident_episodes_unknown"]
     assert pst.map_error_rows({"perceived": d})[0]["reached"] == 0
+
+
+def test_a_directory_with_both_kinds_of_one_cell_is_refused(tmp_path):
+    # the campaign revision's whole-branch review (Task 11's ruling M3): B5 alone now runs where F2 runs, and the
+    # statistics are by cell: F2's and B5's runs of a cell in one directory would be pooled without a word. Mutants
+    # caught: the kind not read from the summary; a dead run's kind not read from its name
+    def runs(d):
+        for seed in (1, 2):
+            write(d, f"a-f2-realistic-lattice-s{seed}", "a", True)
+            write(d, f"b-b5-realistic-lattice-s{seed}", "b", True)  # another cell's kind is no clash
+        for run in d.iterdir():
+            summary = json.loads((run / "summary.json").read_text())
+            (run / "summary.json").write_text(json.dumps({**summary, "kind": run.name.split("-")[1]}))
+        return d
+
+    dead = runs(tmp_path / "dead")
+    assert sorted(pst.summaries(dead)) == ["a", "b"]
+    (dead / "a-b5-realistic-lattice-s1").mkdir()  # a run that died: no summary, its name gives the cell and the kind
+    with pytest.raises(ValueError, match="a: b5 and f2"):
+        pst.summaries(dead)
+    named = runs(tmp_path / "named")
+    write(named, "a-s3", "a", True)  # a run whose name says nothing: no kind known, no clash
+    assert len(pst.summaries(named)["a"]) == 3
+    summary = json.loads((named / "a-s3" / "summary.json").read_text())
+    (named / "a-s3" / "summary.json").write_text(json.dumps({**summary, "kind": "b5"}))
+    with pytest.raises(ValueError, match="a: b5 and f2"):
+        pst.summaries(named)

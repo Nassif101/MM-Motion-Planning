@@ -136,4 +136,4 @@ All traced rows of the leg (every type), by reason and stage; the tables above h
 | past the end | 5 | 1720 |
 | past the end | 10 | 3148 |
 
-Obstacle rows kept: arm 0.1 s 6874, arm 0.2 s 6861, arm 0.5 s 6764, arm 1 s 6611, panel 0.1 s 5411, panel 0.2 s 5416, panel 0.5 s 5440, panel 1 s 5462; by obstacle: bay_fence_west_north 16240, bay_fence_west_south 16560, lane_wall_north 130133, lane_wall_south 126384, leaning_board 16572, sloped_beam 32267.
+Obstacle rows kept: arm 0.1 s 6874, arm 0.2 s 6861, arm 0.5 s 6764, arm 1 s 6611, panel 0.1 s 5411, panel 0.2 s 5416, panel 0.5 s 5440, panel 1 s 5462; by obstacle: leaning_board 16572, sloped_beam 32267; in the cache, kept or not: bay_fence_west_north 16240, bay_fence_west_south 16560, lane_wall_north 130133, lane_wall_south 126384, leaning_board 16572, sloped_beam 32267.
