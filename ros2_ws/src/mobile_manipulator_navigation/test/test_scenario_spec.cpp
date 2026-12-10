@@ -168,6 +168,107 @@ TEST(ScenarioSpec, BoxPointsCoverTheBoxAtTheSpacing)
   EXPECT_NEAR(points.back()[1], 2.15, 1e-12);
 }
 
+// Campaign revision Task 1 (design 5.1): an obstacle may be turned about its centre: roll, pitch, yaw (rad, fixed-axis
+// RPY), each optional.
+TEST(ScenarioSpec, AnObstacleMayCarryRollPitchAndYaw)
+{
+  const auto & map = config().map();
+  EXPECT_TRUE(mmn::obstacle_problems(map, obstacle_scenario({{"roll", 0.1}, {"pitch", 0.1}, {"yaw", 0.5}, {"z", 1.0}}), home()).empty());
+  EXPECT_TRUE(mmn::obstacle_problems(map, obstacle_scenario({{"yaw", 0.5}}), home()).empty());
+  EXPECT_TRUE(contains(mmn::obstacle_problems(map, obstacle_scenario({{"tilt", 0.1}}), home()), "exactly"));  // still refused
+}
+
+TEST(ScenarioSpec, AnAngleMustBeFiniteAndWithinPi)
+{
+  const auto & map = config().map();
+  for (const char * key : {"roll", "pitch", "yaw"}) {
+    const auto text = mmn::obstacle_problems(map, obstacle_scenario({{key, "x"}, {"z", 1.0}}), home());
+    EXPECT_TRUE(contains(text, "box: roll, pitch and yaw must be")) << key;
+    EXPECT_TRUE(contains(mmn::obstacle_problems(map, obstacle_scenario({{key, 3.2}, {"z", 1.0}}), home()), "must be")) << key;
+    EXPECT_TRUE(contains(mmn::obstacle_problems(map, obstacle_scenario({{key, std::nan("")}, {"z", 1.0}}), home()), "must be")) << key;
+    EXPECT_TRUE(mmn::obstacle_problems(map, obstacle_scenario({{key, -3.1}, {"z", 1.5}, {"height", 0.2}}), home()).empty()) << key;
+  }
+}
+
+TEST(ScenarioSpec, ATiltedObstaclesLowCornerCountsForTheBaseBand)
+{
+  const auto & map = config().map();
+  // A 2 m beam over the wall at x 4.8-5.1 with its bottom at the band's top (0.60 m): level, it floats over the wall
+  // (accepted, as before). Pitched 0.3 rad about its centre, its low end is at 0.60 + 0.10 - 0.391 = 0.309 m, inside
+  // the band: the free-space rule applies to the box (its whole floor projection) and the wall refuses it.
+  const mmn::Json level = {{"x", 5.0}, {"z", 0.6}, {"height", 0.2}, {"size_x", 2.0}};
+  EXPECT_TRUE(mmn::obstacle_problems(map, obstacle_scenario(level), home()).empty());
+  mmn::Json pitched = level;
+  pitched["pitch"] = 0.3;
+  bool mapped = false;
+  for (const auto & problem : mmn::obstacle_problems(map, obstacle_scenario(pitched), home()))
+    mapped |= problem.find("mapped obstacle") != std::string::npos;
+  EXPECT_TRUE(mapped);
+  // Raised until its low end clears the band (bottom at 1.0: low end 0.709 m), it floats over the wall again.
+  pitched["z"] = 1.0;
+  EXPECT_TRUE(mmn::obstacle_problems(map, obstacle_scenario(pitched), home()).empty());
+  // A tilted box may not dip below the ground.
+  EXPECT_TRUE(contains(mmn::obstacle_problems(map, obstacle_scenario({{"z", 0.0}, {"height", 0.2}, {"size_x", 2.0}, {"pitch", 0.3}}), home()),
+                       "below the ground"));
+}
+
+TEST(ScenarioSpec, ATiltedObstaclesOutlineIsItsFloorProjection)
+{
+  // 0.3 x 0.6 m, bottom face centred at about x 12: level it covers x 11.85-12.15. Pitched 0.3 rad (2 x 0.3 x 0.6 m is
+  // not needed: any box works), the outline is the hull of all eight corners: x 12 +- (0.15 cos 0.3 + 0.1 sin 0.3).
+  const mmn::Json box = {{"x", 12.0}, {"y", 0.0}, {"z", 1.0}, {"size_x", 0.3}, {"size_y", 0.6}, {"height", 0.2}, {"pitch", 0.3}};
+  const auto points = mmn::box_points(box);
+  double x_min = 1e9, x_max = -1e9, y_min = 1e9, y_max = -1e9;
+  for (const auto & p : points) {
+    x_min = std::min(x_min, p[0]); x_max = std::max(x_max, p[0]);
+    y_min = std::min(y_min, p[1]); y_max = std::max(y_max, p[1]);
+  }
+  const double half = 0.15 * std::cos(0.3) + 0.1 * std::sin(0.3);
+  EXPECT_NEAR(x_min, 12.0 - half, 1e-9);
+  EXPECT_NEAR(x_max, 12.0 + half, 1e-9);
+  EXPECT_NEAR(y_min, -0.3, 1e-9);
+  EXPECT_NEAR(y_max, 0.3, 1e-9);
+  // A tall thin post leaning 0.5 rad: its top and bottom faces project 0.96 m apart; the side faces fill the span
+  // between them (no gap wider than the spacing along x).
+  const mmn::Json post = {{"x", 12.0}, {"y", 0.0}, {"z", 0.2}, {"size_x", 0.2}, {"size_y", 0.2}, {"height", 2.0}, {"pitch", 0.5}};
+  std::vector<double> xs;
+  for (const auto & p : mmn::box_points(post)) xs.push_back(p[0]);
+  std::sort(xs.begin(), xs.end());
+  for (size_t i = 1; i < xs.size(); ++i) EXPECT_LE(xs[i] - xs[i - 1], 0.05 + 1e-9);
+  EXPECT_GT(xs.back() - xs.front(), 1.0);
+}
+
+TEST(ScenarioSpec, AYawOnlyOutlineIsTodaysGridTurned)
+{
+  // yaw 0 (or absent): exactly today's points; yaw pi/2: the same count, turned about the centre
+  const mmn::Json flat = {{"x", 1.0}, {"y", 2.0}, {"size_x", 0.6}, {"size_y", 0.3}};
+  mmn::Json zero = flat;
+  zero["yaw"] = 0.0;
+  EXPECT_EQ(mmn::box_points(zero), mmn::box_points(flat));
+  mmn::Json quarter = flat;
+  quarter["yaw"] = M_PI / 2;
+  const auto points = mmn::box_points(quarter);
+  ASSERT_EQ(points.size(), 13u * 7u);
+  EXPECT_NEAR(points.front()[0], 1.15, 1e-12);  // (-0.3, -0.15) turned a quarter: (0.15, -0.3)
+  EXPECT_NEAR(points.front()[1], 1.7, 1e-12);
+}
+
+TEST(ScenarioSpec, AYawedObstaclesOutlineIsRotated)
+{
+  const auto & map = config().map();
+  auto mapped = [&](const mmn::Json & changes) {
+    for (const auto & problem : mmn::obstacle_problems(map, obstacle_scenario(changes), home()))
+      if (problem.find("mapped obstacle") != std::string::npos) return true;
+    return false;
+  };
+  // 2.0 x 0.2 m at x 5.9: along x it reaches into the wall at x 4.8-5.1; turned a quarter it stands clear
+  EXPECT_TRUE(mapped({{"x", 5.9}, {"size_x", 2.0}, {"size_y", 0.2}}));
+  EXPECT_FALSE(mapped({{"x", 5.9}, {"size_x", 2.0}, {"size_y", 0.2}, {"yaw", M_PI / 2}}));
+  // and the reverse
+  EXPECT_FALSE(mapped({{"x", 5.9}, {"size_x", 0.2}, {"size_y", 2.0}}));
+  EXPECT_TRUE(mapped({{"x", 5.9}, {"size_x", 0.2}, {"size_y", 2.0}, {"yaw", M_PI / 2}}));
+}
+
 TEST(YamlJson, ScalarsAreTypedLikePyYaml)
 {
   const auto json = mmn::to_json(YAML::Load(

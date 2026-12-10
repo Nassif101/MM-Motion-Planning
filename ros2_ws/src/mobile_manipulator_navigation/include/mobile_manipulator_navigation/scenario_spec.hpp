@@ -114,7 +114,9 @@ struct FreeCheck
 FreeCheck start_is_free(const StaticMap & map, const Polygon & polygon, const Pose2 & pose,
                         double margin = 0.05);
 
-// Points covering an axis-aligned obstacle box (ROS map frame), boundary and interior.
+// Points covering an obstacle box's floor projection (ROS map frame), boundary and interior. An upright box
+// {x, y, size_x, size_y[, yaw]}: its footprint's grid, turned by the yaw. A box with roll or pitch (which then
+// needs height and takes z): the projection of the turned box, sampled on its six faces.
 std::vector<std::array<double, 2>> box_points(const Json & obstacle, double spacing = 0.05);
 
 // Why the scenario's obstacles are invalid (empty when they are fine).

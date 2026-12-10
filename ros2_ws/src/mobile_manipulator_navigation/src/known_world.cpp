@@ -2,17 +2,32 @@
 
 #include <stdexcept>
 
+#include <Eigen/Geometry>
+
 #include <yaml-cpp/yaml.h>
 
 namespace mobile_manipulator_navigation
 {
+bool tilted(const Box & box) {return box.roll != 0.0 || box.pitch != 0.0;}
+
+Eigen::Matrix3d rotation(const Box & box)
+{
+  const Eigen::AngleAxisd yaw(box.yaw, Eigen::Vector3d::UnitZ());
+  if (!tilted(box)) return yaw.toRotationMatrix();
+  return (yaw * Eigen::AngleAxisd(box.pitch, Eigen::Vector3d::UnitY()) *
+          Eigen::AngleAxisd(box.roll, Eigen::Vector3d::UnitX())).toRotationMatrix();
+}
+
+Eigen::Vector3d half_extent(const Box & box) {return rotation(box).cwiseAbs() * box.size / 2.0;}
+
 Box scenario_box(const Json & obstacle)
 {
   const double height = obstacle.at("height").get<double>();
   const double bottom = obstacle.value("z", 0.0);
   return {obstacle.at("name").get<std::string>(),
           {obstacle.at("x").get<double>(), obstacle.at("y").get<double>(), bottom + height / 2.0},
-          {obstacle.at("size_x").get<double>(), obstacle.at("size_y").get<double>(), height}};
+          {obstacle.at("size_x").get<double>(), obstacle.at("size_y").get<double>(), height},
+          obstacle.value("yaw", 0.0), obstacle.value("roll", 0.0), obstacle.value("pitch", 0.0)};
 }
 
 std::vector<Box> load_boxes(const std::string & yaml_path)

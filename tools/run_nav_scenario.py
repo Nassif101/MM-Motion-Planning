@@ -831,6 +831,17 @@ def check_plant_spec(spec):
         raise RuntimeError(f"--sim plant runs site V2 cells; this scenario is on {spec['site']}")
 
 
+def check_upright_obstacles(name, scenario):
+    """B1-B4 and the runner's B5 take upright, unturned obstacles only (campaign revision, design 5.1): Unity's
+    scenario_obstacle is axis-aligned, and the baselines do not run on the tilted cells. Those cells run in process
+    (tools/plant/plant_campaign.py)."""
+    turned = [obstacle["name"] for obstacle in scenario.get("obstacles", [])
+              if any(obstacle.get(angle, 0.0) != 0.0 for angle in ("roll", "pitch", "yaw"))]
+    if turned:
+        raise RuntimeError(f"Scenario {name} has turned obstacles ({', '.join(turned)}: roll, pitch or yaw set); the "
+                           f"runner places upright boxes only. Run it with tools/plant/plant_campaign.py")
+
+
 def plant_flagged(contacts):
     """A plant run to look at: a robot contact (a 50 Hz tick or a physics substep between ticks), or no finished ground
     truth (a missing file is not 'no contact')."""
@@ -902,6 +913,7 @@ def _run_scenario(runner, name, args, disturbances, plant_scope):
     if resolved.returncode:
         raise RuntimeError(f"Scenario {name} rejected: {spec}")
     scenario = plan_only_scenario(spec["scenario"], args)
+    check_upright_obstacles(name, scenario)  # both backends, before either simulator is touched
     navigating = scenario["task"] in ("navigate_to_pose", "mission")
     mission = scenario["task"] == "mission"
     controller = args.controller if navigating else None

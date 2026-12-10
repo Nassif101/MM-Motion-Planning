@@ -1,7 +1,9 @@
 #include "mobile_manipulator_navigation/scenario_spec.hpp"
+#include "mobile_manipulator_navigation/known_world.hpp"
 #include "mobile_manipulator_navigation/mission.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
@@ -9,6 +11,8 @@
 #include <set>
 #include <sstream>
 #include <tuple>
+
+#include <Eigen/Core>
 
 namespace mobile_manipulator_navigation
 {
@@ -18,6 +22,7 @@ namespace
 constexpr double kBaseBandTop = 0.60;
 constexpr double kMaxObstacleZ = 2.5;
 const std::set<std::string> kObstacleKeys = {"name", "x", "y", "size_x", "size_y", "height"};
+const std::array<const char *, 3> kObstacleAngles = {"roll", "pitch", "yaw"};  // optional (campaign revision)
 const std::set<std::string> kMoverKeys = {"name", "start", "end", "size_x", "size_y", "height",
                                           "speed_mps", "trigger_distance_m", "crossings"};
 
@@ -160,13 +165,48 @@ FreeCheck start_is_free(const StaticMap & map, const Polygon & polygon, const Po
 std::vector<std::array<double, 2>> box_points(const Json & obstacle, double spacing)
 {
   const double size_x = obstacle.at("size_x").get<double>(), size_y = obstacle.at("size_y").get<double>();
-  const int nx = std::max(2, static_cast<int>(std::nearbyint(size_x / spacing)) + 1);
-  const int ny = std::max(2, static_cast<int>(std::nearbyint(size_y / spacing)) + 1);
-  const double x0 = obstacle.at("x").get<double>() - size_x / 2;
-  const double y0 = obstacle.at("y").get<double>() - size_y / 2;
+  const double cx = obstacle.at("x").get<double>(), cy = obstacle.at("y").get<double>();
+  const auto count = [&](double size) {return std::max(2, static_cast<int>(std::nearbyint(size / spacing)) + 1);};
   std::vector<std::array<double, 2>> points;
-  for (int i = 0; i < nx; ++i) {
-    for (int j = 0; j < ny; ++j) points.push_back({x0 + i * size_x / (nx - 1), y0 + j * size_y / (ny - 1)});
+  if (obstacle.value("roll", 0.0) == 0.0 && obstacle.value("pitch", 0.0) == 0.0) {
+    // Upright: the footprint's grid, as before roll and pitch existed (a box without yaw: the same numbers).
+    const int nx = count(size_x), ny = count(size_y);
+    const double x0 = cx - size_x / 2;
+    const double y0 = cy - size_y / 2;
+    for (int i = 0; i < nx; ++i) {
+      for (int j = 0; j < ny; ++j) points.push_back({x0 + i * size_x / (nx - 1), y0 + j * size_y / (ny - 1)});
+    }
+    const double yaw = obstacle.value("yaw", 0.0);
+    if (yaw != 0.0) {
+      const double c = std::cos(yaw), s = std::sin(yaw);
+      for (auto & point : points) {
+        const double dx = point[0] - cx, dy = point[1] - cy;
+        point = {cx + c * dx - s * dy, cy + s * dx + c * dy};
+      }
+    }
+    return points;
+  }
+  // Tilted (campaign revision): the floor projection of the turned box, sampled on its six faces (the top and bottom
+  // faces alone leave the span between them open when a tall box leans).
+  const Box box{"", Eigen::Vector3d::Zero(), {size_x, size_y, obstacle.at("height").get<double>()},
+                obstacle.value("yaw", 0.0), obstacle.value("roll", 0.0), obstacle.value("pitch", 0.0)};
+  const Eigen::Matrix3d R = rotation(box);
+  const Eigen::Vector3d half = box.size / 2.0;
+  for (int axis = 0; axis < 3; ++axis) {
+    const int u = (axis + 1) % 3, v = (axis + 2) % 3;
+    const int nu = count(box.size[u]), nv = count(box.size[v]);
+    for (const double side : {-1.0, 1.0}) {
+      for (int i = 0; i < nu; ++i) {
+        for (int j = 0; j < nv; ++j) {
+          Eigen::Vector3d local;
+          local[axis] = side * half[axis];
+          local[u] = -half[u] + i * box.size[u] / (nu - 1);
+          local[v] = -half[v] + j * box.size[v] / (nv - 1);
+          const Eigen::Vector3d world = R * local;
+          points.push_back({cx + world.x(), cy + world.y()});
+        }
+      }
+    }
   }
   return points;
 }
@@ -181,12 +221,26 @@ std::vector<std::string> obstacle_problems(const StaticMap & map, const Json & s
     for (const auto & item : obstacle.items()) {
       if (item.key() != "clearance_m" && item.key() != "z" && item.key() != "known") keys.insert(item.key());
     }
+    for (const char * angle : kObstacleAngles) keys.erase(angle);
     if (keys != kObstacleKeys) {
       problems.push_back("obstacle needs exactly ['height', 'name', 'size_x', 'size_y', 'x', 'y'] "
-                         "(optionally 'clearance_m', 'z' and 'known'): " + obstacle.dump());
+                         "(optionally 'clearance_m', 'z', 'known', 'roll', 'pitch' and 'yaw'): " + obstacle.dump());
       continue;
     }
     const std::string label = obstacle.at("name").get<std::string>();
+    // Campaign revision: the box may be turned about its centre, fixed-axis roll, pitch, yaw (rad). The geometry
+    // below needs the angles, so an obstacle with a bad one gets no further check.
+    bool angles_ok = true;
+    for (const char * angle : kObstacleAngles) {
+      if (!obstacle.contains(angle)) continue;
+      const Json & value = obstacle.at(angle);
+      angles_ok = angles_ok && value.is_number() && std::isfinite(value.get<double>()) &&
+        std::abs(value.get<double>()) <= M_PI;
+    }
+    if (!angles_ok) {
+      problems.push_back(label + ": roll, pitch and yaw must be numbers in [-pi, pi] rad");
+      continue;
+    }
     // Perception: whether the obstacle is part of the known world (absent: known); read by the plant's perceived
     // condition only (mobile_manipulator_mpc::Scene::box_known).
     if (obstacle.contains("known") && !obstacle.at("known").is_boolean()) {
@@ -203,7 +257,12 @@ std::vector<std::string> obstacle_problems(const StaticMap & map, const Json & s
     if (!(0.0 <= z && z <= kMaxObstacleZ)) {
       problems.push_back(label + ": z must be in [0, " + number_text(kMaxObstacleZ) + "] m");
     }
-    const bool above_base_band = z >= kBaseBandTop;
+    // A tilted box is judged by its lowest corner: it may not dip below the ground, and once that corner is inside
+    // the band the whole floor projection must stand in free space.
+    const Box box = scenario_box(obstacle);
+    const double lowest = tilted(box) ? box.center.z() - half_extent(box).z() : z;
+    if (lowest < 0.0) problems.push_back(label + ": a tilted box's lowest corner must not be below the ground");
+    const bool above_base_band = lowest >= kBaseBandTop;
     const auto points = box_points(obstacle);
     for (const auto & [x, y] : points) {
       const int col = static_cast<int>((x - map.origin_x) / map.resolution);

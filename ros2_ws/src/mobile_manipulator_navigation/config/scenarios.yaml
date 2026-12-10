@@ -16,6 +16,13 @@
 # ground; range [0, 2.5]), to float over the route: its centre is at z + height / 2. With
 # z >= 0.60 m (above the 0.05-0.60 m base band) it only has to lie inside the map and keep
 # clear of the start and goal footprints; with z < 0.60 m the free-map-space rule applies.
+# An obstacle may also be turned about its centre by roll, pitch and yaw (rad, each optional,
+# default 0, within [-pi, pi]; fixed axes of the map frame: R = Rz(yaw) Ry(pitch) Rx(roll),
+# so a positive pitch lowers the box's +x end and a positive roll lowers its -y side). A box
+# with roll or pitch is judged by its lowest corner: it may not be below the ground, and with
+# that corner under 0.60 m the box's whole floor projection must lie in free map space. The
+# runner (B1-B4, Unity or --sim plant) refuses scenarios with turned obstacles; they run in
+# process (tools/plant/plant_campaign.py).
 # MoveIt's planning scene and the whole-body MPC both read these boxes (known_world.hpp).
 #
 # movers (optional): boxes standing in for workers or carts, as {name, start: [x, y],

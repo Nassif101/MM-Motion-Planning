@@ -565,3 +565,25 @@ def test_a_medium_run_records_its_rate_profile():
     assert rns.medium_record("bezier", None)["rate_hz"] == 2.5 and rns.medium_record("bezier", None)["solve_cap_s"] == 0.28
     fast = rns.medium_record("bezier", "ros2_ws/src/mobile_manipulator_medium/config/medium_5hz.yaml")
     assert fast["rate_hz"] == 5.0 and fast["solve_cap_s"] == 0.14
+
+
+def test_a_tilted_or_yawed_obstacle_is_refused():
+    # Campaign revision Task 1 (design 5.1): B1-B4 do not run on cells with turned obstacles: Unity's scenario_obstacle
+    # is axis-aligned, and the runner's clearance outline ignores a box's rotation. Both backends go through one check.
+    upright = {"obstacles": [{"name": "pallet", "x": 1.0, "y": 0.0, "size_x": 1.0, "size_y": 1.0, "height": 0.2},
+                             {"name": "flat", "x": 2.0, "y": 0.0, "size_x": 1.0, "size_y": 1.0, "height": 0.2, "yaw": 0.0}]}
+    assert rns.check_upright_obstacles("v2_open_yard_nav", upright) is None
+    assert rns.check_upright_obstacles("v2_open_yard_nav", {"start": [0, 0, 0]}) is None
+    for key in ("roll", "pitch", "yaw"):
+        turned = {"obstacles": [dict(upright["obstacles"][0]), dict(upright["obstacles"][0], name="beam", **{key: 0.3})]}
+        with pytest.raises(RuntimeError, match=r"v2_tilt_beam_nav.*beam") as refused:
+            rns.check_upright_obstacles("v2_tilt_beam_nav", turned)
+        assert "pallet" not in str(refused.value)
+
+
+def test_the_runner_checks_the_obstacles_before_any_simulator_is_touched():
+    # the check sits in _run_scenario ahead of the plant/Unity branch, so neither backend starts for a turned cell
+    import inspect
+    source = inspect.getsource(rns._run_scenario)
+    assert "check_upright_obstacles(name, scenario)" in source
+    assert source.index("check_upright_obstacles(name, scenario)") < source.index("if plant:")
