@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cmath>
 #include <limits>
 #include <set>
@@ -161,7 +162,7 @@ MediumConfig load_medium_config(const std::string & yaml_path)
   if (root.contains("passage")) {  // Phase 5B slice 3: passage commitment
     const auto & m = root.at("passage");
     only(m, {"commitment", "commit_m", "lead_s", "inside_side_seed", "inside_side_rule", "edge_pose", "edge_seed", "lead_edge", "clearance_m",
-             "retry_passable_seed"},
+             "retry_passable_seed", "tilt_seeds", "tilt_seed_gain_m"},
          where + ": passage");
     if (m.contains("edge_pose") && !m.at("edge_pose").is_null()) {  // Phase 5B Task 11 step 3
       const auto & e = m.at("edge_pose");
@@ -174,6 +175,13 @@ MediumConfig load_medium_config(const std::string & yaml_path)
       }
       c.edge_pose = q;
     }
+    // Campaign revision Task 7: the tilt seeds (pose seeds, so not the incumbent's name)
+    c.tilt_seeds = strings(m, "tilt_seeds", c.tilt_seeds, where + ": passage");
+    if (std::find(c.tilt_seeds.begin(), c.tilt_seeds.end(), "previous") != c.tilt_seeds.end())
+      throw std::runtime_error(where + ": passage.tilt_seeds lists pose seeds (previous is the incumbent)");
+    c.tilt_seed_gain_m = number(m, "tilt_seed_gain_m", c.tilt_seed_gain_m, where);
+    if (!(std::isfinite(c.tilt_seed_gain_m) && c.tilt_seed_gain_m >= 0.0))
+      throw std::runtime_error(where + ": passage.tilt_seed_gain_m must be finite and >= 0");
     c.edge_seed = boolean(m, "edge_seed", c.edge_seed, where);
     c.lead_edge = boolean(m, "lead_edge", c.lead_edge, where);
     if ((c.edge_seed || c.lead_edge) && !c.edge_pose)

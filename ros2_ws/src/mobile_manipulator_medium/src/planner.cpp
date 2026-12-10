@@ -115,6 +115,7 @@ MediumPlanner::MediumPlanner(MediumProblem problem, std::unique_ptr<DenseQpSolve
   }
   for (const auto & name : problem_.config().seeds)
     if (name != "previous") seed_pose(name);  // throws for a seed that is not a known pose (or one offset)
+  for (const auto & name : problem_.config().tilt_seeds) seed_pose(name);  // as a seed: a known pose, planned joints
   mmm::State comfort = mmm::State::Zero();
   comfort.tail<6>() = problem_.comfort();
   comfort_top_ = panel_top(comfort);
@@ -657,6 +658,24 @@ const PlanOutput & MediumPlanner::plan(double now, const mmm::State & measured, 
   if (cfg.edge_seed && task.passage) {
     if (inside_side_ >= 0) poses.push_back(kEdgeSeed);
     if (inside_side_ <= 0) poses.push_back(kEdgeSeedRight);
+  }
+  // Campaign revision Task 7 (passage.tilt_seeds): in front of a passage a tilt seed is a pose seed too where its room
+  // through the passage exceeds the comfort pose's and every pose's offered above by passage.tilt_seed_gain_m: where a
+  // qualified pose passes as well (a door, a level beam) none is solved. The room is of the passage as known this
+  // cycle, so a seed can join once more of a tilted passage is seen. Only while the passage begins ahead of the robot:
+  // inside it the rooms are of its rest, where a panel held forward is already beyond the obstacle and beats every
+  // pose over the base (E3's gaps and R4's door on their last half metre).
+  if (!cfg.tilt_seeds.empty() && task.passage && task.passage->s_start > task.s0 + 1e-9) {
+    double best = -std::numeric_limits<double>::infinity();
+    if (const auto room = problem_.passage_room(problem_.comfort(), task, world, now)) best = *room;
+    for (const auto & name : poses)
+      if (const auto room = problem_.passage_room(seed_pose(name), task, world, now)) best = std::max(best, *room);
+    std::vector<std::string> tilted;
+    for (const auto & name : cfg.tilt_seeds) {
+      const auto room = problem_.passage_room(seed_pose(name), task, world, now);
+      if (room && *room > best + cfg.tilt_seed_gain_m) tilted.push_back(name);
+    }
+    poses.insert(poses.end(), tilted.begin(), tilted.end());
   }
   // Phase 5B Task 12 (A, user 2026-11-28): the passage clearance's target for this passage, each cycle (the passage grows
   // as more of it is seen): passage.clearance_m, or less where neither the comfort pose nor a pose seed offered keeps

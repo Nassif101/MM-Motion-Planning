@@ -1486,6 +1486,37 @@ TEST(MediumConfig, EdgePoseKeysLoadOffByDefault)
   }
 }
 
+TEST(MediumConfig, TiltSeedKeysLoadOffInCodeAndOnInTheSixJointProfiles)
+{
+  // Campaign revision Task 7: passage.tilt_seeds (pose seeds "pose+joint:offset"; none: off) and
+  // passage.tilt_seed_gain_m (0.02 m). The six-joint profiles ship two seeds rolling the forearm, one each way; the
+  // four-joint option, which does not plan wrist_1, none.
+  EXPECT_TRUE(mmd::MediumConfig{}.tilt_seeds.empty());
+  EXPECT_DOUBLE_EQ(mmd::MediumConfig{}.tilt_seed_gain_m, 0.02);
+  for (const std::string name : {"medium.yaml", "medium_5hz.yaml"}) {
+    const auto shipped = mmd::load_medium_config(share("mobile_manipulator_medium") + "/config/" + name);
+    ASSERT_EQ(shipped.tilt_seeds.size(), 2u) << name;
+    for (const auto & seed : shipped.tilt_seeds) EXPECT_NE(seed.find("wrist_1_joint:"), std::string::npos) << seed;
+    EXPECT_NE(shipped.tilt_seeds[0], shipped.tilt_seeds[1]) << name;
+    EXPECT_DOUBLE_EQ(shipped.tilt_seed_gain_m, 0.02) << name;
+  }
+  EXPECT_TRUE(mmd::load_medium_config(share("mobile_manipulator_medium") + "/config/medium_4joint.yaml").tilt_seeds.empty());
+  const auto dir = std::filesystem::temp_directory_path();
+  const auto good = dir / ("medium_tilt_" + std::to_string(::getpid()) + ".yaml");
+  std::ofstream(good) << "passage:\n  tilt_seeds: [\"level_extension+wrist_1_joint:0.5\", fold]\n  tilt_seed_gain_m: 0.05\n";
+  const auto c = mmd::load_medium_config(good.string());
+  EXPECT_EQ(c.tilt_seeds, (std::vector<std::string>{"level_extension+wrist_1_joint:0.5", "fold"}));
+  EXPECT_DOUBLE_EQ(c.tilt_seed_gain_m, 0.05);
+  int n = 0;
+  for (const std::string text : {"passage:\n  tilt_seeds: 3\n", "passage:\n  tilt_seeds: [1, 2]\n",
+                                 "passage:\n  tilt_seed_gain_m: -0.01\n", "passage:\n  tilt_seed_gain_m: x\n",
+                                 "passage:\n  tilt_seeds: [previous]\n"}) {
+    const auto bad = dir / ("medium_tilt_bad_" + std::to_string(::getpid()) + "_" + std::to_string(n++) + ".yaml");
+    std::ofstream(bad) << text;
+    EXPECT_THROW(mmd::load_medium_config(bad.string()), std::runtime_error) << text;
+  }
+}
+
 // --- Phase 5B Task 12: the passage clearance (spec "Slice 3, the passage clearance") ---
 
 // A door at x = 0 across a route along +x from x = -4 (the door at s = 4): posts 1.05 m apart, 0.06 m thick and 0.22 m

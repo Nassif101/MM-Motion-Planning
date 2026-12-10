@@ -75,6 +75,15 @@ passage:
   lead_edge: false       # ... as the lead term's target where it passes the passage (needs weights.passage_lead > 0)
   clearance_m: 0.15      # the term's target (m, above margins.arm), capped per passage by the best pose's room there
   retry_passable_seed: false  # Task 12: the seed of the last passable winner is retried until its passage is behind
+  # Campaign revision Task 7: pose seeds with the panel rolled by the forearm (wrist_1), one each way, in the seeds'
+  # pose+joint:offset form: level_extension a little lower, rolled half a radian and panned 0.15 rad so that the rolled
+  # panel stays on the route's line (it is not on the forearm's axis). Tuned on the tilted cells: 0.106 m through both
+  # lanes in F2's model with the base on the route, the panel 0.077 m off the arm's links in the plant's model. In
+  # front of a passage one is offered only where its room through it exceeds the comfort pose's and every other
+  # offered pose's by tilt_seed_gain_m (m); []: none
+  tilt_seeds: ["level_extension+shoulder_pan_joint:0.15+shoulder_lift_joint:0.09+elbow_joint:0.2+wrist_1_joint:0.5+wrist_2_joint:-0.13",
+               "level_extension+shoulder_pan_joint:-0.15+shoulder_lift_joint:0.09+elbow_joint:0.2+wrist_1_joint:-0.5+wrist_2_joint:-0.13"]
+  tilt_seed_gain_m: 0.02
 # Static torque limits (N m) in the model's joint order, null: none. 60 % of the URDF efforts (160, 90, 40, 30, 20; the
 # Unity arm drives' force limits), 40 % left for dynamic loads; every qualified pose, the hold-only level_extension
 # included, is within them (user decision 2026-10-30, replacing 1.10 x the driving poses' largest; phase5a.md).

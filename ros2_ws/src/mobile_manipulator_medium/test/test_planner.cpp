@@ -2152,3 +2152,183 @@ TEST(Planner, ThePassageTargetDoesNotDependOnTheSeedsOffered)
   ASSERT_TRUE(out.passage_target.has_value());
   EXPECT_DOUBLE_EQ(*out.passage_target, 0.15);
 }
+
+// --- Campaign revision Task 7: tilt seeds (design 5.2) ---
+
+namespace
+{
+// tilt_beam_nav's lane about the origin: 1.4 m wide along +x, a beam across it rolled 0.45 rad (its underside 0.63 m at
+// the south wall, 0.97 m at the centre, 1.31 m at the north wall)
+mmm::World tilted_lane_world()
+{
+  return world_of({{"lane_wall_south", Eigen::Vector3d(0.0, -0.8, 0.8), Eigen::Vector3d(3.0, 0.2, 1.6), 0.0},
+                   {"lane_wall_north", Eigen::Vector3d(0.0, 0.8, 0.8), Eigen::Vector3d(3.0, 0.2, 1.6), 0.0},
+                   {"sloped_beam", Eigen::Vector3d(0.0, 0.0, 1.081), Eigen::Vector3d(0.2, 1.78, 0.2), 0.0, 0.45, 0.0}});
+}
+
+// tilt_gap_nav's lane: the beam rolled the other way and a board leaning the same way below it on the south side
+mmm::World tilted_gap_world()
+{
+  return world_of({{"lane_wall_south", Eigen::Vector3d(0.0, -0.8, 0.8), Eigen::Vector3d(3.0, 0.2, 1.6), 0.0},
+                   {"lane_wall_north", Eigen::Vector3d(0.0, 0.8, 0.8), Eigen::Vector3d(3.0, 0.2, 1.6), 0.0},
+                   {"sloped_beam", Eigen::Vector3d(0.0, 0.0, 1.081), Eigen::Vector3d(0.2, 1.78, 0.2), 0.0, -0.45, 0.0},
+                   {"leaning_board", Eigen::Vector3d(0.0, -0.575, 0.7197), Eigen::Vector3d(0.4, 0.389, 0.05), 0.0, -0.45, 0.0}});
+}
+
+// The shipped tilt seeds (medium.yaml): the first rolls the panel's right side down, the second is its mirror.
+std::vector<std::string> shipped_tilt_seeds()
+{
+  return mmd::load_medium_config(share("mobile_manipulator_medium") + "/config/medium.yaml").tilt_seeds;
+}
+
+mmd::MediumConfig tilt_config(std::vector<std::string> tilt_seeds)
+{
+  auto c = test_config();
+  c.arm_joints = {"shoulder_pan_joint", "shoulder_lift_joint", "elbow_joint", "wrist_1_joint", "wrist_2_joint", "wrist_3_joint"};
+  c.passage_commitment = true;
+  c.seeds_per_cycle = 0;  // every pose seed each cycle
+  c.tilt_seeds = std::move(tilt_seeds);
+  return c;
+}
+
+const mmd::PlanOutput & first_cycle(mmd::MediumPlanner & pl, const mmm::World & world, double x = -2.0,
+                                   const Joints & q = pose("carry"))
+{
+  pl.set_route(straight_route(-4.0, 3.0), {3.0, 0.0, 0.0}, 1);
+  return pl.plan(0.0, state(x, 0.0, 0.0, q), Eigen::Matrix<double, 9, 1>::Zero(), world);
+}
+}  // namespace
+
+TEST(Planner, TiltSeedsAreOfferedOnlyWhereTheirRoomBeatsTheOthers)
+{
+  // passage.tilt_seeds: in front of a passage a tilt seed is a pose seed only where its room through the passage
+  // exceeds the comfort pose's and every other offered pose's by passage.tilt_seed_gain_m
+  const auto tilts = shipped_tilt_seeds();
+  ASSERT_EQ(tilts.size(), 2u);
+  struct Case
+  {
+    const char * what;
+    mmm::World world;
+    bool passage, first, second;
+  };
+  for (const Case & k : {Case{"a beam sloping down to the right", tilted_lane_world(), true, true, false},
+                         Case{"an upright 1.05 m door", door_world(), true, false, false},
+                         Case{"no passage", world_of({}), false, false, false}}) {
+    auto pl = planner(tilt_config(tilts));
+    const auto & out = first_cycle(pl, k.world);
+    ASSERT_EQ(out.passage.has_value(), k.passage) << k.what;
+    const auto names = offered(out);
+    EXPECT_EQ(names.count(tilts[0]) > 0, k.first) << k.what;
+    EXPECT_EQ(names.count(tilts[1]) > 0, k.second) << k.what;
+    EXPECT_TRUE(names.count("vertical_carry") && names.count("level_extension")) << k.what;  // the others stay
+  }
+  // the gap cell's lane leans the other way: the mirrored seed
+  auto pl = planner(tilt_config(tilts));
+  const auto names = offered(first_cycle(pl, tilted_gap_world()));
+  EXPECT_FALSE(names.count(tilts[0]));
+  EXPECT_TRUE(names.count(tilts[1]));
+  // a gain no seed reaches: none offered
+  auto c = tilt_config(tilts);
+  c.tilt_seed_gain_m = 1.0;
+  auto far = planner(c);
+  const auto none = offered(first_cycle(far, tilted_lane_world()));
+  EXPECT_FALSE(none.count(tilts[0]) || none.count(tilts[1]));
+}
+
+TEST(Planner, NoTiltSeedIsOfferedInsideAPassage)
+{
+  // in front of a passage only: with the robot in it the rest of the passage is all the rooms see, and a panel held
+  // forward is already beyond the obstacle there, with more room than every pose over the base (E3's gaps and R4's
+  // door admitted the seeds on their last half metre; the reference logs changed)
+  const auto tilts = shipped_tilt_seeds();
+  ASSERT_EQ(tilts.size(), 2u);
+  struct Case
+  {
+    const char * what;
+    mmm::World world;
+    Joints q;
+  };
+  for (const Case & k : {Case{"in the door", door_world(), pose("vertical_carry")},
+                         Case{"under the sloping beam", tilted_lane_world(), pose("fold")}}) {
+    auto pl = planner(tilt_config(tilts));
+    const auto & out = first_cycle(pl, k.world, -0.05, k.q);
+    ASSERT_TRUE(out.passage.has_value()) << k.what;
+    ASSERT_LE(out.passage->s_start, 3.95 + 1e-6) << k.what << ": the robot (s 3.95) is in the passage";
+    const auto names = offered(out);
+    EXPECT_FALSE(names.count(tilts[0]) || names.count(tilts[1])) << k.what;
+  }
+}
+
+TEST(Planner, TheTiltSeedsPassTheTiltedLanesWhereNoQualifiedPoseDoes)
+{
+  // what the rule compares: on each tilted lane the seed rolled its way keeps more than B5's margin through the
+  // passage with the base on the route, the other seed, every qualified pose and the comfort pose less
+  const auto tilts = shipped_tilt_seeds();
+  ASSERT_EQ(tilts.size(), 2u);
+  const mmm::Route route = straight_route(-4.0, 3.0);
+  int lane = 0;
+  for (const auto & world : {tilted_lane_world(), tilted_gap_world()}) {
+    auto pl = planner(tilt_config(tilts));
+    const auto & out = first_cycle(pl, world);
+    ASSERT_TRUE(out.passage.has_value());
+    mmd::RouteTask task;
+    task.route = &route;
+    task.passage = out.passage;
+    const auto room = [&](const Joints & q) { return pl.problem().passage_room(q, task, world, 0.0).value(); };
+    EXPECT_GT(room(pl.seed_pose(tilts[lane])), 0.09) << lane;
+    EXPECT_LT(room(pl.seed_pose(tilts[1 - lane])), 0.0) << lane;
+    for (const char * name : {"carry", "fold", "fold_back", "level_extension", "vertical_carry", "vertical_carry_right"})
+      EXPECT_LT(room(pose(name)), 0.05) << name << " " << lane;
+    ++lane;
+  }
+}
+
+TEST(Planner, AnEmptyTiltSeedListChangesNothing)
+{
+  // the seed rows of a planning cycle: with no tilt seeds configured they are the planner's of before; with the
+  // shipped seeds configured and none offered (a door, no passage) they are the same rows too
+  const auto rows = [](const mmd::PlanOutput & out) {
+    std::vector<std::tuple<std::string, std::string, double, bool>> r;
+    for (const auto & seed : out.seeds) r.emplace_back(seed.name, seed.homotopy, seed.merit, seed.feasible);
+    return r;
+  };
+  for (const auto & world : {tilted_lane_world(), door_world(), world_of({})}) {
+    auto before = tilt_config({});
+    before.tilt_seed_gain_m = 5.0;  // the gain alone does nothing
+    auto a = planner(before), b = planner(tilt_config({}));
+    EXPECT_EQ(rows(first_cycle(a, world)), rows(first_cycle(b, world)));
+  }
+  for (const auto & world : {door_world(), world_of({})}) {
+    auto a = planner(tilt_config({})), b = planner(tilt_config(shipped_tilt_seeds()));
+    const auto & out_a = first_cycle(a, world);
+    const auto & out_b = first_cycle(b, world);
+    EXPECT_EQ(rows(out_a), rows(out_b));
+    EXPECT_EQ(out_a.passage_target, out_b.passage_target);
+    EXPECT_EQ(out_a.seed, out_b.seed);
+  }
+}
+
+TEST(Planner, ATiltSeedOnAnUnplannedJointIsRefused)
+{
+  // the four-joint mask does not move wrist_1: a tilt seed rolling the forearm is refused when the planner is built,
+  // as a seed of that form is; so is a tilt seed of an unknown pose
+  auto four = tilt_config({"level_extension+wrist_1_joint:0.5"});
+  four.arm_joints = {"shoulder_pan_joint", "shoulder_lift_joint", "elbow_joint", "wrist_2_joint"};
+  EXPECT_THROW(planner(four), std::invalid_argument);
+  EXPECT_THROW(planner(tilt_config({"nosuch+wrist_1_joint:0.5"})), std::invalid_argument);
+  EXPECT_THROW(planner(tilt_config({"level_extension+wrist_1_joint"})), std::invalid_argument);
+  EXPECT_NO_THROW(planner(tilt_config({"level_extension+wrist_1_joint:0.5"})));
+  four.tilt_seeds = {};
+  EXPECT_NO_THROW(planner(four));
+}
+
+TEST(Planner, TheShippedTiltSeedsHoldWithinTheStaticTorqueLimits)
+{
+  const auto shipped = mmd::load_medium_config(share("mobile_manipulator_medium") + "/config/medium.yaml");
+  ASSERT_EQ(shipped.tilt_seeds.size(), 2u);
+  auto pl = planner(tilt_config(shipped.tilt_seeds));
+  for (const auto & name : shipped.tilt_seeds) {
+    const auto tau = statics()->torque(pl.seed_pose(name));
+    for (int j = 0; j < 6; ++j) EXPECT_LE(std::abs(tau(j)), shipped.torque_limits_nm(j)) << name << " joint " << j;
+  }
+}

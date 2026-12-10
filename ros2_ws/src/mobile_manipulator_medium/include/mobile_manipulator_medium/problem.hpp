@@ -120,6 +120,13 @@ struct MediumConfig
   // of to the first passable plan's posture. Both false: today.
   std::optional<Joints> edge_pose;
   bool edge_seed = false, lead_edge = false;
+  // Campaign revision Task 7 (yaml passage.tilt_seeds, passage.tilt_seed_gain_m): pose seeds with the panel rolled by
+  // the forearm, in the seeds' "pose+joint:offset" form (MediumPlanner::seed_pose). In front of a passage one is
+  // offered only where its room through the passage (passage_room) exceeds the comfort pose's and every other
+  // offered pose's by the gain (m, >= 0): at a passage a qualified pose passes as well, no tilt seed is solved. Empty:
+  // none (logs byte-identical).
+  std::vector<std::string> tilt_seeds;
+  double tilt_seed_gain_m = 0.02;
   // Phase 5B Task 12 (yaml passage.clearance_m, above arm_margin_m): the passage clearance term's target (m)
   double passage_clearance_m = 0.10;
   // Phase 5B Task 12 (yaml passage.retry_passable_seed): the pose seed whose plan last won passable for the passage

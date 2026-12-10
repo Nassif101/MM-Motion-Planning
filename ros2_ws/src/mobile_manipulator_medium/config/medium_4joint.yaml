@@ -76,6 +76,9 @@ passage:
   lead_edge: false       # ... as the lead term's target where it passes the passage (needs weights.passage_lead > 0)
   clearance_m: 0.15      # the term's target (m, above margins.arm), capped per passage by the best pose's room there
   retry_passable_seed: false  # Task 12: the seed of the last passable winner is retried until its passage is behind
+  # Campaign revision Task 7: no tilt seeds with this mask (they roll the forearm, wrist_1, which it does not plan)
+  tilt_seeds: []
+  tilt_seed_gain_m: 0.02
 # Static torque limits (N m) in the model's joint order, null: none. 60 % of the URDF efforts (160, 90, 40, 30, 20; the
 # Unity arm drives' force limits), 40 % left for dynamic loads; every qualified pose, the hold-only level_extension
 # included, is within them (user decision 2026-10-30, replacing 1.10 x the driving poses' largest; phase5a.md).
