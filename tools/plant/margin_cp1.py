@@ -24,7 +24,7 @@ from pathlib import Path
 import margin_analysis as ma
 
 FIELDS = ("type", "lookahead_s", "regime", "v2", "w2", "qd2", "h_v2", "h_w2", "h_qd2", "e_track", "e_track_true",
-          "e_state", "e_lin", "e_total")
+          "e_state", "e_lin", "e_total", "obstacle")
 CELL = re.compile(r"^e3_(?P<geometry>beam|gap)_(?P<motion>straight|turn)_(?P<step>\d+)-")
 TILTED = re.compile(r"^tilt_(?P<geometry>beam|gap)_nav-")  # campaign revision Task 10: the tilted cells
 MIN_ROWS = 20          # rows a run needs in a group for its percentile to count
@@ -41,12 +41,14 @@ def compact(record):
     f, h = record["features"], record["history"] or {}
     return (record["type"], round(record["lookahead_s"], 6), record["regime"], f["v2"], f["w2"], f["qd2"],
             h.get("v2"), h.get("w2"), h.get("qd2"), record["e_track"], record.get("e_track_true"), record["e_state"],
-            record["e_lin"], record["e_total"])
+            record["e_lin"], record["e_total"], record["pair"].rsplit("|", 1)[-1])
 
 
 def expand(run, row):
-    """The tuple back as the dict margin_analysis's functions take (pair: a placeholder obstacle)."""
+    """The tuple back as the dict margin_analysis's functions take (pair: a placeholder obstacle; obstacle: the row's
+    obstacle, None from a cache gathered before the campaign revision kept it)."""
     d = dict(zip(FIELDS, row))
+    d.setdefault("obstacle", None)
     d.update(run=run, pair="obstacle",
              features={"v2": d["v2"], "w2": d["w2"], "qd2": d["qd2"]},
              history=None if d["h_v2"] is None else {"v2": d["h_v2"], "w2": d["h_w2"], "qd2": d["h_qd2"]})
@@ -143,11 +145,33 @@ def _pct(v):
     return "-" if v is None else f"{100 * v:.0f} %"
 
 
-def markdown(data):
+def by_obstacle(data):
+    """{obstacle name: rows} over the whole cache (None: the rows of a cache gathered without names)."""
+    counts = {}
+    for rows in data["rows"].values():
+        for row in rows:
+            name = row[14] if len(row) > 14 else None
+            counts[name] = counts.get(name, 0) + 1
+    return counts
+
+
+def markdown(data, obstacles=None):
+    """The report. `obstacles` (campaign revision Task 10): the names whose rows it holds; by default every obstacle
+    of the world, which in E3's cells is the cell's own (the beam, or the two braces) and in a tilted cell is the
+    lane's walls as well."""
+    names = by_obstacle(data)
+    if obstacles:
+        missing = [name for name in obstacles if name not in names]
+        if missing:
+            raise ValueError(f"no row against {', '.join(missing)}; the cache holds "
+                             f"{', '.join(sorted('unnamed rows' if n is None else n for n in names))}")
+        data = {**data, "rows": {run: [row for row in rows if len(row) > 14 and row[14] in obstacles]
+                                 for run, rows in data["rows"].items()}}
+    against = f"{', '.join(obstacles)} only" if obstacles else "every obstacle of the world"
     sets = run_sets(data)
     lines = [f"# CP1 tables, leg {data['tag']} (E3 Task 5)", "",
              f"{len(data['runs'])} runs, {sum(1 for m in data['runs'].values() if m['reached'])} reached. Rows against "
-             "the cell's obstacle only. Errors in mm, positive when the pair is closer than B5 predicted. Size, Regimes and "
+             f"{against}. Errors in mm, positive when the pair is closer than B5 predicted. Size, Regimes and "
              f"Linearization: a run's 95th percentile over its rows (runs with fewer than {MIN_ROWS} rows in the group "
              "left out), then the median and range over runs; fewer than 5 runs: unavailable. Predictability and "
              "History are not per run: the split keeps runs whole, but the offset, coverage, mean margin and constant "
@@ -241,7 +265,9 @@ def markdown(data):
     for rows in data["rows"].values():
         for row in rows:
             kept[(row[0], row[1])] = kept.get((row[0], row[1]), 0) + 1
-    lines += ["", "Obstacle rows kept: " + ", ".join(f"{k} {la:g} s {n}" for (k, la), n in sorted(kept.items())) + "."]
+    lines += ["", "Obstacle rows kept: " + ", ".join(f"{k} {la:g} s {n}" for (k, la), n in sorted(kept.items()))
+              + "; by obstacle: " + ", ".join(f"{'unnamed' if name is None else name} {n}"
+                                              for name, n in sorted(names.items(), key=lambda kv: str(kv[0]))) + "."]
     return "\n".join(lines) + "\n"
 
 
@@ -256,6 +282,7 @@ def main(argv=None):
     r = sub.add_parser("report")
     r.add_argument("data")
     r.add_argument("--out", required=True)
+    r.add_argument("--obstacles", help="comma-separated obstacle names: the report holds the rows against these only")
     args = parser.parse_args(argv)
     if args.command == "gather":
         data = gather(args.directory, args.tag, args.out, args.jobs)
@@ -264,7 +291,7 @@ def main(argv=None):
     with open(args.data, "rb") as f:
         data = pickle.load(f)
     Path(args.out).parent.mkdir(parents=True, exist_ok=True)
-    Path(args.out).write_text(markdown(data))
+    Path(args.out).write_text(markdown(data, args.obstacles.split(",") if args.obstacles else None))
     print(f"-> {args.out}")
     return 0
 

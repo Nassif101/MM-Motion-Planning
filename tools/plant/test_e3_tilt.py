@@ -38,4 +38,17 @@ def test_the_sweep_script_runs_the_tilted_corpus_with_these_configs():
     script = (ROOT / "docs/experiments/campaign-revision/e3_tilt.sh").read_text()
     assert "docs/experiments/campaign-revision/corpus_tilt.json" in script
     assert "docs/experiments/campaign-revision/configs" in script
-    assert "execution-fixes/configs" not in script and "corpus_e3_tight" not in script
+    assert "execution-fixes/configs" not in script
+    sweep = script.split("  sweep)")[1].split("  control)")[0]
+    assert "corpus_e3_tight" not in sweep and "${corpus}" in sweep
+
+
+def test_the_control_stage_runs_two_of_e3s_cells_on_the_installed_configs():
+    # review M8: E3's numbers date from 2026-11-18; a difference on the tilted cells is the tilt's only against the
+    # same cells of E3 run on today's stack
+    control = (ROOT / "docs/experiments/campaign-revision/e3_tilt.sh").read_text().split("  control)")[1]
+    assert "docs/experiments/execution-fixes/corpus_e3_tight.json" in control
+    assert "--cells e3_beam_straight_1,e3_gap_straight_1" in control
+    assert "--tag m050" in control and "--row-trace" in control and "--mode realistic" in control
+    assert "--b5-config" not in control and "--medium-config" not in control
+    assert "e3_tilt/control" in control and "e3_tilt/sweep" not in control

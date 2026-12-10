@@ -153,6 +153,21 @@ def test_obstacle_table_pools_the_cells_of_an_obstacle(tmp_path):
     assert len(rows) == 2
 
 
+def test_obstacle_table_holds_a_tilted_cell_under_its_own_name(tmp_path):
+    # campaign revision Task 10 (review M1, M6): the tilted cells get the table's columns, each under its cell's
+    # name: the leaning gap's cell binds on the sloping beam's row too, so it is not pooled with E3's lateral gaps
+    write_runs(tmp_path, "tilt_gap_nav", "m030", [(True, 0, 0.026), (True, 0, 0.018), (False, 0, 0.040)])
+    write_runs(tmp_path, "tilt_beam_nav", "m030", [(True, 0, 0.031)])
+    write_runs(tmp_path, "e3_gap_straight_1", "m030", [(True, 0, 0.030)])
+    write_runs(tmp_path, "v2_door_105_nav", "m030", [(True, 0, 0.030)])  # no obstacle of the sweep: no row
+    rows = {r["geometry"]: r for r in ms.obstacle_table(ms.sweep_table(tmp_path))}
+    assert sorted(rows) == ["gap", "tilt_beam_nav", "tilt_gap_nav"]
+    tilted = rows["tilt_gap_nav"]
+    assert (tilted["n"], tilted["reached"], tilted["unsafe_runs"], tilted["unsafe_reached"], tilted["safe_reached"]) == (3, 2, 1, 1, 1)
+    assert tilted["clearance_min"] == pytest.approx(0.018)
+    assert rows["gap"]["n"] == 1
+
+
 def test_paired_steps_compare_the_same_seeds_at_adjacent_margins(tmp_path):
     # seeds 1-10 at 0.05 m: the first 2 reach; at 0.04 m: the first 9 reach -> 7 seeds only at the smaller margin
     write_runs(tmp_path, "e3_gap_turn_2", "m050", [(k < 2, 0, 0.05) for k in range(10)])

@@ -5,6 +5,7 @@
 # lid open.
 #
 #   caffeinate -i bash docs/experiments/campaign-revision/e3_tilt.sh sweep realistic|ideal
+#   caffeinate -i bash docs/experiments/campaign-revision/e3_tilt.sh control
 #
 # sweep  the tilted cells (corpus_tilt.json): arm and panel margin 0.05, 0.04, 0.03, 0.02 m in B5 and the medium
 #        planner alike, F2 with the tilt seeds, seeds 1-20 (SEEDS=n overrides), into
@@ -13,12 +14,16 @@
 #        realistic  tags m050 m040 m030 m020; the row trace on m050 and m030; the plant runs' default tracking model
 #        ideal      the plant executing the commands as sent, B5 with the unicycle (--tracking-model none); tags i050
 #                   i040 i030 i020; the row trace on i050 (the check that the tracking error is near zero there)
+# control  two of E3's own cells (its first beam and gap steps, straight) on today's stack and the installed configs
+#          (margin 0.05 m), realistic, row trace, seeds 1-20, into experiment_runs/campaign-revision/e3_tilt/control
+#          (OUT=dir overrides). E3's numbers date from 2026-11-18, before 5B, 5C and the tilt seeds: a difference
+#          between them and the tilted cells is the tilt's only against these runs.
 # The configs are today's with the one value changed (configs/; E3's own copies date from before 5B, 5C and the tilt
 # seeds): tools/plant/test_e3_tilt.py holds them to the adopted files.
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
 
-stage="${1:?stage: sweep}"
+stage="${1:?stage: sweep | control}"
 jobs="${JOBS:-$(sysctl -n hw.perflevel0.physicalcpu 2>/dev/null || nproc)}"
 seeds="${SEEDS:-20}"
 configs=docs/experiments/campaign-revision/configs
@@ -46,5 +51,9 @@ case "${stage}" in
       echo "== sweep ${leg} margin 0.${mm} m =="
       python3 tools/plant/plant_campaign.py run "${args[@]}"
     done ;;
-  *) echo "stage: sweep" >&2; exit 2 ;;
+  control)
+    python3 tools/plant/plant_campaign.py run --corpus docs/experiments/execution-fixes/corpus_e3_tight.json \
+      --cells e3_beam_straight_1,e3_gap_straight_1 --seeds "${seeds}" --jobs "${jobs}" --kinds f2 \
+      --mode realistic --tag m050 --row-trace --out "${OUT:-experiment_runs/campaign-revision/e3_tilt/control}" ;;
+  *) echo "stage: sweep | control" >&2; exit 2 ;;
 esac

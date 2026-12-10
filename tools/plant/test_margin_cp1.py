@@ -108,3 +108,33 @@ def test_a_tilted_cell_has_its_geometry_and_no_motion():
     assert cp.cell_of("tilt_gap_nav-f2-ideal-i050-s20") == ("gap", None)
     assert cp.cell_of("tilt_fixture_nav-f2-realistic-m050-s1") == (None, None)
     assert cp.cell_of("v2_open_yard_nav-f2-realistic-m050-s1") == (None, None)
+
+
+def test_compact_keeps_the_rows_obstacle():
+    # campaign revision Task 10 (review I1): a tilted cell's rows are against several obstacles (the lane walls, the
+    # sloping beam, the leaning board); the report must be able to hold them apart
+    r = record("a", 0.004)
+    assert cp.expand("a", cp.compact(r))["obstacle"] == "brace_left"
+    assert cp.expand("a", cp.compact(dict(r, pair="panel|tilt_beam_sloped_beam")))["obstacle"] == "tilt_beam_sloped_beam"
+    old = cp.compact(r)[:14]  # a cache gathered before the obstacle was kept
+    assert cp.expand("a", old)["obstacle"] is None and cp.expand("a", old)["e_track"] == 0.004
+
+
+def test_the_report_takes_the_obstacles_to_report():
+    data = data_of()
+    for run, rows in data["rows"].items():  # as many rows against a wall, with ten times the error
+        wall = [cp.compact(dict(cp.expand(run, row), pair="panel|lane_wall_south", e_track=10.0 * row[9])) for row in rows]
+        data["rows"][run] = rows + wall
+    pooled = cp.markdown(data)
+    assert "Rows against every obstacle of the world" in pooled
+    assert "Obstacle rows kept: " in pooled and "by obstacle: brace_left 48000, lane_wall_south 48000." in pooled
+    only = cp.markdown(data, obstacles=["brace_left"])
+    assert "Rows against brace_left only" in only
+    assert only.split("## Size")[1] == cp.markdown(data_of()).split("## Size")[1].replace(
+        "by obstacle: brace_left 48000.", "by obstacle: brace_left 48000, lane_wall_south 48000.")
+    assert pooled.split("## Size")[1] != only.split("## Size")[1]
+    with pytest.raises(ValueError):
+        cp.markdown(data, obstacles=["sloped_beam"])  # no row against it: a misspelt name is refused
+    with pytest.raises(ValueError):
+        cp.markdown({**data, "rows": {run: [row[:14] for row in rows] for run, rows in data["rows"].items()}},
+                    obstacles=["brace_left"])  # an old cache has no obstacle names

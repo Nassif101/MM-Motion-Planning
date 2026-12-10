@@ -34,6 +34,7 @@ import margin_analysis as ma
 SAFE_CLEARANCE_M = 0.02
 TAG = re.compile(r"^(?P<mode>[mi])(?P<mm>\d{3})$")
 CELL = re.compile(r"^e3_(?P<geometry>beam|gap)_(?P<motion>straight|turn)_(?P<step>\d+)$")
+TILTED = re.compile(r"^tilt_(?:beam|gap)_nav$")  # campaign revision Task 10: the tilted cells
 ORDER_TOLERANCE = 0.1  # a smaller margin may pass this share of the runs fewer than a larger one before it is disorder
 P_LIMIT = 0.05
 
@@ -119,12 +120,14 @@ def obstacle_table(table):
     """The cells of an obstacle (the cell name's beam or gap) pooled per mode and margin: n, reached, contacts,
     unsafe_runs, unsafe_reached, safe_reached, and the clearance of the runs that reached (median, 5th percentile by
     margin_analysis.quantile, minimum; m). The clearance columns condition on success: a diagnostic, not the safety
-    verdict, which counts every run."""
+    verdict, which counts every run. A tilted cell is a group of its own under its cell's name: the leaning gap's
+    cell also passes under the sloping beam's row, so it is not one of E3's lateral gaps."""
     pools = {}
     for r in table:
         m = CELL.match(r["cell"])
-        if m:
-            pools.setdefault((m.group("geometry"), r["mode"], r["margin"]), []).append(r)
+        group = m.group("geometry") if m else r["cell"] if TILTED.match(r["cell"]) else None
+        if group:
+            pools.setdefault((group, r["mode"], r["margin"]), []).append(r)
     out = []
     for (geometry, mode, margin), rows in sorted(pools.items(), key=lambda kv: (kv[0][0], kv[0][1], -kv[0][2])):
         c = [v for r in rows for v in r["reached_clearances"]]
