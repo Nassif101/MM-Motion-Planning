@@ -8,12 +8,16 @@ namespace MotionPlanningSim.Viewer
 {
     /// <summary>
     /// The session's scenario objects (design 6.1), drawn as plain boxes from the backend: Hello <c>boxes</c>
-    /// (except those the site model already has), movers from State <c>movers</c>, and reserved bodies from State
+    /// (except those the site model already has; tilted ones with their roll and pitch), movers from State <c>movers</c>, and reserved bodies from State
     /// <c>bodies</c> (hidden until placed). No colliders: the boxes are display only.
     /// </summary>
     public sealed class PlantEnvironmentView : MonoBehaviour
     {
         public PlantViewerSite Site;
+
+        /// <summary>The one material of the scenario's boxes (design 5.3; none: the primitive's own). The movers and
+        /// the reserved bodies keep the primitive's.</summary>
+        public Material BoxMaterial;
 
         private Transform boxRoot, moverRoot, bodyRoot;
         private readonly Dictionary<string, (Transform t, Vector3 size)> movers = new Dictionary<string, (Transform, Vector3)>();
@@ -29,8 +33,12 @@ namespace MotionPlanningSim.Viewer
                     if (Site != null && Site.HasSiteGeom("site/" + name)) continue;
                     var c = b["center"];
                     var box = Box(boxRoot, name, Size(b["size"]));
-                    box.SetPositionAndRotation(RosMapPose.ToUnityPosition((double)c[0], (double)c[1], (float)c[2]),
-                        RosMapPose.ToUnityRotation((double?)b["yaw"] ?? 0.0));
+                    if (BoxMaterial != null) box.GetComponent<MeshRenderer>().sharedMaterial = BoxMaterial;
+                    // a tilted box carries rpy = [roll, pitch, yaw] beside its yaw (the box turns about its centre)
+                    var rotation = b["rpy"] is JArray rpy
+                        ? RosMapPose.ToUnityRotation((double)rpy[0], (double)rpy[1], (double)rpy[2])
+                        : RosMapPose.ToUnityRotation((double?)b["yaw"] ?? 0.0);
+                    box.SetPositionAndRotation(RosMapPose.ToUnityPosition((double)c[0], (double)c[1], (float)c[2]), rotation);
                 }
             Parked(hello["movers"], moverRoot, movers);
             Parked(hello["reserved"], bodyRoot, bodies);

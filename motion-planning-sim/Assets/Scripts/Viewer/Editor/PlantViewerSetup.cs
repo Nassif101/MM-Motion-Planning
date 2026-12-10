@@ -73,6 +73,7 @@ namespace MotionPlanningSim.Editor
             siteObject.Configure(site.checksum, site.geoms);
             var scenario = new GameObject("ScenarioObjects").AddComponent<PlantEnvironmentView>();
             scenario.Site = siteObject;
+            scenario.BoxMaterial = ScenarioBoxMaterial();
 
             // The scene camera keeps its V2 wiring (base_link, tool0/PayloadPanel); the free camera shares it.
             var orbit = scene.GetRootGameObjects().Select(r => r.GetComponentInChildren<ThirdPersonRobotCamera>(true))
@@ -137,6 +138,24 @@ namespace MotionPlanningSim.Editor
             UnityEngine.Rendering.HighDefinition.HDMaterial.ValidateMaterial(material);
             Directory.CreateDirectory(Path.GetDirectoryName(GhostMaterialPath)!);
             AssetDatabase.CreateAsset(material, GhostMaterialPath);
+            return material;
+        }
+
+        public const string ScenarioBoxMaterialPath = "Assets/Materials/PlantViewer/ViewerScenarioBox.mat";
+
+        /// <summary>The one lit material of the scenario's boxes (campaign revision Task 8): a signal orange, apart
+        /// from the site's concrete, timber and steel.</summary>
+        private static Material ScenarioBoxMaterial()
+        {
+            var material = AssetDatabase.LoadAssetAtPath<Material>(ScenarioBoxMaterialPath);
+            if (material != null) return material;
+            var shader = Shader.Find("HDRP/Lit") ?? throw new InvalidOperationException("HDRP/Lit is missing");
+            Directory.CreateDirectory(Path.GetDirectoryName(ScenarioBoxMaterialPath)!);
+            material = new Material(shader) { name = "ViewerScenarioBox" };
+            material.SetColor("_BaseColor", new Color(0.93f, 0.46f, 0.08f, 1f));
+            material.SetFloat("_Smoothness", 0.3f);
+            UnityEngine.Rendering.HighDefinition.HDMaterial.ValidateMaterial(material);
+            AssetDatabase.CreateAsset(material, ScenarioBoxMaterialPath);
             return material;
         }
 

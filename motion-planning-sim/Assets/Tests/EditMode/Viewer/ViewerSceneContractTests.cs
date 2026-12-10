@@ -57,6 +57,8 @@ namespace MotionPlanningSim.Tests.Viewer
             Assert.IsNotNull(prediction.Robot, "4B-2: the prediction overlay's robot");
             Assert.IsNotNull(prediction.LineMaterial, "4B-2: the prediction path's material");
             Assert.IsNotNull(prediction.GhostMaterial, "4B-2: the prediction ghosts' material");
+            var scenario = scene.GetRootGameObjects().SelectMany(r => r.GetComponentsInChildren<PlantEnvironmentView>(true)).Single();
+            Assert.IsNotNull(scenario.BoxMaterial, "campaign revision Task 8: the scenario boxes' material");
             var camera = scene.GetRootGameObjects().SelectMany(r => r.GetComponentsInChildren<MotionPlanningSim.Visualization.ThirdPersonRobotCamera>(true)).Single();
             Assert.IsNotNull(camera.Target, "orbit target");
             Assert.AreEqual("PayloadPanel", camera.PayloadTarget.name, "the V2 payload view is kept");
