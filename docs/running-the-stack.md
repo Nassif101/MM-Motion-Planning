@@ -604,14 +604,18 @@ A macOS player that renders the MuJoCo plant's live session and sends only the u
    - **Live:** the server of step 1 with `--lidar`, then the player with `-scenario showcase_nav` (or F1); send
      destinations on the minimap. The live server runs the given condition, without the stop check
      (`plant_demo_server` has no option for either): the planners know the pallet and the beam from the start, so
-     the first route already passes beside the pallet.
+     the first route already passes beside the pallet. Leaving a bay, send the robot a goal in the bay that faces
+     the lane first (the minimap's drag sets the heading), then the goal outside: sent straight from the bay's goal
+     pose, 2 of 9 exits of the scripted tour held under the beam
+     ([results](experiments/campaign-revision/results.md)).
    - **The scripted tour** (perceived: the pallet and the beam are learned through the lidar, the first route runs
      through the pallet and is re-planned), on the host as the ensembles run (the campaign tool starts its runs in
      the container itself; `DIR` must lie under the repository):
      `python3 tools/plant/plant_campaign.py run --corpus docs/experiments/campaign-revision/corpus_showcase.json
      --mode realistic --routes lattice --kinds f2 --seeds 1 --stop-check --prediction --perception perceived --lidar
-     --scan-decimation 100 --out DIR`. Ten goals
-     ([showcase_goals.json](experiments/campaign-revision/showcase_goals.json)), about 8 minutes of simulated time.
+     --scan-decimation 100 --out DIR`. Twelve goals
+     ([showcase_goals.json](experiments/campaign-revision/showcase_goals.json)), about 7.5 minutes of simulated
+     time. Two of the goals turn the robot on the spot in a bay before it leaves through the lane.
      Watch it in the player with `-replay /abs/path/run.mmlog` (step 5).
 
 ## The ROS stack on the MuJoCo plant (spec 3)

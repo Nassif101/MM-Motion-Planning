@@ -588,8 +588,11 @@ scenarios:
   # Campaign revision (design 5.3, plan Task 9): the showcase, one scenario for the plant viewer's live demo. Not a
   # campaign cell: no corpus of numbers lists it and no number comes from it. The two tilted passages stand exactly as
   # in their cells (every obstacle with the cell's fields, the name with the cell's prefix), so their bays are dead
-  # ends here too: the robot leaves a bay through its lane. Copies of other cells' objects stand each on its own
-  # straight row, approaches and exits clear of one another (tools/plant/test_final_corpus.py holds the distances):
+  # ends here too: the robot leaves a bay through its lane. The tour turns it on the spot in the bay first: leaving
+  # straight from the cell's goal it turns while it drives, faces the lane 0.3 m before the passage begins, and 2 of
+  # 9 such exits held under the beam without the rolled posture (docs/experiments/campaign-revision/results.md).
+  # Copies of other cells' objects stand each on its own straight row, approaches and exits clear of one another
+  # (tools/plant/test_final_corpus.py holds the distances):
   # on the west spine, 5 m ahead of the start on the row of the sloping beam's lane, the unknown pallet (first, as in
   # v2_unknown_pallet_nav: the first route runs through it and is re-planned once the lidar has confirmed it; later in
   # a tour the lidar has its box long before its leg); in the delivery yard the 1.23 m low beam on the row y -5.5 and

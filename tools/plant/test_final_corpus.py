@@ -1,5 +1,6 @@
 """The campaign revision's corpora (plan Tasks 5 and 12): every cell names a scenario of scenarios_site_v2.yaml."""
 import json
+import math
 from pathlib import Path
 
 import pytest
@@ -128,6 +129,19 @@ def test_the_tour_visits_a_point_behind_every_passage():
     mover = known[SHOWCASE_SCENARIO]["movers"][0]
     midpoint = (0.5 * (mover["start"][0] + mover["end"][0]), 0.5 * (mover["start"][1] + mover["end"][1]))
     assert row_leg(legs, *midpoint) is not None
+
+
+def test_the_tour_turns_around_in_each_bay_before_it_leaves():
+    # the bays are dead ends: the robot leaves through the lane it came by. Leaving straight from the cell's goal it
+    # turns around while it drives, is facing the lane 0.3 m before the passage begins, and rarely gains the rolled
+    # posture there (the tour over five seeds: 2 of 9 exits held under the beam). A stop that turns it on the spot
+    # starts the exit as the cell starts its crossing: at rest, facing the lane.
+    known, _, script, targets, _ = tour()
+    for tilted in cells(TILT):
+        goal = known[tilted["scenario"]]["goal"]
+        turn = targets[targets.index(goal) + 1]
+        assert turn[:2] == goal[:2], tilted["scenario"]
+        assert abs(abs(turn[2] - goal[2]) - math.pi) < 1e-5, tilted["scenario"]
 
 
 def test_the_pallet_is_met_on_the_tours_first_leg():
