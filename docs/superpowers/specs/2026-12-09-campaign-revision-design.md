@@ -1,10 +1,13 @@
 # Campaign revision: tilted passages, the showcase, the final cell list (design)
 
-Date: 2026-12-09. Status: approved by the user 2026-12-09. Branch: `campaign-revision` (off main 8ca7932d).
+Date: 2026-12-09. Status: approved by the user 2026-12-09. Branch: `campaign-revision` (rebased onto main c65e52fa on
+2026-12-10, after spec 3's merge; Section 10 lists what that changed here).
 Context: [roadmap](../../roadmap.md) step 7 (user decision 2026-11-03), "Phase 6 scope" (2026-12-05) and "From Phase
 5A" (2026-10-30); the decision-log entries of 2026-11-18 (E3: the rerun owed on irregular passages) and 2026-11-22
-(E5's B5 re-freeze moves here); [the spec 3 design](2026-12-09-mujoco-ros2-bridge-design.md) (branch
-`spec3-ros-bridge`, not merged yet), which leaves B1-B4's routes in the tables to this phase.
+(E5's B5 re-freeze moves here); [the spec 3 design](2026-12-09-mujoco-ros2-bridge-design.md) and
+[ADR 0024](../../adr/0024-live-ros-stack-on-the-plant.md) (merged 2026-12-10), which leave B1-B4's routes in the
+tables to this phase; the Phase 6 design (`2026-12-10-phase6-final-evaluation-design.md`, branch `phase6`, a draft),
+which runs at this phase's freeze tag and reads its `corpus_final.json`.
 
 ## 1. Intent
 
@@ -44,7 +47,10 @@ here, because Phase 6 adds no implementation.
   left on 2026-10-22: the baselines plan through an overhead member they cannot see, and B3 and B4 have no qualified
   tilted pose to reconfigure to. So MoveIt's planning scene and the baseline runner's clearance figure get no tilted
   boxes.
-- No tilted obstacles in Unity's ROS simulation (the old Unity runs of B1-B5). Spec 3 keeps that path unmaintained.
+- No tilted obstacles in Unity's ROS simulation (the old Unity runs of B1-B5). That path stays in the repository
+  unchanged and unmaintained (AGENTS.md, ADR 0024).
+- No change to the baselines' door missions: the scenario-side fix for B3's and B4's stall at door B is Phase 6's
+  (user, 2026-12-10).
 - No tightness ladder on the tilted cells and no learned margin, whatever the E3 rerun shows.
 - No seed counts, statistics or ablations: those are the final run's plan and Phase 6.
 - No art for the showcase obstacles beyond a material.
@@ -59,9 +65,10 @@ here, because Phase 6 adds no implementation.
 
 ## 3. Constraints
 
-- **Order.** Implementation starts after spec 3 is merged, and this branch is rebased onto main first. Both phases
-  touch the scenario file and `scenario_setup`, and the fanless Mac runs one timed workload at a time. Nothing here
-  needs the bridge.
+- **Order.** Spec 3 is merged and this branch is rebased onto it (2026-12-10). Nothing here needs the bridge. The
+  bridge builds its plant through the same `scenario_setup` as the in-process session, so the ROS path gets tilted
+  boxes with no further work; `mobile_manipulator_plant_ros` is rebuilt and its suite run wherever the plant's types
+  or the session change. The fanless Mac runs one timed workload at a time.
 - AGENTS.md: ROS-free framework code stays ROS-free; runtime code in C++, tools and launch files in Python; no host
   paths in tracked files.
 - The collision model, the plant's physics and B5's and F2's formulations do not change. Only the data that reaches
@@ -129,8 +136,9 @@ Fixed here:
   today, so the reference logs stay EQUAL. The Hello gains the new field only for a box that has roll or pitch, so
   other logs keep their Hello.
 - **The route map may be conservative**, but each tilted cell and the showcase must keep a route through the passage.
-- **The baseline runner refuses** a scenario with a tilted obstacle with a clear message (`tools/run_nav_scenario.py`,
-  both backends). Not built: MoveIt's scene (`scene_diff.cpp`, the Octomap box), the runner's clearance outline
+- **The baseline runner refuses** a scenario with a tilted or yawed obstacle with a clear message
+  (`tools/run_nav_scenario.py`: `check_plant_spec` for the plant backend, and the Unity path before it places
+  obstacles). Not built: MoveIt's scene (`scene_diff.cpp`, the Octomap box), the runner's clearance outline
   (`navigate_run.cpp`), the site exporters, `ScenarioCommands.cs`, the draggable obstacles.
 
 Evidence: unit tests per stage; one tilted box checked end to end (the plant's geometry, the lidar's returns, B5's
@@ -209,14 +217,22 @@ result that speaks for reopening the learned margin is recorded as future work.
 
 - **One corpus file**, `docs/experiments/campaign-revision/corpus_final.json`, with the sets: core (campaign B's
   nineteen V2 cells), low passes, tightness (E3's sixteen), workers (eight), unknown obstacles, tilted. Every existing
-  V2 cell stays; none is dropped. Each cell names the methods that run on it and each method's expected outcome.
+  V2 cell stays; none is dropped. Each cell names the methods that run on it, each method's expected outcome and its
+  route source (generated, or the cell's own `route:`), and keeps the fields its source corpus carried (`goals`,
+  `map_error`, `synthetic`). An expected outcome is the scenario's property, as in spec 3's results table: a known
+  baseline fault on the plant (B1's abort at the chicane's goal, B2's overshoot, B3's and B4's stall at door B) is a
+  result, not an expectation.
 - **Methods per set.** B1-B4 run where they run today: not on the low passes, not on the synthetic E3 cells, not on
   the tilted cells. The tilted set runs F2, F2 with four joints, and B5 alone.
-- **Routes.** F2 and B5 take lattice routes; recorded routes stay available for reproduction. Each baseline plans
-  with its own footprint and map layers: that is the method, and the answer to the question spec 3 left here.
+- **Routes.** F2 takes generated routes on the core, low-pass, worker and unknown-obstacle sets, and the cell's own
+  route on the tightness and tilted sets. Recorded routes stay available for reproduction. Each baseline plans with
+  its own footprint and map layers: that is the method, and the answer to the question spec 3 left here. B5 alone
+  cannot take generated routes today (Section 9).
 - **The freeze.** After the whole-branch review: a tag for the frozen pipeline (B5, F2, perception, worker policy,
   stop check and their configuration files), the reference logs regenerated at the tag, a row in the comparability
-  log. This is E5's B5 re-freeze. The tag is set on the user's word.
+  log. This is E5's B5 re-freeze. The tag is set on the user's word. The freeze record states what Phase 6 reads
+  from the tag and what no configuration file holds: `parallel_seeds`, `workers.policy` (true since 5C), F2's rate
+  profile (2.5 Hz), and that the stop check is on (`--stop-check`, a command-line flag).
 - Seeds per cell, the rate profile on the user's PC and the choice of table rows belong to the final run's plan.
 
 ### 5.6 Records
@@ -265,7 +281,30 @@ documentation; the stream protocol; the runbook's demo section. An ADR only if a
 - Implementation waits for spec 3's merge.
 - No tilt label in F2 unless the ensembles call for one.
 
-## 9. Open at the freeze (the user's word at checkpoint 3)
+## 9. Open
 
-- The default of `parallel_seeds` (1 today).
+**For the user's ruling now (found 2026-12-10).** B5 alone cannot run on generated routes: the session refuses
+generated routes without the medium layer (`session.cpp`, "generated routes require the full medium/B5 hierarchy"),
+and `plant_campaign.py` refuses the b5 kind with `--routes lattice`. The Phase 6 draft runs B5 alone on every set.
+Either B5 alone takes recorded or own routes in the final run, or this phase lifts the restriction before the
+freeze (a session change, so it cannot wait for Phase 6).
+
+**At the freeze (the user's word at checkpoint 3).**
+- The default of `parallel_seeds` (1 today). Phase 6 reads it from the tag.
 - The two items the perception review left to the user (M10, M2).
+
+## 10. What spec 3's merge changed here (2026-12-10)
+
+- The branch is rebased onto main c65e52fa. The places of 5.1 are unchanged in kind; their lines moved (the Hello's
+  boxes and the hidden-obstacle audit in `session.cpp`).
+- The session now runs behind a plant interface (`SessionPlant`), in process or through the bridge (`RosPlant`).
+  Both build the plant from `scenario_setup`, so one change serves both.
+- The baseline runner has a plant backend (`run_nav_scenario.py --sim plant`); the refusal of 5.1 goes into its
+  scenario check.
+- AGENTS.md now gives the plant the physics, sensors and arm hardware of the ROS stack and leaves Unity's ROS
+  simulator unmaintained: the non-goal above cites it.
+- Spec 3's results give the baselines' outcomes on the plant; the final corpus's expected outcomes follow its table's
+  rule (5.5).
+- From the Phase 6 draft: it runs at this phase's tag, reads `corpus_final.json`, reruns the tilted cells' four-joint
+  and B5-alone runs on the PC, fixes the door missions itself, and decides F2's rate on the PC. Its assumption that
+  B5 alone runs on every set meets the restriction of Section 9.

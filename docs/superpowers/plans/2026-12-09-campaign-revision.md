@@ -19,11 +19,14 @@ plant's `plant_campaign` and `medium_bench`; Unity (HDRP) EditMode tests and the
 
 ## Global Constraints
 
-- Branch `campaign-revision` (worktree `.worktrees/campaign-revision`, off main 8ca7932d). **Before Task 1: spec 3
-  must be merged, and this branch rebased onto main.** Line numbers in this plan are from 8ca7932d; find the symbols
-  again after the rebase. Never commit on main; one commit per task or fix; push and merge only on the user's word.
+- Branch `campaign-revision` (worktree `.worktrees/campaign-revision`), rebased onto main c65e52fa on 2026-12-10,
+  after spec 3's merge (design Section 10). Line numbers in this plan are from 8ca7932d; find the symbols again
+  (spec 3 moved lines in `session.cpp`). Never commit on main; one commit per task or fix; push and merge only on
+  the user's word.
+- **Open ruling (design Section 9).** B5 alone cannot take generated routes today. If the user rules that this
+  phase lifts the restriction, one task is added to slice 4 before Task 11; otherwise nothing here changes.
 - **Unchanged numbers for upright boxes.** A box with roll = pitch = 0 goes through the arithmetic it goes through
-  today. At every task that touches navigation, mpc, medium, perception, plant or campaign:
+  today. At every task that touches navigation, mpc, medium, perception, plant, campaign or plant_ros:
   `python3 tools/plant/check_reference_logs.py --reference docs/experiments/phase5b/reference_logs.json --repeat 3
   --out experiment_runs/campaign-revision/refcheck-taskN` prints EQUAL x3.
 - **The format (5.1).** `roll`, `pitch`, `yaw` in radians, optional, default 0, fixed-axis RPY:
@@ -42,8 +45,10 @@ plant's `plant_campaign` and `medium_bench`; Unity (HDRP) EditMode tests and the
 - Container commands as in the spec 3 handoff: `docker exec mm-motion-planning-ma-robot-sim-1 bash -lc "source
   /opt/ros/jazzy/setup.bash && cd /workspaces/mm-motion-planning/ros2_ws && ..."`; build with `MAKEFLAGS=-j3 colcon
   build --executor sequential --packages-select PKG --cmake-args -DCMAKE_BUILD_TYPE=RelWithDebInfo`; `touch` edited
-  files inside the container first. The container builds `ros2_ws` of the main checkout: after the rebase, remove the
-  worktree, check this branch out in the main checkout and build there.
+  files inside the container first. The container builds `ros2_ws` of the main checkout: before Task 1, remove the
+  worktree, check this branch out in the main checkout and build there. `mobile_manipulator_plant_ros` (spec 3) and
+  `mobile_manipulator_manipulation` include the changed headers: rebuild them with Tasks 1 and 2 and keep the
+  plant_ros suite green.
 - The fanless Mac: long runs under `caffeinate`, never beside Unity Play or another timed run; a running ensemble is
   checked about every 30 minutes and stopped early if a cell goes wrong.
 - Process: TDD; one Opus review per task, before that task's long runs; fix its findings, then move on; stop only at
@@ -72,9 +77,10 @@ plant's `plant_campaign` and `medium_bench`; Unity (HDRP) EditMode tests and the
 **Files:**
 - Modify: `ros2_ws/src/mobile_manipulator_navigation/include/mobile_manipulator_navigation/known_world.hpp`,
   `src/known_world.cpp`, `src/scenario_spec.cpp` (`kObstacleKeys`, `obstacle_problems`, `box_points`),
-  `config/scenarios.yaml` (the header's obstacle paragraph), `tools/run_nav_scenario.py`
+  `config/scenarios.yaml` (the header's obstacle paragraph), `tools/run_nav_scenario.py` (`check_plant_spec` for
+  `--sim plant`; the Unity path before `scenario_obstacle`)
 - Test: `ros2_ws/src/mobile_manipulator_navigation/test/test_known_world.cpp`, `test_scenario_spec.cpp`,
-  the runner's pytest file
+  `tools/test_run_nav_scenario.py`
 
 **Interfaces (Produces):**
 ```cpp
@@ -143,7 +149,8 @@ TEST(DistanceAgreement, ATiltedScenarioBox)             // the plant's and the c
                                                         // agree as the existing cases do, on a tilted box
 ```
 - [ ] **Step 2:** run; fail. **Step 3:** implement (`set_static`: `pose.linear() = rotation(box)`).
-- [ ] **Step 4:** the mpc, plant and campaign suites pass; the reference logs are EQUAL x3. **Step 5:** commit.
+- [ ] **Step 4:** the mpc, plant, campaign and plant_ros suites pass (the bridge and `RosPlant` build their plant
+  from the same `scenario_setup`); the reference logs are EQUAL x3. **Step 5:** commit.
 
 ### Task 3: the route map and perception
 
@@ -359,15 +366,19 @@ afterwards.
   `scenarios.yaml` (header, if not complete since Task 1), `results.md`
 
 **Interfaces (Produces):** `corpus_final.json`: `{"description", "cells": [{"cell", "scenario", "set", "methods":
-[...], "expected": {method: outcome}}]}` with sets `core`, `low_passes`, `tightness`, `workers`, `unknown`, `tilted`
-and methods from `b1, b2, b3, b4, b5, f2, f2_4joint`.
+[...], "expected": {method: outcome}, "routes": "lattice" | "own", ...}]}` with sets `core`, `low_passes`,
+`tightness`, `workers`, `unknown`, `tilted` and methods from `b1, b2, b3, b4, b5, f2, f2_4joint`. A cell keeps the
+fields its source corpus carried (`goals`, `map_error`, `synthetic`). The Phase 6 draft derives its run matrix from
+this file.
 
 - [ ] **Step 1: failing tests.** `test_every_v2_scenario_but_the_showcase_is_in_exactly_one_set`;
   `test_the_tilted_and_low_pass_and_tightness_sets_run_no_b1_to_b4`; `test_the_tilted_set_runs_f2_f2_4joint_and_b5`;
-  `test_every_method_has_an_expected_outcome`.
+  `test_every_method_has_an_expected_outcome`; `test_an_own_route_cell_has_a_route_in_the_scenario_file`
+  (`"routes": "own"` only where the scenario has `route:`; the tightness and tilted sets are `own`).
 - [ ] **Step 2:** write the corpus from the existing corpora (`corpus_campaign_b.json`, `corpus_phase5c.json`,
   `corpus_perception.json`, `corpus_e3_tight.json`, `corpus_tilt.json`); expected outcomes from each cell's
-  description in the scenario file and from the latest results. Tests pass; commit.
+  description in the scenario file, by the rule of spec 3's results table (`docs/experiments/spec3/results.md`): the
+  scenario's property, not a baseline's known fault on the plant. Tests pass; commit.
 - [ ] **Step 3: records.** The roadmap: step 7 as built; decision-log entries (the showcase approach, "richer V2"
   closed, the wrist joints' roles corrected in step 7, "From Phase 5A" and the Phase 5A notes that name wrist_1 for
   pitch and wrist_3 for roll, B1-B4 not on the tilted cells, baselines plan with their own footprint, tilt seeds
@@ -379,4 +390,6 @@ and methods from `b1, b2, b3, b4, b5, f2, f2_4joint`.
 **Checkpoint 3 (stop for the user):** the review's outcome; the open items (`parallel_seeds`' default; the
 perception review's M10 and M2). On the user's word: the tag `pipeline-frozen-<date>`, a new reference file
 `docs/experiments/campaign-revision/reference_logs.json` regenerated at the tag (the phase 5B runs plus one run per
-tilted cell), a row in the roadmap's comparability log (E5's B5 re-freeze), then merge and push.
+tilted cell), a row in the roadmap's comparability log (E5's B5 re-freeze) that states `parallel_seeds`,
+`workers.policy`, F2's rate profile and that the stop check is on (`--stop-check`), then merge and push. Phase 6
+starts from this tag.
