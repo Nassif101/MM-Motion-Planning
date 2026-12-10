@@ -88,7 +88,8 @@ def render_mujoco(p, path):
 
 
 def capture_unity(poses, out_dir, container):
-    from run_nav_scenario import ARM_PROCESSES, NAV_PROCESSES, Runner, last_json, spec_command  # host only
+    from run_nav_scenario import (ARM_PROCESSES, NAV_PROCESSES, Runner, check_upright_obstacles, last_json,  # host only
+                                  spec_command)
     runner = Runner(container)
     scene = json.loads((ROOT / "ros2_ws/src/mobile_manipulator_navigation/maps/construction_site_v2.metadata.json")
                        .read_text())["sourceScene"]
@@ -102,6 +103,7 @@ def capture_unity(poses, out_dir, container):
         held = runner.qualified_pose() or runner.restore_qualified_pose_with_moveit(("home",))
         for p in poses:
             spec = last_json(runner.ros(spec_command(p["scenario"])), f"scenario_spec {p['scenario']}")["scenario"]
+            check_upright_obstacles(p["scenario"], spec)  # Unity's scenario_obstacle is axis-aligned
             runner.unity("scenario_obstacle_clear")
             x, y, yaw = p["pose"]
             runner.wait_for_hold()

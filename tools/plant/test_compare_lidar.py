@@ -164,7 +164,7 @@ def test_record_stops_play_when_its_setup_fails(monkeypatch, tmp_path):
 
     fake = types.ModuleType("run_nav_scenario")
     fake.Runner, fake.NAV_PROCESSES, fake.ARM_PROCESSES = Runner, [], []
-    fake.last_json = fake.spec_command = None
+    fake.last_json = fake.spec_command = fake.check_upright_obstacles = None
     monkeypatch.setitem(sys.modules, "run_nav_scenario", fake)
     import pytest
     with pytest.raises(RuntimeError, match="scene switch failed"):
@@ -204,3 +204,48 @@ def test_compare_dir_fails_an_arm_gap_and_writes_no_nan(monkeypatch, tmp_path):
     assert not rows["f"]["pass"]  # the arms differed by 20 mrad: not the same scene
     text = (tmp_path / "comparison.json").read_text()
     assert "NaN" not in text
+
+
+# --- campaign revision, slice 1 review (minor 4): Unity's scenario_obstacle is axis-aligned ---------------------------
+
+class FakeRunner:
+    """The runner's calls that reach Unity or the container, recorded; the scenario_spec answer is SPEC."""
+    made = []
+    spec = {}
+
+    def __init__(self, *args, **kwargs):
+        self.calls, self.site = [], None
+        FakeRunner.made.append(self)
+
+    def ros(self, command, **kwargs):
+        import json
+        import types
+        return types.SimpleNamespace(stdout=json.dumps({"scenario": FakeRunner.spec}))
+
+    def unity(self, *args, **kwargs):
+        self.calls.append(args)
+
+    def playing(self):
+        return True
+
+    def __getattr__(self, name):
+        return lambda *args, **kwargs: "carry"
+
+
+def fake_runner(monkeypatch, tools_dir, obstacles):
+    import sys
+    sys.path.insert(0, str(tools_dir))
+    import run_nav_scenario
+    FakeRunner.made, FakeRunner.spec = [], {"arm_pose": "carry", "obstacles": obstacles}
+    monkeypatch.setattr(run_nav_scenario, "Runner", FakeRunner)
+    return FakeRunner
+
+
+def test_record_refuses_a_scenario_with_a_turned_obstacle(monkeypatch):
+    fake = fake_runner(monkeypatch, cl.ROOT / "tools", [
+        {"name": "beam", "x": 0.0, "y": 0.0, "size_x": 0.2, "size_y": 3.0, "height": 0.2, "z": 1.5, "roll": 0.15}])
+    monkeypatch.setattr(cl, "fixtures", lambda: [{"name": "f", "scenario": "tilt_fixture_nav", "pose": [0.0, 0.0, 0.0]}])
+    with pytest.raises(RuntimeError, match="turned obstacles"):
+        cl.record(cl.ROOT / "experiment_runs" / "never-written")
+    assert not any(call[0] == "scenario_obstacle" for call in fake.made[0].calls)  # refused before a box is placed
+    assert ("editor_stop",) in fake.made[0].calls  # and Play is stopped all the same

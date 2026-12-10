@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <stdexcept>
 
 #include <shape_msgs/msg/solid_primitive.hpp>
 
@@ -48,6 +49,12 @@ moveit_msgs::msg::PlanningScene build_scene_diff(const SceneInputs & inputs)
   scene.robot_state.is_diff = true;
   for (const auto * boxes : {&inputs.static_boxes, &inputs.scenario_boxes}) {
     for (const auto & box : *boxes) {
+      // MoveIt's boxes here carry a yaw only: a tilted box is refused, not drawn upright (campaign revision; B1-B4 do
+      // not run on the tilted cells)
+      if (mobile_manipulator_navigation::tilted(box)) {
+        throw std::invalid_argument("box " + box.name + " is tilted (roll or pitch set): the MoveIt scene takes "
+                                    "upright boxes only");
+      }
       const Eigen::Vector3d padded = box.size + Eigen::Vector3d::Constant(2.0 * inputs.box_margin_m);
       scene.world.collision_objects.push_back(box_object(box.name, "map", box.center, padded, box.yaw));
     }

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <stdexcept>
 #include <string>
 #include <set>
 
@@ -148,6 +149,19 @@ TEST(SceneDiff, OrientedBoxesKeepTheirYaw)
   EXPECT_NEAR(2.0 * std::atan2(q.z, q.w), -1.1345, 1e-9);
   EXPECT_NEAR(q.x, 0.0, 1e-12);
   EXPECT_NEAR(q.y, 0.0, 1e-12);
+}
+
+// Campaign revision, slice 1 review (minor 4): MoveIt's scene boxes carry a yaw only. A tilted box is refused, not
+// drawn upright (B1-B4 do not run on the tilted cells; the runner refuses them first).
+TEST(SceneDiff, RefusesATiltedBox)
+{
+  auto in = inputs();
+  in.scenario_boxes = {{"beam", {1.0, 2.0, 1.5}, {0.2, 3.0, 0.2}, 0.0, 0.3, 0.0}};
+  EXPECT_THROW(mmm::build_scene_diff(in), std::invalid_argument);
+  in.scenario_boxes = {{"beam", {1.0, 2.0, 1.5}, {0.2, 3.0, 0.2}, 0.0, 0.0, 0.3}};
+  EXPECT_THROW(mmm::build_scene_diff(in), std::invalid_argument);
+  in.scenario_boxes = {{"beam", {1.0, 2.0, 1.5}, {0.2, 3.0, 0.2}, 0.4}};  // a yaw alone is a box MoveIt has
+  EXPECT_NO_THROW(mmm::build_scene_diff(in));
 }
 
 TEST(SceneDiff, LoadsYawFromTheBoxFile)

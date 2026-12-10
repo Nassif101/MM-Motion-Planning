@@ -159,7 +159,8 @@ def record(out_dir, container=CONTAINER, seconds=3.0):
     """Host: each fixture in Unity (V2 scene, the arm in carry, the scenario's boxes): 3 s of raw /livox/lidar with TF
     and joint states into <out_dir>/<fixture>/bag, exported to unity.npz in the container; Play stopped at the end."""
     sys.path.insert(0, str(ROOT / "tools"))
-    from run_nav_scenario import ARM_PROCESSES, NAV_PROCESSES, Runner, last_json, spec_command  # host only
+    from run_nav_scenario import (ARM_PROCESSES, NAV_PROCESSES, Runner, check_upright_obstacles, last_json,  # host only
+                                  spec_command)
     runner = Runner(container)
     scene = json.loads((ROOT / "ros2_ws/src/mobile_manipulator_navigation/maps/construction_site_v2.metadata.json")
                        .read_text())["sourceScene"]
@@ -176,6 +177,7 @@ def record(out_dir, container=CONTAINER, seconds=3.0):
         held = runner.qualified_pose() or runner.restore_qualified_pose_with_moveit(("home",))
         for f in fixtures():
             spec = last_json(runner.ros(spec_command(f["scenario"])), f"scenario_spec {f['scenario']}")["scenario"]
+            check_upright_obstacles(f["scenario"], spec)  # Unity's scenario_obstacle is axis-aligned
             runner.unity("scenario_obstacle_clear")
             x, y, yaw = f["pose"]
             for attempt in range(3):  # the hold must be fresh at the call
