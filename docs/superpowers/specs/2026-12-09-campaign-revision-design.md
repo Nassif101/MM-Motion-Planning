@@ -36,6 +36,7 @@ here, because Phase 6 adds no implementation.
 - F2 passes them. Tilt seeds are built only if F2 as it is does not.
 - `v2_showcase`: one scenario for the live demo, with the viewer drawing tilted boxes.
 - E3's fixed-margin measurement rerun on the tilted cells.
+- B5 alone runs on generated routes, so the final run compares it with F2 on the same route in every cell (5.7).
 - One final corpus file, a frozen tag, and the records.
 
 **Non-goals**
@@ -227,7 +228,7 @@ result that speaks for reopening the learned margin is recorded as future work.
 - **Routes.** F2 takes generated routes on the core, low-pass, worker and unknown-obstacle sets, and the cell's own
   route on the tightness and tilted sets. Recorded routes stay available for reproduction. Each baseline plans with
   its own footprint and map layers: that is the method, and the answer to the question spec 3 left here. B5 alone
-  cannot take generated routes today (Section 9).
+  takes the same route source as F2 in every cell (5.7).
 - **The freeze.** After the whole-branch review: a tag for the frozen pipeline (B5, F2, perception, worker policy,
   stop check and their configuration files), the reference logs regenerated at the tag, a row in the comparability
   log. This is E5's B5 re-freeze. The tag is set on the user's word. The freeze record states what Phase 6 reads
@@ -241,6 +242,29 @@ result that speaks for reopening the learned margin is recorded as future work.
 decision log, "richer V2" closed, the wrist joints' roles corrected, the E3 follow-up closed); the scenario format's
 documentation; the stream protocol; the runbook's demo section. An ADR only if a slice changes an ownership rule.
 
+### 5.7 B5 alone on generated routes (user, 2026-12-10)
+
+Today the session refuses generated routes without the medium layer (`Session`'s constructor: "generated routes
+require the full medium/B5 hierarchy", from spec 2 Task 7), and `plant_campaign.py` refuses the b5 kind with
+`--routes lattice`. The Phase 6 draft runs B5 alone on every set, and the thesis compares it with F2 (RQ2), so both
+must drive the same route. Recorded routes are no substitute: the 5C worker cells and the unknown pallet have none,
+and recorded routes differ slightly from generated ones (comparability log, 2026-11-19).
+
+The restriction is a guard, not a missing mechanism: the closed-loop stepper already runs without the medium layer
+(`ClosedLoopOptions::medium`, checked at every use, `adopt_route` included). The work:
+- lift the guard in the session and in the campaign tool; the test that pins it
+  (`RefusesRecordedInputsAndTheReducedHierarchy`) keeps the recorded-input half;
+- B5 alone through the generated-goal path: a goal reached, a route update while driving, a goal behind the robot,
+  cancel, the planning hold;
+- B5 alone stays what it is: no worker policy (it needs the medium layer), the stop check and the perceived
+  condition as for F2;
+- the demo server takes `--b5-only` with `--routes lattice` as a consequence; the runbook says so.
+
+Evidence: the tests; the reference logs EQUAL (no existing run changes); B5 alone on three core cells with known
+B5-alone results (`v2_door_105_nav`, `v2_gate_right_swing_nav`, `v2_store_room_nav`), 20 seeds, generated against
+recorded routes at the same commit. There is no bar: the comparison is reported at checkpoint 3, and a new kind of
+failure on generated routes is a finding to fix before the freeze.
+
 ## 6. Slices and checkpoints
 
 1. **Orientation through the data path** (5.1), with its tests and the reference logs.
@@ -248,7 +272,8 @@ documentation; the stream protocol; the runbook's demo section. An ADR only if a
    cells, the results with the 4-joint mask and B5 alone, any dropped cell, whether seeds were needed, the label
    question.
 3. **The showcase and the viewer** (5.3). **Checkpoint 2:** the user looks at the demo.
-4. **E3's measurement, the final corpus, the records** (5.4 to 5.6), then the whole-branch review.
+4. **E3's measurement, B5 alone on generated routes, the final corpus, the records** (5.4 to 5.7), then the
+   whole-branch review.
    **Checkpoint 3:** the freeze and the merge, on the user's word.
 
 ## 7. Left to the builder
@@ -268,6 +293,7 @@ documentation; the stream protocol; the runbook's demo section. An ADR only if a
 - The showcase: cells plus `v2_showcase` (approach B).
 - The tilted cells must need the wrist joints.
 - B1-B4 do not run on the tilted cells.
+- B5 alone runs on generated routes; this phase lifts the restriction (2026-12-10).
 
 **My calls, for the user to check.**
 - Tilt seeds are built only if F2 as it is misses the bar, and are then offered only where their room in the passage
@@ -282,12 +308,6 @@ documentation; the stream protocol; the runbook's demo section. An ADR only if a
 - No tilt label in F2 unless the ensembles call for one.
 
 ## 9. Open
-
-**For the user's ruling now (found 2026-12-10).** B5 alone cannot run on generated routes: the session refuses
-generated routes without the medium layer (`session.cpp`, "generated routes require the full medium/B5 hierarchy"),
-and `plant_campaign.py` refuses the b5 kind with `--routes lattice`. The Phase 6 draft runs B5 alone on every set.
-Either B5 alone takes recorded or own routes in the final run, or this phase lifts the restriction before the
-freeze (a session change, so it cannot wait for Phase 6).
 
 **At the freeze (the user's word at checkpoint 3).**
 - The default of `parallel_seeds` (1 today). Phase 6 reads it from the tag.
@@ -307,4 +327,4 @@ freeze (a session change, so it cannot wait for Phase 6).
   rule (5.5).
 - From the Phase 6 draft: it runs at this phase's tag, reads `corpus_final.json`, reruns the tilted cells' four-joint
   and B5-alone runs on the PC, fixes the door missions itself, and decides F2's rate on the PC. Its assumption that
-  B5 alone runs on every set meets the restriction of Section 9.
+  B5 alone runs on every set met a restriction of the session; the user ruled that this phase lifts it (5.7).

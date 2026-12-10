@@ -23,8 +23,6 @@ plant's `plant_campaign` and `medium_bench`; Unity (HDRP) EditMode tests and the
   after spec 3's merge (design Section 10). Line numbers in this plan are from 8ca7932d; find the symbols again
   (spec 3 moved lines in `session.cpp`). Never commit on main; one commit per task or fix; push and merge only on
   the user's word.
-- **Open ruling (design Section 9).** B5 alone cannot take generated routes today. If the user rules that this
-  phase lifts the restriction, one task is added to slice 4 before Task 11; otherwise nothing here changes.
 - **Unchanged numbers for upright boxes.** A box with roll = pitch = 0 goes through the arithmetic it goes through
   today. At every task that touches navigation, mpc, medium, perception, plant, campaign or plant_ros:
   `python3 tools/plant/check_reference_logs.py --reference docs/experiments/phase5b/reference_logs.json --repeat 3
@@ -40,7 +38,7 @@ plant's `plant_campaign` and `medium_bench`; Unity (HDRP) EditMode tests and the
 - **The ensemble condition** (one, 5.2): each tilted cell on its own `route:` (as E3's cells in perception's `gaps`
   set), perceived: `--mode realistic --stop-check --prediction --seed-detail --diagnostics --perception perceived
   --lidar --scan-decimation 100`, with `--kinds f2` or `--kinds b5`. No `--routes lattice` for the cells: a generated
-  route may go around a free-standing lane, and the b5 kind has no lattice mode. The showcase tour alone uses
+  route may go around a free-standing lane, and the b5 kind has no lattice mode until Task 11. The showcase tour alone uses
   lattice routes (Task 9).
 - Container commands as in the spec 3 handoff: `docker exec mm-motion-planning-ma-robot-sim-1 bash -lc "source
   /opt/ros/jazzy/setup.bash && cd /workspaces/mm-motion-planning/ros2_ws && ..."`; build with `MAKEFLAGS=-j3 colcon
@@ -342,7 +340,7 @@ afterwards.
 
 ---
 
-## Slice 4: the measurement, the final list, the freeze (5.4 to 5.6)
+## Slice 4: the measurement, B5 alone on generated routes, the final list, the freeze (5.4 to 5.7)
 
 ### Task 10: E3's measurement on the tilted cells
 
@@ -358,7 +356,33 @@ afterwards.
   `e3.md` (lines 192-193 and 321-322 at 8ca7932d). A short section in `results.md`: whether the no-go of
   2026-11-18 holds on the tilted cells. The margin stays 0.05 m; commit.
 
-### Task 11: the final corpus, the records, the freeze
+### Task 11: B5 alone on generated routes (5.7; user ruling 2026-12-10)
+
+**Files:**
+- Modify: `mobile_manipulator_campaign/src/session.cpp` (the constructor's guard), `tools/plant/plant_campaign.py`
+  (`runs_of`: the b5 kind with `routes == "lattice"`), `docs/running-the-stack.md` (the lines that say "no
+  `--b5-only`" for lattice routes)
+- Test: `mobile_manipulator_campaign/test/test_generated_session.cpp`, `tools/plant/test_plant_campaign.py`
+
+**Interfaces:** no new names. `SessionConfig{generated_routes = true, medium = false}` is accepted; run names are
+`<cell>-b5-<mode>-lattice[-tag]-s<seed>`, the summary's `kind` is `b5`.
+
+- [ ] **Step 1: failing tests.** `RefusesRecordedInputs` (the old test without its reduced-hierarchy half);
+  `B5AloneReachesAGeneratedGoal` (open yard, ideal plant: reached, `kind == "b5"`, no medium plan frame in the log);
+  `B5AloneTakesARouteUpdateWhileDriving`; `B5AloneTurnsInPlaceForAGoalBehindIt`; `B5AloneHoldsOnCancel`;
+  `B5AloneHasNoWorkerPolicy` (a worker cell with `workers.policy: true`: the Hello's config has no `worker_policy`).
+  Python: `test_the_b5_kind_runs_on_lattice_routes` (the run's name and arguments: `--routes lattice --b5-only`).
+- [ ] **Step 2:** run; fail. **Step 3:** lift the two guards; fix what the tests show in the generated-goal path
+  (the stepper already checks `ClosedLoopOptions::medium` at every use).
+- [ ] **Step 4:** the campaign and plant_ros suites and `pytest -q tools/plant` pass; the reference logs are EQUAL
+  x3; commit.
+- [ ] **Step 5: Opus review;** fix its findings.
+- [ ] **Step 6: the comparison,** under `caffeinate`: B5 alone, realistic, seeds 1-20, on `v2_door_105_nav`,
+  `v2_gate_right_swing_nav` and `v2_store_room_nav`: generated routes (`--kinds b5 --routes lattice`) against
+  recorded routes (`corpus_campaign_b.json`'s bags, `--kinds b5`), both at this commit. A table in `results.md`
+  (reached, contacts, smallest clearance, time). No bar; a new kind of failure on generated routes is fixed here.
+
+### Task 12: the final corpus, the records, the freeze
 
 **Files:**
 - Create: `docs/experiments/campaign-revision/corpus_final.json`
@@ -379,15 +403,15 @@ this file.
   `corpus_perception.json`, `corpus_e3_tight.json`, `corpus_tilt.json`); expected outcomes from each cell's
   description in the scenario file, by the rule of spec 3's results table (`docs/experiments/spec3/results.md`): the
   scenario's property, not a baseline's known fault on the plant. Tests pass; commit.
-- [ ] **Step 3: records.** The roadmap: step 7 as built; decision-log entries (the showcase approach, "richer V2"
-  closed, the wrist joints' roles corrected in step 7, "From Phase 5A" and the Phase 5A notes that name wrist_1 for
+- [ ] **Step 3: records.** The roadmap: step 7 as built; decision-log entries (B5 alone on generated routes, with a
+  row in the comparability log; the showcase approach, "richer V2" closed, the wrist joints' roles corrected in step 7, "From Phase 5A" and the Phase 5A notes that name wrist_1 for
   pitch and wrist_3 for roll, B1-B4 not on the tilted cells, baselines plan with their own footprint, tilt seeds
   built or not, the E3 follow-up closed); section 12's line on the rerun. `results.md`: the problems and decisions
   table complete. Commit.
 - [ ] **Step 4: the whole-branch Opus review,** before anything is frozen; fix its findings; the reference logs
   EQUAL x3; the suites of every touched package green.
 
-**Checkpoint 3 (stop for the user):** the review's outcome; the open items (`parallel_seeds`' default; the
+**Checkpoint 3 (stop for the user):** the review's outcome; Task 11's comparison; the open items (`parallel_seeds`' default; the
 perception review's M10 and M2). On the user's word: the tag `pipeline-frozen-<date>`, a new reference file
 `docs/experiments/campaign-revision/reference_logs.json` regenerated at the tag (the phase 5B runs plus one run per
 tilted cell), a row in the roadmap's comparability log (E5's B5 re-freeze) that states `parallel_seeds`,
