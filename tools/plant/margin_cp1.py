@@ -78,8 +78,23 @@ def extract(run_dir):
     return run_dir.name, meta, rows, {f"{reason}|{stage}": n for (reason, stage), n in dropped.items()}
 
 
+def run_dirs(directory, tag):
+    """The run directories under `directory` with this tag (a name, not a pattern)."""
+    return sorted(p for p in Path(directory).iterdir() if p.is_dir() and re.search(rf"-{re.escape(tag)}-s\d+$", p.name))
+
+
+def obstacle_names(text):
+    """--obstacles: the comma-separated names (None without one)."""
+    names = [name.strip() for name in (text or "").split(",") if name.strip()]
+    return names or None
+
+
 def gather(directory, tag, out, jobs=3):
-    dirs = sorted(p for p in Path(directory).iterdir() if p.is_dir() and re.search(rf"-{tag}-s\d+$", p.name))
+    dirs = run_dirs(directory, tag)
+    kinds = {m.group(1) for m in (re.search(r"-(f2|b5)-(?:ideal|realistic)-", d.name) for d in dirs) if m}
+    if len(kinds) > 1:  # the second whole-branch review's I2: B5 alone runs where F2 runs (campaign revision Task 11)
+        raise ValueError(f"runs of {' and '.join(sorted(kinds))} under {directory} for tag {tag}: "
+                         "gather each kind from its own directory")
     # spec 2 Task 13 review I1: "-{tag}-sN" matches recorded and "-lattice-{tag}-sN" runs alike; the two route
     # conditions are never pooled (a summary without `routes` is a recorded-route run)
     conditions = {json.loads((d / "summary.json").read_text()).get("routes", "recorded") for d in dirs
@@ -297,7 +312,7 @@ def main(argv=None):
     with open(args.data, "rb") as f:
         data = pickle.load(f)
     Path(args.out).parent.mkdir(parents=True, exist_ok=True)
-    Path(args.out).write_text(markdown(data, args.obstacles.split(",") if args.obstacles else None))
+    Path(args.out).write_text(markdown(data, obstacle_names(args.obstacles)))
     print(f"-> {args.out}")
     return 0
 

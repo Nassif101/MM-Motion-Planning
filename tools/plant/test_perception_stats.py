@@ -322,12 +322,53 @@ def test_a_directory_with_both_kinds_of_one_cell_is_refused(tmp_path):
     dead = runs(tmp_path / "dead")
     assert sorted(pst.summaries(dead)) == ["a", "b"]
     (dead / "a-b5-realistic-lattice-s1").mkdir()  # a run that died: no summary, its name gives the cell and the kind
-    with pytest.raises(ValueError, match="a: b5 and f2"):
+    with pytest.raises(ValueError, match="a: kind b5 and f2"):
         pst.summaries(dead)
     named = runs(tmp_path / "named")
     write(named, "a-s3", "a", True)  # a run whose name says nothing: no kind known, no clash
     assert len(pst.summaries(named)["a"]) == 3
     summary = json.loads((named / "a-s3" / "summary.json").read_text())
     (named / "a-s3" / "summary.json").write_text(json.dumps({**summary, "kind": "b5"}))
-    with pytest.raises(ValueError, match="a: b5 and f2"):
+    with pytest.raises(ValueError, match="a: kind b5 and f2"):
         pst.summaries(named)
+
+
+def test_a_directory_with_two_conditions_of_one_cell_is_refused(tmp_path):
+    # the second whole-branch review's I2: the four-joint runs (tag j4) are of kind f2 too, and so are runs on other
+    # routes or with another configuration: one directory holds one condition per cell. Mutants caught: a summary's
+    # medium configuration, its routes not compared; a dead run's routes not read from its name
+    def conditions(d, **second):
+        for seed, extra in ((1, {}), (2, second)):
+            write(d, f"a-f2-realistic-s{seed}", "a", True)
+            summary = json.loads((d / f"a-f2-realistic-s{seed}" / "summary.json").read_text())
+            (d / f"a-f2-realistic-s{seed}" / "summary.json").write_text(json.dumps(
+                {**summary, "kind": "f2", "routes": "recorded", "b5_config_sha256": "975b", **extra}))
+        return d
+
+    assert len(pst.summaries(conditions(tmp_path / "same"))["a"]) == 2
+    with pytest.raises(ValueError, match="a: medium configuration"):  # the installed file against medium_4joint.yaml
+        pst.summaries(conditions(tmp_path / "j4", medium_config_sha256="58b5"))
+    with pytest.raises(ValueError, match="a: routes lattice and recorded"):
+        pst.summaries(conditions(tmp_path / "routes", routes="lattice"))
+    with pytest.raises(ValueError, match="a: B5 configuration"):
+        pst.summaries(conditions(tmp_path / "b5", b5_config_sha256="1234"))
+    with pytest.raises(ValueError, match="a: perception given and perceived"):
+        pst.summaries(perceptions(tmp_path / "perception"))
+
+
+def perceptions(d):
+    for seed, perception in ((1, "given"), (2, "perceived")):
+        write(d, f"a-f2-realistic-s{seed}", "a", True)
+        summary = json.loads((d / f"a-f2-realistic-s{seed}" / "summary.json").read_text())
+        (d / f"a-f2-realistic-s{seed}" / "summary.json").write_text(json.dumps({**summary, "perception": perception}))
+    return d
+
+
+def test_a_dead_runs_routes_are_read_from_its_name(tmp_path):
+    d = tmp_path / "set"
+    write(d, "a-f2-realistic-s1", "a", True)
+    summary = json.loads((d / "a-f2-realistic-s1" / "summary.json").read_text())
+    (d / "a-f2-realistic-s1" / "summary.json").write_text(json.dumps({**summary, "kind": "f2", "routes": "recorded"}))
+    (d / "a-f2-realistic-lattice-s2").mkdir()
+    with pytest.raises(ValueError, match="a: routes lattice and recorded"):
+        pst.summaries(d)

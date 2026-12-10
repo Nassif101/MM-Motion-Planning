@@ -743,3 +743,9 @@ def test_the_worker_policy_is_refused_for_the_b5_kind():
         pc.runs_of(PERCEPTION_CELLS, seeds=1, mode="realistic", kinds=("f2", "b5"), routes="lattice", worker_policy=True)
     runs = pc.runs_of(PERCEPTION_CELLS, seeds=1, mode="realistic", kinds=("b5",), routes="lattice", worker_policy=False)
     assert all("--no-worker-policy" in run["args"] for run in runs)
+
+
+def test_an_unknown_kind_is_refused():
+    # the second whole-branch review's M5
+    with pytest.raises(ValueError, match="kinds"):
+        pc.runs_of(PERCEPTION_CELLS, seeds=1, mode="realistic", kinds=("f2", "f2_4joint"), routes="lattice")

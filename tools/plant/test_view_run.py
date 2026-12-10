@@ -126,3 +126,10 @@ def test_the_scene_has_the_tilted_geom():
     import math
     assert list(model.geom("scenario/beam").quat) == pytest.approx([math.cos(0.075), math.sin(0.075), 0.0, 0.0], abs=1e-12)
     assert list(model.geom("scenario/pallet").quat) == pytest.approx([math.cos(0.3), 0.0, 0.0, math.sin(0.3)], abs=1e-12)
+
+
+def test_a_null_or_short_rpy_draws_by_the_yaw():
+    # the second whole-branch review's M4: as the Unity viewer does
+    upright = vr.box_quat({"yaw": 0.4})
+    assert vr.box_quat({"yaw": 0.4, "rpy": None}) == upright
+    assert vr.box_quat({"yaw": 0.4, "rpy": [0.1, 0.2]}) == upright

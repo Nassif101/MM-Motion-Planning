@@ -112,18 +112,26 @@ def at_passage(states, centre, robot=None, of="base"):
 
 def run_row(summary, states, centre, robot=None):
     """A run's row: reached, contact (the campaign's definition), and the postures at the passage by the base and by
-    the panel (None without states)."""
-    return {"reached": bool(summary.get("reached")), "contact": plant_campaign.contact(summary),
-            "base": at_passage(states, centre, robot), "panel": at_passage(states, centre, robot, of="panel")}
+    the panel (None without states). A run without states is not reached, whatever its summary says: it has no
+    posture to show for the passage."""
+    base = at_passage(states, centre, robot)
+    return {"reached": bool(summary.get("reached")) and base is not None, "contact": plant_campaign.contact(summary),
+            "base": base, "panel": at_passage(states, centre, robot, of="panel")}
 
 
 def _summary(run):
-    path = run / "summary.json"
-    return json.loads(path.read_text()) if path.exists() else {}
+    """A run's summary; {} without a readable one (none, or one cut short by a run that died writing it)."""
+    try:
+        data = json.loads((run / "summary.json").read_text())
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
 
 
 def _scenario(run):
     args = _summary(run).get("args", [])
+    if not isinstance(args, list):
+        return None
     return args[args.index("--scenario") + 1] if "--scenario" in args[:-1] else None
 
 

@@ -51,6 +51,13 @@ def sweep_table(directory):
     rows = []
     for tag in tags:
         groups, missing = cv.runs(directory, tag)
+        kinds = {}
+        for cell, kind, mode in set(groups) | set(missing):
+            kinds.setdefault((cell, mode), set()).add(kind)
+        mixed = [f"{cell}: {' and '.join(sorted(found))}" for (cell, _), found in sorted(kinds.items()) if len(found) > 1]
+        if mixed:  # the second whole-branch review's I2: a row is a cell, a mode and a margin
+            raise ValueError(f"{directory}, tag {tag}: runs of two kinds in one cell ({'; '.join(mixed)}): "
+                             "sweep each kind in its own directory")
         for key in sorted(set(groups) | set(missing)):
             cell, _kind, mode = key
             summaries = groups.get(key, [])
@@ -218,6 +225,9 @@ def informative(table):
         rows = sorted(rows, key=lambda r: -r["margin"])
         all_pass = all(r["reached"] == r["n"] for r in rows)
         all_fail = all(r["reached"] == 0 for r in rows)
+        if any(r["n"] == 0 for r in rows):  # a margin without one summary (its runs died) orders nothing
+            out[key] = False
+            continue
         ordered = all(b["reached"] / b["n"] >= a["reached"] / a["n"] - ORDER_TOLERANCE - 1e-12 for a, b in zip(rows, rows[1:]))
         out[key] = not all_pass and not all_fail and ordered and len(rows) > 1
     return out

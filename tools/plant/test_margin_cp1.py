@@ -141,3 +141,21 @@ def test_the_report_takes_the_obstacles_to_report():
     with pytest.raises(ValueError):
         cp.markdown({**data, "rows": {run: [row[:14] for row in rows] for run, rows in data["rows"].items()}},
                     obstacles=["brace_left"])  # an old cache has no obstacle names
+
+
+def test_gather_refuses_two_kinds_and_reads_the_tag_literally(tmp_path):
+    # the second whole-branch review's I2 and M6: F2's and B5 alone's traced runs are not pooled; a tag is a name,
+    # not a pattern
+    for kind in ("f2", "b5"):
+        d = tmp_path / f"e3_beam_straight_1-{kind}-realistic-m050-s1"
+        d.mkdir()
+        (d / "summary.json").write_text(json.dumps({"kind": kind, "reached": True}))
+    with pytest.raises(ValueError, match="b5 and f2"):
+        cp.gather(tmp_path, "m050", tmp_path / "out.pkl")
+    assert cp.run_dirs(tmp_path, "m.50") == []
+    assert len(cp.run_dirs(tmp_path, "m050")) == 2
+
+
+def test_the_obstacle_names_may_be_given_with_spaces():
+    assert cp.obstacle_names(" sloped_beam, leaning_board ") == ["sloped_beam", "leaning_board"]
+    assert cp.obstacle_names(None) is None and cp.obstacle_names("") is None

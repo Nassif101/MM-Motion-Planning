@@ -102,6 +102,8 @@ def runs_of(cells, seeds, mode, kinds=("f2", "b5"), lidar=False, timeout_s=None,
         raise ValueError("a --tracking-model or --tracking-adaptation variant needs a --tag")
     if tracking_model and tracking_model != "none":
         tracking_model = repository_relative(tracking_model)
+    if not kinds or not set(kinds) <= {"f2", "b5"}:
+        raise ValueError(f"kinds {', '.join(kinds)}: f2, b5 or both (the four-joint mask is f2 with --medium-config)")
     if worker_policy and "b5" in kinds:
         raise ValueError("the worker policy is the medium layer's (a b5 run would record it and run without it): --kinds f2")
     runs = []

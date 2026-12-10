@@ -115,6 +115,26 @@ def test_a_run_without_a_summary_or_states_is_not_reached():
     row = rep.run_row({}, [], (-6.0, 1.3))
     assert row == {"reached": False, "contact": False, "base": None, "panel": None}
     assert rep.summarize([row])["runs"] == 1 and rep.summarize([row])["clean"] == 0
+    # the second whole-branch review's I4: each alone, too. A summary that says reached without a log's states has no
+    # posture to show for it: not reached, not clean
+    no_states = rep.run_row({"reached": True, "plant_contacts": 0}, [], (-6.0, 1.3))
+    assert not no_states["reached"] and rep.summarize([no_states])["reached"] == 0
+    assert rep.summarize([no_states])["clean"] == 0
+    assert not rep.run_row({}, [state(-6.0, 1.3, CARRY)], (-6.0, 1.3))["reached"]
+
+
+def test_a_set_with_a_broken_summary_names_the_run_and_goes_on(tmp_path):
+    # the second whole-branch review's I4: a summary cut short (a run killed while writing it) is an unreadable run,
+    # not the end of the report
+    write_run(tmp_path / "set" / "tilt_beam_nav-f2-realistic-s1", "tilt_beam_nav")
+    broken = tmp_path / "set" / "tilt_beam_nav-f2-realistic-s2"
+    broken.mkdir()
+    (broken / "summary.json").write_text('{"args": ["--scenario", "tilt_be')
+    odd = tmp_path / "set" / "tilt_beam_nav-f2-realistic-s3"
+    odd.mkdir()
+    (odd / "summary.json").write_text('{"args": "--scenario tilt_beam_nav"}')  # not a list
+    assert [r.name for r in rep.runs_of([tmp_path / "set"], "tilt_beam_nav")] == ["tilt_beam_nav-f2-realistic-s1"]
+    assert rep.unreadable_of([tmp_path / "set"]) == [broken, odd]
 
 
 def write_run(directory, scenario, reached=True, contacts=0):

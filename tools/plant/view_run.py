@@ -85,10 +85,11 @@ def box_quat(box):
     """A Hello box's quaternion (w, x, y, z). Upright: its yaw's. Tilted (campaign revision): the Hello adds
     "rpy": [roll, pitch, yaw], fixed-axis angles, R = Rz(yaw) Ry(pitch) Rx(roll); a Hello without it (every earlier
     log, every upright box) draws as before."""
-    if "rpy" not in box:
+    rpy = box.get("rpy")
+    if not rpy or len(rpy) != 3:  # none, null or not three angles: the yaw alone, as the Unity viewer does
         yaw = box["yaw"]
         return [math.cos(yaw / 2), 0, 0, math.sin(yaw / 2)]
-    roll, pitch, yaw = box["rpy"]
+    roll, pitch, yaw = rpy
     cr, sr, cp, sp = math.cos(roll / 2), math.sin(roll / 2), math.cos(pitch / 2), math.sin(pitch / 2)
     cy, sy = math.cos(yaw / 2), math.sin(yaw / 2)
     return [cr * cp * cy + sr * sp * sy, sr * cp * cy - cr * sp * sy, cr * sp * cy + sr * cp * sy,

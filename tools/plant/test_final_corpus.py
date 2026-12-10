@@ -297,3 +297,32 @@ def test_blocked_is_expected_only_of_a_method_that_can_report_it():
     for cell in stays:
         assert [m for m, outcome in cell["expected"].items() if outcome == "blocked"] == ["f2"], cell["cell"]
         assert cell["expected"]["b5"] == "not_reached", cell["cell"]
+
+
+def test_a_cell_run_with_movers_that_do_not_yield_says_so():
+    # the second whole-branch review's I1: the cut-in and the walk-in are run with movers that do not yield
+    # (plant_campaign --movers-no-yield), which the ROS bridge of B1 and B2 does not have (its movers yield): the cell
+    # carries the condition, so the final run's matrix cannot set the two side by side without seeing it
+    known = scenarios()
+    for cell in final():
+        stress = "movers that do not yield" in known[cell["scenario"]]["description"]
+        assert bool(cell.get("movers_no_yield")) == stress, cell["cell"]
+    assert sorted(cell["cell"] for cell in final() if cell.get("movers_no_yield")) == [
+        "v2_worker_cuts_in_nav", "v2_worker_walks_in_nav"]
+
+
+def test_a_fixed_footprint_is_not_reached_only_where_no_way_around_exists():
+    # the second whole-branch review's I7: the right-swing gate stands free in the yard (two posts and a shelf), so
+    # a method with a footprint wider than the gate can go around it; the scaffold tunnel's ledger spans its lane
+    for cell in final():
+        for method in ("b1", "b2", "b3", "b4"):
+            if method in cell["methods"]:
+                assert (cell["expected"][method] == "not_reached") == cell["cell"].startswith("v2_scaffold_tunnel_"), (
+                    cell["cell"], method)
+
+
+def test_the_four_joint_mask_is_expected_not_to_pass_and_the_file_ends_with_a_newline():
+    for cell in final():
+        if "f2_4joint" in cell["methods"]:
+            assert cell["expected"]["f2_4joint"] == "not_reached", cell["cell"]
+    assert (ROOT / FINAL).read_text().endswith("\n")

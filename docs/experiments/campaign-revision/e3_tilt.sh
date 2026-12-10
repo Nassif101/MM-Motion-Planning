@@ -42,6 +42,7 @@ provenance() {
 case "${stage}" in
   sweep)
     leg="${2:?leg: realistic | ideal}"
+    case "${leg}" in realistic | ideal) ;; *) echo "leg: realistic | ideal" >&2; exit 2 ;; esac
     out="${OUT:-experiment_runs/campaign-revision/e3_tilt/sweep}"
     provenance "${out}" "sweep ${leg}: before"
     for mm in 050 040 030 020; do
@@ -57,16 +58,16 @@ case "${stage}" in
         ideal)
           args+=(--mode ideal --tracking-model none --tag "i${mm}")
           if [ "${mm}" = 050 ]; then args+=(--row-trace); fi ;;
-        *) echo "leg: realistic | ideal" >&2; exit 2 ;;
       esac
       echo "== sweep ${leg} margin 0.${mm} m =="
-      python3 tools/plant/plant_campaign.py run "${args[@]}"
+      python3 tools/plant/plant_campaign.py run --container "${container}" "${args[@]}"
     done
     provenance "${out}" "sweep ${leg}: after" ;;
   control)
     out="${OUT:-experiment_runs/campaign-revision/e3_tilt/control}"
     provenance "${out}" "control: before"
-    python3 tools/plant/plant_campaign.py run --corpus docs/experiments/execution-fixes/corpus_e3_tight.json \
+    python3 tools/plant/plant_campaign.py run --container "${container}" \
+      --corpus docs/experiments/execution-fixes/corpus_e3_tight.json \
       --cells e3_beam_straight_1,e3_gap_straight_1 --seeds "${seeds}" --jobs "${jobs}" --kinds f2 \
       --mode realistic --tag m050 --row-trace --out "${out}"
     provenance "${out}" "control: after" ;;

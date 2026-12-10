@@ -41,16 +41,22 @@ ROOT = Path(__file__).resolve().parents[2]
 BUDGET_MS = 30.0
 
 
-RUN_CELL = re.compile(r"^(?P<cell>.+?)-(?P<kind>f2|b5)-(?:ideal|realistic)(?:-|$)")
+RUN_CELL = re.compile(r"^(?P<cell>.+?)-(?P<kind>f2|b5)-(?:ideal|realistic)(?P<lattice>-lattice)?(?:-|$)")
+# What the runs of one cell in one directory must share (the campaign revision's whole-branch reviews): the statistics
+# are by cell. A summary without a configuration's hash ran the installed file; one without `routes`, recorded routes.
+CONDITIONS = (("kind", "kind", None), ("routes", "routes", "recorded"), ("perception", "perception", None),
+              ("medium configuration", "medium_config_sha256", "the installed file"),
+              ("B5 configuration", "b5_config_sha256", "the installed file"))
 
 
 def summaries(directory):
     """{cell: [summary, ...]} of the runs under a set's directory. A run directory without a readable summary (the run
     died) is a None entry under the cell its name gives (Task 4-5 review I3: it counts, as a run not reached).
-    A directory with F2's and B5 alone's runs of one cell is refused (the campaign revision's whole-branch review: both
-    kinds run on every cell of the final run, and the statistics here are by cell)."""
+    A directory with runs of one cell under two conditions (CONDITIONS: F2's and B5 alone's, the six- and the
+    four-joint mask's, recorded and generated routes) is refused: the final run holds them all, and the statistics
+    here are by cell."""
     cells = {}
-    kinds = {}
+    found = {}
     root = Path(directory)
     if not root.is_dir():
         return cells
@@ -61,9 +67,15 @@ def summaries(directory):
         except (OSError, ValueError):
             cell = m.group("cell") if m else re.sub(r"-s\d+(-n)?$", "", run_dir.name)
             cells.setdefault(cell, []).append(None)
-            kinds.setdefault(cell, set()).add(m.group("kind") if m else None)
+            if m:  # a dead run: its name gives the kind and the routes
+                found.setdefault(cell, {}).setdefault("kind", set()).add(m.group("kind"))
+                found[cell].setdefault("routes", set()).add("lattice" if m.group("lattice") else "recorded")
             continue
-        kinds.setdefault(summary.get("cell", run_dir.name), set()).add(summary.get("kind") or (m.group("kind") if m else None))
+        named = {"kind": m.group("kind")} if m else {}
+        for label, key, default in CONDITIONS:
+            value = summary.get(key) or named.get(key) or (default if "kind" in summary else None)
+            if value is not None:
+                found.setdefault(summary.get("cell", run_dir.name), {}).setdefault(label, set()).add(value)
         check = summary.get("stop_check")
         if check is not None and "incident_episodes" not in check:  # a run from before the split (Task 7)
             check["incident_cycles"] = check.pop("incidents", 0)
@@ -73,11 +85,11 @@ def summaries(directory):
                 check["incident_episodes"] = 0
                 check["incident_episodes_unknown"] = True
         cells.setdefault(summary.get("cell", run_dir.name), []).append(summary)
-    mixed = {cell: sorted(k for k in found if k) for cell, found in kinds.items() if len(found - {None}) > 1}
+    mixed = [f"{cell}: {label} {' and '.join(sorted(values))}" for cell, labels in sorted(found.items())
+             for label, values in labels.items() if len(values) > 1]
     if mixed:
-        raise ValueError(f"{root}: runs of more than one kind under one cell ("
-                         + "; ".join(f"{cell}: {' and '.join(found)}" for cell, found in sorted(mixed.items()))
-                         + "): the statistics are by cell, give each kind its own directory")
+        raise ValueError(f"{root}: runs under more than one condition in one cell (" + "; ".join(mixed)
+                         + "): the statistics are by cell, give each condition its own directory")
     return cells
 
 

@@ -94,3 +94,14 @@ def test_each_leg_records_what_it_ran_on_before_and_after():
     for stage in (script.split("  sweep)")[1].split("  control)")[0], script.split("  control)")[1]):
         assert stage.count("provenance ") == 2
         assert stage.index("provenance ") < stage.index("plant_campaign.py run") < stage.rindex("provenance ")
+
+
+def test_the_runs_use_the_container_whose_binary_is_recorded():
+    # the second whole-branch review's I5: CONTAINER named the container of the recorded hash only; the runs went to
+    # plant_campaign.py's default. A leg that does not exist writes no record
+    script = (ROOT / "docs/experiments/campaign-revision/e3_tilt.sh").read_text()
+    assert script.count("plant_campaign.py run") == 2
+    for call in script.split("plant_campaign.py run")[1:]:
+        assert '--container "${container}"' in call.split("\n    provenance")[0]
+    sweep = script.split("  sweep)")[1].split("  control)")[0]
+    assert sweep.index("leg: realistic | ideal\" >&2; exit 2") < sweep.index("provenance ")

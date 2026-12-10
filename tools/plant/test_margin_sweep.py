@@ -208,3 +208,22 @@ def test_main_takes_the_corpus_and_seeds(tmp_path):
     assert ms.main([str(tmp_path / "runs"), "--out", str(tmp_path / "s.md"), "--corpus", str(tmp_path / "corpus.json"),
                     "--seeds", "2"]) == 0
     assert "incomplete against the expected 2 cells x 2 seeds" in (tmp_path / "s.md").read_text()
+
+
+def test_the_table_refuses_two_kinds_of_one_cell(tmp_path):
+    # the second whole-branch review's I2: the table is by cell, mode and margin; F2's and B5 alone's runs of a cell
+    # under one tag would be two rows of one key (B5 alone runs where F2 runs since the campaign revision's Task 11)
+    write_runs(tmp_path, "c", "m050", [(True, 0, 0.05)])
+    d = tmp_path / "c-b5-realistic-m050-s1"
+    d.mkdir()
+    (d / "summary.json").write_text(json.dumps({"cell": "c", "kind": "b5", "seed": 1, "reached": True,
+                                                "plant_contacts": 0, "plant_min_clearance_m": 0.05}))
+    with pytest.raises(ValueError, match="c: b5 and f2"):
+        ms.sweep_table(tmp_path)
+
+
+def test_a_margin_whose_runs_all_died_is_not_informative_and_no_crash(tmp_path):
+    # the second whole-branch review's M6: a row without a summary has n == 0
+    write_runs(tmp_path, "c", "m050", [(True, 0, 0.05), (False, 0, 0.05)])
+    (tmp_path / "c-f2-realistic-m040-s1").mkdir()
+    assert ms.informative(ms.sweep_table(tmp_path)) == {("c", "realistic"): False}
