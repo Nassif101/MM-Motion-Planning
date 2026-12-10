@@ -34,7 +34,7 @@ that the map does not have, and a pallet with yaw 0.6 rad alone.
 - The plant's model and the planner's collision model agree on the fixture's three boxes within 4e-8 m over 2,500
   near pairs of robot link and box (`DistanceAgreement.ATiltedScenarioBox`). With only one side tilted the same test
   shows 0.22 m.
-- A lidar scan's points on a box turned about all three axes lie on the exact tilted box within 1e-6 m, by MuJoCo's
+- A lidar scan's points on a box turned about all three axes lie on the exact tilted box within 1e-6 m plus the float rounding of the range (about 1.5e-6 m at 2 m), by MuJoCo's
   rays and by the static tree (`TiltedBox.ScanPointsLieOnTheTiltedBox`).
 - A perceived session standing 3 m before the fixture's known beam builds no perceived box on it and counts no
   phantom; the unknown crate is found. Before the change the same session built boxes on the beam in 5,475

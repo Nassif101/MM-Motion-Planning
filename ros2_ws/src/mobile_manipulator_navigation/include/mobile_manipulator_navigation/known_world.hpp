@@ -26,8 +26,9 @@ struct Box
 // boxes, so those boxes' numbers do not change.
 bool tilted(const Box & box);
 
-// The box's axes in the map frame. Upright: exactly AngleAxisd(yaw, UnitZ), as every consumer computed it before
-// roll and pitch existed; tilted: Rz(yaw) Ry(pitch) Rx(roll).
+// The box's axes in the map frame. Upright: exactly AngleAxisd(yaw, UnitZ), as the planner's world computed it
+// before roll and pitch existed (the consumers with their own yaw arithmetic keep it for an upright box); tilted:
+// Rz(yaw) Ry(pitch) Rx(roll).
 Eigen::Matrix3d rotation(const Box & box);
 
 // The box's axis-aligned half size in the map frame: |R| size / 2.

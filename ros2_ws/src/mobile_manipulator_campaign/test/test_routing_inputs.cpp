@@ -203,14 +203,18 @@ TEST(RoutingInputs, ATiltedBoxMarksOnlyItsPartInsideTheBand)
   // rolled 0.4 rad about its long axis it stays above the band too (its low edge at 0.87 m)
   beam.roll=0.4;
   EXPECT_EQ(load({beam}).grid->revision(),empty.grid->revision());
-  // a tilted box wholly inside the band: its whole floor projection (a 0.4 m cube pitched 0.3 on the ground reaches
-  // x +- (0.2 cos 0.3 + 0.2 sin 0.3) = +- 0.250 m: columns 25 to 34)
-  const mobile_manipulator_navigation::Box cube{"cube",{0,0,0.26},{0.4,0.4,0.4},0.0,0.0,0.3};
+  // a tilted box wholly inside the band: its whole floor projection. A 0.4 m cube with its centre at 0.30 m, pitched
+  // 0.6 rad, spans 0.2 (cos 0.6 + sin 0.6) = 0.278 m about its centre: z 0.022 to 0.578 m, and x +- 0.278 m on the
+  // floor (columns 24 to 35; upright it would end at +- 0.2 m and leave columns 24 and 35 free; slice 1 review)
+  const mobile_manipulator_navigation::Box cube{"cube",{0,0,0.30},{0.4,0.4,0.4},0.0,0.0,0.6};
   const auto low=load({cube});
-  EXPECT_TRUE(low.grid->blocked(25,30));
-  EXPECT_TRUE(low.grid->blocked(34,30));
-  EXPECT_FALSE(low.grid->blocked(21,30));
-  EXPECT_FALSE(low.grid->blocked(38,30));
+  EXPECT_TRUE(low.grid->blocked(24,30));
+  EXPECT_TRUE(low.grid->blocked(35,30));
+  EXPECT_FALSE(low.grid->blocked(22,30));
+  EXPECT_FALSE(low.grid->blocked(37,30));
+  mobile_manipulator_navigation::Box upright=cube; upright.pitch=0.0;
+  EXPECT_FALSE(load({upright}).grid->blocked(24,30));
+  EXPECT_FALSE(load({upright}).grid->blocked(35,30));
   // a bad angle is refused as a bad yaw is
   mobile_manipulator_navigation::Box bad=cube; bad.roll=std::numeric_limits<double>::quiet_NaN();
   EXPECT_THROW(load({bad}),std::invalid_argument);
