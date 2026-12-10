@@ -246,22 +246,25 @@ std::vector<std::string> obstacle_problems(const StaticMap & map, const Json & s
     if (obstacle.contains("known") && !obstacle.at("known").is_boolean()) {
       problems.push_back(label + ": known must be true or false");
     }
+    // The geometry below samples the box by its sizes and its height, so an obstacle with a bad size or z gets no
+    // further check either (slice 1 review: a NaN or a huge height must not reach the outline).
     const double size_x = obstacle.at("size_x").get<double>(), size_y = obstacle.at("size_y").get<double>();
     const double height = obstacle.at("height").get<double>();
-    if (!(0 < size_x && size_x <= 5 && 0 < size_y && size_y <= 5 && 0 < height && height <= 3)) {
-      problems.push_back(label + ": sizes must be in (0, 5] m and height in (0, 3] m");
-    }
+    const bool sizes_ok = 0 < size_x && size_x <= 5 && 0 < size_y && size_y <= 5 && 0 < height && height <= 3;
+    if (!sizes_ok) problems.push_back(label + ": sizes must be in (0, 5] m and height in (0, 3] m");
     // z is the box bottom. At or above the top of the base band the box floats over the
     // route and only has to lie inside the map; below it, it must stand in free space.
     const double z = obstacle.value("z", 0.0);
-    if (!(0.0 <= z && z <= kMaxObstacleZ)) {
-      problems.push_back(label + ": z must be in [0, " + number_text(kMaxObstacleZ) + "] m");
-    }
+    const bool z_ok = 0.0 <= z && z <= kMaxObstacleZ;
+    if (!z_ok) problems.push_back(label + ": z must be in [0, " + number_text(kMaxObstacleZ) + "] m");
+    if (!sizes_ok || !z_ok) continue;
     // A tilted box is judged by its lowest corner: it may not dip below the ground, and once that corner is inside
     // the band the whole floor projection must stand in free space.
     const Box box = scenario_box(obstacle);
     const double lowest = tilted(box) ? box.center.z() - half_extent(box).z() : z;
-    if (lowest < 0.0) problems.push_back(label + ": a tilted box's lowest corner must not be below the ground");
+    if (tilted(box) && lowest < 0.0) {
+      problems.push_back(label + ": a tilted box's lowest corner must not be below the ground");
+    }
     const bool above_base_band = lowest >= kBaseBandTop;
     const auto points = box_points(obstacle);
     for (const auto & [x, y] : points) {

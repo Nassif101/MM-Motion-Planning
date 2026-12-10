@@ -140,6 +140,35 @@ TEST(ScenarioSpec, RejectsNegativeZ)
   EXPECT_TRUE(mmn::obstacle_problems(map, obstacle_scenario({{"z", 0.0}}), home()).empty());
 }
 
+// Slice 1 review, minors 1 and 2: an upright box below the ground is not called tilted, and an obstacle with a bad
+// size or z gets no geometry check (the tilted outline samples by the sizes and the height).
+TEST(ScenarioSpec, AnUprightBoxBelowTheGroundIsNotCalledTilted)
+{
+  const auto map = config().map();
+  const auto upright = mmn::obstacle_problems(map, obstacle_scenario({{"z", -0.1}}), home());
+  EXPECT_TRUE(contains(upright, "z must be"));
+  EXPECT_EQ(upright.size(), 1u);  // not also "a tilted box's lowest corner ..."
+  // a tilted box whose bottom is on the ground dips below it
+  EXPECT_TRUE(contains(mmn::obstacle_problems(map, obstacle_scenario({{"z", 0.0}, {"roll", 0.3}}), home()),
+                       "a tilted box's lowest corner must not be below the ground"));
+}
+
+TEST(ScenarioSpec, ABadSizeOrZGetsNoGeometryCheck)
+{
+  const auto map = config().map();
+  // 6 m long over the wall at x 4.8-5.1: the size alone is reported, not the overlap its outline would find
+  const auto size = mmn::obstacle_problems(map, obstacle_scenario({{"x", 5.0}, {"size_x", 6.0}}), home());
+  ASSERT_EQ(size.size(), 1u);
+  EXPECT_TRUE(contains(size, "sizes must be"));
+  const auto tall = mmn::obstacle_problems(map, obstacle_scenario({{"x", 5.0}, {"height", 50.0}, {"z", 1.0}, {"roll", 0.2}}), home());
+  ASSERT_EQ(tall.size(), 1u);
+  EXPECT_TRUE(contains(tall, "sizes must be"));
+  // z below its range, in the wall: the z alone is reported
+  const auto low = mmn::obstacle_problems(map, obstacle_scenario({{"x", 5.0}, {"z", -0.1}}), home());
+  ASSERT_EQ(low.size(), 1u);
+  EXPECT_TRUE(contains(low, "z must be"));
+}
+
 // Perception (docs/superpowers/specs/2026-11-28-perception-design.md): an obstacle may say whether it is part of the
 // known world (`known`, a boolean; absent: known).
 TEST(ScenarioSpec, ObstacleMayBeFlaggedUnknown)
