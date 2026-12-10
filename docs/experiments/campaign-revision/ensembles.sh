@@ -15,8 +15,11 @@
 #   j4  the hierarchy with the four-joint mask (medium_4joint.yaml: the pan, the lift, the elbow, wrist_2); the run
 #       names carry -j4
 #   b5  B5 alone on the route
-# Further options (--medium-config F, --b5-config F --tag T) go to every run of every set; a --medium-config or a
-# --tag of the caller's beside the j4 set is refused (the set has its own).
+# Further options (--b5-config F --tag T, --medium-config F) go to every run of every set. The options the script sets
+# itself are refused (argparse would take the caller's, and neither the condition nor the corpus is in a run's name, so
+# a changed one would mix into a finished set): --corpus, --cells (CELLS), --mode, --kinds, --seeds (SEEDS), --seed-list,
+# --jobs (JOBS), --perception, --lidar, --scan-decimation, --routes, --out; and --medium-config or --tag beside the j4
+# set, which has its own.
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
 name="${1:?NAME (the output directory under experiment_runs/campaign-revision)}"
@@ -26,13 +29,19 @@ extra=("$@")
 jobs="${JOBS:-$(sysctl -n hw.perflevel0.physicalcpu 2>/dev/null || nproc)}"
 seeds="${SEEDS:-20}"
 sets="${SETS:-f2,j4,b5}"
+for option in ${extra[@]+"${extra[@]}"}; do
+  case "${option%%=*}" in
+    --corpus|--cells|--mode|--kinds|--seeds|--seed-list|--jobs|--perception|--lidar|--scan-decimation|--routes|--out)
+      echo "${option%%=*} is set by this script (SETS, SEEDS, JOBS, CELLS): not taken" >&2; exit 2 ;;
+  esac
+done
 for s in ${sets//,/ }; do
   case "${s}" in
     f2|b5) ;;
     j4)
       for option in ${extra[@]+"${extra[@]}"}; do
-        case "${option}" in
-          --medium-config|--medium-config=*|--tag|--tag=*)
+        case "${option%%=*}" in
+          --medium-config|--tag)
             echo "the j4 set has its own --medium-config and --tag: run it without ${option%%=*}" >&2; exit 2 ;;
         esac
       done ;;
