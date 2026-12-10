@@ -251,6 +251,60 @@ near-twin seed for "every other offered pose"), `NoTiltSeedIsOfferedInsideAPassa
 the torque limits, the refusals (an unknown pose, an unplanned joint, `previous`, a negative gain, tilt seeds without
 `passage.commitment`), and that the 5 Hz profile ships `medium.yaml`'s seeds.
 
+## Slice 3, Task 8: the viewer draws tilted boxes
+
+The Hello message carries `rpy` for a tilted scenario box (roll, pitch, yaw; an upright box keeps `yaw` alone). The
+viewer turns it into Unity's rotation with `RosMapPose.ToUnityRotation(roll, pitch, yaw)`, R = Rz(yaw) Ry(pitch)
+Rx(roll) about the box's centre, as the plant and the planners read it. Every Hello box gets one material,
+`ViewerScenarioBox.mat` (HDRP/Lit, orange); movers and reserved bodies keep theirs. Display only, no colliders. The
+scene `PlantViewer.unity` was rebuilt with the material wired. EditMode tests: 483 of 483 (the rotation's axes and
+order, a tilted and an upright Hello box, the shared material, the scene's contract).
+
+## Slice 3, Task 9: the showcase and its tour
+
+The scenario is `showcase_nav`, not `v2_showcase` as the design names it: the `v2_*` names are the set B1 to B4's
+tools walk, and those tools refuse turned obstacles. It is a demo scenario. Its one-cell corpus
+(`corpus_showcase.json`) exists to run the tour with the campaign tool; no corpus of numbers lists it.
+
+**Layout.** The two tilted passages stand exactly as in their cells, every obstacle of each cell included, so the
+bays behind the lanes are dead ends. The copies stand each on its own row: the unknown pallet on the west spine, 5 m
+ahead of the start, on the tour's first leg; the 1.23 m low beam on the yard row y -5.5; the 0.60 m gap between
+raised braces on the yard row y -8.5, 3.7 m from the beam along the rows; the worker on walkway W2 of the east
+spine, set off when the robot is within 2.5 m of the crossing. The layout's tests hold these distances
+(`tools/plant/test_final_corpus.py`).
+
+**The tour** (`showcase_goals.json`, twelve goals): past the pallet, through the sloping beam's lane into its bay,
+a turn on the spot, out through the lane, the same for the leaning gap, then the low beam, the worker's crossing and
+the braces. Five seeds, lattice routes, realistic plant, perceived condition, lidar, stop check
+(`experiment_runs/campaign-revision/showcase/tour2`; the log of seed 1 is kept at
+`docs/reviews/campaign-revision/showcase_tour_s1.mmlog`, a local folder).
+
+| Passage | Over the five seeds |
+|---|---|
+| The run | 12 of 12 goals in every run, 447 to 452 s, no contact (none between steps either), least clearance 0.043 to 0.045 m, least self distance 0.059 to 0.064 m |
+| Unknown pallet | The first route runs through it. The route is invalidated at 2.2 to 2.3 s and re-planned. The base passes 1.2 m south of the row (seeds 1, 5) or 1.1 to 1.3 m north of it (seeds 2 to 4) |
+| Sloping beam's lane | Eastward with wrist_1 at 0.39 to 0.47 rad, westward at -0.40 to -0.42 rad |
+| Leaning gap's lane | Eastward with wrist_1 at -0.41 to -0.44 rad, westward at 0.39 to 0.42 rad |
+| Low beam (y -7 to -4) | Crossed under its middle, at y -5.41 to -5.46, with the arm lowered |
+| Braces (gap y -8.8 to -8.2) | Crossed at y -8.35 to -8.37 with the pan at 0.37 to 0.49 rad |
+| Worker | Starts to walk with the robot 2.5 m before the crossing, crosses once; least distance to the base 1.84 to 1.87 m |
+
+**The exits from the bays.** The first tour over five seeds had no turn on the spot (ten goals,
+`experiment_runs/campaign-revision/showcase/tour`). Seeds 1, 2 and 5 completed. Seeds 3 and 4 held under a beam while
+leaving a bay westward, without contact: 2 of 9 exits. Leaving straight from the cell's goal, the robot turns around
+while it drives and faces the lane 0.3 m before the passage begins. Tilt seeds are offered only before a passage, so
+they were offered in two or three cycles. Where the rolled plan was not gained there, or was lost, nothing brought
+it back inside the passage. This is the mechanism of `tilt_gap_nav`'s one failure (seed 17). With a stop that turns
+the robot on the spot first, the exit starts as the cell's crossing starts, at rest and facing the lane: 10 of 10
+exits rolled. Free drive in the player is still exposed: a goal sent from the bay's goal pose leaves as the first
+tour did. Raised at checkpoint 2, with the option of a way back to the rolled plan inside a passage (a planner
+change, so Task 7's tests, review and ensembles again).
+
+**The live demo.** `plant_demo_server` runs the given condition and has no stop check, so live the planners know the
+pallet from the start and the first route already passes beside it. The re-plan is in the scripted tour only. Raised
+at checkpoint 2. The player was rebuilt with the tilted boxes and the material (2026-12-10). Its run of the showcase
+was not looked at before the checkpoint: the screen was locked, and a player on a locked screen draws no frames.
+
 ## Problems and decisions
 
 | Problem | Cause | Resolution |
@@ -266,3 +320,8 @@ the torque limits, the refusals (an unknown pose, an unplanned joint, `previous`
 | With the first tilt-seed rule the reference logs differed on all nine runs. | Seeds were admitted inside passages on their last half metre: there `passage_room` is of the passage's rest, and a panel held forward is already beyond the obstacle, so it beats every pose over the base. The seed was rarely solved, but its place in the list changed the seeds' turn order. | A seed is offered only while the passage begins ahead of the robot (`NoTiltSeedIsOfferedInsideAPassage`). Reference logs EQUAL x3; the controls' plans equal 5C's. |
 | `level_extension` with wrist_1 alone does not pass the lanes; F2's best rolled posture is not executable. | The panel is not on the forearm's axis: rolled, it sits 0.11 m beside the route. F2's best posture has the panel 0.006 m inside the upper arm (no panel-against-arm rows in F2). | The seeds carry offsets on the pan, the lift, the elbow and wrist_2 too, chosen by the room in F2's model and the panel-to-arm distance in the plant's. A test pins that distance (0.05 m with B5's self links). |
 | An admitted tilt seed also changes F2's cost (review of Task 7). | The passage clearance's target takes the best room of the poses offered this cycle; the tilt tests ran with that term off. | Kept: it is the target's rule as written, and the rolled plan pays nothing. Recorded here and pinned by a test. Raised at checkpoint 1. |
+| The showcase's worker stood still between the yard rows, and the route skipped the low beam (first layout). | The worker crossed a yard row; the detour around the pallet came within its trigger distance early, and it then stood where it had walked to. | The worker crosses walkway W2 on the east spine, on a leg of its own. A test keeps every earlier leg out of the trigger's reach. |
+| The route passed the low beam at its end (second layout). | The pallet stood on the beam's row. The route around the pallet runs up to 1.5 m beside the row and stayed there to the beam. A stop between them (third layout) kept them apart in the tour alone (review of Tasks 8 and 9). | The pallet has a row of its own, 3 m or more from every other obstacle; the beam and the braces stand 3.7 m apart along their rows. Tests hold the distances. |
+| The tour showed no re-plan at the pallet (review of Tasks 8 and 9). | The pallet stood fourth in the tour. The lidar had confirmed its box 100 s before its leg, so the leg's first route already avoided it. | The pallet stands on the tour's first leg, 5 m ahead of the start, as in `v2_unknown_pallet_nav`. The route is re-planned at 2.3 s. |
+| 2 of 9 exits from a tilted cell's bay held under the beam (the tour over five seeds). | The bays are dead ends. Leaving from the cell's goal pose the robot faces the lane 0.3 m before the passage begins; tilt seeds are offered only before a passage. | The tour turns the robot on the spot in the bay first: 10 of 10 exits. Free drive stays exposed; the planner's part (no way back to the rolled plan inside a passage) is raised at checkpoint 2. |
+| The showcase is not named `v2_showcase`. | `v2_*` is the set B1 to B4's tools walk, and they refuse turned obstacles. | `showcase_nav`, with the tilted cells outside `v2_*`. A test refuses a turned or yawed obstacle in any `v2_*` scenario. |
