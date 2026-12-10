@@ -2233,6 +2233,15 @@ TEST(Planner, TiltSeedsAreOfferedOnlyWhereTheirRoomBeatsTheOthers)
   auto far = planner(c);
   const auto none = offered(first_cycle(far, tilted_lane_world()));
   EXPECT_FALSE(none.count(tilts[0]) || none.count(tilts[1]));
+  // (review M2) every offered pose counts, not the comfort pose alone: with a near twin of the first seed among the
+  // pose seeds (wrist_1 0.49 for 0.5) the seed's room does not exceed the twin's by the gain, and it does not join
+  auto twin = tilt_config(tilts);
+  twin.seeds.push_back("level_extension+shoulder_pan_joint:0.15+shoulder_lift_joint:0.09+elbow_joint:0.2+wrist_1_joint:0.49"
+                       "+wrist_2_joint:-0.13");
+  auto near = planner(twin);
+  const auto with_twin = offered(first_cycle(near, tilted_lane_world()));
+  EXPECT_TRUE(with_twin.count(twin.seeds.back()));
+  EXPECT_FALSE(with_twin.count(tilts[0]));
 }
 
 TEST(Planner, NoTiltSeedIsOfferedInsideAPassage)
@@ -2281,30 +2290,108 @@ TEST(Planner, TheTiltSeedsPassTheTiltedLanesWhereNoQualifiedPoseDoes)
       EXPECT_LT(room(pose(name)), 0.05) << name << " " << lane;
     ++lane;
   }
+  // at a 1.05 m door an offered pose (vertical_carry, the upright panel) has more room than either seed: none joins
+  const auto world = door_world();
+  auto pl = planner(tilt_config(tilts));
+  const auto & out = first_cycle(pl, world);
+  ASSERT_TRUE(out.passage.has_value());
+  mmd::RouteTask task;
+  task.route = &route;
+  task.passage = out.passage;
+  for (const auto & name : tilts)
+    EXPECT_LT(pl.problem().passage_room(pl.seed_pose(name), task, world, 0.0).value(),
+              pl.problem().passage_room(pose("vertical_carry"), task, world, 0.0).value()) << name;
 }
 
-TEST(Planner, AnEmptyTiltSeedListChangesNothing)
+TEST(Planner, WhereNoTiltSeedIsAdmittedTheCyclesAreThoseOfAnEmptyList)
 {
-  // the seed rows of a planning cycle: with no tilt seeds configured they are the planner's of before; with the
-  // shipped seeds configured and none offered (a door, no passage) they are the same rows too
+  // the reference logs' property (they were DIFF while a seed was admitted inside a passage): with the shipped seeds
+  // configured and none admitted (a door, no passage), every cycle's seed rows, winner and passage target are those
+  // of an empty list. With the pose seeds in turn (seeds_per_cycle 1: an admitted seed shifts the turn order of
+  // every later cycle) and the passage clearance on, over ten cycles driving at the door.
   const auto rows = [](const mmd::PlanOutput & out) {
     std::vector<std::tuple<std::string, std::string, double, bool>> r;
     for (const auto & seed : out.seeds) r.emplace_back(seed.name, seed.homotopy, seed.merit, seed.feasible);
     return r;
   };
-  for (const auto & world : {tilted_lane_world(), door_world(), world_of({})}) {
-    auto before = tilt_config({});
-    before.tilt_seed_gain_m = 5.0;  // the gain alone does nothing
-    auto a = planner(before), b = planner(tilt_config({}));
-    EXPECT_EQ(rows(first_cycle(a, world)), rows(first_cycle(b, world)));
-  }
+  const auto config = [](std::vector<std::string> tilt_seeds) {
+    auto c = tilt_config(std::move(tilt_seeds));
+    c.seeds_per_cycle = 1;
+    c.weights.passage_clearance = 200.0;
+    c.passage_clearance_m = 0.15;
+    return c;
+  };
   for (const auto & world : {door_world(), world_of({})}) {
-    auto a = planner(tilt_config({})), b = planner(tilt_config(shipped_tilt_seeds()));
-    const auto & out_a = first_cycle(a, world);
-    const auto & out_b = first_cycle(b, world);
-    EXPECT_EQ(rows(out_a), rows(out_b));
-    EXPECT_EQ(out_a.passage_target, out_b.passage_target);
-    EXPECT_EQ(out_a.seed, out_b.seed);
+    auto a = planner(config({})), b = planner(config(shipped_tilt_seeds()));
+    a.set_route(straight_route(-4.0, 3.0), {3.0, 0.0, 0.0}, 1);
+    b.set_route(straight_route(-4.0, 3.0), {3.0, 0.0, 0.0}, 1);
+    Loop loop_a{a, state(-1.5, 0.0, 0.0, pose("carry"))}, loop_b{b, state(-1.5, 0.0, 0.0, pose("carry"))};
+    for (int cycle = 0; cycle < 10; ++cycle) {
+      const auto & out_a = loop_a.step(world);
+      const auto & out_b = loop_b.step(world);
+      ASSERT_EQ(rows(out_a), rows(out_b)) << "cycle " << cycle;
+      EXPECT_EQ(out_a.passage_target, out_b.passage_target) << "cycle " << cycle;
+      EXPECT_EQ(out_a.seed, out_b.seed) << "cycle " << cycle;
+    }
+  }
+}
+
+TEST(Planner, AnAdmittedTiltSeedSetsThePassageTargetAsEveryOfferedPoseDoes)
+{
+  // Task 7 review I1: the passage clearance's target is the best room of the comfort pose, the planner's poses and
+  // the poses offered this cycle (Phase 5B Task 12 (A); the edge poses count the same way). An admitted tilt seed is
+  // one of them: on the tilted lane the target is its room (0.106 m) while it is admitted, and the planner's poses'
+  // best (below 0.05 m) with no tilt seeds. Inside the passage no seed is admitted and the target is the empty list's.
+  const auto tilts = shipped_tilt_seeds();
+  ASSERT_EQ(tilts.size(), 2u);
+  const auto config = [](std::vector<std::string> tilt_seeds) {
+    auto c = tilt_config(std::move(tilt_seeds));
+    c.weights.passage_clearance = 200.0;
+    c.passage_clearance_m = 0.15;
+    return c;
+  };
+  const mmm::Route route = straight_route(-4.0, 3.0);
+  const auto world = tilted_lane_world();
+  auto with = planner(config(tilts)), without = planner(config({}));
+  const auto & out = first_cycle(with, world);
+  const auto & out_without = first_cycle(without, world);
+  ASSERT_TRUE(out.passage.has_value());
+  ASSERT_TRUE(out.passage_target.has_value());
+  ASSERT_TRUE(out_without.passage_target.has_value());
+  mmd::RouteTask task;
+  task.route = &route;
+  task.goal_s = route.length();
+  task.s0 = out.s0;
+  task.passage = out.passage;
+  const double tilt_room = with.problem().passage_room(with.seed_pose(tilts[0]), task, world, 0.0).value();
+  ASSERT_LT(tilt_room, 0.15) << "the fixture needs the seed's room below passage.clearance_m";
+  EXPECT_DOUBLE_EQ(*out.passage_target, tilt_room);
+  EXPECT_LT(*out_without.passage_target, 0.05);
+  auto in_with = planner(config(tilts)), in_without = planner(config({}));
+  const auto & inside = first_cycle(in_with, world, -0.05, pose("fold"));
+  const auto & inside_without = first_cycle(in_without, world, -0.05, pose("fold"));
+  ASSERT_TRUE(inside.passage_target.has_value());
+  EXPECT_EQ(inside.passage_target, inside_without.passage_target);
+}
+
+TEST(Planner, TheShippedTiltSeedsKeepThePanelOffTheArmAndTheBase)
+{
+  // Task 7 review M6: F2's problem has no rows for the panel against the arm's links (B5 has them: wholebody_mpc.yaml
+  // collision.self_links), so a seed retuned into the arm would pass every other test here. F2's own best rolled
+  // posture has the panel 0.006 m inside the upper arm; the shipped seeds keep the search's self_room_m (0.05 m).
+  mmm::CollisionConfig with_self;
+  with_self.self_links = {"forearm_link", "shoulder_pan_link", "upper_arm_link", "wrist_1_link"};
+  const mmm::CollisionModel guarded(primitives(), with_self);
+  const auto tilts = shipped_tilt_seeds();
+  ASSERT_EQ(tilts.size(), 2u);
+  auto pl = planner(tilt_config(tilts));
+  for (const auto & name : tilts) {
+    const mmm::State x = state(0.0, 0.0, 0.0, pl.seed_pose(name));
+    const auto self = guarded.nearest_self(x);
+    ASSERT_TRUE(self.has_value()) << name;
+    EXPECT_GT(self->distance, 0.05) << name << " " << self->link;
+    EXPECT_GT(guarded.panel_base_distance(x), 0.05) << name;
+    EXPECT_GT(guarded.floor_distance(x), 0.05) << name;
   }
 }
 

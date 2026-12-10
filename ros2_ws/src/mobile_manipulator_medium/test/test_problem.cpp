@@ -1391,6 +1391,8 @@ TEST(MediumConfig, TheFiveHertzProfileLoads)
   EXPECT_EQ(fast.seeds, mac.seeds);
   EXPECT_DOUBLE_EQ(fast.weights.comfort_free, mac.weights.comfort_free);
   EXPECT_DOUBLE_EQ(fast.side_hysteresis, mac.side_hysteresis);
+  EXPECT_EQ(fast.tilt_seeds, mac.tilt_seeds);  // (campaign revision Task 7: the same seeds at both rates)
+  EXPECT_DOUBLE_EQ(fast.tilt_seed_gain_m, mac.tilt_seed_gain_m);
 }
 
 TEST(MediumConfig, TheFourJointOptionLoads)
@@ -1503,14 +1505,17 @@ TEST(MediumConfig, TiltSeedKeysLoadOffInCodeAndOnInTheSixJointProfiles)
   EXPECT_TRUE(mmd::load_medium_config(share("mobile_manipulator_medium") + "/config/medium_4joint.yaml").tilt_seeds.empty());
   const auto dir = std::filesystem::temp_directory_path();
   const auto good = dir / ("medium_tilt_" + std::to_string(::getpid()) + ".yaml");
-  std::ofstream(good) << "passage:\n  tilt_seeds: [\"level_extension+wrist_1_joint:0.5\", fold]\n  tilt_seed_gain_m: 0.05\n";
+  std::ofstream(good) << "passage:\n  commitment: true\n  tilt_seeds: [\"level_extension+wrist_1_joint:0.5\", fold]\n"
+                         "  tilt_seed_gain_m: 0.05\n";
   const auto c = mmd::load_medium_config(good.string());
   EXPECT_EQ(c.tilt_seeds, (std::vector<std::string>{"level_extension+wrist_1_joint:0.5", "fold"}));
   EXPECT_DOUBLE_EQ(c.tilt_seed_gain_m, 0.05);
   int n = 0;
   for (const std::string text : {"passage:\n  tilt_seeds: 3\n", "passage:\n  tilt_seeds: [1, 2]\n",
                                  "passage:\n  tilt_seed_gain_m: -0.01\n", "passage:\n  tilt_seed_gain_m: x\n",
-                                 "passage:\n  tilt_seeds: [previous]\n"}) {
+                                 "passage:\n  tilt_seeds: [previous]\n",
+                                 // (review M9) without the commitment no passage is built and no seed is ever offered
+                                 "passage:\n  tilt_seeds: [fold]\n", "passage:\n  commitment: false\n  tilt_seeds: [fold]\n"}) {
     const auto bad = dir / ("medium_tilt_bad_" + std::to_string(::getpid()) + "_" + std::to_string(n++) + ".yaml");
     std::ofstream(bad) << text;
     EXPECT_THROW(mmd::load_medium_config(bad.string()), std::runtime_error) << text;

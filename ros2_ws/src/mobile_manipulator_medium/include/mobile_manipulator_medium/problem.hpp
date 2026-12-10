@@ -123,8 +123,9 @@ struct MediumConfig
   // Campaign revision Task 7 (yaml passage.tilt_seeds, passage.tilt_seed_gain_m): pose seeds with the panel rolled by
   // the forearm, in the seeds' "pose+joint:offset" form (MediumPlanner::seed_pose). In front of a passage one is
   // offered only where its room through the passage (passage_room) exceeds the comfort pose's and every other
-  // offered pose's by the gain (m, >= 0): at a passage a qualified pose passes as well, no tilt seed is solved. Empty:
-  // none (logs byte-identical).
+  // offered pose's by the gain (m, >= 0), and only while the passage begins ahead of the robot. Rooms are compared,
+  // not passing: at a door a qualified pose is expected to have the most room. Needs passage_commitment (no passage
+  // is built without it). Empty: none (logs byte-identical).
   std::vector<std::string> tilt_seeds;
   double tilt_seed_gain_m = 0.02;
   // Phase 5B Task 12 (yaml passage.clearance_m, above arm_margin_m): the passage clearance term's target (m)

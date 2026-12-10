@@ -660,11 +660,16 @@ const PlanOutput & MediumPlanner::plan(double now, const mmm::State & measured, 
     if (inside_side_ <= 0) poses.push_back(kEdgeSeedRight);
   }
   // Campaign revision Task 7 (passage.tilt_seeds): in front of a passage a tilt seed is a pose seed too where its room
-  // through the passage exceeds the comfort pose's and every pose's offered above by passage.tilt_seed_gain_m: where a
-  // qualified pose passes as well (a door, a level beam) none is solved. The room is of the passage as known this
-  // cycle, so a seed can join once more of a tilted passage is seen. Only while the passage begins ahead of the robot:
-  // inside it the rooms are of its rest, where a panel held forward is already beyond the obstacle and beats every
-  // pose over the base (E3's gaps and R4's door on their last half metre).
+  // through the passage exceeds the comfort pose's and every pose's offered above by passage.tilt_seed_gain_m. The
+  // rule compares rooms and does not ask whether a pose passes: at a door or a level beam a qualified pose is
+  // expected to have the most room (the controls' count of seeds offered there checks it). The room is of the passage
+  // as known this cycle, so a seed can join once more of a tilted passage is seen. Only while the passage begins ahead
+  // of the robot: inside it the rooms are of its rest, where a panel held forward is already beyond the obstacle and
+  // beats every pose over the base (E3's gaps and R4's door on their last half metre). So from the passage's start
+  // on, a plan born from a tilt seed lives on as the incumbent alone: the escalation inside a passage and
+  // passage.retry_passable_seed do not offer the seed again. An admitted seed counts toward the passage clearance's
+  // target below, as every offered pose does. With a fork's seed list (set_pose_seeds) the rooms compared are the
+  // fork's poses' and a seed joins the fork's list, as the edge seeds do.
   if (!cfg.tilt_seeds.empty() && task.passage && task.passage->s_start > task.s0 + 1e-9) {
     double best = -std::numeric_limits<double>::infinity();
     if (const auto room = problem_.passage_room(problem_.comfort(), task, world, now)) best = *room;

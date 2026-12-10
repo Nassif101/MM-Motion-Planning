@@ -189,6 +189,9 @@ MediumConfig load_medium_config(const std::string & yaml_path)
     c.inside_side_seed = boolean(m, "inside_side_seed", c.inside_side_seed, where);
     c.inside_side_rule = boolean(m, "inside_side_rule", c.inside_side_rule, where);  // Phase 5B Task 13
     c.passage_commitment = boolean(m, "commitment", c.passage_commitment, where);
+    // (Task 7 review M9) a passage is built only with the commitment: without it no tilt seed is ever offered
+    if (!c.tilt_seeds.empty() && !c.passage_commitment)
+      throw std::runtime_error(where + ": passage.tilt_seeds needs passage.commitment");
     c.commit_m = number(m, "commit_m", c.commit_m, where);
     if (!(std::isfinite(c.commit_m) && c.commit_m > 0.0))
       throw std::runtime_error(where + ": passage.commit_m must be finite and > 0");
