@@ -309,6 +309,165 @@ material (2026-12-10) and ran the showcase live against the perceived server, to
 route was invalidated at 2.3 s and planned again, the base passed 1.8 m south of the pallet's row, crossed the lane
 with wrist_1 at 0.43 rad and reached the goal at 86.7 s; the player's log holds no error.
 
+## Slice 4, Task 10: E3's measurement on the tilted cells
+
+**Question** (design 5.4). E3 closed on 2026-11-18 with a no-go for a learned tracking margin: the tracking error was
+large enough to matter, but the plan's features did not predict it. E3 measured upright beams and gaps. Does the
+no-go hold where the panel passes rolled?
+
+**What ran.** E3's fixed-margin sweep on the two tilted cells
+([`e3_tilt.sh`](e3_tilt.sh), the corpus [`corpus_tilt.json`](corpus_tilt.json)): the arm and panel margin 0.05,
+0.04, 0.03 and 0.02 m in B5 and in the medium planner alike, on the realistic and on the ideal plant, seeds 1 to 20,
+F2 with the tilt seeds, the given condition as in E3 (no lidar, no stop check): 320 runs. The row trace is on the
+0.05 m and 0.03 m realistic legs and on the 0.05 m ideal leg. The configs are the day's adopted files with the one
+value changed ([`configs/`](configs/)); the runs' summaries record their hashes, and a test pins them. A control
+(below) reran two of E3's own cells on today's stack. All of it ran on one build (the binary's hash is the same
+before and after every leg: `provenance.txt` in the run directories), on the MacBook Air, with nothing built
+meanwhile. Analysis: `margin_sweep.py` ([`e3_tilt_sweep.md`](e3_tilt_sweep.md)) and `margin_cp1.py`
+([`e3_tilt_cp1_m050.md`](e3_tilt_cp1_m050.md), [`e3_tilt_cp1_m030.md`](e3_tilt_cp1_m030.md)).
+
+**The sweep.** No contact in any of the 320 runs, at a 50 Hz sample or at a substep. Unsafe: a contact or a true
+clearance under 0.02 m (E3's rule).
+
+| Cell | Plant | Margin (m) | Reached | Unsafe runs | Smallest clearance of the runs that reached (mm) | Median (mm) |
+|---|---|---|---|---|---|---|
+| `tilt_beam_nav` | realistic | 0.05 | 20 of 20 | 0 | 42.2 | 44.1 |
+| `tilt_beam_nav` | realistic | 0.04 | 20 of 20 | 0 | 31.6 | 37.0 |
+| `tilt_beam_nav` | realistic | 0.03 | 20 of 20 | 0 | 20.5 | 23.5 |
+| `tilt_beam_nav` | realistic | 0.02 | 20 of 20 | 13 | 11.1 | 14.3 |
+| `tilt_gap_nav` | realistic | 0.05 | 19 of 20 | 0 | 42.4 | 44.3 |
+| `tilt_gap_nav` | realistic | 0.04 | 20 of 20 | 0 | 32.8 | 36.0 |
+| `tilt_gap_nav` | realistic | 0.03 | 20 of 20 | 0 | 21.0 | 27.4 |
+| `tilt_gap_nav` | realistic | 0.02 | 20 of 20 | 12 | 11.5 | 15.7 |
+| `tilt_beam_nav` | ideal | 0.05 | 20 of 20 | 0 | 46.1 | 48.4 |
+| `tilt_beam_nav` | ideal | 0.04 | 20 of 20 | 0 | 36.8 | 38.4 |
+| `tilt_beam_nav` | ideal | 0.03 | 20 of 20 | 0 | 25.6 | 28.6 |
+| `tilt_beam_nav` | ideal | 0.02 | 20 of 20 | 15 | 16.1 | 17.8 |
+| `tilt_gap_nav` | ideal | 0.05 | 20 of 20 | 0 | 46.9 | 48.6 |
+| `tilt_gap_nav` | ideal | 0.04 | 20 of 20 | 0 | 37.0 | 38.7 |
+| `tilt_gap_nav` | ideal | 0.03 | 19 of 20 | 0 | 27.0 | 28.0 |
+| `tilt_gap_nav` | ideal | 0.02 | 20 of 20 | 15 | 15.3 | 17.8 |
+
+- **Reaching does not depend on the margin here.** 318 of 320 runs reached. The two that did not are single holds on
+  the gap cell: seed 17 at 0.05 m on the realistic plant (the hold under the beam after the rolled plan is lost,
+  Task 7's failure, future work) and seed 7 at 0.03 m on the ideal plant (holding 1.6 m before the passage). The
+  beam cell passes every run at every margin, so by E3's rule it is uninformative, and no threshold in the margin
+  can be read from either cell.
+- **The clearance follows the margin.** F2 crosses at the margin whatever it is: the smallest clearance is 7 to 10 mm
+  under the margin on the realistic plant and 3 to 5 mm under it on the ideal one. At 0.03 m the realistic plant
+  keeps 20.5 mm, on E3's 20 mm floor; at 0.02 m most runs are under it. A smaller margin buys nothing on these
+  cells: they pass at 0.05 m.
+- **Every run that reached crossed with the panel rolled** (`tilt_report.py` per leg): the panel's roll at its
+  crossing is 0.45 to 0.46 rad in every leg (negative on the gap cell), the pan at most 0.16 rad.
+- **Contacts are counted more strictly than in E3's sweep** (substep contacts and the robot's self-contacts count
+  since the perception phase, and B5's rows of the panel against the arm use the swept margin too). The smallest
+  self-clearance in any leg is 40.7 mm and does not follow the margin; no leg has a substep contact.
+
+**The tracking error on the tilted boxes** (the 0.05 m realistic leg; rows of B5's plan against the sloping beam and
+the leaning board; per run the 95th percentile over its rows, then the median and range over the 39 runs that
+reached; mm, positive when the pair ends up closer than B5 predicted):
+
+| Rows | Lookahead (s) | Tracking error from B5's state | From the true state | The arm's reference offset at the planning cycle |
+|---|---|---|---|---|
+| panel | 0.1 | 3.7 (2.7 to 7.6) | 1.0 (0.5 to 2.2) | 4.5 (2.9 to 6.6) |
+| panel | 0.2 | 3.5 (2.4 to 7.9) | 1.8 (0.9 to 3.5) | 4.9 (3.4 to 6.2) |
+| panel | 0.5 | 2.5 (0.9 to 10.0) | 4.4 (1.1 to 8.2) | 6.3 (4.3 to 9.9) |
+| panel | 1.0 | 2.1 (0.7 to 13.1) | 7.7 (1.8 to 20.9) | 10.3 (6.7 to 14.7) |
+| arm | 0.1 | 1.1 (0.4 to 3.8) | 0.4 (0.1 to 1.0) | 1.2 (0.5 to 3.6) |
+| arm | 1.0 | 1.8 (-0.3 to 5.6) | 2.0 (-0.4 to 5.9) | 2.0 (1.1 to 3.3) |
+
+- **Size** (CP1's first criterion: a median of at least 5 mm): met at no row type and lookahead. In E3 it was met
+  at six of eight (panel 6.7 mm at 0.1 s).
+- **Predictability** (a margin fitted on the plan's speed features must save at least 30 % against a constant with
+  the same coverage, on held-out runs): the saving is between -4 % and 10 % from B5's state and between -1 % and 13 %
+  from the true state. No go, as in E3 (-13 % to -2 %).
+- **History** (the commands of the last 0.5 s as further features): a gain of 0 % or less. **Linearization:** the
+  rows' linearization error is 0.0 mm at 0.1 and 0.2 s.
+- The 0.03 m leg reads the same (panel 3.8 mm at 0.1 s; savings between -5 % and 5 %). On the ideal plant the
+  tracking error is 0.0 mm in every group, the check that the measure is of tracking. With the rows against every
+  obstacle of the world (the lane's walls give three quarters of the rows) the verdicts are the same.
+
+**The control: E3's own cells on today's stack.** E3's numbers are from 2026-11-18, before 5B, 5C and the tilt
+seeds. The same two cells of E3 (the first beam and gap steps, straight) were rerun at this build, 0.05 m, realistic,
+seeds 1 to 20 (20 of 20 and 20 of 20 reached, no contact), and E3's own runs of those cells were read back from its
+cache ([`e3_tilt_control.md`](e3_tilt_control.md) has every row). Panel rows, tracking error from B5's state, median (range) over the runs that reached, mm:
+
+| Runs | Reached | 0.1 s | 0.5 s | 1.0 s |
+|---|---|---|---|---|
+| `e3_beam_straight_1`, E3 (2026-11-18) | 20 of 20 | 5.4 (1.1 to 8.6) | 3.9 (1.2 to 7.9) | 5.6 (1.4 to 12.9) |
+| `e3_beam_straight_1`, today | 20 of 20 | 2.3 (2.0 to 3.0) | 2.2 (1.9 to 3.0) | 2.4 (1.6 to 3.1) |
+| `e3_gap_straight_1`, E3 (2026-11-18) | 17 of 20 | 9.6 (7.4 to 10.9) | 9.1 (6.7 to 13.9) | 13.3 (7.9 to 20.0) |
+| `e3_gap_straight_1`, today | 20 of 20 | 4.5 (2.6 to 6.7) | 5.2 (2.8 to 7.3) | 8.4 (5.4 to 12.7) |
+| `tilt_beam_nav`, today, the tilted boxes | 20 of 20 | 4.1 (3.2 to 4.5) | 2.1 (0.9 to 3.5) | 1.4 (0.7 to 2.1) |
+| `tilt_gap_nav`, today, the tilted boxes | 19 of 20 | 3.3 (2.7 to 7.6) | 2.8 (2.0 to 10.0) | 4.6 (2.8 to 13.1) |
+
+On E3's own cells the error is about half of what E3 measured, and the runs pass far wider (smallest clearance 121 mm
+under the beam and 61 mm in the gap, against 31 mm and 40 mm in E3). The tilted cells lie
+within today's two upright cells at 0.1 s. So the smaller error on the tilted cells against E3's tables is the
+stack's change since E3, not the tilt; the tilt adds no tracking error that this measure shows.
+
+**Verdict.** The no-go of 2026-11-18 holds where the panel passes rolled: the tracking error against the tilted boxes
+is under CP1's size at every lookahead, and the plan's features predict none of it. The margin stays 0.05 m. Nothing
+here speaks for reopening the learned margin; the E3 follow-up owed on irregular passages is closed.
+
+**Limits.**
+- Two cells and 40 runs a leg, against sixteen cells and 320 runs in E3. Both cells pass at every margin, so E3's
+  third criterion (a smaller margin trading passages for safety) cannot be evaluated here: no margin fails.
+- The gap cell's passage is under the sloping beam and beside the leaning board; its rows are against both. Its
+  numbers are a tilted passage's, not a lateral gap's, and are not set beside E3's gap cells as like for like. Only
+  the control's two rows are.
+- The given condition, as in E3. Task 7's ensembles of the same cells were perceived, with the lidar and the stop
+  check; their counts are not this sweep's baseline.
+- `margin_sweep.py` names 0.04 m the best fixed margin: 40 of 40 against 39 of 40 at 0.05 m. The difference is the
+  one hold of seed 17, which is not a matter of the margin.
+
+## Slice 4, Task 11: B5 alone on generated routes
+
+**What changed.** The session refused generated routes without the medium layer, and the campaign tool refused the
+b5 kind with `--routes lattice`. Both were guards (spec 2 Task 7), not missing mechanisms: the closed loop checks
+`ClosedLoopOptions::medium` at every use. Both guards are lifted; no other production code changed. The demo server
+takes `--b5-only` with `--routes lattice` as a consequence. The thesis compares F2 with B5 alone on the same route
+(RQ2), and the final run takes generated routes (design 5.5), so B5 alone must drive them (user, 2026-12-10).
+
+**Tests** (`test_generated_session.cpp`, `test_stop_check_session.cpp`, `test_demo_server.cpp`,
+`test_plant_campaign.py`). B5 alone reaches a generated goal with no medium plan in the log; takes a replacement
+goal's route while driving; turns in place for a goal behind it; holds on cancel; holds base and arm while a
+replacement is planned; has no worker policy (the policy plans through the medium layer, so the campaign tool refuses
+`--worker-policy` for the b5 kind); drives under the stop check with every cycle checked and none refused (open yard,
+the 1.05 m door); and, in the perceived condition, re-plans around the unknown pallet and reaches the goal without a
+contact. The reference logs are EQUAL three times: no existing run changed.
+
+**The review** (Opus) checked every use of the medium planner in the closed loop: each is behind the switch or needs
+worker inputs that exist only with a worker policy. It found the recorded bags missing (below) and minor points, all
+taken: the two tests of the stop check and the perceived condition, the worker-policy refusal, the runbook's lines.
+
+**B5 alone on three core cells, generated routes** (`--kinds b5 --routes lattice`, realistic plant, seeds 1 to 20,
+given condition, no stop check; commit 7132c7aa, the build of 5522e7a9;
+`experiment_runs/campaign-revision/task11/lattice`):
+
+| Cell | Reached | Runs with a contact | Smallest clearance (m) | Time of the runs that reached, median (range) (s) | The others |
+|---|---|---|---|---|---|
+| `v2_door_105_nav` | 20 of 20 | 0 | 0.113 | 42.3 (42.2 to 42.3) | |
+| `v2_gate_right_swing_nav` | 20 of 20 | 0 | 0.094 | 29.0 (29.0 to 29.1) | |
+| `v2_store_room_nav` | 14 of 20 | 0 | 0.082 | 59.2 (58.7 to 60.0) | 6 stalled |
+
+No contact at a 50 Hz sample or at a substep in any run. The six store-room runs that failed all stopped at the same
+place, 1.9 m east of the goal at the turn into the 1.05 m door of store S, and were ended by the goal manager's stall rule. This is
+the failure B5 alone is known for in this cell on recorded routes: it holds at this door (E1: every run; E2: seeds 1
+to 5). It is not a new kind of failure on generated routes, so nothing is fixed here.
+
+**The recorded half is open.** The comparison at the same commit needs the bags of campaign B's corpus for the three
+cells. They were moved to the backup drive with the dated runs on 2026-12-03, and the drive was not mounted. The
+recorded runs follow when the three run directories are back. What the table will have to state then (review): on
+generated routes the summary's top-level clearance and contact counts cover every tick, on recorded routes the
+goal's tracking ticks (the table above reads the goal's own record, which equals the top level in these runs); the
+time on generated routes includes the route search's hold at the start (store room about 0.6 s, the others at most
+0.04 s); a recorded run starts from the bag's state and a generated one from the scenario's start (up to 4.3 mm and
+3.3 mrad apart, plant-routing Task 13).
+
+**For the final run.** B5 alone and F2 can share one route source in every cell. The b5 runs go to a directory of
+their own: the perception and 5C statistics group a directory's runs by cell, not by kind.
+
 ## Problems and decisions
 
 | Problem | Cause | Resolution |
@@ -329,3 +488,8 @@ with wrist_1 at 0.43 rad and reached the goal at 86.7 s; the player's log holds 
 | The tour showed no re-plan at the pallet (review of Tasks 8 and 9). | The pallet stood fourth in the tour. The lidar had confirmed its box 100 s before its leg, so the leg's first route already avoided it. | The pallet stands on the tour's first leg, 5 m ahead of the start, as in `v2_unknown_pallet_nav`. The route is re-planned at 2.3 s. |
 | 2 of 9 exits from a tilted cell's bay held under the beam (the tour over five seeds). | The bays are dead ends. Leaving from the cell's goal pose the robot faces the lane 0.3 m before the passage begins; tilt seeds are offered only before a passage. | The tour turns the robot on the spot in the bay first: 10 of 10 exits. Free drive stays exposed; the planner's part (no way back to the rolled plan inside a passage) is future work (user, checkpoint 2). |
 | The showcase is not named `v2_showcase`. | `v2_*` is the set B1 to B4's tools walk, and they refuse turned obstacles. | `showcase_nav`, with the tilted cells outside `v2_*`. A test refuses a turned or yawed obstacle in any `v2_*` scenario. |
+| The CP1 tool would have pooled a tilted cell's rows with the lane's walls (review of Task 10, before the sweep). | E3's cells hold one obstacle, so "the rows against the world" were the rows against it; the cache dropped the obstacle's name. In a tilted cell the walls give three quarters of the rows. | The cache keeps each row's obstacle, and the report takes the obstacles to report (`--obstacles`); its header and last line say which rows it holds. The tilted boxes are the primary table, every obstacle the check. |
+| E3's numbers could not be set beside the tilted cells' (review of Task 10). | They date from 2026-11-18, before 5B, 5C and the tilt seeds. | A control stage reran two of E3's cells on the day's build. The error there is about half of E3's: the stack's change, not the tilt. |
+| Four session tests failed since Task 7 (found by Task 11's suite run). | Their helpers write a copy of the installed `medium.yaml` with the passage commitment off; since Task 7 the file holds tilt seeds, which need the commitment. Task 7 ran the medium suite and the generated-session tests only. | The helpers drop the tilt seeds with the commitment. The whole campaign suite runs before a task that changes an installed config closes. |
+| B5 alone held for good at the 1.05 m door in a first test of the stop check (Task 11's review tests). | The test widened the check's margin to 0.15 m, as F2's test does; B5 alone carries the panel 0.1498 m from wrist_1 there, so the check refused a pair of the robot with itself, which no re-plan avoids. | An artifact of the test's margin, not of the pipeline: the test for B5 alone uses the shipped margin (every cycle checked, none refused). |
+| The recorded half of Task 11's comparison could not run. | The bags of campaign B's corpus went to the backup drive with the dated runs on 2026-12-03. | Open: the generated half is recorded; the recorded half follows when the three run directories are back. |
