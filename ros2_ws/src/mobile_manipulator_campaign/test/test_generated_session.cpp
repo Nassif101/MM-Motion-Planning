@@ -80,17 +80,181 @@ mmc::GoalState state_of(const mmc::Session & s)
 }
 }  // namespace
 
-TEST(GeneratedSession, RefusesRecordedInputsAndTheReducedHierarchy)
+TEST(GeneratedSession, RefusesRecordedInputs)
 {
-  mmc::SessionConfig no_medium = generated();
-  no_medium.medium = false;
-  EXPECT_THROW(mmc::Session{no_medium}, std::invalid_argument);
   mmc::Session s(generated());
   s.reset("v2_open_yard_nav", "", std::nullopt, 1);
   EXPECT_THROW(s.set_route(mobile_manipulator_mpc::Route({Eigen::Vector2d(0, 0), Eigen::Vector2d(1, 0)}), {1, 0, 0}),
                std::logic_error);
   EXPECT_FALSE(s.active());  // no automatic goal
   EXPECT_EQ(s.summary().at("end_status"), "idle");
+}
+
+// Campaign revision Task 11 (design 5.7; user ruling 2026-12-10): B5 alone on generated routes. The reduced hierarchy
+// was refused by a guard (spec 2 Task 7), not by a missing mechanism: the stepper checks ClosedLoopOptions::medium
+// at every use. The thesis compares B5 alone with F2 on the same routes (RQ2).
+mmc::SessionConfig b5_alone()
+{
+  mmc::SessionConfig c = generated();
+  c.medium = false;
+  return c;
+}
+
+// the frames queued since the last call, decoded: (type, header)
+std::vector<std::pair<mmp::FrameType, json>> frames_of(mmc::Session & s)
+{
+  std::vector<std::pair<mmp::FrameType, json>> out;
+  for (const auto & f : s.take_frames()) {
+    mmp::FrameType type{};
+    json h;
+    std::vector<std::vector<float>> b;
+    size_t used = 0;
+    if (mmp::decode(f, type, h, b, used)) out.emplace_back(type, h);
+  }
+  return out;
+}
+
+TEST(GeneratedSession, B5AloneReachesAGeneratedGoal)
+{
+  mmc::Session s(b5_alone());
+  s.reset("v2_open_yard_nav", "", std::nullopt, 1);
+  const auto target = ahead(s, 2.0);
+  ASSERT_EQ(s.submit_goal(request(s, 1, target)).action, mmc::GoalAction::Accepted);
+  ASSERT_TRUE(advance_until(s, 60.0, [&] { return state_of(s) == mmc::GoalState::Reached; })) << journal(s);
+  const auto & x = s.plant().state();
+  EXPECT_LT(std::hypot(x(0) - target.x, x(1) - target.y), 0.15 + 1e-6);
+  const json summary = s.summary();
+  EXPECT_EQ(summary.at("kind"), "b5");
+  EXPECT_TRUE(summary.at("reached").get<bool>());
+  EXPECT_TRUE(summary.at("generated_routes").get<bool>());
+  int states = 0, routes = 0;
+  for (const auto & [type, h] : frames_of(s)) {
+    EXPECT_NE(type, mmp::FrameType::Plans);  // no medium layer: no medium plan
+    states += type == mmp::FrameType::State;
+    routes += type == mmp::FrameType::Route;
+  }
+  EXPECT_GT(states, 100);
+  EXPECT_GE(routes, 1);
+}
+
+TEST(GeneratedSession, B5AloneTakesARouteUpdateWhileDriving)
+{
+  // a replacement while moving: its route is adopted at speed (adopt_route without a medium planner to reset)
+  mmc::Session s(b5_alone());
+  s.reset("v2_open_yard_nav", "", std::nullopt, 1);
+  const auto a = ahead(s, 3.0);
+  const auto b = ahead(s, 1.5, 0.5);
+  ASSERT_EQ(s.submit_goal(request(s, 1, a)).action, mmc::GoalAction::Accepted);
+  ASSERT_TRUE(advance_until(s, 10.0, [&] { return state_of(s) == mmc::GoalState::Tracking; })) << journal(s);
+  for (int k = 0; k < 75; ++k) s.advance();  // moving toward A
+  ASSERT_EQ(state_of(s), mmc::GoalState::Tracking);
+  ASSERT_EQ(s.submit_goal(request(s, 2, b)).action, mmc::GoalAction::Accepted);
+  ASSERT_TRUE(advance_until(s, 80.0, [&] { return state_of(s) == mmc::GoalState::Reached; })) << s.summary().dump();
+  const auto & x = s.plant().state();
+  EXPECT_LT(std::hypot(x(0) - b.x, x(1) - b.y), 0.15 + 1e-6);
+  const json summary = s.summary();
+  ASSERT_EQ(summary.at("goals").size(), 2u);
+  EXPECT_EQ(summary.at("goals")[0].at("end_status"), "superseded");
+  EXPECT_EQ(summary.at("goals")[1].at("end_status"), "goal_reached");
+  // the same destination again while driving (request_replan): the new route replaces the tracked one
+  ASSERT_EQ(s.submit_goal(request(s, 3, ahead(s, 3.0))).action, mmc::GoalAction::Accepted);
+  ASSERT_TRUE(advance_until(s, 100.0, [&] { return state_of(s) == mmc::GoalState::Tracking; })) << journal(s);
+  for (int k = 0; k < 50; ++k) s.advance();
+  const uint64_t tracked = s.goal_manager().current()->route_id;
+  EXPECT_EQ(s.request_replan().action, mmc::GoalAction::Applied);
+  ASSERT_TRUE(advance_until(s, 160.0, [&] { return state_of(s) == mmc::GoalState::Reached; })) << s.summary().dump();
+  EXPECT_NE(s.goal_manager().current()->route_id, tracked);
+}
+
+TEST(GeneratedSession, B5AloneTurnsInPlaceForAGoalBehindIt)
+{
+  mmc::Session s(b5_alone());
+  s.reset("v2_open_yard_nav", "", std::nullopt, 1);
+  auto target = ahead(s, -3.0);
+  target.yaw = std::remainder(target.yaw + M_PI, 2.0 * M_PI);  // facing back along the way it drives
+  ASSERT_EQ(s.submit_goal(request(s, 1, target)).action, mmc::GoalAction::Accepted);
+  std::vector<std::string> names;
+  const bool reached = advance_until(s, 60.0, [&] {
+    for (const auto & n : event_names(s.take_events())) names.push_back(n);
+    return state_of(s) == mmc::GoalState::Reached;
+  });
+  EXPECT_TRUE(has(names, "drive_leg_started"));  // the stationary turn leg first, as with the medium layer
+  ASSERT_TRUE(reached) << json(names).dump();
+  const auto & x = s.plant().state();
+  EXPECT_LT(std::hypot(x(0) - target.x, x(1) - target.y), 0.15 + 1e-6);
+  EXPECT_LT(std::abs(std::remainder(x(2) - target.yaw, 2.0 * M_PI)), 0.2);
+}
+
+TEST(GeneratedSession, B5AloneHoldsOnCancel)
+{
+  mmc::Session s(b5_alone());
+  s.reset("v2_open_yard_nav", "", std::nullopt, 1);
+  ASSERT_EQ(s.submit_goal(request(s, 1, ahead(s, 3.0))).action, mmc::GoalAction::Accepted);
+  ASSERT_TRUE(advance_until(s, 10.0, [&] { return state_of(s) == mmc::GoalState::Tracking; })) << journal(s);
+  for (int k = 0; k < 25; ++k) s.advance();  // moving
+  s.take_frames();
+  EXPECT_EQ(s.cancel_goal().action, mmc::GoalAction::Applied);
+  for (int k = 0; k < 100; ++k) s.advance();
+  int states = 0, holding = 0;
+  for (const auto & [type, h] : frames_of(s))
+    if (type == mmp::FrameType::State) {
+      ++states;
+      holding += h.value("execution", "") == "holding";
+    }
+  EXPECT_GE(states, 100);
+  EXPECT_EQ(holding, states);
+  EXPECT_LT(std::abs(s.plant().plant().true_state().v), 0.01);  // at rest two seconds after the cancel
+  const json summary = s.summary();
+  ASSERT_EQ(summary.at("goals").size(), 1u);
+  EXPECT_EQ(summary.at("goals")[0].at("end_status"), "canceled");
+}
+
+TEST(GeneratedSession, B5AloneHoldsBaseAndArmWhileAReplacementIsPlanned)
+{
+  // the planning hold on the realistic plant, as RealisticPlantHoldsBaseAndArmWhileAReplacementIsPlanned
+  mmc::SessionConfig c = b5_alone();
+  c.mode = mmp::PlantMode::Realistic;
+  c.routing_budget.expansions = 1;
+  mmc::Session s(c);
+  s.reset("v2_open_yard_nav", "", std::nullopt, 2);
+  ASSERT_EQ(s.submit_goal(request(s, 1, ahead(s, 3.0))).action, mmc::GoalAction::Accepted);
+  ASSERT_TRUE(advance_until(s, 10.0, [&] { return state_of(s) == mmc::GoalState::Tracking; })) << journal(s);
+  for (int k = 0; k < 100; ++k) s.advance();
+  ASSERT_GT(std::abs(s.plant().plant().true_state().v), 0.05);
+  ASSERT_EQ(s.submit_goal(request(s, 2, ahead(s, -4.0))).action, mmc::GoalAction::Accepted);
+  double speed = 0.0, arm = 0.0;
+  int held = 0;
+  while (s.time() < 40.0) {
+    s.advance();
+    if (state_of(s) != mmc::GoalState::Planning) break;
+    if (++held < 50) continue;
+    speed = std::max(speed, std::abs(s.plant().plant().true_state().v));
+    arm = std::max(arm, s.plant().plant().true_state().qd.cwiseAbs().maxCoeff());
+  }
+  ASSERT_GT(held, 80) << "the replacement's search was too short to observe the hold";
+  EXPECT_LT(speed, 0.01);
+  EXPECT_LT(arm, 0.01);
+  ASSERT_TRUE(advance_until(s, 90.0, [&] { return state_of(s) == mmc::GoalState::Reached; })) << journal(s);
+}
+
+TEST(GeneratedSession, B5AloneHasNoWorkerPolicy)
+{
+  // the worker policy plans through the medium layer: asked for or not, B5 alone runs without it
+  const auto hello_config = [](mmc::SessionConfig c) {
+    c.worker_policy = true;
+    mmc::Session s(c);
+    s.reset("v2_worker_walks_in_nav", "", std::nullopt, 1);
+    for (const auto & [type, h] : frames_of(s))
+      if (type == mmp::FrameType::Hello) return h.at("config");
+    return json();
+  };
+  const json with_medium = hello_config(generated());
+  ASSERT_TRUE(with_medium.is_object());
+  EXPECT_TRUE(with_medium.value("worker_policy", false));
+  const json alone = hello_config(b5_alone());
+  ASSERT_TRUE(alone.is_object());
+  EXPECT_FALSE(alone.contains("worker_policy"));
+  EXPECT_FALSE(alone.value("medium", true));
 }
 
 TEST(GeneratedSession, IdleAdvancesThePlantClockAndAScheduledGoalArrives)

@@ -512,7 +512,9 @@ colcon build --packages-up-to mobile_manipulator_campaign --cmake-args -DCMAKE_B
   plan) every fifth B5 cycle that solved. It is off by default, so campaign logs stay small. It never changes the run.
 - **Generated routes (spec 2):** `plant_campaign ... --routes lattice` plans each destination in the session with
   the Smac Lattice port ([routing README](../ros2_ws/src/mobile_manipulator_routing/README.md)) instead of a bag's
-  recorded Nav2 route: no `--bag`, the full hierarchy only (no `--b5-only`). Without `--goals` the run takes the
+  recorded Nav2 route: no `--bag`. With `--b5-only` B5 alone drives the generated route (campaign revision: the
+  comparison with F2 on the same routes; no worker policy, which plans through the medium layer; the campaign tool:
+  `--kinds b5 --routes lattice`, run names `<cell>-b5-<mode>-lattice`). Without `--goals` the run takes the
   scenario's destination. `--goals FILE` runs a goal script (JSON: goals with `at_s` or `after: "previous"`, at most
   64), and `--sim-time-limit S` ends it. The summary records the route condition (`routes`), the routing fingerprint
   (`routing`) and, for a script, `script_success`. The campaign tool takes `--routes lattice` (run names `-lattice`;
@@ -544,7 +546,7 @@ colcon build --packages-up-to mobile_manipulator_campaign --cmake-args -DCMAKE_B
 A macOS player that renders the MuJoCo plant's live session and sends only the user's requests
 ([ADR 0020](adr/0020-plant-viewer-renderer-mode.md), [records](experiments/plant-viewer/README.md)).
 
-1. **Server** (container, after building `mobile_manipulator_campaign`): `ros2_ws/install/mobile_manipulator_campaign/lib/mobile_manipulator_campaign/plant_demo_server --mode realistic --routes lattice [--lidar] [--log FILE] [--perception perceived] [--stop-check]`
+1. **Server** (container, after building `mobile_manipulator_campaign`): `ros2_ws/install/mobile_manipulator_campaign/lib/mobile_manipulator_campaign/plant_demo_server --mode realistic --routes lattice [--b5-only] [--lidar] [--log FILE] [--perception perceived] [--stop-check]`
    (port 7700, published on the host's 127.0.0.1; one client at a time). `--perception perceived` (with `--lidar`
    and `--routes lattice`) and `--stop-check` are `plant_campaign`'s: the planners learn a scenario's unknown
    obstacles through the lidar, and every command passes the whole-body stop check. Without them the server runs

@@ -150,8 +150,6 @@ Session::Session(SessionConfig config) : config_(std::move(config))
   for (const MapErrorOffset & offset : config_.map_error)
     if (offset.box.empty() || !std::isfinite(offset.dx) || !std::isfinite(offset.dy))
       throw std::invalid_argument("Session: a map error names a box and finite offsets");
-  if (config_.generated_routes && !config_.medium)
-    throw std::invalid_argument("Session: generated routes require the full medium/B5 hierarchy");
   if (config_.generated_routes && (!config_.routing_budget.expansions || !config_.routing_budget.cell_tests))
     throw std::invalid_argument("Session: generated routing needs positive per-tick work budgets");
   fork_ = parse_fork(config_.fork);

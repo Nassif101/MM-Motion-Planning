@@ -398,6 +398,34 @@ TEST(DemoServer, APerceivedServerReplansAroundAnObstacleItLearnsThroughTheLidar)
   EXPECT_GE(routes, 2);
 }
 
+TEST(DemoServer, ALatticeServerRunsB5Alone)
+{
+  // campaign revision Task 11 (design 5.7): --b5-only with --routes lattice, a consequence of the session's lifted
+  // guard: a submitted goal is planned and reached without the medium layer
+  Running r(parsed({"--port", "0", "--routes", "lattice", "--b5-only"}));
+  Client c(r.server.port());
+  json h;
+  ASSERT_TRUE(c.next_of(mmp::FrameType::Hello, h));
+  c.control({{"cmd", "hello"}, {"schema", mmp::kSchemaVersion}});
+  c.control({{"cmd", "reset"}, {"scenario", "v2_open_yard_nav"}, {"seed", 1}});
+  const double yaw = -0.523599;
+  c.control({{"cmd", "submit_goal"}, {"client_request", 1},
+             {"target", {-6.0 + 2.0 * std::cos(yaw), -3.5 + 2.0 * std::sin(yaw), yaw}}, {"timeout_s", 60.0}});
+  c.control({{"cmd", "run"}, {"speed", 0.0}});
+  bool reached = false;
+  const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(240);
+  while (!reached && std::chrono::steady_clock::now() < end) {
+    mmp::FrameType type{};
+    if (!c.next(type, h, 5.0)) break;
+    ASSERT_NE(type, mmp::FrameType::Plans);  // no medium plan
+    if (type == mmp::FrameType::Event) {
+      ASSERT_NE(h.value("event", ""), "error") << h.dump();
+      reached = h.value("event", "") == "goal_reached";
+    }
+  }
+  ASSERT_TRUE(reached);
+}
+
 TEST(DemoServer, PacedAndUnpacedLatticeRunsReachTheSameDecisions)
 {
   // Task 8: pacing changes the wall clock only; the same goal is reached at the same simulation time

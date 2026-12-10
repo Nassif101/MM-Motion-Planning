@@ -46,7 +46,8 @@ def runs_of(cells, seeds, mode, kinds=("f2", "b5"), lidar=False, timeout_s=None,
     (--row-trace), a diagnostic like `diagnostics`; review-fixes: `row_trace_all` that trace at every stage of B5's
     horizon (--row-trace-all, in place of --row-trace). E3 Task 4: `medium_config` (a repository-relative medium.yaml
     variant) is passed to every run and needs a `tag`. Spec 2 Task 8: `routes` "lattice" plans every run's routes with
-    the Smac Lattice port (--routes lattice): no bag, the full hierarchy only (no b5 kind), a cell's optional `goals`
+    the Smac Lattice port (--routes lattice): no bag, both kinds (b5: B5 alone on the generated route, campaign
+    revision Task 11), a cell's optional `goals`
     (a repository-relative goal script) passed with --goals, and "-lattice" in the run names. Medium diagnosis Task 1:
     `prediction` (--prediction, B5's plan) and `seed_detail` (--seed-detail, the richer seed rows) are diagnostics like
     `row_trace`. Phase 5B: `iteration_budget` (F2's SCP iterations per cycle, the session's default 30) is a variant
@@ -72,8 +73,6 @@ def runs_of(cells, seeds, mode, kinds=("f2", "b5"), lidar=False, timeout_s=None,
     seed_values = list(seed_list) if seed_list else list(range(1, seeds + 1))
     if routes not in ("recorded", "lattice"):
         raise ValueError(f"routes {routes!r}: recorded|lattice")
-    if routes == "lattice" and "b5" in kinds:
-        raise ValueError("lattice routes run the full hierarchy only: use --kinds f2")
     if tag and "-" in tag:
         raise ValueError(f"tag {tag!r}: no hyphen (run names are <cell>-<kind>-<mode>-<tag>-s<seed>; use _ )")
     if b5_config:

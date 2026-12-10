@@ -542,8 +542,20 @@ def test_lattice_routes_drop_the_bag_and_pass_the_goal_script():
     assert runs[1]["args"][-2:] == ["--routes", "lattice"]
     recorded = pc.runs_of(cells, 1, "ideal", kinds=("f2",))
     assert "--bag" in recorded[0]["args"] and "--routes" not in recorded[0]["args"]
-    with pytest.raises(ValueError):
-        pc.runs_of(cells, 1, "ideal", kinds=("f2", "b5"), routes="lattice")
+
+
+def test_the_b5_kind_runs_on_lattice_routes():
+    # campaign revision Task 11 (design 5.7): B5 alone on generated routes, so that it and F2 drive the same route
+    cells = [{"cell": "c1", "scenario": "v2_open_yard_nav", "bag": "bags/x", "goals": "tools/plant/goals.json"}]
+    runs = pc.runs_of(cells, 2, "realistic", kinds=("f2", "b5"), routes="lattice", tag="t1")
+    assert [r["name"] for r in runs] == ["c1-f2-realistic-lattice-t1-s1", "c1-f2-realistic-lattice-t1-s2",
+                                         "c1-b5-realistic-lattice-t1-s1", "c1-b5-realistic-lattice-t1-s2"]
+    f2, b5 = runs[0]["args"], runs[2]["args"]
+    assert "--b5-only" not in f2 and "--bag" not in b5
+    assert b5 == f2[:f2.index("--goals") + 2] + ["--b5-only"] + f2[f2.index("--goals") + 2:]
+    assert b5[b5.index("--routes") + 1] == "lattice"
+    untagged = pc.runs_of(cells, 1, "ideal", kinds=("b5",), routes="lattice")
+    assert [r["name"] for r in untagged] == ["c1-b5-ideal-lattice-s1"]
 
 
 def test_resume_reruns_a_lattice_run_whose_goal_script_or_routing_inputs_changed(tmp_path, installed, monkeypatch):
