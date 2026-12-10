@@ -158,7 +158,9 @@ kernels itself):
 - on the Intel: the repository inside the WSL file system, LF line endings, `scripts/setup-host.ps1`;
 - the build as the tag defines it. No host-specific compiler flags are added: they would change the arithmetic.
   The manifest states the flags.
-The Unity viewer is not needed on the PC: the campaigns are headless.
+Phase 6's runs are headless and need no viewer. The Ryzen PC does need the Unity viewer later: development
+continues on it (user, 2026-12-10). That setup is not part of this phase's runs; it is listed under Open, because a
+native Linux host is not among AGENTS.md's supported development hosts (Windows with WSL2, macOS).
 
 **On the reference host, at the tag:**
 
@@ -419,5 +421,8 @@ runs have it alone.
 ## 9. Open
 
 - When the Ryzen is ready, and the fallback's decision if it is late (checkpoint 0).
+- The Unity viewer on the Ryzen PC: a second boot with Windows for development and the viewer (a supported host
+  today) beside the Linux boot for the runs of record, or Linux alone with the Unity Editor on Linux (a new
+  supported host: AGENTS.md and an ADR). The user's decision when that PC is set up.
 - The freeze's `parallel_seeds` (the campaign revision's checkpoint 3); this design reads it from the freeze
   record.
