@@ -86,33 +86,62 @@ The plan's three bench checks were run (below). They do not settle validity alon
   joints by holding the panel flat and upside down behind the base, 0.057 m inside the shoulder and 0.044 m inside the
   upper arm in the plant's model.
 
-A posture search was therefore added to the bench (`medium_bench postures`, `mmd::best_postures`): the arm postures
-with the most room through the passage (the base along the route from 1.6 m before the obstacle to 1.6 m beyond it, at
-one sideways offset within 0.25 m), over the arm mask's joints, scored with B5's collision settings. A posture counts
-when the panel keeps 0.05 m from the base, the floor and B5's self links, and the planner's problem takes it standing
-still (torque). 20,000 random postures per search (3,000 where a start posture was given), the best 16 improved by 800
-shrinking random steps each. A fixed posture with room is one way through. The best room without any is a sign, not
-a proof, that there is none: a moving arm is not searched.
+A posture search was therefore added to the bench (`medium_bench postures`, `mmd::best_postures`): the fixed arm
+postures with the most room through the passage (the base along the route from 1.6 m before the obstacle to 1.6 m
+beyond it, at one sideways offset within 0.25 m), over the arm mask's joints, scored with B5's collision settings. A
+posture counts when the panel keeps 0.05 m from the base, the floor and B5's self links, and the planner's problem
+takes it standing still (torque). The search draws random postures, keeps the best 16 and improves each by 800
+shrinking random steps; the start posture is always among the candidates. It is a search, not a proof: a fixed
+posture with room is one way through; the best room without any says that this search found none. A moving arm is
+not searched, and the search depends on its start, so both masks were given the same starts.
+
+```
+cd ros2_ws && ros2 run mobile_manipulator_medium medium_bench postures --scenario CELL --around sloped_beam \
+  --samples N [--start a,b,c,d,e,f] [--config src/mobile_manipulator_medium/config/medium_4joint.yaml] --out FILE.json
+```
+
+Without `--config` the six joints are searched. The outputs are kept (not tracked) in
+`experiment_runs/campaign-revision/task5-bench/post_<cell>_<j6|j4>_<start>.json`; every record carries its settings
+(the start, the samples, the seed), and the search is deterministic. The `geometry` and `synthetic` outputs are beside
+them.
 
 ### Results
 
+The posture search: the best room (m), per start. B5 needs 0.05 m.
+
+| Start (samples) | `tilt_beam_nav`, 6 joints | `tilt_beam_nav`, 4 joints | `tilt_gap_nav`, 6 joints | `tilt_gap_nav`, 4 joints |
+|---|---|---|---|---|
+| `carry`, the scenario's pose (20,000) | 0.130, the arm behind the base (pan 2.96, wrist_1 -0.48) | -0.039 | -0.100 | -0.101 |
+| `level_extension` (3,000) | 0.149 (pan 0.07, lift 1.70, elbow 0.22, wrist_1 0.49, wrist_2 -1.73) | -0.015 | 0.146 (pan -0.16, lift 1.74, elbow -0.11, wrist_1 -0.46, wrist_2 -1.65) | -0.044 |
+| forward (3,000): six joints from (0, 1.58, 0.24, +-0.48, -1.76, -+4.58), a hand posture; four joints from the first six-joint result with wrist_1 and wrist_3 at 0 | 0.168 (pan -0.07, lift 1.73, elbow 0.04, wrist_1 0.55, wrist_2 -1.70, wrist_3 -4.55; base 0.16 m to the north) | -0.012 | 0.160 (pan 0.02, lift 1.60, elbow 0.22, wrist_1 -0.52, wrist_2 -1.76, wrist_3 4.58; base 0.13 m to the south) | -0.048 |
+| behind (3,000): the six-joint posture behind the base with wrist_1 and wrist_3 at 0 | | -0.018 | | |
+
+- **Six joints** find a fixed posture with 0.15 m or more on both cells from `level_extension` alone: the arm forward
+  and slightly lowered, the forearm rolled about half a radian (wrist_1 +-0.5), the panel rolled 0.45 to 0.54 rad
+  before the base with its low edge 0.25 to 0.43 m above the ground. From `carry` the random draw alone finds the
+  beam cell's posture behind the base and none on the gap cell. In the plant's model the four postures of the
+  `level_extension` and forward rows have no contact and keep the panel 0.05 m or more from every arm link (MuJoCo's
+  geom distances: upper arm 0.052 to 0.066 m).
+- **Four joints**: no fixed posture found. The best meets the beam by 0.012 m on `tilt_beam_nav` (the panel level and
+  low in front, lift at its limit, the base 0.14 m to the high side) and by 0.044 m on `tilt_gap_nav` (the panel rolled
+  by the pan and wrist_2 over the base). That is 0.06 m and 0.09 m short of B5's margin, and on the beam cell only
+  0.012 m short of touching: the beam cell separates the masks by B5's margin, not by a wide geometric gap. Whether
+  that is enough is for the four-joint ensemble (Task 6) and for checkpoint 1.
+
+The plan's three bench checks:
+
 | Check | `tilt_beam_nav` | `tilt_gap_nav` |
 |---|---|---|
-| Posture search, 6 joints: the best room | 0.162 m, the arm forward (pan -0.10, lift 1.75, elbow 0.25, wrist_1 0.50, wrist_2 -1.76, wrist_3 -4.50 rad; base 0.17 m to the north); 0.130 m with the arm behind the base (pan 2.96, wrist_1 -0.48) | 0.160 m, the arm forward (pan 0.02, lift 1.60, elbow 0.22, wrist_1 -0.52, wrist_2 -1.76, wrist_3 4.58 rad; base 0.13 m to the south), bound by the shoulder against the board |
-| Posture search, 4 joints: the best room | -0.039 m: no posture clears the passage | -0.101 m: no posture clears the passage |
-| `geometry`: the qualified poses' rooms | carry -0.132, fold -0.179, fold_back -0.197, level_extension -0.086, vertical_carry -0.385, vertical_carry_right -0.225 m (home -0.130): all below 0.05 m | carry -0.132, fold -0.180, fold_back -0.197, level_extension -0.086, vertical_carry -0.225, vertical_carry_right -0.385 m (home -0.130): all below 0.05 m |
-| `synthetic`, 6 joints | feasible plans labelled `lowered+pass` from 2.5 m, 2.0 m and 1.5 m before the beam (seed level_extension) | feasible plans labelled `lowered+pass` from 2.0 m and 1.5 m before the beam (seed level_extension) |
-| `synthetic`, 4 joints (`medium_4joint.yaml`) | one feasible plan labelled `lowered+pass`, 1.5 m before the beam (seed level_extension, 0.87 m long); the others end before the beam (`blocked`) | no plan through the passage: from 2.5 m before the beam on every plan ends before it (`blocked`) |
+| 1. `geometry`: the qualified poses' rooms | carry -0.132, fold -0.179, fold_back -0.197, level_extension -0.086, vertical_carry -0.385, vertical_carry_right -0.225 m (home -0.130): all below 0.05 m | carry -0.132, fold -0.180, fold_back -0.197, level_extension -0.086, vertical_carry -0.225, vertical_carry_right -0.385 m (home -0.130): all below 0.05 m |
+| 2. `synthetic`, 6 joints: a plan through | yes: `comfort+pass` from 2.5 m before the beam, `lowered+pass` from 2.0 m and 1.5 m (seed level_extension) | yes: `lowered+pass` from 2.0 m and 1.5 m before the beam (seed level_extension) |
+| 3. `synthetic`, 4 joints (`medium_4joint.yaml`): no plan through | **does not hold**: `comfort+pass` from 3.0 m before the beam (seed fold) and `lowered+pass` from 1.5 m (seed level_extension, 0.87 m long, clearance 0.0000 m); the others between are `blocked` | **does not hold**: `comfort+pass` from 3.0 m before the beam (seed fold); from 2.5 m to 1.0 m before it every plan is `blocked` |
 | One lattice route request | 6.80 m, on the lane's centre line (y 1.299 to 1.300) | 6.80 m, on the centre line (y -1.701 to -1.700) |
 
-Both passing postures are `level_extension` with the forearm rolled about half a radian (wrist_1 +-0.5) and the arm
-slightly lowered: the panel is rolled 0.52 rad before the base, its low edge 0.20 m (beam cell) and 0.40 m (gap cell)
-above the ground. In the plant's model both keep the panel 0.05 m or more from every arm link (MuJoCo's geom
-distances: upper arm 0.056 m and 0.052 m). The four-joint mask's best postures all meet the beam or a wall.
-
-The plan's third check (no four-joint plan on the synthetic bench) does not hold as written: the bench reports one
-four-joint plan labelled `lowered+pass` on `tilt_beam_nav` (none on `tilt_gap_nav`). It is a plan in F2's model, which lets the panel into the arm's
-links; the posture search with B5's rows finds no four-joint posture. The ensembles (Task 6) are the test of both.
+The plan's third check does not hold on either cell: the synthetic bench reports four-joint plans labelled `+pass`
+on both. They are plans in F2's model over one horizon: the plans from 3.0 m end more than a metre before the beam,
+and the beam cell's `lowered+pass` plan has no clearance left. F2's model also has no panel-against-arm rows; whether
+these plans use that was not checked (the bench keeps no postures). The cells are kept on the posture search's
+result, and the ensembles (Task 6) are the test: the four-joint mask must reach in at most 2 of 20.
 
 One closed-loop probe per mask on `tilt_beam_nav` (realistic, perceived, seed 1) before the ensembles: neither
 reached the goal (both held until the 120 s timeout, no contact). With six joints F2 changed between its seeds'
@@ -129,4 +158,5 @@ the rolled posture from today's seeds in that run; Task 6 measures it on 20 seed
 | MuJoCo's compiler normalizes a geom's quaternion. | `cos^2 + sin^2` is not exactly 1 in floating point. | The test of an upright scenario box's quaternion compares to 1e-15; that upright boxes keep their numbers bit for bit is what the reference logs check. |
 | The bench saw a tilted beam upright. | `medium_bench` links the mpc library statically and was last linked before Task 2's world change. | Rebuild every package above a changed library (`colcon build --packages-above`) before a bench or a run uses it. |
 | A posture search first "showed" that four joints pass under the sloping beam. | The search admitted postures with the panel inside the arm's own links: F2's problem has no panel-against-arm rows, B5 has. | The search scores with B5's collision settings and leaves out a posture whose panel is within 0.05 m of a self link; every reported posture was checked in the plant's model. |
+| The first record of the cells' validity gave the four-joint mask less search than the six-joint one, and misread the synthetic bench (review of Tasks 5 and 6). | The six-joint result came from a hand-given start, the four-joint one from `carry` alone; the four-joint `+pass` plans 3.0 m before the beam were left out of the count. | Every start was run for both masks (the table above): the four-joint best is -0.012 m on the beam cell, not -0.039 m. The bench records the search's settings; `--joints 4` is refused where the config plans six joints (it had silently planned six since 2026-10-30; the runs here used `--config`). |
 | F2 can plan a posture B5 will not execute (the panel in an arm link). | F2's problem is built with `CollisionConfig{}` (the panel against the base and the floor only). | Recorded; whether F2 needs those rows on the tilted cells is judged with Task 6's ensembles and reported at checkpoint 1. |

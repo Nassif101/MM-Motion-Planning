@@ -1,5 +1,5 @@
 {
- "description": "The tilted cells (campaign revision, design 5.2; plan Task 5): passages that need the panel rolled with the arm forward. Synthetic: the scenario's start, goal and route.",
+ "description": "The tilted cells (campaign revision, design 5.2; plan Task 5): passages built for the panel rolled by the forearm (wrist_1); validity by the bench's posture search (results.md). Synthetic: the scenario's start, goal and route.",
  "cells": [
   {
    "cell": "tilt_beam_nav",

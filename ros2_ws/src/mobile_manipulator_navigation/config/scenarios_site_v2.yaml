@@ -542,10 +542,12 @@ scenarios:
       - {name: brace_left, x: -2.21, y: -6.5, size_x: 1.0, size_y: 0.4, height: 1.45, z: 0.75}
       - {name: brace_right, x: -0.79, y: -6.5, size_x: 1.0, size_y: 0.4, height: 1.45, z: 0.75}
   # Campaign revision (design 5.2, plan Task 5): the tilted cells. Each is a 1.4 m lane in the open yard with a tilted
-  # passage at its middle that the panel passes only rolled with the arm forward (wrist_1; validity by the bench's
-  # posture search, docs/experiments/campaign-revision/results.md), and a fenced bay behind it, so the lane is the only
-  # way to the goal. Named outside v2_*: B1-B4 and the runner do not take turned obstacles. No tilted box reaches into
-  # the route band (0.02-0.60 m) inside a lane.
+  # passage at its middle and a fenced bay behind it, so the lane is the only way to the goal. The passage is built
+  # for the panel rolled by the forearm (wrist_1): the bench's posture search finds fixed postures with room for six
+  # joints and none for the four-joint mask (docs/experiments/campaign-revision/results.md; a search, not a proof).
+  # Named outside v2_*: B1-B4 and the runner do not take turned obstacles. No tilted box reaches into the route band
+  # (0.02-0.60 m) inside a lane, by little: the lowest corners are 0.604 m (the beam's, inside the south wall) and
+  # 0.613 m (the board's), so a change of z or roll must be checked against the band.
   tilt_beam_nav:
     description: Tilted cell - a beam sloping sideways across a 1.4 m lane in the open yard (underside 0.63 m at the south wall, 0.97 m at the lane's centre, 1.31 m at the north wall), starting in carry; the lane is the only way into a fenced bay.
     arm_pose: carry
