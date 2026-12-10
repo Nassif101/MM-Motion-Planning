@@ -305,7 +305,9 @@ phase, and the perception phase gave its options to `plant_campaign` alone. Live
 the start and the first route already passed beside it. After checkpoint 2 (user, 2026-12-10) the server takes
 `--perception perceived` and `--stop-check` as `plant_campaign` does. A server test runs the unknown pallet's cell
 behind it: the first route is invalidated and planned again. The player was rebuilt with the tilted boxes and the
-material (2026-12-10).
+material (2026-12-10) and ran the showcase live against the perceived server, to the sloping beam's bay: the first
+route was invalidated at 2.3 s and planned again, the base passed 1.8 m south of the pallet's row, crossed the lane
+with wrist_1 at 0.43 rad and reached the goal at 86.7 s; the player's log holds no error.
 
 ## Problems and decisions
 
