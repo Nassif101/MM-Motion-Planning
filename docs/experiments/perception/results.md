@@ -1054,7 +1054,7 @@ fails on its mutant unless said):
 | I7 | Default-path changes missing from the comparability log; the stop check's time not reported | the rows added (roadmap); the time below |
 | I8 | Three tools missed contacts between the samples; the stats tool's legacy and script edges; the demo server's refused-log handling | 41583bd6 (tools), f3e0b26d (the demo server; untested: its logs are numbered, so a refusing path cannot be named) |
 | M1 | With a perception feed the plant could still write the movers' ground truth | 2ec3a8fe |
-| M2-M10 | The self-filter's corner shape (not changed: it would change the 0.10 m ruling's geometry), edges unreachable from the session, the Hello's condition keys, stale tests and comments, dead code | recorded with the reasons; stale comments corrected (9ff1b968); dead code: the user's call |
+| M2-M10 | The self-filter's corner shape (not changed: it would change the 0.10 m ruling's geometry), edges unreachable from the session, the Hello's condition keys, stale tests and comments, dead code | recorded with the reasons; stale comments corrected (9ff1b968); dead code and the corner shape: left as they are (user, 2026-12-11) |
 
 **The reruns** (the cells the fixes can change, and a control):
 

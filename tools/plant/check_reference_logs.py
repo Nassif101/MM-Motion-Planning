@@ -4,7 +4,7 @@ Task 0, docs/superpowers/plans/2026-12-01-perception.md).
 
   python3 tools/plant/check_reference_logs.py [--reference FILE] [--repeat N] --out DIR [--container NAME]
 
-The reference file (default docs/experiments/phase5b/reference_logs.json) lists runs by name with their plant_campaign
+The reference file (default docs/experiments/campaign-revision/reference_logs.json, the frozen pipeline's) lists runs by name with their plant_campaign
 arguments and the fingerprint of their log (medium_diag.log_fingerprint: every frame after the Hello). A change that
 keeps the defaults must keep them. Prints EQUAL or DIFF per run and repetition; exits 1 on any DIFF. Runs go through
 `docker exec` from the host, or the binary itself inside the container with --container "" (as plant_campaign.py).
@@ -20,7 +20,7 @@ import medium_diag
 import plant_campaign
 
 ROOT = Path(__file__).resolve().parents[2]
-REFERENCE = "docs/experiments/phase5b/reference_logs.json"
+REFERENCE = "docs/experiments/campaign-revision/reference_logs.json"
 
 
 def compare(reference, fingerprints):

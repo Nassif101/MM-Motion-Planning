@@ -1,0 +1,87 @@
+{
+ "description": "The frozen pipeline's reference logs (tag pipeline-frozen-2026-12-11, campaign revision): the fingerprints (medium_diag.log_fingerprint, the Hello excluded) of five plant runs at the shipped defaults. Three are phase 5B's reference runs (docs/experiments/phase5b/reference_logs.json), whose fingerprints have not changed since that phase's close; two are one run per tilted cell as in Task 7's ensemble (perceived, the stop check on, tilt seeds admitted). A change that keeps the defaults must keep them.",
+ "build": "pipeline-frozen-2026-12-11 (medium.yaml: rate_hz 2.5, parallel_seeds 1, workers.policy true, passage.tilt_seeds on)",
+ "binary": "ros2_ws/install/mobile_manipulator_campaign/lib/mobile_manipulator_campaign/plant_campaign",
+ "runs": {
+  "e3_gap_turn_2-s3": {
+   "args": [
+    "--scenario",
+    "e3_gap_turn_2",
+    "--mode",
+    "realistic",
+    "--seed",
+    "3",
+    "--prediction"
+   ],
+   "fingerprint": "23701c5fd0228ac0212868668b0515caac0d69147ecf5be7637ce5f0818749db"
+  },
+  "v2_room_r4_nav-lattice-s1": {
+   "args": [
+    "--scenario",
+    "v2_room_r4_nav",
+    "--mode",
+    "realistic",
+    "--routes",
+    "lattice",
+    "--seed",
+    "1",
+    "--sim-time-limit",
+    "30",
+    "--prediction"
+   ],
+   "fingerprint": "d26e685ba07d546c8fea686493df03612e22ed51f14db95f80f56901fcaf153d"
+  },
+  "e3_gap_turn_4-s14": {
+   "args": [
+    "--scenario",
+    "e3_gap_turn_4",
+    "--mode",
+    "realistic",
+    "--seed",
+    "14",
+    "--prediction"
+   ],
+   "fingerprint": "bb46dca3e0f965b2cbb7b29c472b683a1e7582b9eef647fef43fd9eb3ef32e41"
+  },
+  "tilt_beam_nav-perceived-s1": {
+   "args": [
+    "--scenario",
+    "tilt_beam_nav",
+    "--mode",
+    "realistic",
+    "--seed",
+    "1",
+    "--lidar",
+    "--diagnostics",
+    "--prediction",
+    "--seed-detail",
+    "--perception",
+    "perceived",
+    "--scan-decimation",
+    "100",
+    "--stop-check"
+   ],
+   "fingerprint": "90fe91d5249352279112ec07f0dda87b1f42f988690ba0e180e8495e6a771de0"
+  },
+  "tilt_gap_nav-perceived-s1": {
+   "args": [
+    "--scenario",
+    "tilt_gap_nav",
+    "--mode",
+    "realistic",
+    "--seed",
+    "1",
+    "--lidar",
+    "--diagnostics",
+    "--prediction",
+    "--seed-detail",
+    "--perception",
+    "perceived",
+    "--scan-decimation",
+    "100",
+    "--stop-check"
+   ],
+   "fingerprint": "669a3901f65b13f3d834dac3773fe47b5e3c7539f7c19df8801abc5539cb9699"
+  }
+ }
+}

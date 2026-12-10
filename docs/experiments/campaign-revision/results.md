@@ -457,9 +457,10 @@ place, 1.9 m east of the goal at the turn into the 1.05 m door of store S, and w
 the failure B5 alone is known for in this cell on recorded routes: it holds at this door (E1: every run; E2: seeds 1
 to 5). It is not a new kind of failure on generated routes, so nothing is fixed here.
 
-**The recorded half is open.** The comparison at the same commit needs the bags of campaign B's corpus for the three
-cells. They were moved to the backup drive with the dated runs on 2026-12-03, and the drive was not mounted. The
-recorded runs follow when the three run directories are back. What the table will have to state then (review): on
+**The recorded half was not run; Task 11 is closed on the generated half (user, 2026-12-11).** The comparison at
+the same commit needs the bags of campaign B's corpus for the three cells. They were moved to the backup drive with
+the dated runs on 2026-12-03, and the drive was not mounted. What a table that sets the two route sources side by
+side would have to state, should the runs be made later (review): on
 generated routes the summary's top-level clearance and contact counts cover every tick, on recorded routes the
 goal's tracking ticks (the table above reads the goal's own record, which equals the top level in these runs); the
 time on generated routes includes the route search's hold at the start (store room about 0.6 s, the others at most
@@ -543,6 +544,10 @@ Decided by the user after the second review (2026-12-11):
   the tilt seeds admitted per cell.
 - **The corpus's rulings of Task 12 stand**: one set per cell (core sixteen, workers eight), B3 and B4 on the
   missions only, the forty map-error variants not in the final corpus.
+- **Task 11 closes without the recorded half** (above).
+- **The perception review's two open minors stay as they are**: M2 (the self-filter's sphere trims the corners of
+  its grown box: a corner point counts as an obstacle, the safe side) and M10 (fields and helpers without a reader).
+  A clean-up of the repository is the user's later plan, outside the thesis.
 - **Phase 6 decides** the default of `parallel_seeds` and F2's rate on the final host (2.5 or 5 Hz); both are
   ablations over switches that exist. The tilt seeds have not run at 5 Hz on the tilted cells.
 
@@ -585,4 +590,15 @@ change does not alter a run.
 | B5 alone held for good at the 1.05 m door in a first test of the stop check (Task 11's review tests). | The test widened the check's margin to 0.15 m, as F2's test does; B5 alone carries the panel 0.1498 m from wrist_1 there, so the check refused a pair of the robot with itself, which no re-plan avoids. | An artifact of the test's margin, not of the pipeline: the test for B5 alone uses the shipped margin (every cycle checked, none refused). |
 | The mission cells of the final corpus did not say that F2 and B5 alone drive to the goal only (whole-branch review). | A lattice run without a goal script submits the scenario's goal; the in-process runs never read a mission's steps, and campaign B's cells carried that drive in a bag the final corpus drops. | First each mission cell carried `f2_b5_drive: final_goal`; then, on the user's ruling after the second review (2026-12-11), F2 and B5 alone do not run the mission cells. |
 | F2's and B5 alone's runs of one cell in one directory would be pooled by the statistics (whole-branch review). | The perception and 5C statistics key a directory's runs by cell; before Task 11 a generated-route directory held one kind. | `perception_stats.summaries` refuses such a directory. |
-| The recorded half of Task 11's comparison could not run. | The bags of campaign B's corpus went to the backup drive with the dated runs on 2026-12-03. | Open: the generated half is recorded; the recorded half follows when the three run directories are back. |
+| The recorded half of Task 11's comparison could not run. | The bags of campaign B's corpus went to the backup drive with the dated runs on 2026-12-03. | Closed on the generated half (user, 2026-12-11); the recorded-route runs were not made. |
+
+## The freeze (2026-12-11)
+
+On the user's word the pipeline is frozen at the tag `pipeline-frozen-2026-12-11` and merged into main. The shipped
+defaults at the tag: `parallel_seeds: 1`, `workers.policy: true`, F2 at the 2.5 Hz profile, the tilt seeds on; the
+final runs take the stop check (`--stop-check`). The reference logs of the tag are
+[`reference_logs.json`](reference_logs.json): phase 5B's three runs, whose fingerprints have not changed since that
+phase's close, and one perceived run per tilted cell (seed 1, as in Task 7's ensemble); `check_reference_logs.py`
+reads this file by default and found the five runs equal in three repetitions. The final corpus is
+[`corpus_final.json`](corpus_final.json). Phase 6 starts from the tag and decides `parallel_seeds`' default and F2's
+rate on its host.
