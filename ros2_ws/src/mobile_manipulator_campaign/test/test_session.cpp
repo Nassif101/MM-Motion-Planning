@@ -1586,6 +1586,25 @@ std::string b5_index_variant(const std::string & index)
     out << (line.rfind("medium_speed_index:", 0) == 0 ? "medium_speed_index: " + index : line) << "\n";
   return path.string();
 }
+// A line of the installed medium.yaml with the passage commitment off, and with it the tilt seeds, which need it
+// (adopted in the campaign revision's Task 7): false for a line to drop (the seed list's continuation lines).
+struct CommitmentOff
+{
+  bool in_seeds = false;
+  bool operator()(std::string & line)
+  {
+    if (in_seeds) {
+      in_seeds = line.find(']') == std::string::npos;
+      return false;
+    }
+    if (line.rfind("  commitment:", 0) == 0) line = "  commitment: false";
+    if (line.rfind("  tilt_seeds:", 0) == 0) {
+      in_seeds = line.find(']') == std::string::npos;
+      line = "  tilt_seeds: []";
+    }
+    return true;
+  }
+};
 // The installed medium.yaml with sample_dt `dt` (and skid `skid` when given), passage commitment off: dt 0 and skid 50
 // are F2 before slice 1.
 std::string medium_dt_variant(double dt, double skid = -1.0)
@@ -1594,12 +1613,11 @@ std::string medium_dt_variant(double dt, double skid = -1.0)
   const auto path = std::filesystem::temp_directory_path() /
                     ("medium_dt_" + std::to_string(dt) + "_skid_" + std::to_string(skid) + ".yaml");
   std::ofstream out(path);
+  CommitmentOff off;  // the older configurations these variants rebuild had no passage commitment
   for (std::string line; std::getline(in, line);) {
     if (line.rfind("sample_dt:", 0) == 0) line = "sample_dt: " + std::to_string(dt);
     if (skid >= 0.0 && line.rfind("  skid:", 0) == 0) line = "  skid: " + std::to_string(skid);
-    // the older configurations these variants rebuild had no passage commitment (on by default since checkpoint 3)
-    if (line.rfind("  commitment:", 0) == 0) line = "  commitment: false";
-    out << line << "\n";
+    if (off(line)) out << line << "\n";
   }
   return path.string();
 }
@@ -1959,9 +1977,9 @@ TEST(Session, PlanFrameCarriesThePassageOnlyWithTheSwitch)
     std::ifstream in(ament_index_cpp::get_package_share_directory("mobile_manipulator_medium") + "/config/medium.yaml");
     const auto path = std::filesystem::temp_directory_path() / (on ? "medium_passage_on.yaml" : "medium_passage_off.yaml");
     std::ofstream out(path);
+    CommitmentOff off;
     for (std::string line; std::getline(in, line);)
-      out << (line.rfind("  commitment:", 0) == 0 ? std::string(on ? "  commitment: true" : "  commitment: false") : line)
-          << "\n";
+      if (on || off(line)) out << line << "\n";  // on: the installed file as it is
     return path.string();
   };
   const auto plain = plans(with_switch(false)), on = plans(with_switch(true));
