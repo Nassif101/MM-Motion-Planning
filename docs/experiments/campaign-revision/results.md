@@ -58,6 +58,67 @@ perception found the unknown crate 2.1 s after its first return and built nothin
 boxes). The log's Hello carries `rpy` for the beam and the crate and none for the pallet; `view_run.py`'s scene built
 from that Hello has the three geoms with the expected quaternions, and the replay check applied all 2,563 frames.
 
+## Slice 2, Task 5: the tilted cells, by the bench
+
+Two cells, both in the open yard of site V2, west of the delivery yard's cells, on ground no site box reaches
+(x -11.5 to 5.5, y -4 to 4 holds only the forecourt's lane door, the rebar and a timber stack at its north edge).
+Each is a lane along +x, 1.4 m wide and 3 m long (two walls 1.6 m high), with the tilted passage at its middle
+(x = -6.0) and a bay behind it closed by 0.5 m fences, so the lane is the only way to the goal in the bay. The cells'
+names are outside `v2_*`: that prefix is the set the B1-B4 tooling walks, and the runner refuses turned obstacles.
+
+| Cell | Lane centre | Start, goal | The passage |
+|---|---|---|---|
+| `tilt_beam_nav` | y = 1.3 | (-10.0, 1.3) to (-3.2, 1.3) | A beam across the lane, rolled 0.45 rad: its underside is 0.63 m at the south wall, 0.97 m at the centre and 1.31 m at the north wall. |
+| `tilt_gap_nav` | y = -1.7 | (-10.0, -1.7) to (-3.2, -1.7) | The same beam rolled the other way (high at the south wall) and a board leaning the same way 0.45 m below its underside on the south side (0.40 m to 0.75 m from the centre, lowest corner 0.61 m). The panel passes between the two. |
+
+The beams' ends stand inside the walls, and no tilted box reaches into the route band inside a lane (lowest corners
+0.60 m and 0.61 m), so the route map sees a free 1.4 m lane.
+
+### How validity was found
+
+The plan's three bench checks were run (below). They do not settle validity alone, for two reasons found here:
+
+- The synthetic bench plans one 8 s horizon from the carry pose at rest. A plan there does not show that the robot
+  gets through, and no plan does not show that no posture exists.
+- F2's problem keeps the panel off the base and the floor, not off the arm's own links (`CollisionConfig{}`
+  everywhere F2's problem is built); B5 has those rows (`wholebody_mpc.yaml`, `collision.self_links`). F2 can
+  therefore plan a posture B5 will not execute. An early posture search without those rows "passed" the beam with four
+  joints by holding the panel flat and upside down behind the base, 0.057 m inside the shoulder and 0.044 m inside the
+  upper arm in the plant's model.
+
+A posture search was therefore added to the bench (`medium_bench postures`, `mmd::best_postures`): the arm postures
+with the most room through the passage (the base along the route from 1.6 m before the obstacle to 1.6 m beyond it, at
+one sideways offset within 0.25 m), over the arm mask's joints, scored with B5's collision settings. A posture counts
+when the panel keeps 0.05 m from the base, the floor and B5's self links, and the planner's problem takes it standing
+still (torque). 20,000 random postures per search (3,000 where a start posture was given), the best 16 improved by 800
+shrinking random steps each. A fixed posture with room is one way through. The best room without any is a sign, not
+a proof, that there is none: a moving arm is not searched.
+
+### Results
+
+| Check | `tilt_beam_nav` | `tilt_gap_nav` |
+|---|---|---|
+| Posture search, 6 joints: the best room | 0.162 m, the arm forward (pan -0.10, lift 1.75, elbow 0.25, wrist_1 0.50, wrist_2 -1.76, wrist_3 -4.50 rad; base 0.17 m to the north); 0.130 m with the arm behind the base (pan 2.96, wrist_1 -0.48) | 0.160 m, the arm forward (pan 0.02, lift 1.60, elbow 0.22, wrist_1 -0.52, wrist_2 -1.76, wrist_3 4.58 rad; base 0.13 m to the south), bound by the shoulder against the board |
+| Posture search, 4 joints: the best room | -0.039 m: no posture clears the passage | -0.101 m: no posture clears the passage |
+| `geometry`: the qualified poses' rooms | carry -0.132, fold -0.179, fold_back -0.197, level_extension -0.086, vertical_carry -0.385, vertical_carry_right -0.225 m (home -0.130): all below 0.05 m | carry -0.132, fold -0.180, fold_back -0.197, level_extension -0.086, vertical_carry -0.225, vertical_carry_right -0.385 m (home -0.130): all below 0.05 m |
+| `synthetic`, 6 joints | feasible plans labelled `lowered+pass` from 2.5 m, 2.0 m and 1.5 m before the beam (seed level_extension) | feasible plans labelled `lowered+pass` from 2.0 m and 1.5 m before the beam (seed level_extension) |
+| `synthetic`, 4 joints (`medium_4joint.yaml`) | one feasible plan labelled `lowered+pass`, 1.5 m before the beam (seed level_extension, 0.87 m long); the others end before the beam (`blocked`) | no plan through the passage: from 2.5 m before the beam on every plan ends before it (`blocked`) |
+| One lattice route request | 6.80 m, on the lane's centre line (y 1.299 to 1.300) | 6.80 m, on the centre line (y -1.701 to -1.700) |
+
+Both passing postures are `level_extension` with the forearm rolled about half a radian (wrist_1 +-0.5) and the arm
+slightly lowered: the panel is rolled 0.52 rad before the base, its low edge 0.20 m (beam cell) and 0.40 m (gap cell)
+above the ground. In the plant's model both keep the panel 0.05 m or more from every arm link (MuJoCo's geom
+distances: upper arm 0.056 m and 0.052 m). The four-joint mask's best postures all meet the beam or a wall.
+
+The plan's third check (no four-joint plan on the synthetic bench) does not hold as written: the bench reports one
+four-joint plan labelled `lowered+pass` on `tilt_beam_nav` (none on `tilt_gap_nav`). It is a plan in F2's model, which lets the panel into the arm's
+links; the posture search with B5's rows finds no four-joint posture. The ensembles (Task 6) are the test of both.
+
+One closed-loop probe per mask on `tilt_beam_nav` (realistic, perceived, seed 1) before the ensembles: neither
+reached the goal (both held until the 120 s timeout, no contact). With six joints F2 changed between its seeds'
+plans (mostly `blocked`) and stopped with the base under the beam and the arm bent back. F2 as it is does not find
+the rolled posture from today's seeds in that run; Task 6 measures it on 20 seeds.
+
 ## Problems and decisions
 
 | Problem | Cause | Resolution |
@@ -66,3 +127,6 @@ from that Hello has the three geoms with the expected quaternions, and the repla
 | A tall box that leans has a floor projection wider than its top and bottom faces together. | The two faces project apart; the side faces cover the span between them. | `box_points` samples all six faces of a tilted box. |
 | The perception audit's bounds of a hidden box cannot be read from a session. | The audit keeps them private, and a 0.13 m wider extent does not change the audit's summary on the fixture. | The extent is a free function, `true_obstacle`, with its own unit tests; the session calls it. |
 | MuJoCo's compiler normalizes a geom's quaternion. | `cos^2 + sin^2` is not exactly 1 in floating point. | The test of an upright scenario box's quaternion compares to 1e-15; that upright boxes keep their numbers bit for bit is what the reference logs check. |
+| The bench saw a tilted beam upright. | `medium_bench` links the mpc library statically and was last linked before Task 2's world change. | Rebuild every package above a changed library (`colcon build --packages-above`) before a bench or a run uses it. |
+| A posture search first "showed" that four joints pass under the sloping beam. | The search admitted postures with the panel inside the arm's own links: F2's problem has no panel-against-arm rows, B5 has. | The search scores with B5's collision settings and leaves out a posture whose panel is within 0.05 m of a self link; every reported posture was checked in the plant's model. |
+| F2 can plan a posture B5 will not execute (the panel in an arm link). | F2's problem is built with `CollisionConfig{}` (the panel against the base and the floor only). | Recorded; whether F2 needs those rows on the tilted cells is judged with Task 6's ensembles and reported at checkpoint 1. |

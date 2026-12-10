@@ -541,6 +541,48 @@ scenarios:
     obstacles:
       - {name: brace_left, x: -2.21, y: -6.5, size_x: 1.0, size_y: 0.4, height: 1.45, z: 0.75}
       - {name: brace_right, x: -0.79, y: -6.5, size_x: 1.0, size_y: 0.4, height: 1.45, z: 0.75}
+  # Campaign revision (design 5.2, plan Task 5): the tilted cells. Each is a 1.4 m lane in the open yard with a tilted
+  # passage at its middle that the panel passes only rolled with the arm forward (wrist_1; validity by the bench's
+  # posture search, docs/experiments/campaign-revision/results.md), and a fenced bay behind it, so the lane is the only
+  # way to the goal. Named outside v2_*: B1-B4 and the runner do not take turned obstacles. No tilted box reaches into
+  # the route band (0.02-0.60 m) inside a lane.
+  tilt_beam_nav:
+    description: Tilted cell - a beam sloping sideways across a 1.4 m lane in the open yard (underside 0.63 m at the south wall, 0.97 m at the lane's centre, 1.31 m at the north wall), starting in carry; the lane is the only way into a fenced bay.
+    arm_pose: carry
+    footprint_profile: carry
+    start: [-10.0, 1.3, 0.0]
+    goal: [-3.2, 1.3, 0.0]
+    route: [[-10.0, 1.3], [-3.2, 1.3]]
+    task: navigate_to_pose
+    timeout_s: 120
+    obstacles:
+      - {name: lane_wall_south, x: -6.0, y: 0.5, size_x: 3.0, size_y: 0.2, height: 1.6}
+      - {name: lane_wall_north, x: -6.0, y: 2.1, size_x: 3.0, size_y: 0.2, height: 1.6}
+      - {name: sloped_beam, x: -6.0, y: 1.3, size_x: 0.2, size_y: 1.78, height: 0.2, z: 0.981, roll: 0.45}
+      - {name: bay_fence_west_south, x: -4.4, y: 0.1, size_x: 0.2, size_y: 0.6, height: 0.5}
+      - {name: bay_fence_west_north, x: -4.4, y: 2.5, size_x: 0.2, size_y: 0.6, height: 0.5}
+      - {name: bay_fence_south, x: -3.2, y: -0.1, size_x: 2.6, size_y: 0.2, height: 0.5}
+      - {name: bay_fence_north, x: -3.2, y: 2.7, size_x: 2.6, size_y: 0.2, height: 0.5}
+      - {name: bay_fence_east, x: -1.8, y: 1.3, size_x: 0.2, size_y: 3.0, height: 0.5}
+  tilt_gap_nav:
+    description: Tilted cell - a leaning gap in a 1.4 m lane in the open yard, between a beam sloping sideways (underside 1.31 m at the south wall, 0.97 m at the lane's centre, 0.63 m at the north wall) and a board leaning the same way 0.45 m below it on the south side, starting in carry; the lane is the only way into a fenced bay.
+    arm_pose: carry
+    footprint_profile: carry
+    start: [-10.0, -1.7, 0.0]
+    goal: [-3.2, -1.7, 0.0]
+    route: [[-10.0, -1.7], [-3.2, -1.7]]
+    task: navigate_to_pose
+    timeout_s: 120
+    obstacles:
+      - {name: lane_wall_south, x: -6.0, y: -2.5, size_x: 3.0, size_y: 0.2, height: 1.6}
+      - {name: lane_wall_north, x: -6.0, y: -0.9, size_x: 3.0, size_y: 0.2, height: 1.6}
+      - {name: sloped_beam, x: -6.0, y: -1.7, size_x: 0.2, size_y: 1.78, height: 0.2, z: 0.981, roll: -0.45}
+      - {name: leaning_board, x: -6.0, y: -2.275, size_x: 0.4, size_y: 0.389, height: 0.05, z: 0.6947, roll: -0.45}
+      - {name: bay_fence_west_south, x: -4.4, y: -2.9, size_x: 0.2, size_y: 0.6, height: 0.5}
+      - {name: bay_fence_west_north, x: -4.4, y: -0.5, size_x: 0.2, size_y: 0.6, height: 0.5}
+      - {name: bay_fence_south, x: -3.2, y: -3.1, size_x: 2.6, size_y: 0.2, height: 0.5}
+      - {name: bay_fence_north, x: -3.2, y: -0.3, size_x: 2.6, size_y: 0.2, height: 0.5}
+      - {name: bay_fence_east, x: -1.8, y: -1.7, size_x: 0.2, size_y: 3.0, height: 0.5}
   # Campaign revision (design 5.1, plan Tasks 2-4): the tests' fixture for turned obstacles, not a campaign cell. Across
   # the open delivery yard: a rolled beam over the route (underside 1.28 m at its low end), a rolled and pitched crate
   # beside the route that the map does not have, and a pallet with yaw alone.

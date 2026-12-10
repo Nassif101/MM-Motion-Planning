@@ -1,0 +1,15 @@
+{
+ "description": "The tilted cells (campaign revision, design 5.2; plan Task 5): passages that need the panel rolled with the arm forward. Synthetic: the scenario's start, goal and route.",
+ "cells": [
+  {
+   "cell": "tilt_beam_nav",
+   "scenario": "tilt_beam_nav",
+   "synthetic": true
+  },
+  {
+   "cell": "tilt_gap_nav",
+   "scenario": "tilt_gap_nav",
+   "synthetic": true
+  }
+ ]
+}
