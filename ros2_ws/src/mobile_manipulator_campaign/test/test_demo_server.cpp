@@ -301,6 +301,103 @@ TEST(DemoServer, ALatticeServerTakesGoalsThroughTheGoalManager)
   EXPECT_GT(h.at("t").get<double>(), t0);  // idle, still stepping
 }
 
+// Campaign revision, checkpoint 2 (user, 2026-12-10): the server's options as a function (plant_demo_server's main is
+// this call), with plant_campaign's --perception and --stop-check: the live showcase meets its unknown pallet as the
+// scripted tour does. The server dates from before the perception phase, whose options went to plant_campaign alone.
+mmc::DemoOptions parsed(std::vector<std::string> words)
+{
+  std::vector<char *> argv{const_cast<char *>("plant_demo_server")};
+  for (auto & w : words) argv.push_back(w.data());
+  return mmc::parse_demo_options(static_cast<int>(argv.size()), argv.data());
+}
+
+TEST(DemoOptions, WithoutOptionsTheServerIsTheOneBefore)
+{
+  const auto o = parsed({});
+  EXPECT_EQ(o.port, 7700);
+  EXPECT_EQ(o.session.mode, mmp::PlantMode::Ideal);
+  EXPECT_TRUE(o.session.prediction);  // spec 4B-2: on in the demo server
+  EXPECT_TRUE(o.session.medium);
+  EXPECT_FALSE(o.session.lidar);
+  EXPECT_FALSE(o.session.generated_routes);
+  EXPECT_TRUE(o.session.log_path.empty());
+  EXPECT_EQ(o.session.perception, mmc::PerceptionCondition::Given);
+  EXPECT_FALSE(o.session.stop_check);
+}
+
+TEST(DemoOptions, TakesTheOptionsTheServerHad)
+{
+  const auto o = parsed({"--port", "7711", "--mode", "realistic", "--routes", "lattice", "--lidar", "--b5-only",
+                         "--no-prediction", "--log", "take.mmlog", "--profile", "plant.yaml"});
+  EXPECT_EQ(o.port, 7711);
+  EXPECT_EQ(o.session.mode, mmp::PlantMode::Realistic);
+  EXPECT_TRUE(o.session.generated_routes);
+  EXPECT_FALSE(o.session.auto_goal);  // the client chooses the destinations
+  EXPECT_TRUE(o.session.lidar);
+  EXPECT_FALSE(o.session.medium);
+  EXPECT_FALSE(o.session.prediction);
+  EXPECT_EQ(o.session.log_path, "take.mmlog");
+  EXPECT_EQ(o.session.profile, "plant.yaml");
+  EXPECT_EQ(o.session.perception, mmc::PerceptionCondition::Given);
+  EXPECT_FALSE(o.session.stop_check);
+}
+
+TEST(DemoOptions, TakesThePerceivedConditionAndTheStopCheck)
+{
+  const auto o = parsed({"--mode", "realistic", "--routes", "lattice", "--lidar", "--perception", "perceived",
+                         "--stop-check"});
+  EXPECT_EQ(o.session.perception, mmc::PerceptionCondition::Perceived);
+  EXPECT_TRUE(o.session.stop_check);
+  EXPECT_EQ(parsed({"--perception", "given"}).session.perception, mmc::PerceptionCondition::Given);
+  EXPECT_TRUE(parsed({"--stop-check"}).session.stop_check);  // the stop check alone: the given condition
+}
+
+TEST(DemoOptions, ThePerceivedConditionNeedsTheLidarAndGeneratedRoutes)
+{
+  // as the session does (no lidar: nothing to perceive; a recorded route: its bag is refused), but before a client
+  // connects: the server would start and then fail every reset
+  EXPECT_THROW(parsed({"--routes", "lattice", "--perception", "perceived"}), std::invalid_argument);
+  EXPECT_THROW(parsed({"--lidar", "--perception", "perceived"}), std::invalid_argument);
+  EXPECT_NO_THROW(parsed({"--perception", "perceived", "--lidar", "--routes", "lattice"}));  // in any order
+}
+
+TEST(DemoOptions, RefusesWhatItDoesNotKnow)
+{
+  EXPECT_THROW(parsed({"--perception", "guessed"}), std::invalid_argument);
+  EXPECT_THROW(parsed({"--perception"}), std::invalid_argument);
+  EXPECT_THROW(parsed({"--mode", "fast"}), std::invalid_argument);
+  EXPECT_THROW(parsed({"--routes", "straight"}), std::invalid_argument);
+  EXPECT_THROW(parsed({"--stop-checks"}), std::invalid_argument);
+}
+
+TEST(DemoServer, APerceivedServerReplansAroundAnObstacleItLearnsThroughTheLidar)
+{
+  // the unknown pallet's cell behind the server: the first route runs through the pallet (the planners do not have
+  // it), the lidar confirms it, and the route is invalidated and planned again
+  auto o = parsed({"--port", "0", "--mode", "realistic", "--routes", "lattice", "--lidar", "--perception", "perceived",
+                   "--stop-check"});
+  Running r(o);
+  Client c(r.server.port());
+  json h;
+  ASSERT_TRUE(c.next_of(mmp::FrameType::Hello, h));
+  c.control({{"cmd", "hello"}, {"schema", mmp::kSchemaVersion}});
+  c.control({{"cmd", "reset"}, {"scenario", "v2_unknown_pallet_nav"}, {"seed", 1}});
+  c.control({{"cmd", "submit_goal"}, {"client_request", 1}, {"target", {4.0, -5.5, 0.0}}, {"timeout_s", 120.0}});
+  c.control({{"cmd", "run"}, {"speed", 0.0}});
+  int routes = 0;
+  bool invalidated = false;
+  const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(240);
+  while (!(invalidated && routes >= 2) && std::chrono::steady_clock::now() < end &&
+         c.next_of(mmp::FrameType::Event, h, 10.0)) {
+    const std::string event = h.value("event", "");
+    if (event == "route_invalidated") invalidated = true;
+    if (event == "route_accepted") ++routes;
+    ASSERT_NE(event, "failed") << h.dump();
+  }
+  EXPECT_TRUE(invalidated);
+  EXPECT_GE(routes, 2);
+}
+
 TEST(DemoServer, PacedAndUnpacedLatticeRunsReachTheSameDecisions)
 {
   // Task 8: pacing changes the wall clock only; the same goal is reached at the same simulation time

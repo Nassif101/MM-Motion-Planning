@@ -300,10 +300,12 @@ exits rolled. Free drive in the player is still exposed: a goal sent from the ba
 tour did. Raised at checkpoint 2, with the option of a way back to the rolled plan inside a passage (a planner
 change, so Task 7's tests, review and ensembles again).
 
-**The live demo.** `plant_demo_server` runs the given condition and has no stop check, so live the planners know the
-pallet from the start and the first route already passes beside it. The re-plan is in the scripted tour only. Raised
-at checkpoint 2. The player was rebuilt with the tilted boxes and the material (2026-12-10). Its run of the showcase
-was not looked at before the checkpoint: the screen was locked, and a player on a locked screen draws no frames.
+**The live demo.** `plant_demo_server` ran the given condition and had no stop check: it dates from the viewer's
+phase, and the perception phase gave its options to `plant_campaign` alone. Live, the planners knew the pallet from
+the start and the first route already passed beside it. After checkpoint 2 (user, 2026-12-10) the server takes
+`--perception perceived` and `--stop-check` as `plant_campaign` does. A server test runs the unknown pallet's cell
+behind it: the first route is invalidated and planned again. The player was rebuilt with the tilted boxes and the
+material (2026-12-10).
 
 ## Problems and decisions
 

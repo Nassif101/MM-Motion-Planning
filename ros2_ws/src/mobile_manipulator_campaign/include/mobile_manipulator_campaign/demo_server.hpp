@@ -20,6 +20,10 @@ struct DemoOptions
   double max_catchup_s = 0.05;   // wall time spent stepping per poll; a paced run that falls behind is re-anchored
 };
 
+// plant_demo_server's options (its main is this call; see plant_demo_server.cpp for the list). Throws
+// std::invalid_argument on an unknown option or value, and on a combination the session would refuse at every reset.
+DemoOptions parse_demo_options(int argc, char ** argv);
+
 class DemoServer
 {
 public:

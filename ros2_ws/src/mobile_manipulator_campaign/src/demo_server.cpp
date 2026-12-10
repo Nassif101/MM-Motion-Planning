@@ -6,6 +6,8 @@
 #include <iostream>
 #include <iterator>
 #include <regex>
+#include <stdexcept>
+#include <string>
 
 #include "mobile_manipulator_medium/bench_setup.hpp"
 #include "mobile_manipulator_plant/frames.hpp"
@@ -29,6 +31,46 @@ std::string site_checksum()
   return std::regex_search(text, m, std::regex(R"re(<text name="site_checksum" data="([^"]*)")re")) ? m[1].str() : "";
 }
 }  // namespace
+
+DemoOptions parse_demo_options(int argc, char ** argv)
+{
+  DemoOptions o;
+  o.session.prediction = true;  // spec 4B-2: made for viewers that accept it (--no-prediction turns it off)
+  std::string mode = "ideal", routes = "recorded", perception = "given";
+  for (int i = 1; i < argc; ++i) {
+    const std::string a = argv[i];
+    auto next = [&]() -> std::string {
+      if (i + 1 >= argc) throw std::invalid_argument(a + " needs a value");
+      return argv[++i];
+    };
+    if (a == "--port") o.port = std::stoi(next());
+    else if (a == "--profile") o.session.profile = next();
+    else if (a == "--mode") mode = next();
+    else if (a == "--b5-only") o.session.medium = false;
+    else if (a == "--lidar") o.session.lidar = true;
+    else if (a == "--no-prediction") o.session.prediction = false;  // spec 4B-2: on by default, sent to accepting clients
+    else if (a == "--log") o.session.log_path = next();
+    else if (a == "--routes") routes = next();
+    else if (a == "--perception") perception = next();  // as plant_campaign's: given (default) | perceived
+    else if (a == "--stop-check") o.session.stop_check = true;  // as plant_campaign's: the whole-body stop check
+    else throw std::invalid_argument("unknown option " + a);
+  }
+  if (mode != "ideal" && mode != "realistic") throw std::invalid_argument("--mode ideal|realistic");
+  o.session.mode = mode == "realistic" ? mmp::PlantMode::Realistic : mmp::PlantMode::Ideal;
+  if (routes != "recorded" && routes != "lattice") throw std::invalid_argument("--routes recorded|lattice");
+  if (routes == "lattice") {
+    o.session.generated_routes = true;
+    o.session.auto_goal = false;  // the client chooses the destinations
+  }
+  if (perception != "given" && perception != "perceived") throw std::invalid_argument("--perception given|perceived");
+  if (perception == "perceived") {
+    // the session refuses both at a reset; here the server does not start
+    if (!o.session.lidar) throw std::invalid_argument("--perception perceived needs --lidar");
+    if (!o.session.generated_routes) throw std::invalid_argument("--perception perceived needs --routes lattice");
+    o.session.perception = PerceptionCondition::Perceived;
+  }
+  return o;
+}
 
 DemoServer::DemoServer(DemoOptions options)
 : options_(std::move(options)), server_(options_.port), session_([&] {

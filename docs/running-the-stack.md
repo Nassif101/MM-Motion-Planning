@@ -544,8 +544,11 @@ colcon build --packages-up-to mobile_manipulator_campaign --cmake-args -DCMAKE_B
 A macOS player that renders the MuJoCo plant's live session and sends only the user's requests
 ([ADR 0020](adr/0020-plant-viewer-renderer-mode.md), [records](experiments/plant-viewer/README.md)).
 
-1. **Server** (container, after building `mobile_manipulator_campaign`): `ros2_ws/install/mobile_manipulator_campaign/lib/mobile_manipulator_campaign/plant_demo_server --mode realistic --routes lattice [--lidar] [--log FILE]`
-   (port 7700, published on the host's 127.0.0.1; one client at a time).
+1. **Server** (container, after building `mobile_manipulator_campaign`): `ros2_ws/install/mobile_manipulator_campaign/lib/mobile_manipulator_campaign/plant_demo_server --mode realistic --routes lattice [--lidar] [--log FILE] [--perception perceived] [--stop-check]`
+   (port 7700, published on the host's 127.0.0.1; one client at a time). `--perception perceived` (with `--lidar`
+   and `--routes lattice`) and `--stop-check` are `plant_campaign`'s: the planners learn a scenario's unknown
+   obstacles through the lidar, and every command passes the whole-body stop check. Without them the server runs
+   the given condition.
 2. **Viewer scene** (only after ConstructionSiteV2's art changes): `unity command build_plant_viewer` with the Editor open.
 3. **Player**: `unity command build_plant_viewer_player` with the Editor open (about 4 minutes), or
    `-executeMethod MotionPlanningSim.Editor.PlantViewerBuild.Build` with it closed. Output:
@@ -601,12 +604,13 @@ A macOS player that renders the MuJoCo plant's live session and sends only the u
    (x -13.5, y 1.3), a 1.23 m low beam on the yard row y -5.5 (x 0.5), a 0.60 m gap between raised braces on the
    yard row y -8.5 (x -3.5), and a worker who crosses the spine on walkway W2 (x 5.275) once the robot is within
    2.5 m. The viewer draws a tilted box with its roll and pitch, and every scenario box in one orange material.
-   - **Live:** the server of step 1 with `--lidar`, then the player with `-scenario showcase_nav` (or F1); send
-     destinations on the minimap. The live server runs the given condition, without the stop check
-     (`plant_demo_server` has no option for either): the planners know the pallet and the beam from the start, so
-     the first route already passes beside the pallet. Leaving a bay, send the robot a goal in the bay that faces
-     the lane first (the minimap's drag sets the heading), then the goal outside: sent straight from the bay's goal
-     pose, 2 of 9 exits of the scripted tour held under the beam
+   - **Live:** the server of step 1 with `--lidar --perception perceived --stop-check`, then the player with
+     `-scenario showcase_nav` (or F1); send destinations on the minimap. In the perceived condition the planners do
+     not have the pallet and the low beam at the start: the first route runs through the pallet and is re-planned
+     once the lidar has confirmed it, as in the scripted tour. Without `--perception perceived` the server runs the
+     given condition and the first route already passes beside the pallet. Leaving a bay, send the robot a goal in
+     the bay that faces the lane first (the minimap's drag sets the heading), then the goal outside: sent straight
+     from the bay's goal pose, 2 of 9 exits of the scripted tour held under the beam
      ([results](experiments/campaign-revision/results.md)).
    - **The scripted tour** (perceived: the pallet and the beam are learned through the lidar, the first route runs
      through the pallet and is re-planned), on the host as the ensembles run (the campaign tool starts its runs in
