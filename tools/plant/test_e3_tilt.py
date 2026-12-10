@@ -52,3 +52,14 @@ def test_the_control_stage_runs_two_of_e3s_cells_on_the_installed_configs():
     assert "--tag m050" in control and "--row-trace" in control and "--mode realistic" in control
     assert "--b5-config" not in control and "--medium-config" not in control
     assert "e3_tilt/control" in control and "e3_tilt/sweep" not in control
+
+
+def test_each_leg_records_what_it_ran_on_before_and_after():
+    # review I2: nothing pins the binary under a sweep but a record of it; the commit, the tree's state and the
+    # installed binary's hash go into the leg's directory on both sides of its runs
+    script = (ROOT / "docs/experiments/campaign-revision/e3_tilt.sh").read_text()
+    body = script.split("provenance() {")[1].split("\n}")[0]
+    assert "git rev-parse HEAD" in body and "git status --porcelain" in body and "sha256sum" in body
+    for stage in (script.split("  sweep)")[1].split("  control)")[0], script.split("  control)")[1]):
+        assert stage.count("provenance ") == 2
+        assert stage.index("provenance ") < stage.index("plant_campaign.py run") < stage.rindex("provenance ")

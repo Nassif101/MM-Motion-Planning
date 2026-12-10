@@ -28,11 +28,22 @@ jobs="${JOBS:-$(sysctl -n hw.perflevel0.physicalcpu 2>/dev/null || nproc)}"
 seeds="${SEEDS:-20}"
 configs=docs/experiments/campaign-revision/configs
 corpus=docs/experiments/campaign-revision/corpus_tilt.json
+container="${CONTAINER:-mm-motion-planning-ma-robot-sim-1}"
+binary=/workspaces/mm-motion-planning/ros2_ws/install/mobile_manipulator_campaign/lib/mobile_manipulator_campaign/plant_campaign
+
+# The commit, the tree's state and the installed binary a leg ran on, into DIR/provenance.txt before and after its
+# runs: nothing else pins the binary under a sweep (build nothing while one runs).
+provenance() {
+  mkdir -p "$1"
+  { echo "== $2 $(date -u +%Y-%m-%dT%H:%M:%SZ)"; git rev-parse HEAD; git status --porcelain
+    docker exec "${container}" sha256sum "${binary}"; } >> "$1/provenance.txt"
+}
 
 case "${stage}" in
   sweep)
     leg="${2:?leg: realistic | ideal}"
     out="${OUT:-experiment_runs/campaign-revision/e3_tilt/sweep}"
+    provenance "${out}" "sweep ${leg}: before"
     for mm in 050 040 030 020; do
       args=(--corpus "${corpus}" --seeds "${seeds}" --jobs "${jobs}" --kinds f2 --out "${out}")
       # the installed configs are the 0.05 m margin; the others are their copies with the one value changed
@@ -50,10 +61,14 @@ case "${stage}" in
       esac
       echo "== sweep ${leg} margin 0.${mm} m =="
       python3 tools/plant/plant_campaign.py run "${args[@]}"
-    done ;;
+    done
+    provenance "${out}" "sweep ${leg}: after" ;;
   control)
+    out="${OUT:-experiment_runs/campaign-revision/e3_tilt/control}"
+    provenance "${out}" "control: before"
     python3 tools/plant/plant_campaign.py run --corpus docs/experiments/execution-fixes/corpus_e3_tight.json \
       --cells e3_beam_straight_1,e3_gap_straight_1 --seeds "${seeds}" --jobs "${jobs}" --kinds f2 \
-      --mode realistic --tag m050 --row-trace --out "${OUT:-experiment_runs/campaign-revision/e3_tilt/control}" ;;
+      --mode realistic --tag m050 --row-trace --out "${out}"
+    provenance "${out}" "control: after" ;;
   *) echo "stage: sweep | control" >&2; exit 2 ;;
 esac
