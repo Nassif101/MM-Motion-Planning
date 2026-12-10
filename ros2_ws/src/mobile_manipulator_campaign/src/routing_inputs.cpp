@@ -12,6 +12,8 @@
 #include <set>
 #include <sstream>
 #include <stdexcept>
+#include <vector>
+#include <Eigen/Core>
 #include "mobile_manipulator_geometry/footprint_projection.hpp"
 #include "mobile_manipulator_geometry/polygon_ops.hpp"
 #include "mobile_manipulator_routing/map_io.hpp"
@@ -69,24 +71,69 @@ bool intersects(const mr::Polygon & polygon, double x0, double y0, double x1, do
   return true;
 }
 
-// Whether the box reaches into the route map's height band (0.02-0.60 m): only such boxes are rasterized.
+constexpr double kBandLow=0.02, kBandHigh=0.60;  // the route map's height band (m)
+
+// Whether the box reaches into the route map's height band (0.02-0.60 m): only such boxes are rasterized. A tilted
+// box (campaign revision) reaches as far down and up as its corners.
 bool in_route_band(const mobile_manipulator_navigation::Box & box)
 {
-  return !(box.center.z()+box.size.z()*0.5 < 0.02 || box.center.z()-box.size.z()*0.5 > 0.60);
+  const double half=mobile_manipulator_navigation::tilted(box) ?
+    mobile_manipulator_navigation::half_extent(box).z() : box.size.z()*0.5;
+  return !(box.center.z()+half < kBandLow || box.center.z()-half > kBandHigh);
+}
+
+// The floor outline of a tilted box's part inside the band: its corners inside the band and the points where its
+// twelve edges cross the band's two planes, projected to the floor, as their convex hull (the part of a box between
+// two planes is convex, and so is its projection). Empty when the box only touches the band.
+mr::Polygon band_outline(const mobile_manipulator_navigation::Box & box)
+{
+  const Eigen::Matrix3d R=mobile_manipulator_navigation::rotation(box);
+  std::array<Eigen::Vector3d,8> corner;
+  for (int i=0; i<8; ++i)
+    corner[i]=box.center+R*Eigen::Vector3d((i&1 ? 0.5 : -0.5)*box.size.x(),(i&2 ? 0.5 : -0.5)*box.size.y(),
+                                           (i&4 ? 0.5 : -0.5)*box.size.z());
+  std::vector<mg::Point2> points;
+  for (const auto & c:corner)
+    if (c.z()>=kBandLow && c.z()<=kBandHigh) points.push_back({c.x(),c.y()});
+  for (int i=0; i<8; ++i) {
+    for (int bit=1; bit<8; bit<<=1) {
+      if (i&bit) continue;  // each edge once, from its corner without the bit
+      const Eigen::Vector3d & from=corner[i]; const Eigen::Vector3d & to=corner[i|bit];
+      for (const double plane:{kBandLow,kBandHigh}) {
+        if ((from.z()-plane)*(to.z()-plane)>=0.0) continue;
+        const Eigen::Vector3d at=from+(plane-from.z())/(to.z()-from.z())*(to-from);
+        points.push_back({at.x(),at.y()});
+      }
+    }
+  }
+  mr::Polygon polygon;
+  if (points.size()<3) return polygon;
+  try {
+    for (const auto & point:mg::convex_hull(points)) polygon.push_back({point[0],point[1]});
+  } catch (const std::invalid_argument &) {
+    polygon.clear();  // the points lie on one line: no area inside the band
+  }
+  return polygon;
 }
 
 void rasterize(const mr::GridSnapshot & grid, std::vector<mr::Cell> & known,
                const mobile_manipulator_navigation::Box & box)
 {
   if (!box.center.allFinite() || !box.size.allFinite() || (box.size.array()<=0).any() ||
-      box.center.cwiseAbs().maxCoeff()>1e6 || box.size.maxCoeff()>1e6 || !std::isfinite(box.yaw))
+      box.center.cwiseAbs().maxCoeff()>1e6 || box.size.maxCoeff()>1e6 || !std::isfinite(box.yaw) ||
+      !std::isfinite(box.roll) || !std::isfinite(box.pitch))
     throw std::invalid_argument("invalid explicitly known routing box");
   if (!in_route_band(box)) return;
-  const double c=std::cos(box.yaw), s=std::sin(box.yaw);
   mr::Polygon polygon;
-  for (const auto & sign:std::array<mr::Point2,4>{{{-1,-1},{1,-1},{1,1},{-1,1}}}) {
-    const double x=sign.x*box.size.x()*0.5, y=sign.y*box.size.y()*0.5;
-    polygon.push_back({box.center.x()+c*x-s*y,box.center.y()+s*x+c*y});
+  if (mobile_manipulator_navigation::tilted(box)) {
+    polygon=band_outline(box);
+    if (polygon.size()<3) return;
+  } else {
+    const double c=std::cos(box.yaw), s=std::sin(box.yaw);
+    for (const auto & sign:std::array<mr::Point2,4>{{{-1,-1},{1,-1},{1,1},{-1,1}}}) {
+      const double x=sign.x*box.size.x()*0.5, y=sign.y*box.size.y()*0.5;
+      polygon.push_back({box.center.x()+c*x-s*y,box.center.y()+s*x+c*y});
+    }
   }
   const auto origin=grid.origin(); const double r=grid.resolution();
   // Clamp in floating point before integer conversion; boxes may straddle map bounds.
@@ -203,8 +250,16 @@ RoutingInputs load_routing_inputs(const std::string & navigation_root, const std
   }
   nlohmann::json footprint=nlohmann::json::array(), additions=nlohmann::json::array();
   for (const auto & p:out.footprint) footprint.push_back({p.x,p.y});
-  for (const auto & box:in_band) additions.push_back({{"name",box.name},
-    {"center",{box.center.x(),box.center.y(),box.center.z()}},{"size",{box.size.x(),box.size.y(),box.size.z()}},{"yaw",box.yaw}});
+  for (const auto & box:in_band) {
+    additions.push_back({{"name",box.name},
+      {"center",{box.center.x(),box.center.y(),box.center.z()}},{"size",{box.size.x(),box.size.y(),box.size.z()}},{"yaw",box.yaw}});
+    // a tilted addition also names its roll and pitch; an upright one keeps the entry it had (a resumed lattice
+    // run compares the fingerprint)
+    if (mobile_manipulator_navigation::tilted(box)) {
+      additions.back()["roll"]=box.roll;
+      additions.back()["pitch"]=box.pitch;
+    }
+  }
   out.metadata={{"map_yaml_sha256",file_digest(map)},{"map_image_sha256",image_hash},
     {"map_metadata_sha256",fs::is_regular_file(metadata) ? nlohmann::json(file_digest(metadata)) : nlohmann::json(nullptr)},
     {"primitive_sha256",file_digest(primitive)},{"urdf_sha256",digest(urdf.data(),urdf.size())},

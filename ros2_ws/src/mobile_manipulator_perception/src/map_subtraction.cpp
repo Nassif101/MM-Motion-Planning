@@ -16,12 +16,20 @@ MapSubtraction::MapSubtraction(std::vector<mobile_manipulator_navigation::Box> k
   double x_lo = std::numeric_limits<double>::infinity(), y_lo = x_lo, x_hi = -x_lo, y_hi = -x_lo;
   std::vector<std::array<double, 4>> extent;  // per box: its footprint's bounds grown by the tolerance
   for (const auto & box : known) {
-    if (!box.center.allFinite() || !box.size.allFinite() || (box.size.array() <= 0.0).any() || !std::isfinite(box.yaw))
+    if (!box.center.allFinite() || !box.size.allFinite() || (box.size.array() <= 0.0).any() || !std::isfinite(box.yaw) ||
+        !std::isfinite(box.roll) || !std::isfinite(box.pitch))
       throw std::invalid_argument("MapSubtraction: invalid known box " + box.name);
     const double c = std::cos(box.yaw), s = std::sin(box.yaw);
-    boxes_.push_back({box.center, box.size / 2.0, c, s});
-    const double ex = std::abs(c) * box.size.x() / 2.0 + std::abs(s) * box.size.y() / 2.0 + tolerance_;
-    const double ey = std::abs(s) * box.size.x() / 2.0 + std::abs(c) * box.size.y() / 2.0 + tolerance_;
+    const bool tilted = mobile_manipulator_navigation::tilted(box);
+    boxes_.push_back({box.center, box.size / 2.0, c, s, tilted,
+                      tilted ? mobile_manipulator_navigation::rotation(box) : Eigen::Matrix3d(Eigen::Matrix3d::Identity())});
+    double ex = std::abs(c) * box.size.x() / 2.0 + std::abs(s) * box.size.y() / 2.0 + tolerance_;
+    double ey = std::abs(s) * box.size.x() / 2.0 + std::abs(c) * box.size.y() / 2.0 + tolerance_;
+    if (tilted) {
+      const Eigen::Vector3d half = mobile_manipulator_navigation::half_extent(box);
+      ex = half.x() + tolerance_;
+      ey = half.y() + tolerance_;
+    }
     extent.push_back({box.center.x() - ex, box.center.x() + ex, box.center.y() - ey, box.center.y() + ey});
     x_lo = std::min(x_lo, extent.back()[0]);
     x_hi = std::max(x_hi, extent.back()[1]);
@@ -48,6 +56,11 @@ MapSubtraction::MapSubtraction(std::vector<mobile_manipulator_navigation::Box> k
 
 double MapSubtraction::box_distance(const Known & box, const Eigen::Vector3d & p) const
 {
+  if (box.tilted) {
+    // the point in the box's own axes; the distance is the length of what lies outside its half extents
+    const Eigen::Vector3d local = box.rotation.transpose() * (p - box.center);
+    return (local.cwiseAbs() - box.half).cwiseMax(0.0).norm();
+  }
   const double dx = p.x() - box.center.x(), dy = p.y() - box.center.y();
   // the point in the box's own axes; the distance to the box is the length of what lies outside its half extents
   const double along = box.cos_yaw * dx + box.sin_yaw * dy, across = -box.sin_yaw * dx + box.cos_yaw * dy;

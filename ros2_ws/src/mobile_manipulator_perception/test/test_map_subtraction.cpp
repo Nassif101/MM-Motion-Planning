@@ -1,6 +1,8 @@
 // Map subtraction (perception plan Task 2).
 #include <gtest/gtest.h>
 
+#include <cmath>
+
 #include "mobile_manipulator_perception/map_subtraction.hpp"
 
 namespace mp = mobile_manipulator_perception;
@@ -105,4 +107,34 @@ TEST(MapSubtraction, NoKnownBoxesLeavesOnlyTheGround)
 {
   const mp::MapSubtraction known({}, 0.06);
   EXPECT_NEAR(known.distance(Vector3d(1.0, 2.0, 0.8)), 0.8, 1e-12);
+}
+
+// Campaign revision Task 3 (design 5.1): a tilted known box explains the returns on its own, tilted surface.
+TEST(MapSubtraction, ATiltedBoxExplainsItsOwnSurface)
+{
+  const mp::MapSubtraction m({{"beam", {0, 0, 1}, {2, 0.2, 0.2}, 0.0, 0.0, 0.3}}, 0.05);
+  EXPECT_NEAR(m.distance({0.88933, 0.0, 0.82956}), 0.0, 1e-4);   // on the tilted top face, 0.9 m along the beam
+  EXPECT_NEAR(m.distance({0.9, 0.0, 1.1}), 0.2615, 1e-3);        // where the upright box's top face would be
+  mp::ScanPoints points = points_of({Vector3d(0.88933, 0.0, 0.82956), Vector3d(0.9, 0.0, 1.1)});
+  EXPECT_EQ(m.apply(points), 1u);
+  ASSERT_EQ(points.size(), 1u);
+  EXPECT_DOUBLE_EQ(points.points[0].z(), 1.1);
+}
+
+TEST(MapSubtraction, ALeaningBoxIsFoundBeyondItsUprightFootprint)
+{
+  // a 2 m post pitched 0.5 rad: its top's centre is 0.48 m from the foot's, outside the upright footprint's cells
+  const mp::MapSubtraction m({{"post", {0, 0, 1}, {0.2, 0.2, 2.0}, 0.0, 0.0, 0.5}}, 0.05);
+  const Vector3d top(std::sin(0.5), 0.0, 1.0 + std::cos(0.5));
+  EXPECT_NEAR(m.distance(top), 0.0, 1e-12);
+  mp::ScanPoints points = points_of({top, Vector3d(-std::sin(0.5), 0.0, 1.0 + std::cos(0.5))});
+  EXPECT_EQ(m.apply(points), 1u);  // the mirrored point is in the open
+  EXPECT_THROW(mp::MapSubtraction({{"bad", {0, 0, 1}, {1, 1, 1}, 0.0, std::nan(""), 0.0}}, 0.05), std::invalid_argument);
+}
+
+TEST(MapSubtraction, AnUprightBoxBesideATiltedOneIsJudgedAsBefore)
+{
+  const mp::MapSubtraction alone({kTurned}, 0.06), beside({kTurned, {"beam", {0, 0, 1}, {2, 0.2, 0.2}, 0.0, 0.0, 0.3}}, 0.06);
+  for (const Vector3d & p : {Vector3d(-3.0, -2.0, 2.5), Vector3d(-2.2, -1.4, 1.0), Vector3d(-4.5, -2.5, 0.7)})
+    EXPECT_EQ(alone.distance(p), beside.distance(p));  // bit for bit: the beam is farther from each
 }

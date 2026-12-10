@@ -25,6 +25,9 @@ private:
   {
     Eigen::Vector3d center, half;
     double cos_yaw, sin_yaw;
+    // a tilted box (roll or pitch set; campaign revision): its axes in the map frame, used instead of the yaw
+    bool tilted = false;
+    Eigen::Matrix3d rotation = Eigen::Matrix3d::Identity();
   };
   bool explained(const Eigen::Vector3d & p) const;
   double box_distance(const Known & box, const Eigen::Vector3d & p) const;

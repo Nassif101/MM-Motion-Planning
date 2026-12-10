@@ -287,3 +287,28 @@ TEST(PerceptionAudit, CountsTheScansWithSomethingInThePanelsShadow)
   EXPECT_EQ(audit.summary().at("occluded_scans_any"), 6);
   EXPECT_EQ(audit.summary().at("occluded_scans_all"), 3);
 }
+
+// Campaign revision Task 3 (design 5.1): the audit's truth about a hidden box is its axis-aligned extent where the
+// plant has it; a tilted box's is |R| size / 2 about its centre.
+TEST(TrueObstacle, AnUprightBoxKeepsItsYawedExtent)
+{
+  const mobile_manipulator_navigation::Box box{"pallet", {1, 2, 0.5}, {1.2, 0.8, 1.0}, 0.6};
+  const auto truth = mmc::true_obstacle(box, Vector3d(1.0, 2.05, 0.5), 41);
+  const double c = std::abs(std::cos(0.6)), s = std::abs(std::sin(0.6));
+  const Vector3d half(0.5 * (c * 1.2 + s * 0.8), 0.5 * (s * 1.2 + c * 0.8), 0.5);
+  EXPECT_EQ(truth.name, "pallet");
+  EXPECT_EQ(truth.geom, 41);
+  EXPECT_EQ(truth.lo, Vector3d(1.0, 2.05, 0.5) - half);  // bit for bit, about the plant's centre (a map error moved it)
+  EXPECT_EQ(truth.hi, Vector3d(1.0, 2.05, 0.5) + half);
+}
+
+TEST(TrueObstacle, ATiltedBoxIsBoundedByItsExtent)
+{
+  const mobile_manipulator_navigation::Box crate{"crate", {-2.0, -4.3, 0.6}, {0.6, 0.6, 0.6}, 0.0, 0.2, 0.3};
+  const auto truth = mmc::true_obstacle(crate, crate.center, 7);
+  const Vector3d half = mobile_manipulator_navigation::half_extent(crate);
+  EXPECT_LT((truth.lo - (crate.center - half)).norm(), 1e-12);
+  EXPECT_LT((truth.hi - (crate.center + half)).norm(), 1e-12);
+  EXPECT_NEAR(truth.lo.z(), 0.6 - 0.4265, 1e-4);  // its low corner, not the upright box's 0.30 m
+  EXPECT_GT(truth.hi.x() - truth.lo.x(), 0.7);    // wider than the upright 0.6 m
+}

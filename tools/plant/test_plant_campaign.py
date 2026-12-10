@@ -695,3 +695,30 @@ def test_route_additions_are_the_obstacles_in_the_band():
     assert pc.route_additions("v2_unknown_pallet_nav", "given") == ["pallet"]
     assert pc.route_additions("v2_unknown_pallet_nav", "perceived") == []
     assert pc.route_additions("v2_room_r4_nav", "given") == []
+
+
+def test_a_tilted_obstacle_joins_the_route_additions_by_its_low_corner(monkeypatch):
+    # campaign revision Task 3 (design 5.1; routing_inputs.cpp in_route_band): a tilted box reaches into the route band
+    # (0.02-0.60 m) with its lowest corner, |R| size / 2 below its centre
+    beam = {"name": "beam", "x": 0.0, "y": 0.0, "size_x": 2.0, "size_y": 0.2, "height": 0.2, "z": 0.7}
+    scenarios = {"level": {"obstacles": [dict(beam)]},
+                 "pitched": {"obstacles": [dict(beam, pitch=0.3)]},        # low corner 0.8 - 0.391 = 0.409 m
+                 "rolled": {"obstacles": [dict(beam, roll=0.3)]},          # 0.8 - (0.1 sin 0.3 + 0.1 cos 0.3) = 0.675 m
+                 "yawed": {"obstacles": [dict(beam, yaw=0.3)]},
+                 "sunk": {"obstacles": [dict(beam, z=0.0, height=0.01, size_x=0.1, pitch=0.05)]},  # top corner under 0.02
+                 "hidden": {"obstacles": [dict(beam, pitch=0.3, known=False)]}}
+    monkeypatch.setitem(pc._scenarios, "all", scenarios)
+    assert pc.route_additions("level", "given") == []
+    assert pc.route_additions("pitched", "given") == ["beam"]
+    assert pc.route_additions("rolled", "given") == []
+    assert pc.route_additions("yawed", "given") == []
+    assert pc.route_additions("sunk", "given") == []
+    assert pc.route_additions("hidden", "given") == ["beam"]
+    assert pc.route_additions("hidden", "perceived") == []
+    assert pc.box_z_range(dict(beam, pitch=0.3)) == pytest.approx((0.8 - 0.39105, 0.8 + 0.39105), abs=1e-5)
+    assert pc.box_z_range(beam) == (0.7, 0.7 + 0.2)  # an upright box: its bottom and top as before
+
+
+def test_the_tilt_fixtures_route_additions():
+    assert pc.route_additions("tilt_fixture_nav", "given") == ["tilted_crate", "yawed_pallet"]
+    assert pc.route_additions("tilt_fixture_nav", "perceived") == ["yawed_pallet"]

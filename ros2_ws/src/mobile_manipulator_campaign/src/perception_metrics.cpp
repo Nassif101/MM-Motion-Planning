@@ -16,6 +16,18 @@ double gap(const Eigen::Vector3d & lo_a, const Eigen::Vector3d & hi_a, const Eig
 }
 }  // namespace
 
+TrueObstacle true_obstacle(const mobile_manipulator_navigation::Box & box, const Eigen::Vector3d & center, int geom)
+{
+  if (mobile_manipulator_navigation::tilted(box)) {
+    const Eigen::Vector3d half = mobile_manipulator_navigation::half_extent(box);
+    return {box.name, center - half, center + half, geom};
+  }
+  const double c = std::abs(std::cos(box.yaw)), sn = std::abs(std::sin(box.yaw));
+  const Eigen::Vector3d half(0.5 * (c * box.size.x() + sn * box.size.y()), 0.5 * (sn * box.size.x() + c * box.size.y()),
+                             0.5 * box.size.z());
+  return {box.name, center - half, center + half, geom};
+}
+
 PerceptionAudit::PerceptionAudit(std::vector<TrueObstacle> unknown, double tolerance_m, std::vector<TrueMover> movers)
 : unknown_(std::move(unknown)), tolerance_(tolerance_m), seen_(unknown_.size()), movers_(std::move(movers)),
   walks_(movers_.size())

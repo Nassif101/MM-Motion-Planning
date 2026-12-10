@@ -174,3 +174,60 @@ TEST(RoutingInputs, RejectsAMalformedApproachFile)
   rejects("{");
   EXPECT_THROW(mc::load_approach_settings((fixture.root/"missing.json").string()),std::invalid_argument);
 }
+
+// Campaign revision Task 3 (design 5.1): a tilted box enters the route map with the floor projection of its part
+// inside the band (0.02-0.60 m), nothing else of it.
+TEST(RoutingInputs, ATiltedBoxMarksOnlyItsPartInsideTheBand)
+{
+  MapFixture map;
+  const auto load=[&](const std::vector<mobile_manipulator_navigation::Box> & boxes) {
+    return mc::load_routing_inputs(navigation.string(),robot(),payload(),(map.root/"map.yaml").string(),primitives.string(),boxes);
+  };
+  const auto empty=load({});
+  // A 2.4 m beam along x, centre at 1.0 m, pitched 0.3 rad (its +x end down): its underside is below 0.60 m from
+  // 1.03 m along the beam on, which is x 0.955 to 1.132 m on the floor (the map's columns 49 to 52; its row 30 is y 0).
+  mobile_manipulator_navigation::Box beam{"beam",{0,0,1.0},{2.4,0.2,0.2},0.0,0.0,0.3};
+  const auto tilted=load({beam});
+  EXPECT_TRUE(tilted.grid->blocked(50,30));
+  EXPECT_TRUE(tilted.grid->blocked(51,30));
+  EXPECT_FALSE(tilted.grid->blocked(44,30));  // 0.2 m before the band's part: the beam is above the band there
+  EXPECT_FALSE(tilted.grid->blocked(30,30));  // under the beam's middle
+  EXPECT_FALSE(tilted.grid->blocked(8,30));   // under its high end
+  EXPECT_FALSE(tilted.grid->blocked(50,22));  // beside it
+  EXPECT_GT(tilted.grid->revision(),empty.grid->revision());
+  // level at the same height it is above the band: the grid, its revision and the metadata are the map's alone
+  beam.pitch=0.0;
+  const auto level=load({beam});
+  EXPECT_EQ(level.grid->revision(),empty.grid->revision());
+  EXPECT_EQ(level.metadata,empty.metadata);
+  // rolled 0.4 rad about its long axis it stays above the band too (its low edge at 0.87 m)
+  beam.roll=0.4;
+  EXPECT_EQ(load({beam}).grid->revision(),empty.grid->revision());
+  // a tilted box wholly inside the band: its whole floor projection (a 0.4 m cube pitched 0.3 on the ground reaches
+  // x +- (0.2 cos 0.3 + 0.2 sin 0.3) = +- 0.250 m: columns 25 to 34)
+  const mobile_manipulator_navigation::Box cube{"cube",{0,0,0.26},{0.4,0.4,0.4},0.0,0.0,0.3};
+  const auto low=load({cube});
+  EXPECT_TRUE(low.grid->blocked(25,30));
+  EXPECT_TRUE(low.grid->blocked(34,30));
+  EXPECT_FALSE(low.grid->blocked(21,30));
+  EXPECT_FALSE(low.grid->blocked(38,30));
+  // a bad angle is refused as a bad yaw is
+  mobile_manipulator_navigation::Box bad=cube; bad.roll=std::numeric_limits<double>::quiet_NaN();
+  EXPECT_THROW(load({bad}),std::invalid_argument);
+}
+
+TEST(RoutingInputs, AnUprightAdditionKeepsItsMetadata)
+{
+  MapFixture map;
+  const mobile_manipulator_navigation::Box upright{"known",{0,0,0.2},{0.2,0.2,0.4},0.3};
+  const mobile_manipulator_navigation::Box tilted{"cube",{0.8,0.8,0.26},{0.4,0.4,0.4},0.1,0.2,0.3};
+  const auto inputs=mc::load_routing_inputs(navigation.string(),robot(),payload(),(map.root/"map.yaml").string(),primitives.string(),{upright,tilted});
+  const auto & additions=inputs.metadata.at("known_additions");
+  ASSERT_EQ(additions.size(),2u);
+  // the fingerprint of an upright addition is what it was (a lattice run's resume check compares it)
+  EXPECT_EQ(additions[0],(nlohmann::json{{"name","known"},{"center",{0.0,0.0,0.2}},{"size",{0.2,0.2,0.4}},{"yaw",0.3}}));
+  EXPECT_EQ(additions[1].at("name"),"cube");
+  EXPECT_DOUBLE_EQ(additions[1].at("yaw"),0.1);
+  EXPECT_DOUBLE_EQ(additions[1].at("roll"),0.2);
+  EXPECT_DOUBLE_EQ(additions[1].at("pitch"),0.3);
+}

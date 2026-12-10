@@ -18,6 +18,7 @@
 #include <nlohmann/json.hpp>
 
 #include "mobile_manipulator_campaign/observation_adapter.hpp"
+#include "mobile_manipulator_navigation/known_world.hpp"
 #include "mobile_manipulator_perception/types.hpp"
 
 namespace mobile_manipulator_campaign
@@ -30,6 +31,11 @@ struct TrueObstacle
   Eigen::Vector3d lo, hi;
   int geom = -1;
 };
+
+// The truth about `box` (as the scenario has it) standing with its centre at `center` (where the plant has it: a map
+// error moves the plant's copy). An upright box: its yawed footprint's bounds; a tilted one (campaign revision): its
+// axis-aligned extent |R| size / 2 about the centre.
+TrueObstacle true_obstacle(const mobile_manipulator_navigation::Box & box, const Eigen::Vector3d & center, int geom);
 
 // A scenario mover (Task 9): its name, full size and geom in the plant's model (-1: unknown to the labels).
 struct TrueMover

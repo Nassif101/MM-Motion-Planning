@@ -378,6 +378,27 @@ TEST(Session, TheAuditFindsThePalletAndNoPhantom)
   EXPECT_FALSE(g.summary().contains("perception_audit"));
 }
 
+// Campaign revision Task 3 (design 5.1): the map subtraction knows a tilted known box as it stands, so the perception
+// builds nothing on it; the tilted crate the map does not have is perceived and audited against its true extent.
+TEST(Session, ATiltedKnownBoxLeavesNoPerceivedBoxes)
+{
+  mmc::Session s(perceived());
+  // standing 3 m before the rolled beam (x 0 +- 0.1 m, y -7 to -4, z 1.28 to 1.92 m), the crate 2.2 m to the left
+  s.reset("tilt_fixture_nav", "", mmp::Pose2{-3.0, -6.3, 0.0}, 1);
+  size_t at_the_beam = 0, elsewhere = 0;
+  for (int k = 0; k < 300 && s.step_cycle(); ++k) {
+    for (const auto & box : perceived_boxes(s)) {
+      const auto b = mmm::bounds_of(box);
+      (b.hi.x() > -0.5 && b.lo.x() < 0.5 && b.hi.z() > 0.9 ? at_the_beam : elsewhere) += 1;
+    }
+  }
+  EXPECT_EQ(at_the_beam, 0u);
+  EXPECT_GT(elsewhere, 0u);  // the crate
+  const auto audit = s.summary().at("perception_audit");
+  EXPECT_EQ(audit.at("phantom_boxes"), 0) << audit.dump();
+  EXPECT_FALSE(audit.at("first_return_s").at("tilted_crate").is_null()) << audit.dump();
+}
+
 TEST(RouteIndex, MovesForwardWithinTheWindowOnly)
 {
   // review M1. A dead end: 3 m east, then back west on a line 5 cm beside the way out (poses every 5 cm).

@@ -13,6 +13,7 @@ on the distributions over seeds (tune-with-ensembles). `table` prints the runs a
 import argparse
 import hashlib
 import json
+import math
 import shlex
 import statistics
 import subprocess
@@ -227,6 +228,19 @@ ROUTE_BAND_M = (0.02, 0.60)  # the route map's height band (routing_inputs.cpp r
 _scenarios = {}
 
 
+def box_z_range(obstacle):
+    """The lowest and highest point of a scenario obstacle (m). Upright: its bottom and top; tilted (roll or pitch set;
+    campaign revision): its centre -+ the box's vertical half extent, |R| size / 2 with R = Rz(yaw) Ry(pitch) Rx(roll)
+    (routing_inputs.cpp in_route_band, known_world.cpp half_extent)."""
+    bottom, height = obstacle.get("z", 0.0), obstacle["height"]
+    roll, pitch = obstacle.get("roll", 0.0), obstacle.get("pitch", 0.0)
+    if roll == 0.0 and pitch == 0.0:
+        return bottom, bottom + height
+    half = (abs(math.sin(pitch)) * obstacle["size_x"] + abs(math.cos(pitch) * math.sin(roll)) * obstacle["size_y"]
+            + abs(math.cos(pitch) * math.cos(roll)) * height) / 2
+    return bottom + height / 2 - half, bottom + height / 2 + half
+
+
 def route_additions(scenario, perception="given"):
     """The names of the scenario obstacles a lattice run's route map takes (perception plan Task 1; the session's rule,
     restated for the resume check): the obstacles reaching into the route band, all of them when given, the known ones
@@ -236,8 +250,8 @@ def route_additions(scenario, perception="given"):
         _scenarios["all"] = yaml.safe_load((ROOT / SCENARIOS).read_text())["scenarios"]
     names = []
     for obstacle in _scenarios["all"][scenario].get("obstacles") or []:
-        bottom = obstacle.get("z", 0.0)
-        if bottom + obstacle["height"] < ROUTE_BAND_M[0] or bottom > ROUTE_BAND_M[1]:
+        low, high = box_z_range(obstacle)
+        if high < ROUTE_BAND_M[0] or low > ROUTE_BAND_M[1]:
             continue
         if perception == "perceived" and obstacle.get("known", True) is False:
             continue

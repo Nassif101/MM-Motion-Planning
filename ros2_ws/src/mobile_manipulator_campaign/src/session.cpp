@@ -654,12 +654,8 @@ void Session::reset(const std::string & scenario, const std::string & bag, std::
       const bool moved = std::any_of(config_.map_error.begin(), config_.map_error.end(),
                                      [&](const MapErrorOffset & offset) { return offset.box == scene.boxes[i].name; });
       if (scene.box_known.at(i) && !moved) continue;
-      const auto & box = setup.boxes.at(i);  // the plant's copy
-      const double c = std::abs(std::cos(box.yaw)), sn = std::abs(std::sin(box.yaw));
-      const Eigen::Vector3d half(0.5 * (c * box.size.x() + sn * box.size.y()), 0.5 * (sn * box.size.x() + c * box.size.y()),
-                                 0.5 * box.size.z());
-      const int geom = plant->scenario_geom(box.name);
-      hidden.push_back({box.name, box.center - half, box.center + half, geom});
+      // the scenario's box where the plant's copy stands (a map error moves the copy's centre)
+      hidden.push_back(true_obstacle(scene.boxes[i], setup.boxes.at(i).center, plant->scenario_geom(scene.boxes[i].name)));
     }
     // Task 9: the movers, judged against the tracks
     std::vector<TrueMover> movers;
