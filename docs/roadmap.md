@@ -1084,6 +1084,15 @@ The goal is to identify causal improvements, not merely report an opaque “opti
 - **From the posture profile (2026-12-01):** the route planner with B5's base margin near doors (the lattice route
   itself is inside it at the R4 door in 10 of 15 runs); footprint prediction (Phase 3's future work); a clearance hinge
   target taken from a planned clearance instead of a fixed 0.25 m.
+- **From the campaign revision (user, 2026-12-10): a way back to the rolled plan inside a tilted passage.** F2's tilt
+  seeds are offered only before a passage begins. A robot that enters a tilted passage without the rolled plan, or
+  loses it there, holds under the obstacle without contact and does not recover. In the tilted cells (4 m of straight
+  run before the beam) this was 1 of 40 runs; in the showcase, leaving a dead-end bay with under a metre of straight
+  run after the turn, 2 of 9 exits. The showcase's tour turns the robot on the spot first (10 of 10); driving by
+  hand needs the same step. A fix offers the seeds inside the passage as well, up to the obstacle, with the room
+  measured over the whole passage; the first rule of that kind changed the existing cells' plans on the passage's
+  last half metre, so it needs Task 7's tests, review, reference logs and ensembles again
+  (`docs/experiments/campaign-revision/results.md`).
 
 # 3. Computational optimization strategy
 

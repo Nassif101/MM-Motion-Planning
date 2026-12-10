@@ -297,8 +297,8 @@ they were offered in two or three cycles. Where the rolled plan was not gained t
 it back inside the passage. This is the mechanism of `tilt_gap_nav`'s one failure (seed 17). With a stop that turns
 the robot on the spot first, the exit starts as the cell's crossing starts, at rest and facing the lane: 10 of 10
 exits rolled. Free drive in the player is still exposed: a goal sent from the bay's goal pose leaves as the first
-tour did. Raised at checkpoint 2, with the option of a way back to the rolled plan inside a passage (a planner
-change, so Task 7's tests, review and ensembles again).
+tour did. A way back to the rolled plan inside a passage is a planner change (Task 7's tests, review and ensembles
+again): future work (user, checkpoint 2, 2026-12-10; `docs/roadmap.md`, "Future work").
 
 **The live demo.** `plant_demo_server` ran the given condition and had no stop check: it dates from the viewer's
 phase, and the perception phase gave its options to `plant_campaign` alone. Live, the planners knew the pallet from
@@ -327,5 +327,5 @@ with wrist_1 at 0.43 rad and reached the goal at 86.7 s; the player's log holds 
 | The showcase's worker stood still between the yard rows, and the route skipped the low beam (first layout). | The worker crossed a yard row; the detour around the pallet came within its trigger distance early, and it then stood where it had walked to. | The worker crosses walkway W2 on the east spine, on a leg of its own. A test keeps every earlier leg out of the trigger's reach. |
 | The route passed the low beam at its end (second layout). | The pallet stood on the beam's row. The route around the pallet runs up to 1.5 m beside the row and stayed there to the beam. A stop between them (third layout) kept them apart in the tour alone (review of Tasks 8 and 9). | The pallet has a row of its own, 3 m or more from every other obstacle; the beam and the braces stand 3.7 m apart along their rows. Tests hold the distances. |
 | The tour showed no re-plan at the pallet (review of Tasks 8 and 9). | The pallet stood fourth in the tour. The lidar had confirmed its box 100 s before its leg, so the leg's first route already avoided it. | The pallet stands on the tour's first leg, 5 m ahead of the start, as in `v2_unknown_pallet_nav`. The route is re-planned at 2.3 s. |
-| 2 of 9 exits from a tilted cell's bay held under the beam (the tour over five seeds). | The bays are dead ends. Leaving from the cell's goal pose the robot faces the lane 0.3 m before the passage begins; tilt seeds are offered only before a passage. | The tour turns the robot on the spot in the bay first: 10 of 10 exits. Free drive stays exposed; the planner's part (no way back to the rolled plan inside a passage) is raised at checkpoint 2. |
+| 2 of 9 exits from a tilted cell's bay held under the beam (the tour over five seeds). | The bays are dead ends. Leaving from the cell's goal pose the robot faces the lane 0.3 m before the passage begins; tilt seeds are offered only before a passage. | The tour turns the robot on the spot in the bay first: 10 of 10 exits. Free drive stays exposed; the planner's part (no way back to the rolled plan inside a passage) is future work (user, checkpoint 2). |
 | The showcase is not named `v2_showcase`. | `v2_*` is the set B1 to B4's tools walk, and they refuse turned obstacles. | `showcase_nav`, with the tilted cells outside `v2_*`. A test refuses a turned or yawed obstacle in any `v2_*` scenario. |
