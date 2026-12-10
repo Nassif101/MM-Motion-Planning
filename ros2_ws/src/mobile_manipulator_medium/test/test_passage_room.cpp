@@ -73,3 +73,118 @@ TEST(PassageRoom, AnOffCentreGapIsFound)
   // the search over sideways offsets finds a gap 0.1 m off the route as if it were on it
   EXPECT_NEAR(room(gap(0.60, 0.10)).room_m, room(gap(0.60)).room_m, 0.01);
 }
+
+// Campaign revision Task 5 (the tilted cells' validity): the arm postures that keep the most room through a passage,
+// searched over a set of free joints.
+namespace
+{
+// A level beam across the route at x 0, its underside `underside` above the ground.
+std::vector<mmm::ObstacleBox> beam(double underside)
+{
+  return world_of({{"beam", Eigen::Vector3d(0.0, 0.0, underside + 0.1), Eigen::Vector3d(0.2, 3.0, 0.2), 0.0}}).at(0.0, 0.0);
+}
+
+mmd::PostureSearch search_of(std::vector<int> free)
+{
+  mmd::PostureSearch search;
+  search.free = std::move(free);
+  search.lower = limits().q_min;
+  search.upper = limits().q_max;
+  search.samples = 4000;
+  return search;
+}
+
+const mmm::CollisionModel & model()
+{
+  static const mmm::CollisionModel m(primitives(), mmm::CollisionConfig{});
+  return m;
+}
+}  // namespace
+
+TEST(BestPostures, WithoutFreeJointsTheStartPoseIsScored)
+{
+  // carry under a 1.19 m beam (E3's tightest step; the route starts at x -2, so the beam is at s 2): the one posture
+  // is carry, its room what passage_room gives with the base on the route
+  const auto found = mmd::best_postures(model(), beam(1.19), route(), 1.1, 2.9, pose("carry"), search_of({}));
+  ASSERT_EQ(found.size(), 1u);
+  EXPECT_EQ(found[0].q, pose("carry"));
+  mmd::PassageSearch on_route;
+  on_route.ds = 0.1, on_route.lateral_max_m = 0.0, on_route.yaw_max_rad = 0.0;
+  EXPECT_NEAR(found[0].room_m, mmd::passage_room(model(), beam(1.19), route(), 1.1, 2.9, pose("carry"), on_route).room_m, 1e-9);
+  EXPECT_LT(found[0].room_m, 0.0);
+  EXPECT_EQ(found[0].obstacle, "beam");
+}
+
+TEST(BestPostures, ALowBeamIsPassedByAPostureTheSearchFinds)
+{
+  // 1.0 m: every qualified pose but level_extension meets the beam; lift, elbow and wrist_2 free, the search finds a
+  // posture with more than the collision margin, off the base, the arm and the floor
+  const auto found = mmd::best_postures(model(), beam(1.0), route(), 1.1, 2.9, pose("carry"), search_of({1, 2, 4}));
+  ASSERT_FALSE(found.empty());
+  EXPECT_GT(found[0].room_m, 0.05);
+  for (size_t i = 1; i < found.size(); ++i) EXPECT_LE(found[i].room_m, found[i - 1].room_m);  // best first
+  const mmm::State x = state(0.0, 0.0, 0.0, found[0].q);
+  EXPECT_GE(model().panel_base_distance(x), 0.05);
+  EXPECT_GE(model().floor_distance(x), 0.05);
+  EXPECT_EQ(found[0].q(0), pose("carry")(0));  // the joints not searched keep the start pose's values
+  EXPECT_EQ(found[0].q(3), pose("carry")(3));
+  for (int j : {1, 2, 4}) {
+    EXPECT_GE(found[0].q(j), limits().q_min(j));
+    EXPECT_LE(found[0].q(j), limits().q_max(j));
+  }
+  // the same search twice gives the same postures (its own random sequence)
+  const auto again = mmd::best_postures(model(), beam(1.0), route(), 1.1, 2.9, pose("carry"), search_of({1, 2, 4}));
+  ASSERT_EQ(again.size(), found.size());
+  EXPECT_EQ(again[0].q, found[0].q);
+}
+
+TEST(BestPostures, APostureTheCallerRefusesIsLeftOut)
+{
+  auto search = search_of({1, 2, 4});
+  search.admissible = [](const mmm::State &) {return false;};
+  EXPECT_TRUE(mmd::best_postures(model(), beam(1.0), route(), 1.1, 2.9, pose("carry"), search).empty());
+  // a bound on the lift is kept: no posture found lowers the arm beyond it
+  search.admissible = [](const mmm::State & x) {return x(4) <= 1.0;};
+  for (const auto & p : mmd::best_postures(model(), beam(1.0), route(), 1.1, 2.9, pose("carry"), search)) EXPECT_LE(p.q(1), 1.0);
+}
+
+TEST(BestPostures, TheBaseMayKeepOneSidewaysOffsetThroughThePassage)
+{
+  // vertical_carry in a 0.60 m gap 0.15 m off the route: on the route it passes off its centre; with one sideways
+  // offset for the whole passage it has the centred gap's room (0.1475 m, ACentredGapLeavesHalfItsExcess)
+  auto search = search_of({});
+  search.samples = 2000;
+  const auto on_route = mmd::best_postures(model(), gap(0.60, 0.15), route(), 1.7, 2.3, pose("vertical_carry"), search);
+  ASSERT_EQ(on_route.size(), 1u);
+  EXPECT_EQ(on_route[0].lateral_m, 0.0);
+  search.lateral_max_m = 0.25;
+  const auto offset = mmd::best_postures(model(), gap(0.60, 0.15), route(), 1.7, 2.3, pose("vertical_carry"), search);
+  ASSERT_FALSE(offset.empty());
+  EXPECT_GT(offset[0].room_m, on_route[0].room_m + 0.03);
+  EXPECT_NEAR(offset[0].room_m, 0.1475, 0.01);
+  EXPECT_NE(offset[0].lateral_m, 0.0);
+  EXPECT_LE(std::abs(offset[0].lateral_m), 0.25);
+  EXPECT_EQ(offset[0].q, pose("vertical_carry"));
+  // the start posture itself is tried at sideways offsets every 0.05 m, before any random posture or step
+  search.samples = 0, search.refine_steps = 0;
+  const auto grid = mmd::best_postures(model(), gap(0.60, 0.15), route(), 1.7, 2.3, pose("vertical_carry"), search);
+  ASSERT_FALSE(grid.empty());
+  EXPECT_GT(grid[0].room_m, on_route[0].room_m + 0.02);
+  EXPECT_NE(grid[0].lateral_m, 0.0);
+}
+
+TEST(BestPostures, APostureWithThePanelInAnArmLinkIsLeftOut)
+{
+  // the arm reaching back and down with the panel flat below the wrist: the panel is inside the shoulder and the
+  // upper arm (0.057 m and 0.044 m deep in the plant's model). A model without self links scores it; with B5's self
+  // links (wholebody_mpc.yaml collision.self_links) the panel must keep self_room_m from them and it is left out
+  Joints inside;
+  inside << 0.01, -1.63, 0.55, 0.0, -2.09, 0.0;
+  EXPECT_EQ(mmd::best_postures(model(), beam(1.0), route(), 1.1, 2.9, inside, search_of({})).size(), 1u);
+  mmm::CollisionConfig with_self;
+  with_self.self_links = {"forearm_link", "shoulder_pan_link", "upper_arm_link", "wrist_1_link"};
+  const mmm::CollisionModel guarded(primitives(), with_self);
+  EXPECT_TRUE(mmd::best_postures(guarded, beam(1.0), route(), 1.1, 2.9, inside, search_of({})).empty());
+  // carry keeps 0.14 m from every one of them
+  EXPECT_EQ(mmd::best_postures(guarded, beam(1.19), route(), 1.1, 2.9, pose("carry"), search_of({})).size(), 1u);
+}

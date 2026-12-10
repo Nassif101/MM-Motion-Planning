@@ -27,6 +27,14 @@
 // own `route`, else start to goal) through the span of its obstacles' projections +- 0.6 m (the panel's reach), sideways
 // +- 0.25 m and heading +- 0.3 rad searched (sideways refined to 1 mm); whether the room keeps 0.05 m (B5's margin)
 // and 0.05 + --extra (default 0.02, slice 2's start); the binding pair and offsets at the narrowest point.
+//   medium_bench postures --scenario NAME --around OBSTACLE --out FILE.json [--joints 6 | --config FILE] [--samples N]
+//                       [--start a,b,c,d,e,f] (campaign revision Task 5): the arm postures with the most room through the passage at one obstacle (its place on
+// the scenario's route +- 1.6 m, the arm's reach with the panel), searched over the arm mask's joints (the others at the scenario's arm pose), the
+// base along the route at one sideways offset within 0.25 m (mmd::best_postures; --start a,b,c,d,e,f: the first posture
+// in place of the scenario's arm pose). A posture counts when the planner's own problem takes it standing still in
+// an empty world (its torque rows and its base and floor rows) and the panel keeps B5's margin from B5's self links.
+// Per posture: the joints, the room and its binding pair; for the best three the room with the sideways and heading
+// search of `geometry` as well.
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -80,6 +88,9 @@ struct Options
   double fixed_latency_s = -1, medium_stale_s = -1;
   int segments = -1, joints = -1, iteration_budget = 0;
   bool oracle = false;
+  std::string around;  // postures: the obstacle whose passage is searched
+  std::string start;   // postures: the first posture, six angles a,b,c,d,e,f (default: the scenario's arm pose)
+  int samples = 20000;
   bool warm_only = false;
   bool b5_only = false;
   bool trace = false;
@@ -119,9 +130,13 @@ Options parse(int argc, char ** argv)
     else if (a == "--spacing-s") o.spacing_s = std::stod(next());
     else if (a == "--spacing-m") o.spacing_m = std::stod(next());
     else if (a == "--extra") o.extra = std::stod(next());
+    else if (a == "--around") o.around = next();
+    else if (a == "--start") o.start = next();
+    else if (a == "--samples") o.samples = std::stoi(next());
     else throw std::invalid_argument("unknown option " + a);
   }
-  if ((o.mode != "open" && o.mode != "synthetic" && o.mode != "qpgap" && o.mode != "closed" && o.mode != "geometry") ||
+  if ((o.mode != "open" && o.mode != "synthetic" && o.mode != "qpgap" && o.mode != "closed" && o.mode != "geometry" &&
+       o.mode != "postures") || (o.mode == "postures" && o.around.empty()) ||
       o.scenario.empty() ||
       o.out.empty() || ((o.mode == "open" || o.mode == "qpgap") && o.bag.empty()))
     throw std::invalid_argument("medium_bench open and qpgap need --bag, every mode --scenario and --out");
@@ -518,6 +533,73 @@ Json run_synthetic(const Options & o, Bench & bench)
   }
   return records;
 }
+Json run_postures(const Options & o, const Bench & bench)
+{
+  const Json & spec = *bench.scene().scenario;
+  std::vector<Eigen::Vector2d> points;
+  if (spec.contains("route"))
+    for (const auto & q : spec.at("route")) points.emplace_back(q.at(0).get<double>(), q.at(1).get<double>());
+  else
+    points = {Eigen::Vector2d(spec.at("start").at(0).get<double>(), spec.at("start").at(1).get<double>()),
+              Eigen::Vector2d(spec.at("goal").at(0).get<double>(), spec.at("goal").at(1).get<double>())};
+  const mmm::Route route(points);
+  double at = std::numeric_limits<double>::quiet_NaN();
+  for (const auto & obstacle : spec.value("obstacles", Json::array())) {
+    if (obstacle.at("name").get<std::string>() != o.around) continue;
+    at = route.project_range(Eigen::Vector2d(obstacle.at("x").get<double>(), obstacle.at("y").get<double>()), 0.0,
+                             route.length()).s;
+  }
+  if (!std::isfinite(at)) throw std::runtime_error("postures: the scenario has no obstacle " + o.around);
+  // a free posture may hold the panel as far before or behind the base as the arm reaches (1.6 m with the panel's
+  // half diagonal), so the base drives that far up to the obstacle and beyond it
+  const double s0 = std::max(0.0, at - 1.6), s1 = std::min(route.length(), at + 1.6);
+  // B5's collision settings: its panel-against-arm-link rows are what keeps a planned posture executable (F2's own
+  // problem has the panel against the base and the floor only)
+  const mmm::CollisionModel model(
+    bench.primitives(), mmm::load_mpc_config(share("mobile_manipulator_mpc") + "/config/wholebody_mpc.yaml").collision);
+  const auto obstacles = bench.world().at(0.0, 0.0);
+  const mmd::MediumPlanner planner = bench.planner();
+  const auto & problem = planner.problem();
+  const mmm::World empty;
+  mmd::PostureSearch search;
+  search.free = mmd::joint_indices(bench.config().arm_joints);
+  search.lower = bench.limits().q_min;
+  search.upper = bench.limits().q_max;
+  search.samples = o.samples;
+  search.lateral_max_m = 0.25;  // as geometry's sideways search
+  search.finalists = 16;
+  search.refine_steps = 800;
+  search.admissible = [&](const mmm::State & x) {
+    const mmd::Trajectory still = problem.from_parameters(
+      x, Eigen::Matrix<double, 9, 1>::Zero(), Eigen::MatrixXd::Zero(problem.coordinates(), problem.basis().free_parameters()));
+    const mmd::Violations v = problem.violations(still, empty, 0.0);
+    return v.collision_m <= 1e-6 && v.torque <= 1e-6;
+  };
+  mmd::Joints q0 = bench.poses().at(spec.value("arm_pose", std::string("carry")));
+  if (!o.start.empty()) {  // --start a,b,c,d,e,f: the search's first posture (and the joints not searched)
+    std::stringstream in(o.start);
+    std::string item;
+    for (int j = 0; j < 6; ++j) {
+      if (!std::getline(in, item, ',')) throw std::invalid_argument("--start takes six joint angles a,b,c,d,e,f");
+      q0(j) = std::stod(item);
+    }
+  }
+  Json records = Json::array();
+  for (const auto & p : mmd::best_postures(model, obstacles, route, s0, s1, q0, search)) {
+    Json r = {{"q", std::vector<double>(p.q.data(), p.q.data() + 6)}, {"room_m", p.room_m}, {"at_s", p.at_s},
+              {"link", p.link}, {"obstacle", p.obstacle}, {"lateral_m", p.lateral_m}, {"span", {s0, s1}},
+              {"free", search.free}};
+    if (records.size() < 3) {
+      const mmd::PassageRoom full = mmd::passage_room(model, obstacles, route, s0, s1, p.q);
+      r["passage_room_m"] = full.room_m;
+      r["passage_pair"] = {full.link, full.obstacle};
+      r["keeps_b5_margin"] = full.room_m >= 0.05;
+    }
+    records.push_back(r);
+  }
+  return records;
+}
+
 Json run_geometry(const Bench & bench, double extra)
 {
   const Json & spec = *bench.scene().scenario;
@@ -567,6 +649,7 @@ int main(int argc, char ** argv)
                      : o.mode == "qpgap"  ? run_qpgap(o, bench)
                      : o.mode == "closed" ? run_closed(o, bench)
                      : o.mode == "geometry" ? run_geometry(bench, o.extra)
+                     : o.mode == "postures" ? run_postures(o, bench)
                                           : run_synthetic(o, bench);
     std::ofstream(o.out) << out.dump(1) << "\n";
     std::cout << out["records"].size() << " records -> " << o.out << "\n";
