@@ -12,7 +12,8 @@
 
 namespace mobile_manipulator_mpc
 {
-// Box in the map frame: centre pose (yaw only for known boxes) and full size along its axes.
+// Box in the map frame: centre pose and full size along its axes. A known box is upright with a yaw or, since the
+// campaign revision, tilted by roll and pitch too (mobile_manipulator_navigation::rotation).
 struct ObstacleBox
 {
   std::string name;

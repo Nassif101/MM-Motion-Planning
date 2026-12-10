@@ -541,3 +541,18 @@ scenarios:
     obstacles:
       - {name: brace_left, x: -2.21, y: -6.5, size_x: 1.0, size_y: 0.4, height: 1.45, z: 0.75}
       - {name: brace_right, x: -0.79, y: -6.5, size_x: 1.0, size_y: 0.4, height: 1.45, z: 0.75}
+  # Campaign revision (design 5.1, plan Tasks 2-4): the tests' fixture for turned obstacles, not a campaign cell. Across
+  # the open delivery yard: a rolled beam over the route (underside 1.28 m at its low end), a rolled and pitched crate
+  # beside the route that the map does not have, and a pallet with yaw alone.
+  tilt_fixture_nav:
+    description: Test fixture for turned obstacles (campaign revision) - across the open delivery yard under a rolled beam, past a tilted crate the map does not have and a yawed pallet. Not a campaign cell.
+    arm_pose: carry
+    footprint_profile: carry
+    start: [-5.0, -5.5, 0.0]
+    goal: [4.0, -5.5, 0.0]
+    task: navigate_to_pose
+    timeout_s: 120
+    obstacles:
+      - {name: tilted_beam, x: 0.0, y: -5.5, size_x: 0.2, size_y: 3.0, height: 0.2, z: 1.5, roll: 0.15}
+      - {name: tilted_crate, x: -2.0, y: -4.3, size_x: 0.6, size_y: 0.6, height: 0.6, z: 0.3, roll: 0.2, pitch: 0.3, known: false}
+      - {name: yawed_pallet, x: 1.5, y: -7.6, size_x: 1.2, size_y: 0.8, height: 0.15, yaw: 0.6}

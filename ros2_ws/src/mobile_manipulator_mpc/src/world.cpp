@@ -34,7 +34,7 @@ void World::set_static(const std::vector<mobile_manipulator_navigation::Box> & b
   for (const auto & box : boxes) {
     Eigen::Isometry3d pose = Eigen::Isometry3d::Identity();
     pose.translation() = box.center;
-    pose.linear() = Eigen::AngleAxisd(box.yaw, Eigen::Vector3d::UnitZ()).toRotationMatrix();
+    pose.linear() = mobile_manipulator_navigation::rotation(box);  // upright: the yaw's matrix, as before
     static_.push_back({box.name, pose, box.size});
     static_bounds_.push_back(bounds_of(static_.back()));
   }

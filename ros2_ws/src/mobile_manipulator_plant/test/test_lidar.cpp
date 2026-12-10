@@ -58,6 +58,27 @@ struct Model
   }
 };
 
+// Campaign revision Task 2: the fixture plus two tilted boxes (roll, pitch beside yaw; R = Rz(yaw) Ry(pitch) Rx(roll)):
+// a beam over the robot's front, turned about all three axes, and a beam pitched alone off to the side.
+const Eigen::Vector3d kBeamCentre(-3.8, -5.5, 1.3), kBeamSize(0.2, 2.0, 0.2);
+constexpr double kBeamYaw = 0.4, kBeamRoll = 0.25, kBeamPitch = 0.3;
+const Eigen::Vector3d kPitchedCentre(-6.5, -7.5, 1.0), kPitchedSize(2.0, 0.2, 0.2);
+
+mmp::ScenarioSetup tilted_fixture()
+{
+  mmp::ScenarioSetup s = fixture();
+  s.name = "tilted_fixture";
+  s.boxes.push_back({"beam", kBeamCentre, kBeamSize, kBeamYaw, kBeamRoll, kBeamPitch});
+  s.boxes.push_back({"pitched", kPitchedCentre, kPitchedSize, 0.0, 0.0, 0.3});
+  return s;
+}
+
+Eigen::Matrix3d rpy(double roll, double pitch, double yaw)
+{
+  return (Eigen::AngleAxisd(yaw, Eigen::Vector3d::UnitZ()) * Eigen::AngleAxisd(pitch, Eigen::Vector3d::UnitY()) *
+          Eigen::AngleAxisd(roll, Eigen::Vector3d::UnitX())).toRotationMatrix();
+}
+
 mmp::LidarParams params(double sigma = 0.0, bool bvh = true)
 {
   mmp::LidarParams l = profile().lidar;
@@ -540,3 +561,87 @@ TEST(Lidar, BatchPosesPutReturnsOnTheSurfaceTheyHitWhileTheBaseTurns)
   EXPECT_GT(checked, 100);
   EXPECT_GT(displaced, checked / 4);  // the scan's last pose misplaces many earlier returns
 }
+
+// Campaign revision Task 2 (design 5.1): a scenario box with roll or pitch is a tilted geom; an upright one keeps the
+// quaternion it had.
+TEST(ScenarioBoxGeom, ATiltedScenarioBoxIsATiltedGeom)
+{
+  const auto p = profile();
+  const Model model(p, p.poses.at("carry"), -5.0, -5.5, 0.0, tilted_fixture());
+  const int g = mj_name2id(model.m, mjOBJ_GEOM, "scenario/beam");
+  ASSERT_GE(g, 0);
+  const Eigen::Matrix3d expected = rpy(kBeamRoll, kBeamPitch, kBeamYaw);
+  const Eigen::Quaterniond q(expected);
+  const mjtNum * quat = model.m->geom_quat + 4 * g;
+  EXPECT_NEAR(std::abs(quat[0] * q.w() + quat[1] * q.x() + quat[2] * q.y() + quat[3] * q.z()), 1.0, 1e-12);
+  const Eigen::Matrix3d R = Eigen::Map<const Eigen::Matrix<double, 3, 3, Eigen::RowMajor>>(model.d->geom_xmat + 9 * g);
+  EXPECT_LT((R - expected).norm(), 1e-12);
+  for (int i = 0; i < 3; ++i) {
+    EXPECT_DOUBLE_EQ(model.m->geom_pos[3 * g + i], kBeamCentre(i));
+    EXPECT_DOUBLE_EQ(model.m->geom_size[3 * g + i], kBeamSize(i) / 2.0);
+  }
+}
+
+TEST(ScenarioBoxGeom, AnUprightScenarioBoxKeepsItsQuaternion)
+{
+  const auto p = profile();
+  const Model model(p, p.poses.at("carry"), -5.0, -5.5, 0.0, tilted_fixture());
+  const int g = mj_name2id(model.m, mjOBJ_GEOM, "scenario/wall");  // yaw 0.3
+  ASSERT_GE(g, 0);
+  const mjtNum * quat = model.m->geom_quat + 4 * g;
+  // what set_box wrote before roll and pitch existed, through MuJoCo's compiler (which normalizes it)
+  const double w = std::cos(0.3 / 2.0), z = std::sin(0.3 / 2.0), norm = std::sqrt(w * w + z * z);
+  EXPECT_NEAR(quat[0], w / norm, 1e-15);
+  EXPECT_EQ(quat[1], 0.0);
+  EXPECT_EQ(quat[2], 0.0);
+  EXPECT_NEAR(quat[3], z / norm, 1e-15);
+}
+
+// A vertical ray down onto the pitched beam, 0.5 m toward its low (+x) end, meets its tilted top face.
+TEST(Lidar, ARayMeetsATiltedBoxOnItsTiltedFace)
+{
+  const auto p = profile();
+  const Model model(p, p.poses.at("carry"), -5.0, -5.5, 0.0, tilted_fixture());
+  const mjtNum from[3] = {kPitchedCentre.x() + 0.5, kPitchedCentre.y(), 3.0}, down[3] = {0.0, 0.0, -1.0};
+  int geom = -1;
+  const double range = mj_ray(model.m, model.d, from, down, nullptr, 1, -1, &geom, nullptr);
+  EXPECT_EQ(geom, mj_name2id(model.m, mjOBJ_GEOM, "scenario/pitched"));
+  EXPECT_NEAR(3.0 - range, 1.0 - 0.5 * std::tan(0.3) + 0.1 / std::cos(0.3), 1e-6);
+}
+
+// The scan's points on the tilted beam lie on the exact tilted box, by MuJoCo's rays and by the static tree.
+class TiltedBox : public ::testing::TestWithParam<bool>
+{
+};
+
+TEST_P(TiltedBox, ScanPointsLieOnTheTiltedBox)
+{
+  const auto p = profile();
+  const Model model(p, p.poses.at("carry"), -5.0, -5.5, 0.0, tilted_fixture());
+  mmp::Lidar lidar(params(0.0, GetParam()), pattern(), mmp::ScanMode::Instant);
+  lidar.attach(model.m, model.d, 1);
+  const mmp::PlantScan scan = one_scan(lidar, model);
+  const int site = mj_name2id(model.m, mjOBJ_SITE, "livox_frame");
+  const Eigen::Vector3d origin = Eigen::Map<const Eigen::Vector3d>(model.d->site_xpos + 3 * site);
+  const Eigen::Matrix3d R = Eigen::Map<const Eigen::Matrix<double, 3, 3, Eigen::RowMajor>>(model.d->site_xmat + 9 * site);
+  const int beam = mj_name2id(model.m, mjOBJ_GEOM, "scenario/beam");
+  const Eigen::Matrix3d tilt = rpy(kBeamRoll, kBeamPitch, kBeamYaw);
+  int on_beam = 0, missed = 0;
+  for (size_t i = 0; i < scan.points.size(); ++i) {
+    const Eigen::Vector3d dir = R * pattern().directions[scan.ray[i]];
+    const double exact = ray_box(origin, dir, kBeamCentre, tilt, kBeamSize / 2.0);
+    const double range = scan.points[i].cast<double>().norm();
+    if (scan.geom[i] != beam) {
+      // nothing the scan saw lies behind the exact tilted beam
+      missed += std::isfinite(exact) && exact < range - 1e-6;
+      continue;
+    }
+    ++on_beam;
+    EXPECT_NEAR(range, exact, 1e-6 + 2.0 * std::numeric_limits<float>::epsilon() * exact) << scan.ray[i];
+  }
+  EXPECT_GT(on_beam, 50);
+  EXPECT_EQ(missed, 0);
+}
+
+INSTANTIATE_TEST_SUITE_P(Lidar, TiltedBox, ::testing::Values(false, true),
+                         [](const auto & info) { return info.param ? std::string("Bvh") : std::string("MujocoRays"); });

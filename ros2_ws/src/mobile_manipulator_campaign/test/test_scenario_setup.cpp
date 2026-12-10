@@ -3,6 +3,7 @@
 #include <gtest/gtest.h>
 
 #include <ament_index_cpp/get_package_share_directory.hpp>
+#include <Eigen/Geometry>
 
 #include "mobile_manipulator_campaign/scenario_setup.hpp"
 #include "mobile_manipulator_mpc/scene.hpp"
@@ -127,4 +128,36 @@ TEST(ScenarioFixtures, DwellReachesThePlant)
   const auto stays = setup("v2_worker_hallway_stays_nav");
   ASSERT_EQ(stays.movers.size(), 1u);
   EXPECT_EQ(stays.movers.front().dwell_s, 0.0);
+}
+
+// Campaign revision Task 2 (design 5.1): a box's roll and pitch reach the plant with its yaw, for a known box and for
+// one the map does not have (the plant always has every box).
+TEST(ScenarioSetup, CopiesRollAndPitch)
+{
+  mobile_manipulator_mpc::Scene scene;
+  scene.site = "construction_site_v2";
+  scene.boxes = {{"beam", {0, 0, 1}, {2, 0.2, 0.2}, 0.4, 0.2, 0.3}, {"post", {1, 2, 1}, {0.2, 0.2, 2}, 0.5}};
+  scene.box_known = {false, true};
+  const auto setup = mmc::scenario_setup(scene, "tilted");
+  ASSERT_EQ(setup.boxes.size(), 2u);
+  EXPECT_EQ(setup.boxes[0].yaw, 0.4);
+  EXPECT_EQ(setup.boxes[0].roll, 0.2);
+  EXPECT_EQ(setup.boxes[0].pitch, 0.3);
+  EXPECT_EQ(setup.boxes[1].yaw, 0.5);
+  EXPECT_EQ(setup.boxes[1].roll, 0.0);
+  EXPECT_EQ(setup.boxes[1].pitch, 0.0);
+}
+
+TEST(ScenarioFixtures, TheTiltFixturesBoxesAreTurnedGeoms)
+{
+  const Compiled c("tilt_fixture_nav");
+  const auto quat_is = [&](const std::string & name, const Eigen::Quaterniond & q) {
+    const mjtNum * g = c.m->geom_quat + 4 * c.geom(name);
+    EXPECT_NEAR(std::abs(g[0] * q.w() + g[1] * q.x() + g[2] * q.y() + g[3] * q.z()), 1.0, 1e-12) << name;
+  };
+  const Eigen::Vector3d x = Eigen::Vector3d::UnitX(), y = Eigen::Vector3d::UnitY(), z = Eigen::Vector3d::UnitZ();
+  quat_is("scenario/tilted_beam", Eigen::Quaterniond(Eigen::AngleAxisd(0.15, x)));
+  quat_is("scenario/tilted_crate", Eigen::Quaterniond(Eigen::AngleAxisd(0.3, y) * Eigen::AngleAxisd(0.2, x)));
+  quat_is("scenario/yawed_pallet", Eigen::Quaterniond(Eigen::AngleAxisd(0.6, z)));
+  EXPECT_NEAR(c.m->geom_pos[3 * c.geom("scenario/tilted_beam") + 2], 1.6, 1e-12);  // it turns about its centre
 }

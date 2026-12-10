@@ -11,7 +11,7 @@ mobile_manipulator_plant::ScenarioSetup scenario_setup(const mobile_manipulator_
     throw std::invalid_argument("scenario_setup: " + name + " is on site " + scene.site + ", the plant models construction_site_v2");
   mobile_manipulator_plant::ScenarioSetup s;
   s.name = name;
-  for (const auto & box : scene.boxes) s.boxes.push_back({box.name, box.center, box.size, box.yaw});
+  for (const auto & box : scene.boxes) s.boxes.push_back({box.name, box.center, box.size, box.yaw, box.roll, box.pitch});
   if (!scene.scenario) return s;
   for (const auto & m : scene.scenario->value("movers", mobile_manipulator_navigation::Json::array())) {
     mobile_manipulator_plant::MoverSpec spec;

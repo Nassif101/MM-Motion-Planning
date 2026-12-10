@@ -388,3 +388,19 @@ TEST(World, ExtraMoversOnlyInTheCopy)
   ASSERT_NE(extra, states.end());
   EXPECT_EQ(extra->kind, MoverState::Kind::Box);
 }
+
+// Campaign revision Task 2 (design 5.1): a known box may be tilted; the world keeps its whole rotation.
+TEST(World, ATiltedStaticBoxKeepsItsRotation)
+{
+  const mmn::Box beam{"beam", Vector3d(0, 0, 1), Vector3d(2, 0.2, 0.2), 0.0, 0.0, 0.3};
+  World world;
+  world.set_static({beam, mmn::Box{"post", Vector3d(1.0, 2.0, 1.2), Vector3d(0.4, 0.4, 2.4), 0.5}});
+  ASSERT_EQ(world.statics().size(), 2u);
+  EXPECT_EQ(world.statics()[0].pose.linear(), mmn::rotation(beam));
+  const Bounds & bounds = world.static_bounds()[0];
+  EXPECT_LT((bounds.lo - (beam.center - mmn::half_extent(beam))).norm(), 1e-12);
+  EXPECT_LT((bounds.hi - (beam.center + mmn::half_extent(beam))).norm(), 1e-12);
+  EXPECT_NEAR(bounds.lo.z(), 1.0 - 0.39105, 1e-5);
+  // an upright box beside it: its rotation bit for bit as before
+  EXPECT_EQ(world.statics()[1].pose.linear(), Eigen::AngleAxisd(0.5, Vector3d::UnitZ()).toRotationMatrix());
+}

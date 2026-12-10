@@ -66,12 +66,14 @@ struct PlantState
   Eigen::Isometry3d panel = Eigen::Isometry3d::Identity();  // the panel box's centre pose in the map frame
 };
 
-// A box of the known world: full size, centre in the map frame, yaw about the vertical.
+// A box of the world: full size, centre in the map frame, yaw about the vertical and, for a tilted box (campaign
+// revision), roll and pitch: fixed-axis angles, R = Rz(yaw) Ry(pitch) Rx(roll), as mobile_manipulator_navigation::Box.
 struct SceneBox
 {
   std::string name;
   Eigen::Vector3d center = Eigen::Vector3d::Zero(), size = Eigen::Vector3d::Zero();
   double yaw = 0.0;
+  double roll = 0.0, pitch = 0.0;
 };
 
 // A scenario mover (ScenarioMoverMotion.cs): a box walking start -> end on the ground.

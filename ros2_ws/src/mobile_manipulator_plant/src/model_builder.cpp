@@ -1,10 +1,13 @@
 #include "mobile_manipulator_plant/model_builder.hpp"
 
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <vector>
 #include <memory>
 #include <stdexcept>
+
+#include <Eigen/Geometry>
 
 namespace mobile_manipulator_plant
 {
@@ -50,27 +53,37 @@ SpecPtr parse(const std::string & path)
   return SpecPtr(s);
 }
 
-void set_box(mjsGeom * g, const Eigen::Vector3d & center, const Eigen::Vector3d & size, double yaw)
+// The quaternion (w, x, y, z) of a box's axes. Upright (roll = pitch = 0): the yaw's, written as before roll and
+// pitch existed; tilted: Rz(yaw) Ry(pitch) Rx(roll).
+std::array<double, 4> box_quat(double yaw, double roll, double pitch)
+{
+  if (roll == 0.0 && pitch == 0.0) return {std::cos(yaw / 2.0), 0.0, 0.0, std::sin(yaw / 2.0)};
+  const Eigen::Quaterniond q = Eigen::AngleAxisd(yaw, Eigen::Vector3d::UnitZ()) * Eigen::AngleAxisd(pitch, Eigen::Vector3d::UnitY()) *
+    Eigen::AngleAxisd(roll, Eigen::Vector3d::UnitX());
+  return {q.w(), q.x(), q.y(), q.z()};
+}
+
+void set_box(mjsGeom * g, const Eigen::Vector3d & center, const Eigen::Vector3d & size, double yaw, double roll = 0.0,
+             double pitch = 0.0)
 {
   g->type = mjGEOM_BOX;
   for (int i = 0; i < 3; ++i) {
     g->pos[i] = center(i);
     g->size[i] = size(i) / 2.0;
   }
-  g->quat[0] = std::cos(yaw / 2.0);
-  g->quat[1] = 0.0;
-  g->quat[2] = 0.0;
-  g->quat[3] = std::sin(yaw / 2.0);
+  const auto quat = box_quat(yaw, roll, pitch);
+  for (int i = 0; i < 4; ++i) g->quat[i] = quat[i];
   g->contype = 1;
   g->conaffinity = 2;
 }
 
-// The site geom `name` equals the box (centre, half size, yaw quaternion up to sign) within 1e-6.
+// The site geom `name` equals the box (centre, half size, quaternion up to sign) within 1e-6.
 bool same_box(const mjsGeom * g, const SceneBox & box)
 {
   for (int i = 0; i < 3; ++i)
     if (std::abs(g->pos[i] - box.center(i)) > 1e-6 || std::abs(g->size[i] - box.size(i) / 2.0) > 1e-6) return false;
-  const double dot = g->quat[0] * std::cos(box.yaw / 2.0) + g->quat[3] * std::sin(box.yaw / 2.0);
+  const auto quat = box_quat(box.yaw, box.roll, box.pitch);
+  const double dot = g->quat[0] * quat[0] + g->quat[1] * quat[1] + g->quat[2] * quat[2] + g->quat[3] * quat[3];
   const double norm = std::sqrt(g->quat[0] * g->quat[0] + g->quat[1] * g->quat[1] + g->quat[2] * g->quat[2] + g->quat[3] * g->quat[3]);
   return std::abs(std::abs(dot) / norm - 1.0) < 1e-9;
 }
@@ -153,7 +166,7 @@ mjModel * build_model(const RobotProfile & profile, const std::string & site_mjc
     }
     mjsGeom * g = mjs_addGeom(world, nullptr);
     mjs_setName(g->element, ("scenario/" + box.name).c_str());
-    set_box(g, box.center, box.size, box.yaw);
+    set_box(g, box.center, box.size, box.yaw, box.roll, box.pitch);
     g->group = 3;
     g->rgba[0] = 0.75f, g->rgba[1] = 0.55f, g->rgba[2] = 0.3f, g->rgba[3] = 1.0f;
   }

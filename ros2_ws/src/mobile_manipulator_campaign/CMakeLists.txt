@@ -65,7 +65,7 @@ if(BUILD_TESTING)
   target_link_libraries(test_profile_consistency mobile_manipulator_plant::plant mobile_manipulator_medium::medium
                         ament_index_cpp::ament_index_cpp)
   ament_add_gtest(test_distance_agreement test/test_distance_agreement.cpp TIMEOUT 600)
-  target_link_libraries(test_distance_agreement mobile_manipulator_plant::plant mobile_manipulator_mpc::mpc
+  target_link_libraries(test_distance_agreement campaign mobile_manipulator_plant::plant mobile_manipulator_mpc::mpc
                         ament_index_cpp::ament_index_cpp)
   ament_add_gtest(test_arm_command_path test/test_arm_command_path.cpp)
   target_link_libraries(test_arm_command_path campaign_cases ament_index_cpp::ament_index_cpp)

@@ -7,16 +7,19 @@
 #include <ament_index_cpp/get_package_share_directory.hpp>
 #include <cmath>
 #include <fstream>
+#include <iostream>
 #include <map>
 #include <random>
 #include <sstream>
 
+#include "mobile_manipulator_campaign/scenario_setup.hpp"
 #include "mobile_manipulator_geometry/footprint_projection.hpp"
 #include "mobile_manipulator_geometry/robot_model.hpp"
 #include "mobile_manipulator_mpc/collision.hpp"
 #include "mobile_manipulator_mpc/model.hpp"
 #include "mobile_manipulator_mpc/scene.hpp"
 #include "mobile_manipulator_mpc/world.hpp"
+#include "mobile_manipulator_plant/model_builder.hpp"
 #include "mobile_manipulator_plant/robot_profile.hpp"
 
 namespace mmp = mobile_manipulator_plant;
@@ -165,4 +168,79 @@ TEST(DistanceAgreement, MujocoMatchesCollisionModel)
   std::cout << "compared " << compared << " pairs (" << overall << " overall minima, " << penetrating
             << " touching), max |MuJoCo - FCL| = " << max_diff << " m\n";
   EXPECT_GT(compared, 1000);
+}
+
+// Campaign revision Task 2 (design 5.1): the same agreement on turned scenario boxes, between the plant's own model
+// (build_model from scenario_setup, as a run builds it) and the planner's world (World::set_static of the same
+// scene): the fixture's rolled beam, its rolled and pitched crate and its yawed pallet.
+TEST(DistanceAgreement, ATiltedScenarioBox)
+{
+  const auto p = mmp::load_profile(share("mobile_manipulator_plant") + "/robots/mobile_manipulator/profile.yaml", share);
+  const auto payload = mmg::payload_from_json(nlohmann::ordered_json::parse(read_file(p.payload_json_path)));
+  const mmm::CollisionModel b5(mmg::load_primitives(read_file(p.urdf_path), payload), mmm::CollisionConfig{});
+  const std::string scenario = "tilt_fixture_nav";
+  const mmm::Scene scene = mmm::load_scene(share("mobile_manipulator_navigation"), "", scenario, "");
+  mmm::World world;
+  world.set_static(scene.boxes);
+  mjModel * m = mmp::build_model(p, share("mobile_manipulator_plant") + "/models/site_v2.xml",
+                                 mobile_manipulator_campaign::scenario_setup(scene, scenario));
+  mjData * d = mj_makeData(m);
+  std::map<std::string, std::vector<int>> link_geoms;
+  std::vector<int> box_geoms;
+  for (int g = 0; g < m->ngeom; ++g) {
+    const char * raw = mj_id2name(m, mjOBJ_GEOM, g);
+    const std::string name = raw ? raw : "";
+    if (name.rfind("scenario/", 0) == 0) box_geoms.push_back(g);
+    else if (name.rfind("robot/", 0) == 0) link_geoms[mj_id2name(m, mjOBJ_BODY, m->geom_bodyid[g])].push_back(g);
+  }
+  ASSERT_EQ(box_geoms.size(), 3u);
+  const auto qpos = [&](const std::string & joint) -> mjtNum & { return d->qpos[m->jnt_qposadr[mj_name2id(m, mjOBJ_JOINT, joint.c_str())]]; };
+  const std::vector<std::string> poses{"carry", "vertical_carry", "home"};
+  std::mt19937 rng(7);
+  std::uniform_real_distribution<double> unit(0.0, 1.0), jitter(-1.0, 1.0);
+  std::map<std::string, int> compared;
+  double max_diff = 0.0;
+  int penetrating = 0;
+  for (int s = 0; s < 3000; ++s) {
+    // around the crate (x -2), the beam (x 0) and the pallet (x 1.5, 2.1 m south of the route)
+    mmm::State x;
+    x << -3.5 + 6.0 * unit(rng), -5.5 + (s % 4 == 0 ? -1.2 : 0.0) + 0.5 * jitter(rng), 0.4 * jitter(rng), p.poses.at(poses[s % poses.size()]);
+    for (int j = 0; j < 6; ++j) {
+      const int jid = mj_name2id(m, mjOBJ_JOINT, p.arm_joints[j].c_str());
+      x(3 + j) = std::clamp(x(3 + j) + 0.3 * jitter(rng), m->jnt_range[2 * jid], m->jnt_range[2 * jid + 1]);
+      qpos(p.arm_joints[j]) = x(3 + j);
+    }
+    qpos("base_x") = x(0);
+    qpos("base_y") = x(1);
+    qpos("base_yaw") = x(2);
+    mj_kinematics(m, d);
+    for (const auto & [link, geoms] : link_geoms) {
+      for (int box : box_geoms) {
+        double mj_dist = std::numeric_limits<double>::infinity();
+        for (int g : geoms) mj_dist = std::min(mj_dist, mj_geomDistance(m, d, g, box, kPrefilter, nullptr));
+        if (mj_dist >= kPrefilter) continue;
+        mmm::DistanceRow row;
+        row.link = mmm::link_index(link);
+        row.obstacle = mj_id2name(m, mjOBJ_GEOM, box) + 9;  // without "scenario/"
+        const double fcl = b5.pair_distance(x, row, world, 0.0);
+        if (std::min(mj_dist, fcl) >= kNear) continue;
+        if (mj_dist <= 0.0 || fcl <= 0.0) {
+          ++penetrating;
+          EXPECT_LE(std::max(mj_dist, fcl), kTolerance) << link << " / " << row.obstacle;
+          continue;
+        }
+        ++compared[row.obstacle];
+        max_diff = std::max(max_diff, std::abs(mj_dist - fcl));
+        EXPECT_LE(std::abs(mj_dist - fcl), kTolerance) << link << " / " << row.obstacle << " at sample " << s;
+      }
+    }
+  }
+  std::cout << "tilted fixture: beam " << compared["tilted_beam"] << ", crate " << compared["tilted_crate"] << ", pallet "
+            << compared["yawed_pallet"] << " near pairs, max |MuJoCo - FCL| " << max_diff << " m, " << penetrating
+            << " penetrating\n";
+  EXPECT_GT(compared["tilted_beam"], 100);
+  EXPECT_GT(compared["tilted_crate"], 100);
+  EXPECT_GT(compared["yawed_pallet"], 20);
+  mj_deleteData(d);
+  mj_deleteModel(m);
 }

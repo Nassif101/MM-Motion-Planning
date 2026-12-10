@@ -9,6 +9,7 @@
 #include <string>
 #include <vector>
 
+#include <Eigen/Geometry>
 #include <mujoco/mujoco.h>
 
 #include "mobile_manipulator_campaign/session.hpp"
@@ -229,3 +230,31 @@ TEST(Session, HelloRecordsTheCondition)
 
 // Task 0-1 review M3's TheStopCheckIsRefusedUntilItExists is replaced by the check's own tests (perception plan Task 7:
 // test_stop_check_session.cpp)
+
+// Campaign revision Task 2 (design 5.1, the plan's Review Focus 4): a tilted obstacle that a map error moves, and one
+// the map does not have. The plant keeps their tilt; the planners have the known one where the map puts it, with its
+// rotation, and are not told about the other.
+TEST(Session, ATiltedBoxKeepsItsTiltInThePlantUnderAMapErrorAndWhenUnknown)
+{
+  auto c = config(PerceptionCondition::Perceived);
+  c.map_error = {{"tilted_beam", 0.0, -0.03}};
+  mmc::Session s(c);
+  s.reset("tilt_fixture_nav", "", std::nullopt, 1);
+  const mjModel * m = s.plant().plant().model();
+  const auto quat_is = [&](const std::string & name, const Eigen::Quaterniond & q) {
+    const int g = mj_name2id(m, mjOBJ_GEOM, name.c_str());
+    ASSERT_GE(g, 0) << name;
+    const mjtNum * quat = m->geom_quat + 4 * g;
+    EXPECT_NEAR(std::abs(quat[0] * q.w() + quat[1] * q.x() + quat[2] * q.y() + quat[3] * q.z()), 1.0, 1e-12) << name;
+  };
+  const Eigen::Vector3d x = Eigen::Vector3d::UnitX(), y = Eigen::Vector3d::UnitY();
+  quat_is("scenario/tilted_beam", Eigen::Quaterniond(Eigen::AngleAxisd(0.15, x)));
+  quat_is("scenario/tilted_crate", Eigen::Quaterniond(Eigen::AngleAxisd(0.3, y) * Eigen::AngleAxisd(0.2, x)));
+  EXPECT_NEAR(plant_geom_y(s, "scenario/tilted_beam"), -5.53, 1e-12);
+  const auto & statics = s.world()->statics();
+  const auto beam = std::find_if(statics.begin(), statics.end(), [](const auto & box) { return box.name == "tilted_beam"; });
+  ASSERT_NE(beam, statics.end());
+  EXPECT_NEAR(beam->pose.translation().y(), -5.5, 1e-12);
+  EXPECT_LT((beam->pose.linear() - Eigen::AngleAxisd(0.15, x).toRotationMatrix()).norm(), 1e-12);
+  EXPECT_FALSE(world_has(s, "tilted_crate"));
+}
