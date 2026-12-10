@@ -228,7 +228,9 @@ def test_the_tilted_set_runs_f2_f2_4joint_and_b5():
             assert sorted(cell["methods"]) == ["b5", "f2", "f2_4joint"], cell["cell"]
         else:
             assert "f2_4joint" not in cell["methods"], cell["cell"]
-        assert {"b5", "f2"} <= set(cell["methods"]), cell["cell"]  # design 5.7: both on every cell, on the same route
+        # design 5.7: both on every cell they run, on the same route; they do not run the missions (below)
+        mission = scenarios()[cell["scenario"]]["task"] == "mission"
+        assert ({"b5", "f2"} <= set(cell["methods"])) == (not mission), cell["cell"]
 
 
 def test_the_nav2_baselines_run_by_the_cells_task():
@@ -277,16 +279,22 @@ def test_an_own_route_cell_has_a_route_in_the_scenario_file():
             assert "route" not in known[cell["scenario"]], cell["cell"]
 
 
-def test_a_mission_cell_says_what_f2_and_b5_drive():
-    # the whole-branch review's I1: the in-process runs never read a mission's steps. Without a goal script F2 and B5
-    # alone drive to the scenario's goal only (so since Phase 4B; campaign B's recorded routes were that drive), which
-    # is not the mission B3 and B4 run. The cell says so, or names the script of the mission's legs
+def test_f2_and_b5_alone_do_not_run_the_mission_cells():
+    # both whole-branch reviews, the user's ruling of 2026-12-11: the in-process runs never read a mission's steps, so
+    # F2 and B5 alone would drive to the scenario's goal only: their navigate cell's drive on two missions, 3 m without
+    # the loop on the third. A mission cell runs B3 and B4 alone; F2 and B5 alone are judged on the navigate cells
     known = scenarios()
-    for cell in final():
-        if known[cell["scenario"]]["task"] == "mission":
-            assert cell.get("goals") or cell.get("f2_b5_drive") == "final_goal", cell["cell"]
-        else:
-            assert "f2_b5_drive" not in cell, cell["cell"]
+    missions = [cell for cell in final() if known[cell["scenario"]]["task"] == "mission"]
+    assert sorted(cell["cell"] for cell in missions) == [
+        "v2_door_105_mission", "v2_scaffold_tunnel_mission", "v2_through_building_mission"]
+    for cell in missions:
+        assert sorted(cell["methods"]) == ["b3", "b4"], cell["cell"]
+    assert all("f2_b5_drive" not in cell for cell in final())
+    # the navigate twins that F2 and B5 alone run: the same start and goal
+    for twin in ("v2_door_105", "v2_scaffold_tunnel"):
+        nav, mission = known[twin + "_nav"], known[twin + "_mission"]
+        assert (nav["start"], nav["goal"]) == (mission["start"], mission["goal"]), twin
+        assert {"b5", "f2"} <= set(next(c for c in final() if c["cell"] == twin + "_nav")["methods"])
 
 
 def test_blocked_is_expected_only_of_a_method_that_can_report_it():

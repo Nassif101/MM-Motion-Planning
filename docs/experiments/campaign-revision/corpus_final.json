@@ -1,5 +1,5 @@
 {
- "description": "The final corpus (campaign revision, design 5.5; plan Task 12): every cell of scenarios_site_v2.yaml but the viewer's showcase and the test fixture, each in one set. Sets: core (campaign B's cells without movers, sixteen), low_passes, tightness (E3's sixteen), workers (eight: campaign B's three and 5C's five), unknown (the unknown pallet), tilted. methods: the methods that run on the cell (b1, b2: Nav2 with the arm fixed, on navigate cells; b3, b4: Nav2 with MoveIt's reconfiguration, on missions, whose script they need; none of b1 to b4 on the low passes, the tightness cells or the tilted cells; b5: B5 alone; f2; f2_4joint: F2 with medium_4joint.yaml, the tilted cells only). f2_b5_drive (the mission cells): final_goal: F2 and B5 alone do not read a mission's steps and drive to the scenario's goal only, as since Phase 4B and in campaign B; on v2_door_105_mission and v2_scaffold_tunnel_mission that is their navigate cell's drive, on v2_through_building_mission the 3 m to the goal without the loop through the building: not the mission B3 and B4 run. expected: per method the scenario's property, not a method's known fault on the plant: reached; no_plan (the carry footprint plans no route: docs/experiments/site-v2/plan-expectations.yaml); not_reached where the scenario rules the method out by construction (the 2D band takes the H1 ledger, which spans its lane, for a blocked lane; the tilted passages need the forearm's roll; where the worker stays in the only way no method can reach the goal, and B5 alone, without the worker policy, has no report for it and holds until its time is up); blocked (that cell for F2: the worker policy's report). How a method behaves around a worker where a way exists is a result, not an expectation: B5's deadlock at the late crossing, which that scenario's description names from site V1, is expected reached. The right-swing gate stands free in the yard: B1 and B2, wider than the gate, are expected to reach its goal around it (the plan-only check plans in carry), which no run on the plant has shown yet. movers_no_yield (the cut-in and the walk-in): the cell's condition is movers that do not yield (plant_campaign --movers-no-yield); the ROS bridge that B1 and B2 run on has yielding movers only, so their runs there are another condition than F2's and B5 alone's and do not stand beside them. routes: lattice (generated in the session) or own (synthetic: the scenario's route, or for a straight approach the line from its start to its goal); F2 and B5 alone take the same source in every cell (design 5.7); b1 to b4 plan their own route with their own footprint and map layers. Options a set was run with in its own phase (movers that do not yield on the cut-in and walk-in cells, the conditions given and perceived) belong to the final run's matrix. The perception phase's forty map-error variants of the gap cells are not cells here.",
+ "description": "The final corpus (campaign revision, design 5.5; plan Task 12): every cell of scenarios_site_v2.yaml but the viewer's showcase and the test fixture, each in one set. Sets: core (campaign B's cells without movers, sixteen), low_passes, tightness (E3's sixteen), workers (eight: campaign B's three and 5C's five), unknown (the unknown pallet), tilted. methods: the methods that run on the cell (b1, b2: Nav2 with the arm fixed, on navigate cells; b3, b4: Nav2 with MoveIt's reconfiguration, on missions, whose script they need; none of b1 to b4 on the low passes, the tightness cells or the tilted cells; b5: B5 alone; f2; f2_4joint: F2 with medium_4joint.yaml, the tilted cells only). F2 and B5 alone do not run the three mission cells (user, 2026-12-11): the in-process runs do not read a mission's steps and would drive to the scenario's goal only, which on v2_door_105_mission and v2_scaffold_tunnel_mission is their navigate cell's drive (the same start and goal: B3's and B4's missions there stand beside F2's and B5 alone's runs of v2_door_105_nav and v2_scaffold_tunnel_nav) and on v2_through_building_mission 3 m without the loop through the building (that cell is B3's and B4's alone). expected: per method the scenario's property, not a method's known fault on the plant: reached; no_plan (the carry footprint plans no route: docs/experiments/site-v2/plan-expectations.yaml); not_reached where the scenario rules the method out by construction (the 2D band takes the H1 ledger, which spans its lane, for a blocked lane; the tilted passages need the forearm's roll; where the worker stays in the only way no method can reach the goal, and B5 alone, without the worker policy, has no report for it and holds until its time is up); blocked (that cell for F2: the worker policy's report). How a method behaves around a worker where a way exists is a result, not an expectation: B5's deadlock at the late crossing, which that scenario's description names from site V1, is expected reached. The right-swing gate stands free in the yard: B1 and B2, wider than the gate, are expected to reach its goal around it (the plan-only check plans in carry), which no run on the plant has shown yet. movers_no_yield (the cut-in and the walk-in): the cell's condition is movers that do not yield (plant_campaign --movers-no-yield); the ROS bridge that B1 and B2 run on has yielding movers only, so their runs there are another condition than F2's and B5 alone's and do not stand beside them. routes: lattice (generated in the session) or own (synthetic: the scenario's route, or for a straight approach the line from its start to its goal); F2 and B5 alone take the same source in every cell (design 5.7); b1 to b4 plan their own route with their own footprint and map layers. Options a set was run with in its own phase (movers that do not yield on the cut-in and walk-in cells, the conditions given and perceived) belong to the final run's matrix. The perception phase's forty map-error variants of the gap cells are not cells here.",
  "cells": [
   {
    "cell": "v2_open_yard_nav",
@@ -61,18 +61,13 @@
    "set": "core",
    "methods": [
     "b3",
-    "b4",
-    "b5",
-    "f2"
+    "b4"
    ],
    "expected": {
     "b3": "reached",
-    "b4": "reached",
-    "b5": "reached",
-    "f2": "reached"
+    "b4": "reached"
    },
-   "routes": "lattice",
-   "f2_b5_drive": "final_goal"
+   "routes": "lattice"
   },
   {
    "cell": "v2_through_building_mission",
@@ -80,18 +75,13 @@
    "set": "core",
    "methods": [
     "b3",
-    "b4",
-    "b5",
-    "f2"
+    "b4"
    ],
    "expected": {
     "b3": "reached",
-    "b4": "reached",
-    "b5": "reached",
-    "f2": "reached"
+    "b4": "reached"
    },
-   "routes": "lattice",
-   "f2_b5_drive": "final_goal"
+   "routes": "lattice"
   },
   {
    "cell": "v2_room_r1_nav",
@@ -189,18 +179,13 @@
    "set": "core",
    "methods": [
     "b3",
-    "b4",
-    "b5",
-    "f2"
+    "b4"
    ],
    "expected": {
     "b3": "not_reached",
-    "b4": "not_reached",
-    "b5": "reached",
-    "f2": "reached"
+    "b4": "not_reached"
    },
-   "routes": "lattice",
-   "f2_b5_drive": "final_goal"
+   "routes": "lattice"
   },
   {
    "cell": "v2_chicane_nav",
