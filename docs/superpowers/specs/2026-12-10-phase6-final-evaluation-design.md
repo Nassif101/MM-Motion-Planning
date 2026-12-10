@@ -1,6 +1,7 @@
 # Phase 6: the final run, the ablations, the timing (design)
 
-Date: 2026-12-10. Status: for the user's approval. Branch: `phase6` (on main c65e52fa; this document only).
+Date: 2026-12-10. Status: accepted by the user 2026-12-10 ("sounds good"); the implementation plan is written once
+the campaign revision is finished (user, 2026-12-10), and this design is checked against that phase's outcome first. Branch: `phase6` (on main c65e52fa; this document only).
 Context: [roadmap](../../roadmap.md) "Phase 6" with its "Scope (user decision 2026-12-05)", Section 7 (computational
 evaluation plan) and the decision-log entries of 2026-12-05 (Phase 6 is a statistics phase) and 2026-12-09 (spec 3:
 the follow-ups left to the final run's planning); [the spec 3 design](2026-12-09-mujoco-ros2-bridge-design.md)
@@ -144,6 +145,20 @@ generated routes (campaign revision Tasks 11 and 12):
 - **the rehearsal:** every stage of this design end to end with two seeds a cell, every method, every ablation
   variant, the timing protocol, the tables. It finds what breaks before the runs of record. Its numbers are not
   results. It runs again in short (one seed, a few cells per set) once the freeze tag exists.
+
+**What a PC needs adapted** (part of this stage; nothing in the planners, the plant or the bridge is rewritten: they
+are C++ built inside the Linux container, which supports x86-64 natively, and the HPIPM vendor build picks the x86
+kernels itself):
+- the host-side tools call the container by a fixed name (`plant_campaign.py`, `medium_bench.py`,
+  `model_rollout.py`, `compare_lidar.py`); the name becomes an argument everywhere, or the tools run inside the
+  container;
+- the Mac's habits in the runners and the runbook: `caffeinate` (a sleep inhibitor or the desktop's power settings
+  instead), the host facts read for the manifest;
+- the number of runs side by side for the host's cores, and one container per ROS stack (5.4);
+- on the Intel: the repository inside the WSL file system, LF line endings, `scripts/setup-host.ps1`;
+- the build as the tag defines it. No host-specific compiler flags are added: they would change the arithmetic.
+  The manifest states the flags.
+The Unity viewer is not needed on the PC: the campaigns are headless.
 
 **On the reference host, at the tag:**
 
