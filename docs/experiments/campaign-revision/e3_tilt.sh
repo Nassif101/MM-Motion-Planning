@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# E3's fixed-margin sweep on the tilted cells (campaign revision plan Task 10, design 5.4), from
+# docs/experiments/execution-fixes/e3_ensembles.sh: the same margins, tags, row traces and options, on the tilted
+# corpus. A rerun skips finished runs. Never overlap with Unity Play or another timed ensemble (fanless host); power,
+# lid open.
+#
+#   caffeinate -i bash docs/experiments/campaign-revision/e3_tilt.sh sweep realistic|ideal
+#
+# sweep  the tilted cells (corpus_tilt.json): arm and panel margin 0.05, 0.04, 0.03, 0.02 m in B5 and the medium
+#        planner alike, F2 with the tilt seeds, seeds 1-20 (SEEDS=n overrides), into
+#        experiment_runs/campaign-revision/e3_tilt/sweep (OUT=dir overrides: a rerun after a changed cell or config
+#        goes to a NEW directory, never into an old one). As in E3: the given condition, no lidar, no stop check.
+#        realistic  tags m050 m040 m030 m020; the row trace on m050 and m030; the plant runs' default tracking model
+#        ideal      the plant executing the commands as sent, B5 with the unicycle (--tracking-model none); tags i050
+#                   i040 i030 i020; the row trace on i050 (the check that the tracking error is near zero there)
+# The configs are today's with the one value changed (configs/; E3's own copies date from before 5B, 5C and the tilt
+# seeds): tools/plant/test_e3_tilt.py holds them to the adopted files.
+set -euo pipefail
+cd "$(dirname "$0")/../../.."
+
+stage="${1:?stage: sweep}"
+jobs="${JOBS:-$(sysctl -n hw.perflevel0.physicalcpu 2>/dev/null || nproc)}"
+seeds="${SEEDS:-20}"
+configs=docs/experiments/campaign-revision/configs
+corpus=docs/experiments/campaign-revision/corpus_tilt.json
+
+case "${stage}" in
+  sweep)
+    leg="${2:?leg: realistic | ideal}"
+    out="${OUT:-experiment_runs/campaign-revision/e3_tilt/sweep}"
+    for mm in 050 040 030 020; do
+      args=(--corpus "${corpus}" --seeds "${seeds}" --jobs "${jobs}" --kinds f2 --out "${out}")
+      # the installed configs are the 0.05 m margin; the others are their copies with the one value changed
+      if [ "${mm}" != 050 ]; then
+        args+=(--b5-config "${configs}/b5_margin_${mm}.yaml" --medium-config "${configs}/medium_margin_${mm}.yaml")
+      fi
+      case "${leg}" in
+        realistic)
+          args+=(--mode realistic --tag "m${mm}")
+          if [ "${mm}" = 050 ] || [ "${mm}" = 030 ]; then args+=(--row-trace); fi ;;
+        ideal)
+          args+=(--mode ideal --tracking-model none --tag "i${mm}")
+          if [ "${mm}" = 050 ]; then args+=(--row-trace); fi ;;
+        *) echo "leg: realistic | ideal" >&2; exit 2 ;;
+      esac
+      echo "== sweep ${leg} margin 0.${mm} m =="
+      python3 tools/plant/plant_campaign.py run "${args[@]}"
+    done ;;
+  *) echo "stage: sweep" >&2; exit 2 ;;
+esac

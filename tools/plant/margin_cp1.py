@@ -26,6 +26,7 @@ import margin_analysis as ma
 FIELDS = ("type", "lookahead_s", "regime", "v2", "w2", "qd2", "h_v2", "h_w2", "h_qd2", "e_track", "e_track_true",
           "e_state", "e_lin", "e_total")
 CELL = re.compile(r"^e3_(?P<geometry>beam|gap)_(?P<motion>straight|turn)_(?P<step>\d+)-")
+TILTED = re.compile(r"^tilt_(?P<geometry>beam|gap)_nav-")  # campaign revision Task 10: the tilted cells
 MIN_ROWS = 20          # rows a run needs in a group for its percentile to count
 LOOKAHEADS = (0.1, 0.2, 0.5, 1.0)
 TYPES = ("arm", "panel")
@@ -52,13 +53,23 @@ def expand(run, row):
     return d
 
 
+def cell_of(run_name):
+    """(geometry, motion) of a run directory's name: E3's tightness cells have both, a tilted cell its geometry (the
+    sloping beam, the leaning gap) and no motion, any other cell neither."""
+    m = CELL.match(run_name)
+    if m:
+        return m.group("geometry"), m.group("motion")
+    m = TILTED.match(run_name)
+    return (m.group("geometry"), None) if m else (None, None)
+
+
 def extract(run_dir):
     """(run name, {reached, geometry, motion}, obstacle rows as tuples, dropped counts) of one run directory."""
     run_dir = Path(run_dir)
     summary = json.loads((run_dir / "summary.json").read_text())
-    m = CELL.match(run_dir.name)
-    meta = {"reached": bool(summary.get("reached")), "geometry": m.group("geometry") if m else None,
-            "motion": m.group("motion") if m else None, "routes": summary.get("routes", "recorded")}
+    geometry, motion = cell_of(run_dir.name)
+    meta = {"reached": bool(summary.get("reached")), "geometry": geometry, "motion": motion,
+            "routes": summary.get("routes", "recorded")}
     dropped = {}
     recs = ma.trace_records(run_dir / "run.mmlog", start="both", dropped=dropped)
     rows = [compact(r) for r in recs if ma.obstacle_row(r)]

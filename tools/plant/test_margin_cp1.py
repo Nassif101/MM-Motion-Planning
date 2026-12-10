@@ -97,3 +97,14 @@ def test_gather_refuses_mixed_route_conditions(tmp_path):
     with pytest.raises(ValueError, match="route conditions"):
         cp.gather(tmp_path, "m050", tmp_path / "out.pkl")
 
+
+
+def test_a_tilted_cell_has_its_geometry_and_no_motion():
+    # campaign revision Task 10: the tilted cells' runs go into the per-geometry groups (the sloping beam with the
+    # beams, the leaning gap with the gaps); they are neither a straight nor a turn cell
+    assert cp.cell_of("e3_gap_turn_2-f2-realistic-m050-s3") == ("gap", "turn")
+    assert cp.cell_of("e3_beam_straight_1-f2-realistic-lattice-m030-s12") == ("beam", "straight")
+    assert cp.cell_of("tilt_beam_nav-f2-realistic-m050-s1") == ("beam", None)
+    assert cp.cell_of("tilt_gap_nav-f2-ideal-i050-s20") == ("gap", None)
+    assert cp.cell_of("tilt_fixture_nav-f2-realistic-m050-s1") == (None, None)
+    assert cp.cell_of("v2_open_yard_nav-f2-realistic-m050-s1") == (None, None)
