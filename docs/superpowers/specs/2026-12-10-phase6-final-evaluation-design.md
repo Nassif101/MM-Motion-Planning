@@ -1,12 +1,13 @@
 # Phase 6: the final run, the ablations, the timing (design)
 
-Date: 2026-12-10. Status: for the user's approval. Branch: `phase6` (off main 8ca7932d; this document only).
+Date: 2026-12-10. Status: for the user's approval. Branch: `phase6` (on main c65e52fa; this document only).
 Context: [roadmap](../../roadmap.md) "Phase 6" with its "Scope (user decision 2026-12-05)", Section 7 (computational
 evaluation plan) and the decision-log entries of 2026-12-05 (Phase 6 is a statistics phase) and 2026-12-09 (spec 3:
-the follow-ups left to the final run's planning); the spec 3 design
-(`2026-12-09-mujoco-ros2-bridge-design.md`, branch `spec3-ros-bridge`) and the campaign revision design
-(`2026-12-09-campaign-revision-design.md`, branch `campaign-revision`), neither merged yet. Execution starts after
-both are merged and the campaign revision's freeze tag is set.
+the follow-ups left to the final run's planning); [the spec 3 design](2026-12-09-mujoco-ros2-bridge-design.md)
+(merged, main c65e52fa); the campaign revision's design and plan (`2026-12-09-campaign-revision-design.md` and its
+plan, branch `campaign-revision` at 233874c9, in execution), read on 2026-12-10: its Sections 5.5 and 5.7 and its
+plan's Tasks 11 and 12 fix what this phase receives. The runs of record start at that phase's tag
+(`pipeline-frozen-<date>`).
 
 ## 1. Intent
 
@@ -133,7 +134,9 @@ its caption.
 
 ### 5.2 Stage 0: the preparation, the rehearsal, the reference host's bring-up
 
-**On the Intel, as soon as spec 3 is merged** (the tools need its bridge; the freeze is not needed yet):
+**On the Intel, from this plan's approval** (spec 3's bridge is on main; the freeze is not needed yet). The tools
+are built and tested against the existing corpora; the rehearsal waits for `corpus_final.json` and B5 alone on
+generated routes (campaign revision Tasks 11 and 12):
 - the tools of this phase: the run matrix and its runner, the side-by-side baseline runner with the invalid-run
   rule, the manifests, the table generator, the measurement code of 5.7, the option that writes a host's reference
   file;
@@ -147,17 +150,21 @@ its caption.
 1. The repository and the development container; the build at the tag; the test suites.
 2. **The PC's reference logs** at the tag, then the same after the measurement code of 5.7 is added: EQUAL.
    `check_reference_logs.py` only compares today; it gains an option that writes a host's reference file (a tool
-   change). The set is the tag's reference set.
+   change). The set is the tag's (`docs/experiments/campaign-revision/reference_logs.json`: the phase 5B runs and
+   one run per tilted cell).
 3. **The host transfer check.** A probe set (the door corpus's three cells, two gap cells, two beam cells, two
    worker cells; F2 at the frozen defaults, 20 seeds) is run on the Mac at the tag and on the PC: no cell group
    differs in goals reached (Fisher's exact, two-sided, p < 0.05) or in contact runs. The Mac's earlier ensembles
    are not used: they ran before the tag. A difference stops the phase for a ruling: it would mean the results
    depend on the host beyond rounding.
-4. **The run matrix.** One file, `docs/experiments/phase6/run_matrix.json`, derived from `corpus_final.json`: per
-   cell and method, the route source, the goal script, the conditions and the per-cell options the earlier phases'
-   corpora carried (for example `--movers-no-yield` on 5C's walk-in and stress cells, and `--stop-check`, which is
-   a command-line flag and not part of any configuration file: perception and 5C passed it in both conditions).
-   The final corpus's schema (cell, scenario, set, methods, expected) does not hold these. The matrix is reviewed
+4. **The run matrix.** One file, `docs/experiments/phase6/run_matrix.json`, derived from `corpus_final.json` and
+   the freeze record. The corpus gives, per cell: the set, the methods (`b1` to `b4`, `b5`, `f2`, `f2_4joint`), each
+   method's expected outcome, the route source (`lattice` or `own`) and the fields of its source corpus (`goals`,
+   `map_error`, `synthetic`). The freeze record (the comparability log's row) gives `parallel_seeds`,
+   `workers.policy`, F2's rate profile and that the stop check is on (`--stop-check`, a command-line flag in no
+   configuration file). The matrix adds what neither holds: the conditions per cell, the options a run set was
+   given on the command line in its own phase (`--movers-no-yield` on 5C's stress runs), and the ablation variants.
+   The matrix is reviewed
    with the tools and is the only input of the runners.
 5. **The switch audit.** Each ablation variant of 5.6 runs one smoke cell at the tag. A switch that no longer runs
    is reported at checkpoint 1 and is then cited from its old record or dropped. It is not repaired.
@@ -173,7 +180,7 @@ Candidates: the frozen default (`medium.yaml`, 2.5 Hz, delay 0.28 s) and the 5 H
    the share of solves over it is reported as well. If 5 Hz misses the limit with
    the freeze's `parallel_seeds`, it is measured again with the other value (1 or 4); a candidate that differs from
    the freeze in `parallel_seeds` is marked as such, and its outcome runs use that value.
-2. **The outcomes.** F2 on the whole final corpus in both profiles, 20 seeds, every row kind of 5.5.
+2. **The outcomes.** F2 on the whole final corpus in both profiles, 20 seeds, given and perceived.
    These are the final run's F2 rows for one rate and ablation A1's rows for the other, so nothing is run twice.
 3. **The rule** (the user's "if it gives better results", made exact; my call). 5 Hz carries the main tables if it
    passes its timing limit, has no more contact runs than 2.5 Hz in any set, is worse in goals reached in no set,
@@ -211,19 +218,22 @@ the ablation variants are derived from it.
 
 ### 5.5 Stage 2: the final run and the main tables
 
-- **Routes limit what can be compared.** B5 alone cannot follow lattice routes (the session refuses generated
-  routes without the medium layer), the perceived condition refuses recorded routes, and the core set has recorded
-  routes only. So the in-process methods get two kinds of rows (user, 2026-12-10), and no code changes:
-  - **The comparison rows (RQ2):** F2 and B5 alone on the same route, a cell's recorded route or its own `route:`,
-    in the given condition. This is how campaign B compared them. Where a cell's own route allows the perceived
-    condition (the tightness and tilted cells), both run it too. B5 alone has no perceived rows on the core set and
-    no rows on a cell without a recorded or own route.
-  - **The full-pipeline rows (RQ3):** F2 on lattice routes with its goal scripts, given and perceived. The
-    perceived rows are the full pipeline; the given rows are their control.
-  A table never sets a comparison row beside a full-pipeline row as if they were one experiment.
-- **B1-B4** as in 5.4; each plans its own route with its own footprint and map layers (campaign revision 5.5).
-- The stop check and the worker policy are on in every in-process run, as perception and 5C ran them; realistic
-  mode throughout; the given condition runs without the lidar.
+- **Methods, routes and conditions.** F2 and B5 alone (`--b5-only`) run in process on every set the corpus names
+  them for, on the corpus's route source for the cell: generated (lattice) routes on the core, low-pass, worker and
+  unknown-obstacle sets, the cell's own `route:` on the tightness and tilted sets. Both drive the same route source
+  in every cell, in the given and in the perceived condition. This rests on the campaign revision's Task 11 (B5
+  alone on generated routes; the user's ruling there, 2026-12-10), which replaces the two kinds of rows this design
+  first held. Recorded routes are not used.
+- The full pipeline is F2, perceived (RQ3); the given condition is its control. F2 against B5 alone, cell by cell
+  and seed by seed, is RQ2's comparison.
+- **B5 alone has no worker policy** (the policy needs the medium layer). On the worker set the difference between
+  F2 and B5 alone therefore holds the medium layer and the policy together; the tables say so, and A12 separates
+  the policy within F2.
+- The stop check is on in every in-process run, as the freeze record states; realistic mode throughout; the given
+  condition runs without the lidar.
+- **B1-B4** as in 5.4; each plans its own route with its own footprint and map layers (campaign revision 5.5). An
+  expected outcome is the scenario's property: a baseline's known fault on the plant counts as a failed run, not as
+  an expectation met.
 - **Tables.** One per set (core, low passes, tightness, workers, unknown obstacles, tilted): per cell and pooled, for
   each method the goals reached out of 20 (a goal script's success where a cell has one; the corpus's expected
   outcome where a cell expects "blocked"), the runs with a contact, the smallest true clearance, the median time of
@@ -235,8 +245,7 @@ the ablation variants are derived from it.
 ### 5.6 Stage 3: the ablations
 
 Each row changes one switch from the default and runs on the named sets plus the core set as the control, seeds
-1-20, as full-pipeline rows in the perceived condition (a cell's own route where the run matrix names one). The
-default's runs are the final run's. "Timing" means the variant also
+1-20, in the perceived condition, on the corpus's route source. The default's runs are the final run's. "Timing" means the variant also
 runs 5.7's protocol.
 
 | # | Switch | Default against variant | Sets | Timing |
@@ -253,7 +262,7 @@ runs 5.7's protocol.
 | A10 | the stop check | on against off | workers, unknown obstacles | yes |
 | A11 | B5's tracking model | on against off (`--tracking-model`) | tightness, the core's door cells, tilted | no |
 | A12 | the worker policy | on against off | workers | no |
-| A13 | the medium layer | F2 against B5 alone | the final run's comparison rows | yes |
+| A13 | the medium layer | F2 against B5 alone | whole corpus (the final run's rows) | yes |
 
 - A4: the four-joint profile (`medium_4joint.yaml`) is the comparison option qualified in Phase 5A. It also has 8
   segments in place of 6; the table says so. It is used as it is, the one exception to "the ablated keys only".
@@ -369,8 +378,9 @@ runs have it alone.
 - 2026-12-09: the final runs and the timing on a PC. RQ4 by measured compute; no live 1x run needed.
 - 2026-12-10: the asynchronous planner as an optional spec. 20 seeds a cell, 50 only on the cluster. Layout A. The
   tracking model and the worker policy join the ablations. The door missions get a scenario-side fix. The rate is
-  decided on the PC, 5 Hz tested first and used if better. Two kinds of rows for the in-process methods (5.5). F2's
-  timing limit at 75 % of the cap. Native Linux is possible on the Ryzen only.
+  decided on the PC, 5 Hz tested first and used if better. F2's timing limit at 75 % of the cap. Native Linux is
+  possible on the Ryzen only. B5 alone on generated routes, ruled in the campaign revision (2026-12-10): it
+  replaces the two kinds of rows first chosen here.
 
 **My calls, for the user to check.**
 - The Ryzen with native Linux as the reference host; the Intel for the preparation and the rehearsal; the fallback.
@@ -385,6 +395,7 @@ runs have it alone.
   F2's horizon left alone; the four-joint profile used as qualified.
 - The run matrix file, the probe set of the host transfer check, the rehearsal.
 - The door fix is the alignment step only (a tolerance is a controller setting).
+- On the worker set B5 alone runs without the worker policy, and the tables say so.
 - One container per stack; 1x by default; the invalid-run rule.
 - The statistics of 5.8.
 - The closed deferred items of Section 2, and the two viewer overlays beside the optional spec.
@@ -393,4 +404,5 @@ runs have it alone.
 ## 9. Open
 
 - When the Ryzen is ready, and the fallback's decision if it is late (checkpoint 0).
-- The freeze's `parallel_seeds` (the campaign revision's checkpoint 3); this design reads it from the tag.
+- The freeze's `parallel_seeds` (the campaign revision's checkpoint 3); this design reads it from the freeze
+  record.
