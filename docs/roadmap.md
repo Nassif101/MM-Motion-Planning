@@ -771,7 +771,10 @@ thesis statistics, not as products. Campaign A showed the 3D clearance shortfall
 7. **Campaign revision (user decision 2026-11-03), before the final baseline run.** Revise the campaign sets for what
    steps 3-6 add (execution fixes, worker stop/reverse prediction, perception and payload occlusion) and add
    **irregular passages that need a tilted panel**: openings with roll or pitch, an inclined beam, a skewed gap, where
-   the panel passes only pitched or rolled (wrist_1 / wrist_3, the 6-joint mask's wrist seeds). Builds on the tilted
+   the panel passes only pitched or rolled (the 6-joint mask's wrist seeds; first written here as wrist_1 for pitch
+   and wrist_3 for roll, corrected 2026-12-09 against the URDF's axes: with the arm forward the roll comes from
+   wrist_1 alone, which turns about the forearm's axis; pitch comes from lift, elbow and wrist_2, which both masks
+   have; wrist_3 only spins the panel in its own plane). Builds on the tilted
    openings and richer V2 of Phase 6 "From Phase 5A" (obstacle boxes with roll and pitch through the scenario format,
    the known world, B5's `World` and the Unity scene). Since 2026-12-05 those are built here, before the freeze
    (Phase 6 scope, decision log).
@@ -795,6 +798,33 @@ thesis statistics, not as products. Campaign A showed the 3D clearance shortfall
   spec 4 (done), the medium-planner diagnosis, 5B, perception, 5C, spec 3, the campaign revision (with E5's B5 re-freeze),
   Phase 6 and the final baseline run. E5's Unity check is decided when the thesis's results chapter is planned. The
   Husky second robot is deferred to later (user, 2026-11-07).
+- **Campaign revision outcome (2026-12-10, branch `campaign-revision`;
+  [results](experiments/campaign-revision/results.md),
+  [design](superpowers/specs/2026-12-09-campaign-revision-design.md)).** Step 7 as built:
+  - *Orientation through the data path.* A scenario obstacle takes `roll` and `pitch` beside its `yaw` (R = Rz Ry Rx):
+    the scenario format and its check, the planners' world, the plant, the route map, the map subtraction, the
+    perception audit, the stream protocol's Hello and both viewers. The site itself stays upright; "richer V2" is closed (user, 2026-12-09: V2 is rich
+    enough with the cells added since 2026-10-30).
+  - *Two tilted cells* (`tilt_beam_nav`, `tilt_gap_nav`; `corpus_tilt.json`): a lane under a beam sloping sideways and
+    a leaning gap, passable only with the panel rolled by the forearm. Named outside `v2_*`, the set B1-B4's tools
+    walk: those tools take upright boxes only, so B1-B4 do not run on the tilted cells. F2 as it was reached 10 and 4
+    of 20, the four-joint mask 0 of 20, B5 alone 0 of 20, none with a contact.
+  - *Tilt seeds* (`passage.tilt_seeds`, on by default): two rolled pose seeds, offered in front of a passage where
+    their room exceeds every other offered pose's by 0.02 m. F2 then reaches 20 of 20 and 19 of 20 (perceived, lidar,
+    stop check, no contact). The one miss is a hold under the beam after the rolled plan is lost; the way back to it
+    inside a passage is future work (user, 2026-12-10).
+  - *The showcase* (`showcase_nav`, not a campaign cell): an unknown pallet, both tilted passages, a low beam, a
+    brace gap and a crossing worker in one world for the Unity plant viewer, with a scripted tour of twelve goals
+    (5 of 5 tours over five seeds, no contact) and `plant_demo_server --perception perceived --stop-check`.
+  - *E3's measurement on the tilted cells:* the fixed-margin sweep (320 runs, no contact; the clearance follows the
+    margin) and CP1's tables on the rows against the tilted boxes. The tracking error is under CP1's size and the
+    plan's features do not predict it: the no-go of 2026-11-18 holds, the margin stays 0.05 m, and the rerun E3 owed
+    on irregular passages is done.
+  - *B5 alone on generated routes* (user, 2026-12-10): the session's and the campaign tool's guards are lifted, so
+    F2 and B5 alone drive the same route source in every cell of the final run.
+  - *The final corpus* (`docs/experiments/campaign-revision/corpus_final.json`): forty-six cells in six sets (core,
+    low passes, tightness, workers, unknown, tilted), the methods of each cell, each method's expected outcome and
+    the route source. Each baseline plans with its own footprint and map layers: that is the method.
 - **Spec 3 outcome (2026-12-09, branch `spec3-ros-bridge`; [ADR 0024](adr/0024-live-ros-stack-on-the-plant.md),
   [results](experiments/spec3/results.md)).** The real Nav2, MoveIt and collision monitor run on the MuJoCo plant
   through `plant_bridge` (Unity's topic contracts, the arm's controller manager inside the bridge's physics loop, instant
@@ -1052,12 +1082,16 @@ stages (0.038-0.042 m between stages where the stage points keep 0.047 m), and t
   takes a full pose) and the Unity scene, with Nav2's 2D footprint conservative; more obstacles in V2, which becomes
   the only testing ground for the baselines. With them: medium seeds that use wrist_1 and wrist_3 (panel pitch and
   roll) for the 6-joint mask, to show the panel fitted through tilted openings.
+  *Closed (campaign revision, 2026-12-10):* built as scenario obstacles with roll and pitch, two tilted cells and two
+  tilt seeds; "richer V2" closed without further additions (user, 2026-12-09). The joints' roles above were wrong:
+  the roll comes from wrist_1, pitch from lift, elbow and wrist_2; wrist_3 does not tilt the panel.
 - **The collision linearization for the SCP:** contact-point rows (`collision.contact_points`, off in B5 and in the
   medium layer) give a consistent model at parallel faces and penetrating pairs but on R4 cost 45 % more time for no
   feasibility gain; a remaining jump of the worst intrusion at tiny steps is unexplained (not the pair budget, not the
   penetration axes). FCL's GJK witness points also bias rotational derivatives by about 1 % (B5's rows as well).
 - **The arm masks:** six joints are the default since the Task 9 follow-up (15 iterations), four joints the comparison
-  option; both are judged in the closed loop and shown in free drive. The wrist seeds wait for the tilted openings.
+  option; both are judged in the closed loop and shown in free drive. The wrist seeds wait for the tilted openings
+  (built as the tilt seeds of the campaign revision, 2026-12-10).
 
 The goal is to identify causal improvements, not merely report an opaque “optimized version.”
 
@@ -1621,6 +1655,8 @@ like-for-like numbers; the entries stay as the record of what changed.
 | 2026-12-09 | Phase 5C amendment (ADR 0023): after the wait a robot inside a standing worker's block backs straight off (at most `workers.backoff_m` 0.6 m) and may turn the panel away first (`workers.backoff_swing_rad` 0.3 rad); events `worker_backoff_start`, `worker_backoff`; the summary's `worker_policy` gains `backoffs`, `backoff_m`, `backoff_swing_rad` | the perceived yielding cut-in: 6 of 20 runs differ from the closing runs (14/20 -> 20/20 reached); every other run of the amendment's set (174) is frame-equal; `backoff_m: 0` is Phase 5C as merged | provisional |
 | 2026-12-08 | Phase 5C whole-branch review: the tracker keeps a worker known standing as a worker when they step aside and are seen partly (829eac6e); not behind the policy switch. Cycles held for a worker are no longer counted as stop-check refusals (8e52db78) | perceived runs with a standing worker, also with the policy off (the 12 policy-off control runs of the closing set: frame-equal); stop-check refusal and ghost-hold counts in worker cells against checkpoint 2 and earlier | provisional |
 | 2026-12-09 | Spec 3 ([ADR 0024](adr/0024-live-ros-stack-on-the-plant.md)): B1-B4 run on the MuJoCo plant through the ROS 2 bridge (`run_nav_scenario.py --sim plant`): the plant's base, arm servo and lidar (instant scans) instead of Unity's; the real JTC holds the arm; a contact no longer cancels the drive (counted, as in the in-process runs); the plant's ground truth (`plant_contacts`, `plant_min_clearance_m`) in place of Unity's contacts. In-process F2/B5 unchanged (reference logs EQUAL). | every B1-B4 comparison against B5/F2: the final baseline run moves B1-B4 to the plant (Unity's recorded runs become the cross-simulator check) | provisional until the final baseline run |
+| 2026-12-10 | Campaign revision: scenario obstacles take `roll` and `pitch` (the planners' world, the plant, the route map, the perception audit); F2 ships two tilt seeds (`passage.tilt_seeds`, offered only in front of a passage where their room exceeds every other offered pose's by 0.02 m; an admitted seed counts toward the passage clearance's target). No upright cell's run changes (reference logs EQUAL at every task). | F2 on the tilted cells against F2 before the seeds (10 and 4 of 20 against 20 and 19 of 20); F2's numbers on any cell where a tilt seed is admitted; B1-B4 do not run on tilted cells | provisional until the final baseline run |
+| 2026-12-10 | Campaign revision Task 11: B5 alone (`--b5-only`, the b5 kind) runs on generated routes; before, only on recorded ones. Generated and recorded routes stay separate conditions (2026-11-19). On three core cells, realistic, 20 seeds, generated routes: door 105 20 of 20, right-swing gate 20 of 20, store room 14 of 20 (the hold at the store's door), no contact; the recorded runs at the same commit are owed (the bags are on the backup drive). | every F2 against B5-alone comparison of the final run (both on the same route source); B5-alone numbers on recorded routes from earlier phases are not like for like with it | provisional until the final baseline run |
 
 # 11. Decision/benchmark log template
 
@@ -1899,6 +1935,30 @@ Trade-offs / regressions: a same-goal route update no longer solves every seed a
 Keep old variant as baseline? the representation and backend options remain in `medium.yaml` and `medium_bench`.
 Follow-up: Task 12 (closed loop): motion quality for both arm masks; Phase 6: tilted openings, contact points.
 References: [phase5a.md](experiments/medium-horizon/phase5a.md) "Open-loop bench, solver and seeds".
+
+## 2026-12-10 - Campaign revision: tilted passages, the showcase, the final corpus, B5 alone on generated routes
+
+Phase: roadmap step 7 (campaign revision), before the freeze and Phase 6
+Component: the scenario format and the worlds built from it, the medium planner's seeds, the session, the campaign tools, the Unity plant viewer
+Problem / hypothesis: the campaign had no passage that needs a tilted panel, no single corpus for the final run, and B5 alone could not drive the routes F2 drives in the final run.
+Variants considered: tilted geometry in the site itself (rejected: the Unity kit, the site builder, both exporters, the Nav2 map and B1-B4's tools would all change; scenario obstacles carry the tilt instead); more additions to V2 (rejected by the user, 2026-12-09: V2 is rich enough, "richer V2" closed); the showcase as a campaign cell or under a `v2_` name (rejected: a demo world, and `v2_*` is the set B1-B4's tools walk); recorded routes for B5 alone in the final run (rejected: the 5C worker cells and the unknown pallet have none, and recorded routes differ from generated ones).
+Decision:
+- Scenario obstacles take roll and pitch; the tilted cells and the showcase are named outside `v2_*`; B1-B4 do not run on the tilted cells (user, 2026-12-09; their tools and Nav2's 2D layers take upright boxes).
+- The wrist joints' roles are corrected: roll from wrist_1, pitch from lift, elbow and wrist_2, wrist_3 does not tilt the panel. The tilted cells are built for the roll, which only the 6-joint mask has.
+- Tilt seeds are built and on by default (F2 as it was missed 26 of 40 on the tilted cells). The way back to the rolled plan inside a passage is future work (user, 2026-12-10).
+- The showcase is a world for the viewer with a scripted tour, not a campaign cell.
+- Each baseline plans its own route with its own footprint and map layers: that is the method (the question spec 3 left open).
+- B5 alone runs on generated routes (user, 2026-12-10); it keeps no worker policy.
+- E3's follow-up on irregular passages is closed: the no-go holds, the margin stays 0.05 m.
+- One final corpus, `corpus_final.json`: a cell is in one set; B1 and B2 on navigate cells, B3 and B4 on missions; an expected outcome is the scenario's property, not a method's known fault.
+Reason: the thesis needs the planner shown at irregular openings (the wrist joints' use), F2 and B5 alone on one route source (RQ2), and one file the final run's matrix is derived from.
+Benchmark scenario(s): `tilt_beam_nav`, `tilt_gap_nav` (20 seeds, perceived and given); `showcase_nav`'s tour (5 seeds); `v2_door_105_nav`, `v2_gate_right_swing_nav`, `v2_store_room_nav` (B5 alone, 20 seeds); `e3_beam_straight_1`, `e3_gap_straight_1` (the control).
+Metrics before: F2 on the tilted cells 10 and 4 of 20; B5 alone on generated routes refused.
+Metrics after: F2 20 and 19 of 20 with the tilt seeds, no contact; the tour 5 of 5; the margin sweep 318 of 320 with no contact; B5 alone on generated routes 20, 20 and 14 of 20, no contact.
+Trade-offs / regressions: an admitted tilt seed also raises the passage clearance's target; leaving a tilted bay without a turn on the spot can hold under the beam (2 of 9 in the tour before the turn goals); the four-joint mask and B5 alone do not pass the tilted cells (0 of 20 each), which is the cells' purpose for the first and a result for the second.
+Keep old variant as baseline? yes: `passage.tilt_seeds: []` and `medium_4joint.yaml` (the ablations of Phase 6); recorded routes stay available for reproduction.
+Follow-up: the freeze tag and the regenerated reference logs on the user's word (checkpoint 3); the recorded half of B5 alone's comparison when the bags are back; Phase 6 derives its run matrix from `corpus_final.json`.
+References: [results](experiments/campaign-revision/results.md), [design](superpowers/specs/2026-12-09-campaign-revision-design.md), [plan](superpowers/plans/2026-12-09-campaign-revision.md)
 
 ## 2026-12-09 - Spec 3: the ROS stack on the MuJoCo plant through a ROS 2 bridge
 
@@ -2871,7 +2931,7 @@ Benchmark scenario(s): `e3_{beam,gap}_{straight,turn}_{1..4}` (scenarios_site_v2
 Metrics before / after: n/a (no change). Realistic gap passage 86, 106, 106, 97 of 160 from 0.05 to 0.02 m; beam 154, 151, 145, 145.
 Trade-offs / regressions: none (defaults unchanged; the row trace is off by default and leaves frames identical). No fixed margin is safe on every cell with every run counted, so none is adopted.
 Keep old variant as baseline? yes: nothing changed.
-Follow-up: rerun the measurement on the campaign revision's irregular passages; candidates for the next sub-project: an arm-dynamics or lag term in B5's model (the true-state start lowers the 0.1 s error statistic by 61 % arm, 79 % panel), a same-state replay of the medium planner's infeasibility in the passage, the stalls on slack plans.
+Follow-up: rerun the measurement on the campaign revision's irregular passages (done 2026-12-10: the no-go holds on the tilted cells, campaign revision results, Task 10); candidates for the next sub-project: an arm-dynamics or lag term in B5's model (the true-state start lowers the 0.1 s error statistic by 61 % arm, 79 % panel), a same-state replay of the medium planner's infeasibility in the passage, the stalls on slack plans.
 References: [e3.md](experiments/execution-fixes/e3.md) "CP1" and "Closing"; [e3_sweep.md](experiments/execution-fixes/e3_sweep.md); spec docs/superpowers/specs/2026-11-15-e3-learned-margin-design.md (Amendment 1).
 
 ## 2026-11-14 - Execution fixes E2, CP4: B5 predicts with the plant's tracking model; the output stage follows the plan
@@ -3150,7 +3210,7 @@ References: docs/adr/0016-mujoco-campaign-plant.md; docs/experiments/mujoco-plan
 5. Build the simplest correct local whole-body linearized QP MPC (done 2026-10-13, B5).
 6. Qualify MPC computation before adding medium horizon (next: Phase 4B; it also settles the open rate and margin decisions).
 7. Add reduced-task-space medium horizon with compact parameterization, beginning with piecewise Bézier and comparing MINCO (piecewise Bézier done 2026-11-02, F2, Phase 5A; MINCO and dense at 5B, after the order in "Priorities after Phase 5A").
-   Execution fixes before 5B: E1 done (2026-11-11), E2 done (2026-11-14), E3 closed on a no-go at CP1 (2026-11-18: no learned tracking margin; the rerun on irregular passages owed at the campaign revision).
+   Execution fixes before 5B: E1 done (2026-11-11), E2 done (2026-11-14), E3 closed on a no-go at CP1 (2026-11-18: no learned tracking margin; the rerun on irregular passages done at the campaign revision, 2026-12-10: the no-go holds).
 8. Add conditional computation and staged collision refinement after full hierarchy works deterministically.
 9. Run Phase 6 solver/concurrency/real-time optimization and ablation.
 10. Use the resulting benchmark history as direct material for the thesis computational-evaluation chapter.
