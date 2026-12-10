@@ -346,7 +346,7 @@ clearance under 0.02 m (E3's rule).
 | `tilt_gap_nav` | ideal | 0.05 | 20 of 20 | 0 | 46.9 | 48.6 |
 | `tilt_gap_nav` | ideal | 0.04 | 20 of 20 | 0 | 37.0 | 38.7 |
 | `tilt_gap_nav` | ideal | 0.03 | 19 of 20 | 0 | 27.0 | 28.0 |
-| `tilt_gap_nav` | ideal | 0.02 | 20 of 20 | 15 | 15.3 | 17.8 |
+| `tilt_gap_nav` | ideal | 0.02 | 20 of 20 | 15 | 15.3 | 17.9 |
 
 - **Reaching does not depend on the margin here.** 318 of 320 runs reached. The two that did not are single holds on
   the gap cell: seed 17 at 0.05 m on the realistic plant (the hold under the beam after the rolled plan is lost,
@@ -466,7 +466,44 @@ time on generated routes includes the route search's hold at the start (store ro
 3.3 mrad apart, plant-routing Task 13).
 
 **For the final run.** B5 alone and F2 can share one route source in every cell. The b5 runs go to a directory of
-their own: the perception and 5C statistics group a directory's runs by cell, not by kind.
+their own: the perception and 5C statistics group a directory's runs by cell, not by kind, and since the whole-branch
+review they refuse a directory that holds both kinds' runs of one cell.
+
+## Checkpoint 1's answers (user, 2026-12-10)
+
+Raised after Tasks 6 and 7, answered with "I'll take your suggestions":
+
+1. An admitted tilt seed counts toward the passage clearance's target, as every offered pose does.
+2. The tilted cells stay as they are. The beam is not lowered; the four-joint mask's thin margin on the beam cell
+   (the best fixed posture found is 0.012 m short) and the bench's third check stay recorded as they are.
+3. F2 gets no panel-against-arm rows. The tilt seeds are chosen so that their postures are executable.
+
+## Slice 4, Task 12: the final corpus and the whole-branch review
+
+`corpus_final.json` holds forty-six cells in six sets: core 16, low passes 3, tightness 16, workers 8, unknown 1,
+tilted 2. Its description states each field's rule. Three rulings of the executor are for checkpoint 3: a cell is in
+one set, so campaign B's three worker cells are in `workers` and core holds sixteen, not the design's nineteen; B3 and
+B4 run on the three missions only; the perception phase's forty map-error variants are not cells of the corpus.
+
+**The whole-branch review** (Opus, 2026-12-10, the forty commits since main, before anything is frozen): no critical
+finding, one important, six minor; the tilt geometry is one convention in every place that implements it, and the
+record's numbers were recounted against the reports and the run data.
+
+| Finding | Outcome |
+|---|---|
+| Important: the three mission cells run on generated routes without a goal script, so F2 and B5 alone drive to the scenario's goal only. On `v2_door_105_mission` and `v2_scaffold_tunnel_mission` that is their navigate cell's drive; on `v2_through_building_mission` it is 3 m without the loop. | Not new: the in-process runs never read a mission's steps (Phase 4B; campaign B's recorded routes were that drive: 17.8 s on `v2_through_building_mission`). The review's premise that campaign B's bags held the legs does not hold. The corpus was silent about it, which is the defect: each mission cell now carries `f2_b5_drive: final_goal`, the description says what that means, and a test requires the field or a goal script. Whether F2 and B5 alone should drive a mission's legs by a goal script is the user's (checkpoint 3). |
+| Minor: the comparability log said no upright cell's run changes. | The row states what was checked: the reference logs at every task, 5C's 24 perceived control runs (no tilt seed in a seed row, every medium plan equal), and the 40 control runs on two of E3's cells (no tilt seed named; the 40 runs of Task 7 on the tilted cells name one in every run). The other upright cells are not checked: the final run reports the admissions per cell. |
+| Minor: B5 alone was expected `blocked` where the worker stays, which it cannot report. | `not_reached` for B5 alone there; a test keeps `blocked` to F2. |
+| Minor: the expected-outcome rule was applied two ways. | One rule, in the corpus's description: `not_reached` where the scenario rules the method out by construction; how a method behaves around a worker where a way exists is a result (B5's deadlock at the late crossing, named in that scenario's description from site V1, stays expected `reached`). |
+| Minor: one median of the sweep table differed from the report. | 17.9 mm (`tilt_gap_nav`, ideal, 0.02 m). |
+| Minor: a CP1 report on chosen obstacles listed the whole cache's counts as the rows kept. | The report lists the rows kept by obstacle and, apart, the cache's counts; both reports regenerated (one line each). |
+| Minor: checkpoint 1's answers were not in the records. | The section above; the roadmap's decision entry. |
+| Task 11's ruling that the statistics tools stay keyed by cell understated its cost. | `perception_stats.summaries` (also 5C's statistics) refuses a directory with F2's and B5 alone's runs of one cell. |
+
+Not judged by the review, and still open: the tilt seeds at the 5 Hz profile (shipped there, never run on the tilted
+cells: a question for the final run's host); B5 alone in a stop-check episode against an obstacle (the tests show
+runs without an episode and the perceived pallet's re-plan); that no fixed four-joint posture passes the beam is a
+search's result, not a proof.
 
 ## Problems and decisions
 
@@ -479,10 +516,10 @@ their own: the perception and 5C statistics group a directory's runs by cell, no
 | The bench saw a tilted beam upright. | `medium_bench` links the mpc library statically and was last linked before Task 2's world change. | Rebuild every package above a changed library (`colcon build --packages-above`) before a bench or a run uses it. |
 | A posture search first "showed" that four joints pass under the sloping beam. | The search admitted postures with the panel inside the arm's own links: F2's problem has no panel-against-arm rows, B5 has. | The search scores with B5's collision settings and leaves out a posture whose panel is within 0.05 m of a self link; every reported posture was checked in the plant's model. |
 | The first record of the cells' validity gave the four-joint mask less search than the six-joint one, and misread the synthetic bench (review of Tasks 5 and 6). | The six-joint result came from a hand-given start, the four-joint one from `carry` alone; the four-joint `+pass` plans 3.0 m before the beam were left out of the count. | Every start was run for both masks (the table above): the four-joint best is -0.012 m on the beam cell, not -0.039 m. The bench records the search's settings; `--joints 4` is refused where the config plans six joints (it had silently planned six since 2026-10-30; the runs here used `--config`). |
-| F2 can plan a posture B5 will not execute (the panel in an arm link). | F2's problem is built with `CollisionConfig{}` (the panel against the base and the floor only). | Recorded; whether F2 needs those rows on the tilted cells is judged with Task 6's ensembles and reported at checkpoint 1. |
+| F2 can plan a posture B5 will not execute (the panel in an arm link). | F2's problem is built with `CollisionConfig{}` (the panel against the base and the floor only). | Recorded; whether F2 needs those rows on the tilted cells was judged with Task 6's ensembles and reported at checkpoint 1: F2 gets no panel-against-arm rows (user, 2026-12-10); the tilt seeds are chosen by the panel-to-arm distance in the plant's model instead. |
 | With the first tilt-seed rule the reference logs differed on all nine runs. | Seeds were admitted inside passages on their last half metre: there `passage_room` is of the passage's rest, and a panel held forward is already beyond the obstacle, so it beats every pose over the base. The seed was rarely solved, but its place in the list changed the seeds' turn order. | A seed is offered only while the passage begins ahead of the robot (`NoTiltSeedIsOfferedInsideAPassage`). Reference logs EQUAL x3; the controls' plans equal 5C's. |
 | `level_extension` with wrist_1 alone does not pass the lanes; F2's best rolled posture is not executable. | The panel is not on the forearm's axis: rolled, it sits 0.11 m beside the route. F2's best posture has the panel 0.006 m inside the upper arm (no panel-against-arm rows in F2). | The seeds carry offsets on the pan, the lift, the elbow and wrist_2 too, chosen by the room in F2's model and the panel-to-arm distance in the plant's. A test pins that distance (0.05 m with B5's self links). |
-| An admitted tilt seed also changes F2's cost (review of Task 7). | The passage clearance's target takes the best room of the poses offered this cycle; the tilt tests ran with that term off. | Kept: it is the target's rule as written, and the rolled plan pays nothing. Recorded here and pinned by a test. Raised at checkpoint 1. |
+| An admitted tilt seed also changes F2's cost (review of Task 7). | The passage clearance's target takes the best room of the poses offered this cycle; the tilt tests ran with that term off. | Kept: it is the target's rule as written, and the rolled plan pays nothing. Recorded here and pinned by a test. Raised at checkpoint 1: kept (user, 2026-12-10). |
 | The showcase's worker stood still between the yard rows, and the route skipped the low beam (first layout). | The worker crossed a yard row; the detour around the pallet came within its trigger distance early, and it then stood where it had walked to. | The worker crosses walkway W2 on the east spine, on a leg of its own. A test keeps every earlier leg out of the trigger's reach. |
 | The route passed the low beam at its end (second layout). | The pallet stood on the beam's row. The route around the pallet runs up to 1.5 m beside the row and stayed there to the beam. A stop between them (third layout) kept them apart in the tour alone (review of Tasks 8 and 9). | The pallet has a row of its own, 3 m or more from every other obstacle; the beam and the braces stand 3.7 m apart along their rows. Tests hold the distances. |
 | The tour showed no re-plan at the pallet (review of Tasks 8 and 9). | The pallet stood fourth in the tour. The lidar had confirmed its box 100 s before its leg, so the leg's first route already avoided it. | The pallet stands on the tour's first leg, 5 m ahead of the start, as in `v2_unknown_pallet_nav`. The route is re-planned at 2.3 s. |
@@ -492,4 +529,6 @@ their own: the perception and 5C statistics group a directory's runs by cell, no
 | E3's numbers could not be set beside the tilted cells' (review of Task 10). | They date from 2026-11-18, before 5B, 5C and the tilt seeds. | A control stage reran two of E3's cells on the day's build. The error there is about half of E3's: the stack's change, not the tilt. |
 | Four session tests failed since Task 7 (found by Task 11's suite run). | Their helpers write a copy of the installed `medium.yaml` with the passage commitment off; since Task 7 the file holds tilt seeds, which need the commitment. Task 7 ran the medium suite and the generated-session tests only. | The helpers drop the tilt seeds with the commitment. The whole campaign suite runs before a task that changes an installed config closes. |
 | B5 alone held for good at the 1.05 m door in a first test of the stop check (Task 11's review tests). | The test widened the check's margin to 0.15 m, as F2's test does; B5 alone carries the panel 0.1498 m from wrist_1 there, so the check refused a pair of the robot with itself, which no re-plan avoids. | An artifact of the test's margin, not of the pipeline: the test for B5 alone uses the shipped margin (every cycle checked, none refused). |
+| The mission cells of the final corpus did not say that F2 and B5 alone drive to the goal only (whole-branch review). | A lattice run without a goal script submits the scenario's goal; the in-process runs never read a mission's steps, and campaign B's cells carried that drive in a bag the final corpus drops. | Each mission cell carries `f2_b5_drive: final_goal`; a test requires it or a goal script. The legs by a goal script are the user's decision. |
+| F2's and B5 alone's runs of one cell in one directory would be pooled by the statistics (whole-branch review). | The perception and 5C statistics key a directory's runs by cell; before Task 11 a generated-route directory held one kind. | `perception_stats.summaries` refuses such a directory. |
 | The recorded half of Task 11's comparison could not run. | The bags of campaign B's corpus went to the backup drive with the dated runs on 2026-12-03. | Open: the generated half is recorded; the recorded half follows when the three run directories are back. |
