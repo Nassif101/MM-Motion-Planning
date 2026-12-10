@@ -513,15 +513,17 @@ colcon build --packages-up-to mobile_manipulator_campaign --cmake-args -DCMAKE_B
 - **Generated routes (spec 2):** `plant_campaign ... --routes lattice` plans each destination in the session with
   the Smac Lattice port ([routing README](../ros2_ws/src/mobile_manipulator_routing/README.md)) instead of a bag's
   recorded Nav2 route: no `--bag`. With `--b5-only` B5 alone drives the generated route (campaign revision: the
-  comparison with F2 on the same routes; no worker policy, which plans through the medium layer; the campaign tool:
-  `--kinds b5 --routes lattice`, run names `<cell>-b5-<mode>-lattice`). Without `--goals` the run takes the
+  comparison with F2 on the same routes; no worker policy, which plans through the medium layer, so the campaign
+  tool refuses `--worker-policy` with the b5 kind; the campaign tool: `--kinds b5 --routes lattice`, run names
+  `<cell>-b5-<mode>-lattice[-<tag>]-s<seed>`; `--kinds` defaults to both, so name the kind, and keep the b5 runs in a
+  directory of their own: the perception and 5C statistics group a directory's runs by cell). Without `--goals` the run takes the
   scenario's destination. `--goals FILE` runs a goal script (JSON: goals with `at_s` or `after: "previous"`, at most
   64), and `--sim-time-limit S` ends it. The summary records the route condition (`routes`), the routing fingerprint
   (`routing`) and, for a script, `script_success`. The campaign tool takes `--routes lattice` (run names `-lattice`;
   its tables keep the two conditions apart). Generated and recorded routes are separate conditions (roadmap
   comparability log, 2026-11-19); `docs/experiments/plant-routing/task13_conditions.sh` runs both on campaign B.
-  Routes are planned on the static map plus declared known obstacles; lidar obstacles reach B5 only, until the
-  perception phase. `--profile-timing` adds the route planner's setup and per-tick search wall times.
+  Routes are planned on the static map plus declared known obstacles; with `--perception perceived` also on what the
+  lidar's layer has confirmed (perception phase), otherwise lidar obstacles reach B5 only. `--profile-timing` adds the route planner's setup and per-tick search wall times.
 - **Viewer** (host, `.venv-plant`: `uv venv --python 3.12 .venv-plant && uv pip install mujoco==3.17.0`):
   `.venv-plant/bin/mjpython tools/plant/view_run.py DIR/run.mmlog [--speed 1.0]` replays a run log (on macOS the
   viewer needs `mjpython`).

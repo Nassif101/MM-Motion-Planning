@@ -295,3 +295,44 @@ TEST(Session, ALateBoxWithoutStoppingRoomIsAnIncident)
   EXPECT_GT(stats.at("incident_cycles").get<long>(), stats.at("holds").get<long>()) << stats.dump();
   EXPECT_EQ(stats.at("checks").get<long>(), std::lround(s.time() / 0.02)) << "every cycle is checked";
 }
+
+// Campaign revision Task 11 (design 5.7: B5 alone on generated routes "as for F2"; review M5): the reduced hierarchy
+// under the stop check and under the perceived condition.
+TEST(Session, B5AloneUnderTheStopCheckDrivesAsWithoutIt)
+{
+  // StopCheckOnPassesNormalDriving without the medium layer: the check guards B5's own command on every cycle and
+  // refuses none of them in the open yard and through the 1.05 m door. Mutants: a guard installed only with the medium
+  // layer (no checks); a check that refuses a clear command
+  for (const char * scenario : {"v2_open_yard_nav", "v2_door_105_nav"}) {
+    mmc::SessionConfig c = cell(true);
+    c.medium = false;
+    mmc::Session s(c);
+    s.reset(scenario, "", std::nullopt, 1);
+    const auto events = run(s, 150.0);
+    EXPECT_EQ(count(events, "goal_reached"), 1) << scenario;
+    const json summary = s.summary();
+    EXPECT_EQ(summary.at("kind"), "b5") << scenario;
+    const json stats = summary.at("stop_check");
+    EXPECT_EQ(stats.at("checks").get<long>(), std::lround(s.time() / 0.02)) << scenario << ": every cycle is checked";
+    EXPECT_EQ(stats.at("episodes").get<long>(), 0) << scenario << ": " << stats.dump();
+    EXPECT_EQ(summary.value("plant_contacts", -1), 0) << scenario;
+  }
+}
+
+TEST(Session, B5AloneReplansAroundABoxItPerceives)
+{
+  // the pallet no layer was told of, on the route: the lidar's layer learns it, the route through it is given up and
+  // B5 alone follows the new one to the goal. Mutant: the perceived layer or its re-plan reaching the medium layer only
+  mmc::SessionConfig c = cell(true, true);
+  c.medium = false;
+  mmc::Session s(c);
+  s.reset("v2_unknown_pallet_nav", "", std::nullopt, 1);
+  const auto events = run(s, 120.0);
+  std::string names;
+  for (const auto & e : events) names += e.at("event").get<std::string>() + " ";
+  EXPECT_EQ(count(events, "goal_reached"), 1) << names;
+  EXPECT_GE(count(events, "replan_requested"), 1) << names;
+  const json summary = s.summary();
+  EXPECT_EQ(summary.at("kind"), "b5");
+  EXPECT_EQ(summary.value("plant_contacts", -1), 0) << names;
+}

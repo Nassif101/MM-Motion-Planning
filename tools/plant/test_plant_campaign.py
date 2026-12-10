@@ -734,3 +734,12 @@ def test_a_tilted_obstacle_joins_the_route_additions_by_its_low_corner(monkeypat
 def test_the_tilt_fixtures_route_additions():
     assert pc.route_additions("tilt_fixture_nav", "given") == ["tilted_crate", "yawed_pallet"]
     assert pc.route_additions("tilt_fixture_nav", "perceived") == ["yawed_pallet"]
+
+
+def test_the_worker_policy_is_refused_for_the_b5_kind():
+    # campaign revision Task 11 (review M4): the policy is the medium layer's; a b5 run would record the option and
+    # run without it. Off is what a b5 run is anyway
+    with pytest.raises(ValueError, match="worker policy"):
+        pc.runs_of(PERCEPTION_CELLS, seeds=1, mode="realistic", kinds=("f2", "b5"), routes="lattice", worker_policy=True)
+    runs = pc.runs_of(PERCEPTION_CELLS, seeds=1, mode="realistic", kinds=("b5",), routes="lattice", worker_policy=False)
+    assert all("--no-worker-policy" in run["args"] for run in runs)
