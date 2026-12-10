@@ -243,6 +243,43 @@ TEST(Session, SameSeedSameLogBytes)
   EXPECT_TRUE(a == b);
 }
 
+// Campaign revision Task 4 (design 5.3): the Hello tells the viewers a tilted box's orientation as "rpy": [roll,
+// pitch, yaw]; an upright box's entry is what it was, so old logs and old clients read the same.
+TEST(Session, TheHelloCarriesRpyOnlyForATiltedBox)
+{
+  mmc::Session s(ideal());
+  s.reset("tilt_fixture_nav", "", std::nullopt, 1);
+  json hello;
+  for (const auto & f : s.take_frames()) {
+    mmp::FrameType type{};
+    std::vector<std::vector<float>> b;
+    size_t used = 0;
+    json h;
+    if (mmp::decode(f, type, h, b, used) && type == mmp::FrameType::Hello) hello = h;
+  }
+  ASSERT_FALSE(hello.is_null());
+  const auto keys = [](const json & box) {
+    std::set<std::string> out;
+    for (const auto & item : box.items()) out.insert(item.key());
+    return out;
+  };
+  const auto box = [&](const std::string & name) {
+    for (const auto & b : hello.at("boxes"))
+      if (b.at("name") == name) return b;
+    ADD_FAILURE() << "no box " << name;
+    return json(json::object());
+  };
+  EXPECT_EQ(keys(box("yawed_pallet")), (std::set<std::string>{"center", "name", "size", "yaw"}));
+  EXPECT_DOUBLE_EQ(box("yawed_pallet").at("yaw").get<double>(), 0.6);
+  EXPECT_EQ(keys(box("tilted_crate")), (std::set<std::string>{"center", "name", "rpy", "size", "yaw"}));
+  EXPECT_EQ(box("tilted_crate").at("rpy"), json({0.2, 0.3, 0.0}));
+  EXPECT_EQ(box("tilted_beam").at("rpy"), json({0.15, 0.0, 0.0}));
+  EXPECT_DOUBLE_EQ(box("tilted_beam").at("center")[2].get<double>(), 1.6);  // the centre it turns about
+  size_t with_rpy = 0;
+  for (const auto & b : hello.at("boxes")) with_rpy += b.contains("rpy");
+  EXPECT_EQ(with_rpy, 2u);  // no site box, and not the pallet
+}
+
 TEST(Session, HelloCarriesProvenance)
 {
   auto c = ideal();

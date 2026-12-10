@@ -796,9 +796,13 @@ void Session::reset(const std::string & scenario, const std::string & bag, std::
   }
 
   json boxes = json::array(), movers = json::array();  // what the viewer draws beyond the site
-  for (const auto & b : setup.boxes)
+  for (const auto & b : setup.boxes) {
     boxes.push_back({{"name", b.name}, {"center", {b.center.x(), b.center.y(), b.center.z()}},
                      {"size", {b.size.x(), b.size.y(), b.size.z()}}, {"yaw", b.yaw}});
+    // campaign revision: a tilted box also carries rpy = [roll, pitch, yaw] (R = Rz Ry Rx); an upright box's entry
+    // stays what it was (stream-protocol.md)
+    if (b.roll != 0.0 || b.pitch != 0.0) boxes.back()["rpy"] = {b.roll, b.pitch, b.yaw};
+  }
   for (const auto & m : setup.movers) movers.push_back({{"name", m.name}, {"size", {m.size.x(), m.size.y(), m.size.z()}}});
   json goals = json::array();
   for (const auto & g : goals_) goals.push_back({g.goal[0], g.goal[1], g.goal[2]});

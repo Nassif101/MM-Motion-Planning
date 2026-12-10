@@ -80,7 +80,10 @@ Errors come back as `{"event": "error", "reason": "..."}`.
 - `start`: [x, y, yaw], perturbation included;
 - `goals`: [[x, y, yaw], ...];
 - `boxes`: the scenario's boxes `{name, center[3], size[3], yaw}`, including any the site already has. A client skips
-  those whose `site/<name>` geom is in the site model;
+  those whose `site/<name>` geom is in the site model. A tilted box (campaign revision; a scenario obstacle with
+  `roll` or `pitch`) also carries `rpy`: `[roll, pitch, yaw]` in radians, fixed axes of the map frame, so its
+  rotation is Rz(yaw) Ry(pitch) Rx(roll) about `center`. An upright box has no `rpy` (its entry is unchanged, and
+  logs written before the field exist without it): a client that finds none uses `yaw` alone;
 - `movers`: `{name, size[3]}`;
 - `reserved`: the bodies `move_body` can place, `{name, size[3]}` (`reserved/0` … `reserved/3`), parked out of sight
   until moved;

@@ -86,3 +86,43 @@ def test_live_refuses_a_server_with_another_site(tmp_path):
     vr.check_site({"site_checksum": "abc123"}, site)
     with pytest.raises(RuntimeError, match="site"):
         vr.check_site({"site_checksum": "other"}, site)
+
+
+def test_a_hello_without_rpy_draws_as_before():
+    # campaign revision Task 4 (the plan's Review Focus 5): every old log and every upright box has no "rpy"
+    import math
+    box = {"name": "post", "center": [1.0, 2.0, 1.0], "size": [0.2, 0.2, 2.0], "yaw": 0.5}
+    assert vr.box_quat(box) == [math.cos(0.25), 0, 0, math.sin(0.25)]
+    assert vr.box_quat(dict(box, yaw=0.0)) == [1.0, 0, 0, 0.0]
+
+
+def test_a_tilted_box_is_drawn_tilted():
+    # "rpy": [roll, pitch, yaw], fixed axes: R = Rz(yaw) Ry(pitch) Rx(roll)
+    import math
+    import pytest
+    box = {"name": "beam", "center": [0.0, 0.0, 1.0], "size": [2.0, 0.2, 0.2], "yaw": 0.4, "rpy": [0.2, 0.3, 0.4]}
+    w, x, y, z = vr.box_quat(box)
+    assert w * w + x * x + y * y + z * z == pytest.approx(1.0, abs=1e-12)
+    # the box's own x axis in the map frame, from the quaternion: the first column of Rz(0.4) Ry(0.3) Rx(0.2)
+    axis = [1 - 2 * (y * y + z * z), 2 * (x * y + w * z), 2 * (x * z - w * y)]
+    assert axis == pytest.approx([math.cos(0.4) * math.cos(0.3), math.sin(0.4) * math.cos(0.3), -math.sin(0.3)], abs=1e-12)
+    # and its z axis: the third column
+    up = [2 * (x * z + w * y), 2 * (y * z - w * x), 1 - 2 * (x * x + y * y)]
+    cr, sr, cp, sp, cy, sy = math.cos(0.2), math.sin(0.2), math.cos(0.3), math.sin(0.3), math.cos(0.4), math.sin(0.4)
+    assert up == pytest.approx([cy * sp * cr + sy * sr, sy * sp * cr - cy * sr, cp * cr], abs=1e-12)
+    # pitch alone: the +x end goes down
+    w, x, y, z = vr.box_quat(dict(box, yaw=0.0, rpy=[0.0, 0.3, 0.0]))
+    assert [w, x, y, z] == pytest.approx([math.cos(0.15), 0.0, math.sin(0.15), 0.0], abs=1e-15)
+
+
+def test_the_scene_has_the_tilted_geom():
+    # needs mujoco (the host's .venv-plant), as test_scene_places_moved_reserved_bodies
+    import pytest
+    pytest.importorskip("mujoco")
+    hello = {"boxes": [{"name": "beam", "center": [0.0, -5.5, 1.6], "size": [0.2, 3.0, 0.2], "yaw": 0.0, "rpy": [0.15, 0.0, 0.0]},
+                       {"name": "pallet", "center": [1.5, -7.6, 0.075], "size": [1.2, 0.8, 0.15], "yaw": 0.6}],
+             "movers": [], "reserved": []}
+    model, _ = vr.build_scene(hello)
+    import math
+    assert list(model.geom("scenario/beam").quat) == pytest.approx([math.cos(0.075), math.sin(0.075), 0.0, 0.0], abs=1e-12)
+    assert list(model.geom("scenario/pallet").quat) == pytest.approx([math.cos(0.3), 0.0, 0.0, math.sin(0.3)], abs=1e-12)

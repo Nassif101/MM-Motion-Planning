@@ -81,6 +81,20 @@ def check_site(hello, path=SITE):
         raise RuntimeError(f"the server's site ({theirs}) is not this checkout's ({mine}): update or regenerate one of them")
 
 
+def box_quat(box):
+    """A Hello box's quaternion (w, x, y, z). Upright: its yaw's. Tilted (campaign revision): the Hello adds
+    "rpy": [roll, pitch, yaw], fixed-axis angles, R = Rz(yaw) Ry(pitch) Rx(roll); a Hello without it (every earlier
+    log, every upright box) draws as before."""
+    if "rpy" not in box:
+        yaw = box["yaw"]
+        return [math.cos(yaw / 2), 0, 0, math.sin(yaw / 2)]
+    roll, pitch, yaw = box["rpy"]
+    cr, sr, cp, sp = math.cos(roll / 2), math.sin(roll / 2), math.cos(pitch / 2), math.sin(pitch / 2)
+    cy, sy = math.cos(yaw / 2), math.sin(yaw / 2)
+    return [cr * cp * cy + sr * sp * sy, sr * cp * cy - cr * sp * sy, cr * sp * cy + sr * cp * sy,
+            cr * cp * sy - sr * sp * cy]
+
+
 def build_scene(hello):
     """The site, the robot, the run's own boxes (those the site doesn't have) and its movers as mocap boxes."""
     import mujoco
@@ -93,9 +107,8 @@ def build_scene(hello):
     for b in hello.get("boxes", []):
         if f"site/{b['name']}" in site_geoms:
             continue
-        yaw = b["yaw"]
         site.worldbody.add_geom(name=f"scenario/{b['name']}", type=mujoco.mjtGeom.mjGEOM_BOX, pos=b["center"],
-                                size=[s / 2 for s in b["size"]], quat=[math.cos(yaw / 2), 0, 0, math.sin(yaw / 2)],
+                                size=[s / 2 for s in b["size"]], quat=box_quat(b),
                                 rgba=[0.9, 0.5, 0.2, 0.6], contype=0, conaffinity=0)
     for mover in hello.get("movers", []):
         body = site.worldbody.add_body(name=f"mover/{mover['name']}", mocap=True)
