@@ -589,22 +589,25 @@ scenarios:
   # campaign cell: no corpus of numbers lists it and no number comes from it. The two tilted passages stand exactly as
   # in their cells (every obstacle with the cell's fields, the name with the cell's prefix), so their bays are dead
   # ends here too: the robot leaves a bay through its lane. Copies of other cells' objects stand each on its own
-  # straight row, approaches and exits clear of one another: in the delivery yard the unknown pallet and the 1.23 m low
-  # beam on the row y -5.5 and E3's 0.60 m gap between raised braces on the row y -8.5; on the spine east of the bays a
-  # worker who crosses on walkway W2 once the robot is within 2.5 m of the crossing (set off by distance, so free
-  # drive meets the worker too). The worker is not in the yard: there a detour around the pallet set it off, and it
-  # then stood between the rows (the first layout's tour skipped the low beam). The tour stops on the row between
-  # the pallet and the beam: the route around the pallet runs 1.5 m beside the row and, without the stop, stayed
-  # there to the beam's end. Named outside v2_* as the tilted cells are (turned obstacles). The tour's goals:
+  # straight row, approaches and exits clear of one another (tools/plant/test_final_corpus.py holds the distances):
+  # on the west spine, 5 m ahead of the start on the row of the sloping beam's lane, the unknown pallet (first, as in
+  # v2_unknown_pallet_nav: the first route runs through it and is re-planned once the lidar has confirmed it; later in
+  # a tour the lidar has its box long before its leg); in the delivery yard the 1.23 m low beam on the row y -5.5 and
+  # E3's 0.60 m gap between raised braces on the row y -8.5, 3.7 m apart along the rows (the route planner sees
+  # neither); on the spine east of the bays a worker who crosses on walkway W2 once the robot is within 2.5 m of the
+  # crossing (set off by distance, so free drive meets the worker too). History: the worker stood in the yard first,
+  # where a detour around the pallet set it off and it then stood between the rows; the pallet stood on the low beam's
+  # row, where the route around it ran 1.5 m beside the row to the beam's end, and fourth in the tour, where the lidar
+  # had its box 100 s before its leg. Named outside v2_* as the tilted cells are (turned obstacles). The tour's goals:
   # docs/experiments/campaign-revision/showcase_goals.json.
   showcase_nav:
-    description: Showcase for the plant viewer (campaign revision) - the two tilted passages as in tilt_beam_nav and tilt_gap_nav, and in the delivery yard an unknown pallet, a 1.23 m low beam and a 0.60 m gap between raised braces, and on the spine a crossing worker; starting in carry at the sloping beam's lane. Not a campaign cell.
+    description: Showcase for the plant viewer (campaign revision) - an unknown pallet on the west spine ahead of the start, the two tilted passages as in tilt_beam_nav and tilt_gap_nav, in the delivery yard a 1.23 m low beam and a 0.60 m gap between raised braces, and on the east spine a crossing worker; starting in carry on the row of the sloping beam's lane. Not a campaign cell.
     arm_pose: carry
     footprint_profile: carry
-    start: [-10.0, 1.3, 0.0]
+    start: [-18.5, 1.3, 0.0]
     goal: [-3.2, 1.3, 0.0]
     task: navigate_to_pose
-    timeout_s: 120
+    timeout_s: 180
     movers:
       - {name: crossing_worker, start: [5.275, 3.0], end: [5.275, -3.0], size_x: 0.5, size_y: 0.5,
          height: 1.8, speed_mps: 0.8, trigger_distance_m: 2.5, crossings: 1}
@@ -626,10 +629,10 @@ scenarios:
       - {name: tilt_gap_bay_fence_south, x: -3.2, y: -3.1, size_x: 2.6, size_y: 0.2, height: 0.5}
       - {name: tilt_gap_bay_fence_north, x: -3.2, y: -0.3, size_x: 2.6, size_y: 0.2, height: 0.5}
       - {name: tilt_gap_bay_fence_east, x: -1.8, y: -1.7, size_x: 0.2, size_y: 3.0, height: 0.5}
-      - {name: pallet, x: -6.0, y: -5.5, size_x: 1.2, size_y: 0.8, height: 1.0, known: false}
-      - {name: low_beam, x: 1.0, y: -5.5, size_x: 0.2, size_y: 3.0, height: 0.2, z: 1.23, known: false}
-      - {name: brace_left, x: -1.0, y: -7.70, size_x: 0.4, size_y: 1.0, height: 1.45, z: 0.75}
-      - {name: brace_right, x: -1.0, y: -9.30, size_x: 0.4, size_y: 1.0, height: 1.45, z: 0.75}
+      - {name: pallet, x: -13.5, y: 1.3, size_x: 1.2, size_y: 0.8, height: 1.0, known: false}
+      - {name: low_beam, x: 0.5, y: -5.5, size_x: 0.2, size_y: 3.0, height: 0.2, z: 1.23, known: false}
+      - {name: brace_left, x: -3.5, y: -7.70, size_x: 0.4, size_y: 1.0, height: 1.45, z: 0.75}
+      - {name: brace_right, x: -3.5, y: -9.30, size_x: 0.4, size_y: 1.0, height: 1.45, z: 0.75}
   # Campaign revision (design 5.1, plan Tasks 2-4): the tests' fixture for turned obstacles, not a campaign cell. Across
   # the open delivery yard: a rolled beam over the route (underside 1.28 m at its low end), a rolled and pitched crate
   # beside the route that the map does not have, and a pallet with yaw alone.

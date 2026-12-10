@@ -8,8 +8,9 @@ namespace MotionPlanningSim.Viewer
 {
     /// <summary>
     /// The session's scenario objects (design 6.1), drawn as plain boxes from the backend: Hello <c>boxes</c>
-    /// (except those the site model already has; tilted ones with their roll and pitch), movers from State <c>movers</c>, and reserved bodies from State
-    /// <c>bodies</c> (hidden until placed). No colliders: the boxes are display only.
+    /// (except those the site model already has; tilted ones with their roll and pitch), movers from State
+    /// <c>movers</c>, and reserved bodies from State <c>bodies</c> (hidden until placed). No colliders: the boxes are
+    /// display only.
     /// </summary>
     public sealed class PlantEnvironmentView : MonoBehaviour
     {
@@ -38,7 +39,8 @@ namespace MotionPlanningSim.Viewer
                     var rotation = b["rpy"] is JArray rpy
                         ? RosMapPose.ToUnityRotation((double)rpy[0], (double)rpy[1], (double)rpy[2])
                         : RosMapPose.ToUnityRotation((double?)b["yaw"] ?? 0.0);
-                    box.SetPositionAndRotation(RosMapPose.ToUnityPosition((double)c[0], (double)c[1], (float)c[2]), rotation);
+                    box.SetPositionAndRotation(
+                        RosMapPose.ToUnityPosition((double)c[0], (double)c[1], (float)c[2]), rotation);
                 }
             Parked(hello["movers"], moverRoot, movers);
             Parked(hello["reserved"], bodyRoot, bodies);

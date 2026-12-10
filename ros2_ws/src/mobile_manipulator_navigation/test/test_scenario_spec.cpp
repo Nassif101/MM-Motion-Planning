@@ -599,6 +599,25 @@ TEST(ScenarioSet, InstalledV2ScenariosResolve)
   EXPECT_NE(std::find(names.begin(), names.end(), "open_space"), names.end());  // V1 stays listed
 }
 
+// Campaign revision (design 5.1-5.3; review of Tasks 8 and 9): the site-V2 scenarios named outside v2_* (the tilted
+// cells, their test fixture and the showcase: B1-B4's tools do not take turned obstacles) resolve as the v2_ ones do,
+// start and goal free for the carry footprint among their own obstacles.
+TEST(ScenarioSet, TheSiteV2ScenariosOutsideTheV2NamesResolve)
+{
+  const auto names = config().names();
+  for (const std::string name : {"tilt_beam_nav", "tilt_gap_nav", "tilt_fixture_nav", "showcase_nav"}) {
+    SCOPED_TRACE(name);
+    ASSERT_NE(std::find(names.begin(), names.end(), name), names.end());
+    const auto resolved = config().resolve(name);
+    EXPECT_EQ(resolved.at("site"), "construction_site_v2");
+    EXPECT_TRUE(resolved.at("start_free").get<bool>()) << resolved.at("blocked_cells").dump();
+    EXPECT_FALSE(resolved.at("scenario").at("description").get<std::string>().empty());
+    EXPECT_EQ(resolved.at("scenario").at("arm_pose"), "carry");
+    EXPECT_EQ(resolved.at("scenario").at("footprint_profile"), "carry");
+    EXPECT_FALSE(resolved.at("disturbances").get<bool>());
+  }
+}
+
 // Phase 5A sequencing (spec Section 5.3): a 1.05 m gate on the route, walled off to the yard's north edge and to store
 // Row1 so no local detour skips it (Task 3 review), then 1.3 m (centres) behind it a 1.23 m beam.
 TEST(ScenarioSet, DoorThenBeamPutsTheBeamRightBehindAWalledGate)

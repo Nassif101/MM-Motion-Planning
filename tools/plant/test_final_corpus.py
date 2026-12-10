@@ -48,10 +48,12 @@ def turned(obstacle):
 
 def test_no_v2_scenario_holds_a_turned_obstacle():
     # the v2_ names are the set the B1-B4 tooling walks (check_site_plans, the plan expectations, the scenario-set
-    # guard), and those tools do not take turned obstacles: the tilted cells and the showcase are named outside it
+    # guard), and those tools take upright boxes along the axes only (run_nav_scenario.check_upright_obstacles refuses
+    # a yaw as well, design 5.1): the tilted cells and the showcase are named outside it
     for name, scenario in scenarios().items():
         if name.startswith("v2_"):
-            assert not any(turned(o) for o in scenario.get("obstacles", [])), name
+            for o in scenario.get("obstacles", []):
+                assert not turned(o) and o.get("yaw", 0.0) == 0.0, (name, o["name"])
 
 
 def test_the_showcase_holds_each_tilted_cell_exactly():
@@ -85,26 +87,87 @@ def test_the_showcase_adds_a_gap_a_low_beam_an_unknown_pallet_and_a_worker():
     assert scenario["arm_pose"] == "carry" and scenario["footprint_profile"] == "carry"
 
 
+def tour():
+    known = scenarios()
+    (cell,) = cells(SHOWCASE)
+    script = json.loads((ROOT / cell["goals"]).read_text())
+    targets = [goal["target"] for goal in script["goals"]]
+    return known, cell, script, targets, list(zip([known[SHOWCASE_SCENARIO]["start"]] + targets[:-1], targets))
+
+
+def row_leg(legs, x, y, margin=1.5):
+    """The index of the leg along the row y (both ends on it) with x between its ends, `margin` from each; None."""
+    for index, (a, b) in enumerate(legs):
+        if a[1] == b[1] == y and min(a[0], b[0]) + margin < x < max(a[0], b[0]) - margin:
+            return index
+    return None
+
+
+def distance_to_leg(point, leg):
+    (ax, ay, _), (bx, by, _) = leg
+    dx, dy = bx - ax, by - ay
+    u = max(0.0, min(1.0, ((point[0] - ax) * dx + (point[1] - ay) * dy) / (dx * dx + dy * dy))) if dx or dy else 0.0
+    return ((ax + u * dx - point[0]) ** 2 + (ay + u * dy - point[1]) ** 2) ** 0.5
+
+
 def test_the_tour_visits_a_point_behind_every_passage():
     # the goal script (the form a lattice cell's goals take): the two tilted cells' own goals, in their bays, and a
     # leg through each other passage (a goal on each side of it, the passage between them on the straight line)
-    known = scenarios()
-    (cell,) = cells(SHOWCASE)
+    known, cell, script, targets, legs = tour()
     assert cell["scenario"] == SHOWCASE_SCENARIO
-    script = json.loads((ROOT / cell["goals"]).read_text())
-    targets = [goal["target"] for goal in script["goals"]]
     assert len({goal["id"] for goal in script["goals"]}) == len(targets)
     assert all(goal.get("after") == "previous" for goal in script["goals"])
     for tilted in cells(TILT):
         assert known[tilted["scenario"]]["goal"] in targets, tilted["scenario"]
     by_name = {o["name"]: o for o in known[SHOWCASE_SCENARIO]["obstacles"]}
-    legs = list(zip([known[SHOWCASE_SCENARIO]["start"]] + targets[:-1], targets))
-
-    def crossed(x, y):  # a leg along a row (constant y) with the point strictly between its ends
-        return any(a[1] == b[1] == y and min(a[0], b[0]) + 1.5 < x < max(a[0], b[0]) - 1.5 for a, b in legs)
-
-    assert crossed(by_name["low_beam"]["x"], by_name["low_beam"]["y"])
-    assert crossed(by_name["pallet"]["x"], by_name["pallet"]["y"])
-    assert crossed(by_name["brace_left"]["x"], 0.5 * (by_name["brace_left"]["y"] + by_name["brace_right"]["y"]))
+    assert by_name["brace_left"]["x"] == by_name["brace_right"]["x"]
+    assert row_leg(legs, by_name["low_beam"]["x"], by_name["low_beam"]["y"]) is not None
+    assert row_leg(legs, by_name["pallet"]["x"], by_name["pallet"]["y"]) is not None
+    gap_y = 0.5 * (by_name["brace_left"]["y"] + by_name["brace_right"]["y"])
+    assert row_leg(legs, by_name["brace_left"]["x"], gap_y) is not None
     mover = known[SHOWCASE_SCENARIO]["movers"][0]
-    assert crossed(0.5 * (mover["start"][0] + mover["end"][0]), 0.5 * (mover["start"][1] + mover["end"][1]))
+    midpoint = (0.5 * (mover["start"][0] + mover["end"][0]), 0.5 * (mover["start"][1] + mover["end"][1]))
+    assert row_leg(legs, *midpoint) is not None
+
+
+def test_the_pallet_is_met_on_the_tours_first_leg():
+    # review of Tasks 8 and 9 (I1): the pallet is unknown until the lidar has confirmed it, and the lidar confirms it
+    # from wherever it is seen (the first layout's tour had its box 100 s before its leg: the route was never
+    # re-planned). On the first leg the first route runs through it, as in v2_unknown_pallet_nav.
+    known, _, _, _, legs = tour()
+    pallet = next(o for o in known[SHOWCASE_SCENARIO]["obstacles"] if o["name"] == "pallet")
+    assert row_leg(legs, pallet["x"], pallet["y"]) == 0
+
+
+def test_the_showcase_passages_keep_clear_of_one_another():
+    # design 5.3: each passage keeps its approach and exit clear of the others, in the layout and not by the tour
+    # alone (review I2: the pallet shared the low beam's row; the route around the pallet runs up to 1.5 m beside the
+    # row and passed the beam at its end). The route planner sees the pallet (and, once walking, the worker), not the
+    # raised beam and braces, so: nothing else within 3 m of the pallet, and the worker's trigger out of reach of
+    # every leg before its own (the first layout's worker was set off by the detour around the pallet).
+    known, _, _, _, legs = tour()
+    scenario = known[SHOWCASE_SCENARIO]
+    by_name = {o["name"]: o for o in scenario["obstacles"]}
+
+    def box_gap(a, b):  # between two upright boxes' footprints (m; 0: they overlap)
+        dx = abs(a["x"] - b["x"]) - 0.5 * (a["size_x"] + b["size_x"])
+        dy = abs(a["y"] - b["y"]) - 0.5 * (a["size_y"] + b["size_y"])
+        return (max(dx, 0.0) ** 2 + max(dy, 0.0) ** 2) ** 0.5
+
+    copies = ["pallet", "low_beam", "brace_left", "brace_right"]
+    for name in copies:
+        assert not turned(by_name[name]) and by_name[name].get("yaw", 0.0) == 0.0, name
+    for name, other in by_name.items():
+        if name != "pallet":
+            assert box_gap(by_name["pallet"], other) >= 3.0, name
+    for name in ("brace_left", "brace_right"):
+        assert box_gap(by_name["low_beam"], by_name[name]) >= 2.0, name
+    for name, other in by_name.items():
+        if name.startswith("tilt_"):
+            for copy in copies:
+                assert box_gap(by_name[copy], other) >= 0.75, (copy, name)
+    mover = scenario["movers"][0]
+    midpoint = (0.5 * (mover["start"][0] + mover["end"][0]), 0.5 * (mover["start"][1] + mover["end"][1]))
+    own = row_leg(legs, *midpoint)
+    for index, leg in enumerate(legs[:own]):  # the worker walks once: the legs after its own meet it standing
+        assert distance_to_leg(midpoint, leg) > mover["trigger_distance_m"] + 1.5, index

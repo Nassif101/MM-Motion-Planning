@@ -74,6 +74,32 @@ namespace MotionPlanningSim.Tests
         }
 
         [Test]
+        public void TheRollTurnsAboutTheLongAxisThePitchLeaves()
+        {
+            // R = Rz(yaw) Ry(pitch) Rx(roll): the roll is applied first, about the box's own x axis, so it does not
+            // move that axis; the pitch then lowers it, and the yaw turns the pitched axis about the vertical.
+            // R x = Rz Ry x = (cy cp, sy cp, -sp) in ROS, (-sy cp, -sp, cy cp) in Unity.
+            var rolled = RosMapPose.ToUnityRotation(0.3, 0.2, 0.0);
+            Assert.That(rolled * Vector3.forward,
+                Is.EqualTo(new Vector3(0, -Mathf.Sin(0.2f), Mathf.Cos(0.2f))).Using(Vector3EqualityComparer.Instance));
+            var turned = RosMapPose.ToUnityRotation(0.0, 0.3, Math.PI / 2);
+            Assert.That(turned * Vector3.forward,
+                Is.EqualTo(new Vector3(-Mathf.Cos(0.3f), -Mathf.Sin(0.3f), 0)).Using(Vector3EqualityComparer.Instance));
+        }
+
+        [Test]
+        public void ThreeAnglesComposeAsYawThenPitchThenRoll()
+        {
+            var q = RosMapPose.ToUnityRotation(0.3, -0.2, 0.7);
+            var composed = RosMapPose.ToUnityRotation(0.7) * RosMapPose.ToUnityRotation(0.0, -0.2, 0.0)
+                * RosMapPose.ToUnityRotation(0.3, 0.0, 0.0);
+            Assert.That(Quaternion.Angle(q, composed), Is.LessThan(1e-3f));
+            var other = RosMapPose.ToUnityRotation(0.7) * RosMapPose.ToUnityRotation(0.3, 0.0, 0.0)
+                * RosMapPose.ToUnityRotation(0.0, -0.2, 0.0);
+            Assert.That(Quaternion.Angle(q, other), Is.GreaterThan(1.0f));
+        }
+
+        [Test]
         public void RejectsNonFinitePoses()
         {
             Assert.Throws<ArgumentOutOfRangeException>(() => RosMapPose.ToUnityPosition(double.NaN, 0, 0.21f));

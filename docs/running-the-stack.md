@@ -597,18 +597,20 @@ A macOS player that renders the MuJoCo plant's live session and sends only the u
    - `-fps N`: caps the frame rate in place of vsync; `-fps 30` is the vsync lock instead.
 7. **The showcase** (campaign revision): the scenario `showcase_nav` holds the two tilted passages exactly as in
    their cells (`tilt_beam_nav`, `tilt_gap_nav`; their bays are dead ends, the robot leaves through the lane), and
-   copies of other cells' objects: an unknown pallet and a 1.23 m low beam on the yard row y -5.5, a 0.60 m gap
-   between raised braces on the yard row y -8.5, and a worker who crosses the spine on walkway W2 (x 5.275) once
-   the robot is within 2.5 m. The viewer draws a tilted box with its roll and pitch, and every scenario box in one
-   orange material.
+   copies of other cells' objects, each on its own row: an unknown pallet on the west spine, 5 m ahead of the start
+   (x -13.5, y 1.3), a 1.23 m low beam on the yard row y -5.5 (x 0.5), a 0.60 m gap between raised braces on the
+   yard row y -8.5 (x -3.5), and a worker who crosses the spine on walkway W2 (x 5.275) once the robot is within
+   2.5 m. The viewer draws a tilted box with its roll and pitch, and every scenario box in one orange material.
    - **Live:** the server of step 1 with `--lidar`, then the player with `-scenario showcase_nav` (or F1); send
-     destinations on the minimap. The live server runs the given condition: the planners know the pallet and the
-     beam from the start.
-   - **The scripted tour** (perceived: the pallet and the beam are learned through the lidar), in the container or
-     on the host as the ensembles run:
+     destinations on the minimap. The live server runs the given condition, without the stop check
+     (`plant_demo_server` has no option for either): the planners know the pallet and the beam from the start, so
+     the first route already passes beside the pallet.
+   - **The scripted tour** (perceived: the pallet and the beam are learned through the lidar, the first route runs
+     through the pallet and is re-planned), on the host as the ensembles run (the campaign tool starts its runs in
+     the container itself; `DIR` must lie under the repository):
      `python3 tools/plant/plant_campaign.py run --corpus docs/experiments/campaign-revision/corpus_showcase.json
      --mode realistic --routes lattice --kinds f2 --seeds 1 --stop-check --prediction --perception perceived --lidar
-     --scan-decimation 100 --out DIR`. Eleven goals
+     --scan-decimation 100 --out DIR`. Ten goals
      ([showcase_goals.json](experiments/campaign-revision/showcase_goals.json)), about 8 minutes of simulated time.
      Watch it in the player with `-replay /abs/path/run.mmlog` (step 5).
 
