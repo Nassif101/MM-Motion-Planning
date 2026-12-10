@@ -514,7 +514,7 @@ sound.
 
 | Finding | Outcome |
 |---|---|
-| Important: the cut-in and the walk-in are run with movers that do not yield, and B1 and B2 were listed there, although the ROS bridge they run on has yielding movers only. | The two cells carry `movers_no_yield: true` and the corpus says that B1's and B2's runs there are another condition. Whether B1 and B2 leave the two cells or the bridge gets the switch is for the final run's plan. |
+| Important: the cut-in and the walk-in are run with movers that do not yield, and B1 and B2 were listed there, although the ROS bridge they run on has yielding movers only. | The two cells carry `movers_no_yield: true`, and B1 and B2 do not run them (user, 2026-12-11): F2 and B5 alone only. |
 | Important: the statistics' refusal covered F2 against B5 alone only. The four-joint runs are of kind `f2` too, and the margin sweep's table and the CP1 gather pooled kinds. | `perception_stats.summaries` refuses two conditions of one cell (kind, routes, perception, the medium and the B5 configuration); `margin_sweep.sweep_table` and `margin_cp1.gather` refuse two kinds. |
 | Important: the campaign binary took `--b5-only --worker-policy`, recorded the option and ran without the policy. | Refused, as `plant_campaign.py` refuses it; `--no-worker-policy` stays allowed. |
 | Important: `tilt_report.py` counted a run without states as reached and clean, and stopped at a broken summary. | Without states a run is not reached; a run with a broken summary is named as unreadable. No reported number changes: every run of the reports had its states. |
@@ -534,11 +534,17 @@ Decided by the user after the second review (2026-12-11):
   runs do not read a mission's steps. On `v2_door_105_mission` and `v2_scaffold_tunnel_mission` B3's and B4's missions
   stand beside F2's and B5 alone's runs of the navigate cells with the same start and goal; `v2_through_building_mission`
   is B3's and B4's alone. This sets aside the design's "both on every cell" for these three.
+- **B1 and B2 do not run the cut-in and the walk-in.** The bridge they run on has yielding movers only; a run of
+  theirs there would be another condition than the cell's. The two cells are F2's and B5 alone's.
 - **The tilt-seed rule stays as it is.** The second review constructed an upright passage (a beam at 1.30 m with a
   shelf beside the route) where the upright poses pass with 0.060 m and a tilt seed would still be admitted with
   0.224 m and raise the passage clearance's target. No cell of V2 has that geometry and the case was not run. It is a
   known limit of the rule: a guard on the best room (`best < arm margin`) is future work, and the final run reports
   the tilt seeds admitted per cell.
+- **The corpus's rulings of Task 12 stand**: one set per cell (core sixteen, workers eight), B3 and B4 on the
+  missions only, the forty map-error variants not in the final corpus.
+- **Phase 6 decides** the default of `parallel_seeds` and F2's rate on the final host (2.5 or 5 Hz); both are
+  ablations over switches that exist. The tilt seeds have not run at 5 Hz on the tilted cells.
 
 Not changed, with the reason: with one tilt seed admitted the six seeds' rotation at 2.5 Hz takes 2.4 s, longer than
 the 2.0 s an interrupted seed's iterate is kept (a planner behavior the ensembles ran with; the 5 Hz profile does not

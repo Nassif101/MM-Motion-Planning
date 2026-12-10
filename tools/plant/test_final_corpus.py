@@ -234,12 +234,14 @@ def test_the_tilted_set_runs_f2_f2_4joint_and_b5():
 
 
 def test_the_nav2_baselines_run_by_the_cells_task():
-    # B1 and B2 drive with the arm fixed: the navigate cells. B3 and B4 reconfigure by a mission's script: the missions
+    # B1 and B2 drive with the arm fixed: the navigate cells. B3 and B4 reconfigure by a mission's script: the missions.
+    # None of them on the two cells whose movers do not yield (the bridge's movers yield).
     known = scenarios()
     for cell in final():
         if cell["set"] in ("core", "workers", "unknown"):
             mission = known[cell["scenario"]]["task"] == "mission"
-            assert set(cell["methods"]) - {"b5", "f2"} == ({"b3", "b4"} if mission else {"b1", "b2"}), cell["cell"]
+            nav2 = set() if cell.get("movers_no_yield") else {"b3", "b4"} if mission else {"b1", "b2"}
+            assert set(cell["methods"]) - {"b5", "f2"} == nav2, cell["cell"]
 
 
 def test_every_method_has_an_expected_outcome():
@@ -317,6 +319,15 @@ def test_a_cell_run_with_movers_that_do_not_yield_says_so():
         assert bool(cell.get("movers_no_yield")) == stress, cell["cell"]
     assert sorted(cell["cell"] for cell in final() if cell.get("movers_no_yield")) == [
         "v2_worker_cuts_in_nav", "v2_worker_walks_in_nav"]
+
+
+def test_the_bridges_methods_do_not_run_the_cells_whose_movers_do_not_yield():
+    # user, 2026-12-11: B1 and B2 leave the cut-in and the walk-in (B3 and B4 run missions only): a run of theirs
+    # there would be with yielding movers, another condition than the cell's
+    for cell in final():
+        if cell.get("movers_no_yield"):
+            assert not {"b1", "b2", "b3", "b4"} & set(cell["methods"]), cell["cell"]
+            assert not {"b1", "b2", "b3", "b4"} & set(cell["expected"]), cell["cell"]
 
 
 def test_a_fixed_footprint_is_not_reached_only_where_no_way_around_exists():
