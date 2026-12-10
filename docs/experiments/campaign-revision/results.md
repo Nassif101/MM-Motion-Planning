@@ -148,6 +148,30 @@ reached the goal (both held until the 120 s timeout, no contact). With six joint
 plans (mostly `blocked`) and stopped with the base under the beam and the arm bent back. F2 as it is does not find
 the rolled posture from today's seeds in that run; Task 6 measures it on 20 seeds.
 
+## Slice 2, Task 6: the ensembles, F2 as it is
+
+Condition (design 5.2): the realistic plant, perceived (the lidar, scan decimation 100), the stop check, each cell
+on its own route, seeds 1 to 20. `docs/experiments/campaign-revision/ensembles.sh t6`; the runs are in
+`experiment_runs/campaign-revision/t6/<set>`. The posture at the passage is `tools/plant/tilt_report.py`'s: the
+panel's roll and pitch in the base's frame where the panel's centre crosses the passage.
+
+| Set | `tilt_beam_nav` | `tilt_gap_nav` |
+|---|---|---|
+| `f2`: the hierarchy, six joints, the seeds of before | reached 10 of 20, all without contact | reached 4 of 20, all without contact |
+| `j4`: the hierarchy, the four-joint mask | 0 of 20, no contact | 0 of 20, no contact |
+| `b5`: B5 alone | 0 of 20, no contact (stalled before the beam, x -6.2) | 0 of 20, no contact (stalled before the beam, x -6.1) |
+
+- **The runs that reached** all passed the same way: the arm forward, the forearm rolled (wrist_1 0.47 to 0.51 rad on
+  the beam cell), the panel rolled 0.46 rad (beam) and -0.45 rad (gap) at its crossing, the pan within 0.20 rad. They
+  took 35 to 37 s. The least clearance of any run was 0.034 m; no run of the three sets had a contact, at a sample or
+  at a substep.
+- **The runs that did not** settled early on a plan of another posture family (labelled `right+blocked` or
+  `comfort+blocked`: the arm to the side or the panel over the base), crept up to the beam and held or stalled there;
+  from under the beam the rolled posture before the base cannot be reached any more. The seed `level_extension` gave
+  the passing plan (`lowered+pass`) in some cycles and a blocked or infeasible one in others.
+- **The four-joint mask** reached in no run: the cells hold their claim by the plan's bar (at most 2 of 20).
+- **Gate:** F2 as it is misses 18 of 20 on both cells. Tilt seeds are needed (Task 7).
+
 ## Problems and decisions
 
 | Problem | Cause | Resolution |
