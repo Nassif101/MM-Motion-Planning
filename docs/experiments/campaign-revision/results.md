@@ -172,6 +172,85 @@ panel's roll and pitch in the base's frame where the panel's centre crosses the 
 - **The four-joint mask** reached in no run: the cells hold their claim by the plan's bar (at most 2 of 20).
 - **Gate:** F2 as it is misses 18 of 20 on both cells. Tilt seeds are needed (Task 7).
 
+## Slice 2, Task 7: tilt seeds
+
+**The seeds** (`passage.tilt_seeds` in `medium.yaml` and `medium_5hz.yaml`; `medium_4joint.yaml` ships none, it does
+not plan wrist_1). Two pose seeds in the seeds' own form, one the mirror of the other:
+
+```
+level_extension+shoulder_pan_joint:+-0.15+shoulder_lift_joint:0.09+elbow_joint:0.2+wrist_1_joint:+-0.5+wrist_2_joint:-0.13
+```
+
+`level_extension` a little lower, the forearm rolled half a radian, the arm panned 0.15 rad to the roll's side. The
+pan keeps the rolled panel on the route's line: the panel is not on the forearm's axis, and with wrist_1 alone it sits
+0.11 m to the side, where the lane's wall leaves 0.05 m. The posture was chosen on a grid by two numbers: its room
+through both lanes in F2's model with the base on the route (0.106 m), and the panel's distance from the arm's links
+in the plant's model (0.077 m). F2's own best rolled posture has more room (0.157 m) but the panel 0.006 m inside the
+upper arm; F2's problem has no rows for the panel against the arm. There are no pitch seeds (design 5.2 lists
+wrist_2 too): no cell needs pitch, the compound cell was not built.
+
+**The rule** (design Section 4; `MediumPlanner::plan`). While a passage begins ahead of the robot, a tilt seed joins
+the cycle's pose seeds where its room through the passage (`passage_room`) exceeds the comfort pose's and every other
+offered pose's by `passage.tilt_seed_gain_m` (0.02 m). The rule compares rooms; it does not ask whether another pose
+passes. Two effects beside the seed list, both recorded by the review:
+
+- An admitted tilt seed counts toward the passage clearance's target, as every offered pose does (Phase 5B Task 12).
+  On the tilted lanes the target is the seed's room (0.106 m) while the seed is admitted, and the planner's poses'
+  best (below 0.05 m) inside the passage. So the ensemble below measures the seeds and this target together.
+- From the passage's start on, the seed is not offered again. A plan born from it lives on as the incumbent.
+
+**The ensemble** (`ensembles.sh t7`, set `f2`; the condition and the seeds of Task 6; runs in
+`experiment_runs/campaign-revision/t7/f2`). The sets `j4` and `b5` were not rerun: the four-joint profile has no tilt
+seeds and B5 alone has no medium planner.
+
+| | `tilt_beam_nav` | `tilt_gap_nav` |
+|---|---|---|
+| F2 before (Task 6) | reached 10 of 20 | reached 4 of 20 |
+| F2 with the tilt seeds | reached 20 of 20, all without contact | reached 19 of 20, all without contact |
+| Panel's roll at its crossing (median) | 0.46 rad | -0.46 rad |
+| Largest pan at the crossing | 0.11 rad | 0.12 rad |
+| Time to the goal | 32.6 to 36.7 s | 33.4 to 38.0 s |
+| Least clearance of any run | 0.042 m | 0.042 m |
+| Least panel-to-arm distance of any run (plant) | 0.052 m | 0.058 m |
+| Cycles in which a tilt seed was solved | 165 of 1727 | 175 of 1955 |
+| Plans a tilt seed won | 40 | 41 |
+
+- **Both cells meet the bar** (18 of 20 without contact, the roll with the pan near 0). No run had a contact, at a
+  sample or at a substep.
+- **How the seed acts:** a tilt seed was solved in every run and won about two plans per run, between 3.3 m and
+  0.7 m before the beam (x -9.3 to -6.7; the beam is at x -6.0). The rolled plan is then carried as the incumbent.
+  The arm is rolled from x -8.0 to -7.5 on.
+- **The postures at the crossing:** 38 of the 39 reached runs passed in the seeds' posture family (the arm forward,
+  the forearm rolled). One (`tilt_gap_nav`, seed 2) passed with the arm folded and wrist_2 up, the panel rolled the
+  same -0.45 rad; that plan was F2's own from 4 s on, before a tilt seed was solved. Two reached runs of the gap cell
+  (seeds 15 and 19) rolled the other way for up to 3 s while swinging out of carry 1.9 m before the beam, then rolled
+  the passing way.
+- **The run that did not reach** (`tilt_gap_nav`, seed 17) had the rolled plan from 8 s to 16 s and lost it 1.3 m
+  before the beam to plans of other families (`right+blocked`, `left+blocked`, `comfort+blocked`). It went under the
+  beam with the arm folded behind the base, held there with infeasible plans, and timed out at 120 s. No contact
+  (least clearance 0.044 m).
+- **The label question** (design 5.2: a tilt label only if the plan flips between a tilted and an untilted candidate
+  under one label). Not seen: no tilt label is added. The rolled plans are published as `lowered+pass` (then
+  `lowered`). The published label does change in the approach in most runs, mostly in the first 10 s and more than
+  1.5 m before the beam, but to plans of other labels (`comfort+pass`, `comfort+blocked`, `right+blocked`,
+  `left+blocked`): the existing labels tell those apart from the rolled plan. Seed 17's loss is such a change
+  between existing labels, which a tilt label would not alter. Not checked: that every plan published as
+  `lowered+pass` is rolled (read from the executed joints, not from each plan).
+
+**The existing cells** (`phase5c/ensembles.sh perceived cr_t7_ctl_perc`, `SETS=controls SEEDS=3`: the five static
+cells and the three door routes, 24 runs, as 5C's closing controls). No tilt seed appears in any seed row of any
+run. Compared plan by plan with 5C's last perceived controls (`bo_ctl_perc`, before the tilt seeds): all 24 runs
+have the same medium plans (time, status, winning seed, label and seed rows, 4369 plans), the same times to the goal
+and the same number of capped cycles (1511). All 24 reached without contact. Solve times: p99 0.140 s against
+0.146 s. The reference logs (given condition) are EQUAL x3 (`refcheck-task7`).
+
+**Tests** (medium suite 365): the rule's clauses each (`TiltSeedsAreOfferedOnlyWhereTheirRoomBeatsTheOthers`, with a
+near-twin seed for "every other offered pose"), `NoTiltSeedIsOfferedInsideAPassage`,
+`WhereNoTiltSeedIsAdmittedTheCyclesAreThoseOfAnEmptyList` (ten cycles, the seeds in turn),
+`AnAdmittedTiltSeedSetsThePassageTargetAsEveryOfferedPoseDoes`, `TheShippedTiltSeedsKeepThePanelOffTheArmAndTheBase`,
+the torque limits, the refusals (an unknown pose, an unplanned joint, `previous`, a negative gain, tilt seeds without
+`passage.commitment`), and that the 5 Hz profile ships `medium.yaml`'s seeds.
+
 ## Problems and decisions
 
 | Problem | Cause | Resolution |
@@ -184,3 +263,6 @@ panel's roll and pitch in the base's frame where the panel's centre crosses the 
 | A posture search first "showed" that four joints pass under the sloping beam. | The search admitted postures with the panel inside the arm's own links: F2's problem has no panel-against-arm rows, B5 has. | The search scores with B5's collision settings and leaves out a posture whose panel is within 0.05 m of a self link; every reported posture was checked in the plant's model. |
 | The first record of the cells' validity gave the four-joint mask less search than the six-joint one, and misread the synthetic bench (review of Tasks 5 and 6). | The six-joint result came from a hand-given start, the four-joint one from `carry` alone; the four-joint `+pass` plans 3.0 m before the beam were left out of the count. | Every start was run for both masks (the table above): the four-joint best is -0.012 m on the beam cell, not -0.039 m. The bench records the search's settings; `--joints 4` is refused where the config plans six joints (it had silently planned six since 2026-10-30; the runs here used `--config`). |
 | F2 can plan a posture B5 will not execute (the panel in an arm link). | F2's problem is built with `CollisionConfig{}` (the panel against the base and the floor only). | Recorded; whether F2 needs those rows on the tilted cells is judged with Task 6's ensembles and reported at checkpoint 1. |
+| With the first tilt-seed rule the reference logs differed on all nine runs. | Seeds were admitted inside passages on their last half metre: there `passage_room` is of the passage's rest, and a panel held forward is already beyond the obstacle, so it beats every pose over the base. The seed was rarely solved, but its place in the list changed the seeds' turn order. | A seed is offered only while the passage begins ahead of the robot (`NoTiltSeedIsOfferedInsideAPassage`). Reference logs EQUAL x3; the controls' plans equal 5C's. |
+| `level_extension` with wrist_1 alone does not pass the lanes; F2's best rolled posture is not executable. | The panel is not on the forearm's axis: rolled, it sits 0.11 m beside the route. F2's best posture has the panel 0.006 m inside the upper arm (no panel-against-arm rows in F2). | The seeds carry offsets on the pan, the lift, the elbow and wrist_2 too, chosen by the room in F2's model and the panel-to-arm distance in the plant's. A test pins that distance (0.05 m with B5's self links). |
+| An admitted tilt seed also changes F2's cost (review of Task 7). | The passage clearance's target takes the best room of the poses offered this cycle; the tilt tests ran with that term off. | Kept: it is the target's rule as written, and the rolled plan pays nothing. Recorded here and pinned by a test. Raised at checkpoint 1. |
