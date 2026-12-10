@@ -11,7 +11,8 @@ SCENARIOS = ROOT / "ros2_ws/src/mobile_manipulator_navigation/config/scenarios_s
 TILT = "docs/experiments/campaign-revision/corpus_tilt.json"
 SHOWCASE = "docs/experiments/campaign-revision/corpus_showcase.json"
 SHOWCASE_SCENARIO = "showcase_nav"
-CORPORA = [TILT, SHOWCASE]
+FINAL = "docs/experiments/campaign-revision/corpus_final.json"
+CORPORA = [TILT, SHOWCASE, FINAL]
 
 
 def scenarios():
@@ -185,3 +186,92 @@ def test_the_showcase_passages_keep_clear_of_one_another():
     own = row_leg(legs, *midpoint)
     for index, leg in enumerate(legs[:own]):  # the worker walks once: the legs after its own meet it standing
         assert distance_to_leg(midpoint, leg) > mover["trigger_distance_m"] + 1.5, index
+
+
+# Task 12: the final corpus (design 5.5), the file the final run's matrix is derived from.
+SETS = {"core": 16, "low_passes": 3, "tightness": 16, "workers": 8, "unknown": 1, "tilted": 2}
+METHODS = ("b1", "b2", "b3", "b4", "b5", "f2", "f2_4joint")
+OUTCOMES = ("reached", "no_plan", "not_reached", "blocked")
+NOT_CELLS = (SHOWCASE_SCENARIO, "tilt_fixture_nav")  # the viewer's showcase and a test fixture
+PLAN_EXPECTATIONS = ROOT / "docs/experiments/site-v2/plan-expectations.yaml"
+
+
+def final():
+    return cells(FINAL)
+
+
+def test_every_v2_scenario_but_the_showcase_is_in_exactly_one_set():
+    listed = final()
+    assert sorted(cell["cell"] for cell in listed) == sorted(name for name in scenarios() if name not in NOT_CELLS)
+    assert all(cell["cell"] == cell["scenario"] for cell in listed)
+    sizes = {}
+    for cell in listed:
+        sizes[cell["set"]] = sizes.get(cell["set"], 0) + 1
+    assert sizes == SETS
+    known = scenarios()
+    for cell in listed:  # a set is a property of the scenario
+        scenario = known[cell["scenario"]]
+        assert (cell["set"] == "workers") == bool(scenario.get("movers")), cell["cell"]
+        assert (cell["set"] == "tightness") == cell["cell"].startswith("e3_"), cell["cell"]
+        assert (cell["set"] == "tilted") == cell["cell"].startswith("tilt_"), cell["cell"]
+
+
+def test_the_tilted_and_low_pass_and_tightness_sets_run_no_b1_to_b4():
+    for cell in final():
+        if cell["set"] in ("tilted", "low_passes", "tightness"):
+            assert not set(cell["methods"]) & {"b1", "b2", "b3", "b4"}, cell["cell"]
+
+
+def test_the_tilted_set_runs_f2_f2_4joint_and_b5():
+    for cell in final():
+        if cell["set"] == "tilted":
+            assert sorted(cell["methods"]) == ["b5", "f2", "f2_4joint"], cell["cell"]
+        else:
+            assert "f2_4joint" not in cell["methods"], cell["cell"]
+        assert {"b5", "f2"} <= set(cell["methods"]), cell["cell"]  # design 5.7: both on every cell, on the same route
+
+
+def test_the_nav2_baselines_run_by_the_cells_task():
+    # B1 and B2 drive with the arm fixed: the navigate cells. B3 and B4 reconfigure by a mission's script: the missions
+    known = scenarios()
+    for cell in final():
+        if cell["set"] in ("core", "workers", "unknown"):
+            mission = known[cell["scenario"]]["task"] == "mission"
+            assert set(cell["methods"]) - {"b5", "f2"} == ({"b3", "b4"} if mission else {"b1", "b2"}), cell["cell"]
+
+
+def test_every_method_has_an_expected_outcome():
+    for cell in final():
+        assert cell["methods"] and set(cell["methods"]) <= set(METHODS), cell["cell"]
+        assert len(set(cell["methods"])) == len(cell["methods"]), cell["cell"]
+        assert sorted(cell["expected"]) == sorted(cell["methods"]), cell["cell"]
+        assert set(cell["expected"].values()) <= set(OUTCOMES), cell["cell"]
+
+
+def test_a_fixed_arm_baseline_expects_no_plan_where_the_carry_footprint_plans_none():
+    # the scenario's property (design 5.5): docs/experiments/site-v2/plan-expectations.yaml, the plan-only outcome
+    # per footprint; B1 and B2 drive in carry
+    carry = {}
+    for line in PLAN_EXPECTATIONS.read_text().splitlines():
+        if line.startswith("v2_"):
+            name, flags = line.split(":", 1)
+            carry[name] = yaml.safe_load(flags)["carry"]
+    for cell in final():
+        for method in ("b1", "b2"):
+            if method in cell["methods"]:
+                assert (cell["expected"][method] == "no_plan") == (not carry[cell["cell"]]), (cell["cell"], method)
+
+
+def test_an_own_route_cell_has_a_route_in_the_scenario_file():
+    # "own": the cell's own route, not a generated one: the scenario's `route:`, or for a straight approach the line
+    # from its start to its goal (make_case; the E3 straight cells carry no `route:`). The tightness and tilted sets
+    known = scenarios()
+    for cell in final():
+        own = cell["set"] in ("tightness", "tilted")
+        assert cell["routes"] == ("own" if own else "lattice"), cell["cell"]
+        assert bool(cell.get("synthetic")) == own, cell["cell"]
+        assert not cell.get("bag"), cell["cell"]  # recorded routes are not the final run's
+        if own and "_straight_" not in cell["cell"]:
+            assert len(known[cell["scenario"]]["route"]) >= 2, cell["cell"]
+        if "_straight_" in cell["cell"]:
+            assert "route" not in known[cell["scenario"]], cell["cell"]
