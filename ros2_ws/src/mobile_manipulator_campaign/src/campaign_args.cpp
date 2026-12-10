@@ -108,6 +108,10 @@ CampaignArgs parse_campaign_args(int argc, char ** argv)
   if (scenario.empty() || out.empty() || (mode != "ideal" && mode != "realistic"))
     throw std::invalid_argument("--scenario, --mode ideal|realistic and --out are required");
   config.mode = mode == "realistic" ? mmp::PlantMode::Realistic : mmp::PlantMode::Ideal;
+  // (Second whole-branch review I3) the worker policy is the medium layer's: B5 alone would record the option and run
+  // without the policy. --no-worker-policy is what B5 alone is anyway.
+  if (!config.medium && config.worker_policy && *config.worker_policy)
+    throw std::invalid_argument("--worker-policy needs the medium layer: B5 alone (--b5-only) has no worker policy");
   if (routes != "recorded" && routes != "lattice") throw std::invalid_argument("--routes recorded|lattice");
   const bool lattice = routes == "lattice";
   if (lattice && !bag.empty()) throw std::invalid_argument("--routes lattice plans its own routes: no --bag");

@@ -319,6 +319,36 @@ TEST(Session, B5AloneUnderTheStopCheckDrivesAsWithoutIt)
   }
 }
 
+TEST(Session, B5AloneHoldsAndReplansWhenAKnownBoxIsInTheChecksMargin)
+{
+  // Both whole-branch reviews: an episode against an obstacle without the medium layer. StopCheckHoldsAndReplans...
+  // for B5 alone, with the margin widened to 0.13 m: under the 0.1498 m between B5 alone's panel and its wrist at this
+  // door (at 0.15 m the check refuses that pair of the robot with itself, which no re-plan avoids: Task 11) and over
+  // the 0.113 m B5 alone keeps from the door's frame. The frame is refused, the robot holds, one re-plan is asked for
+  // after 1 s, and the session goes on without the medium layer. Mutants: the hold or the re-plan reaching the
+  // medium layer only
+  mmc::SessionConfig c = cell(true);
+  c.medium = false;
+  c.stop_check_margin_m = 0.13;
+  mmc::Session s(c);
+  s.reset("v2_door_105_nav", "", std::nullopt, 1);
+  const auto events = run(s, 60.0);
+  const auto first = std::find_if(events.begin(), events.end(), [](const json & e) { return e.at("event") == "stop_check"; });
+  ASSERT_NE(first, events.end()) << "no refusal at the door: nothing is tested";
+  EXPECT_NE(first->at("obstacle").get<std::string>().rfind("self/", 0), 0u) << first->dump();
+  const auto replan = std::find_if(first, events.end(), [](const json & e) { return e.at("event") == "replan_requested"; });
+  ASSERT_NE(replan, events.end()) << "no re-plan after the refusal";
+  EXPECT_GE(replan->at("t").get<double>() - first->at("t").get<double>(), 1.0 - 1e-9);
+  const json summary = s.summary();
+  EXPECT_EQ(summary.at("kind"), "b5");
+  const json stats = summary.at("stop_check");
+  EXPECT_EQ(stats.at("replans").get<long>(), count(events, "replan_requested"));
+  EXPECT_LE(stats.at("replans").get<long>(), stats.at("episodes").get<long>());
+  EXPECT_GT(stats.at("holds").get<long>(), 50);
+  EXPECT_EQ(summary.value("plant_contacts", -1), 0);
+  EXPECT_EQ(s.plant().plant().substep_contacts(), 0);
+}
+
 TEST(Session, B5AloneReplansAroundABoxItPerceives)
 {
   // the pallet no layer was told of, on the route: the lidar's layer learns it, the route through it is given up and
@@ -335,4 +365,9 @@ TEST(Session, B5AloneReplansAroundABoxItPerceives)
   const json summary = s.summary();
   EXPECT_EQ(summary.at("kind"), "b5");
   EXPECT_EQ(summary.value("plant_contacts", -1), 0) << names;
+  // (second whole-branch review M7) the route through the pallet was given up, every cycle was checked, and nothing
+  // was touched between two samples either
+  EXPECT_GE(count(events, "route_invalidated"), 1) << names;
+  EXPECT_EQ(summary.at("stop_check").at("checks").get<long>(), std::lround(s.time() / 0.02));
+  EXPECT_EQ(s.plant().plant().substep_contacts(), 0);
 }

@@ -174,7 +174,7 @@ scenarios:
   # the start so the swing can finish first), its face 0.32 m from the route: the left-swung vertical panel (its
   # face 0.245 m out) would pass 0.075 m from it, the right-swung one 0.565 m.
   v2_gate_right_swing_nav:
-    description: Drive 8 m across the delivery yard from carry through a 1.05 m gate with a shelf along the left of the approach. Expected - B5 swings the panel right (shoulder pan -90 degrees); B1-B4 fail to plan with the carry and home footprints (wider than the gate).
+    description: Drive 8 m across the delivery yard from carry through a 1.05 m gate with a shelf along the left of the approach. Expected - B5 swings the panel right (shoulder pan -90 degrees); B1-B4's carry and home footprints are wider than the gate, so they do not pass through it; the gate stands free in the yard (two posts and the shelf), and their planners may go around it (plan-expectations.yaml plans in carry; not run on the plant yet).
     arm_pose: carry
     footprint_profile: carry
     start: [-6.0, -8.9, 0.0]

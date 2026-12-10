@@ -220,6 +220,38 @@ TEST(RoutingInputs, ATiltedBoxMarksOnlyItsPartInsideTheBand)
   EXPECT_THROW(load({bad}),std::invalid_argument);
 }
 
+// The second whole-branch review's M2: a box counts as an addition (the grid's revision, the metadata's fingerprint)
+// exactly when it marks a cell, also for a tilted box whose low edge touches the band's top within rounding; and a bad
+// box is refused above the band as inside it.
+TEST(RoutingInputs, ABoxCountsWhenItMarksACellAndABadBoxIsRefusedAboveTheBandToo)
+{
+  MapFixture map;
+  const auto load=[&](const std::vector<mobile_manipulator_navigation::Box> & boxes) {
+    return mc::load_routing_inputs(navigation.string(),robot(),payload(),(map.root/"map.yaml").string(),primitives.string(),boxes);
+  };
+  const auto empty=load({});
+  mobile_manipulator_navigation::Box beam{"beam",{0,0,1.0},{2.4,0.2,0.2},0.0,0.0,0.3};
+  double z=0.60+mobile_manipulator_navigation::half_extent(beam).z();  // its low edge at the band's top
+  for (int k=0;k<4;++k) z=std::nextafter(z,0.0);
+  for (int k=-4;k<=4;++k,z=std::nextafter(z,10.0)) {
+    beam.center.z()=z;
+    const auto in=load({beam});
+    bool marked=false;
+    for (int row=0;row<in.grid->height();++row)
+      for (int col=0;col<in.grid->width();++col) marked=marked || in.grid->blocked(col,row)!=empty.grid->blocked(col,row);
+    EXPECT_EQ(in.grid->revision()>empty.grid->revision(),marked) << k;
+    EXPECT_EQ(in.metadata!=empty.metadata,marked) << k;
+  }
+  mobile_manipulator_navigation::Box high{"high",{0,0,2.0},{0.4,0.4,0.4},std::numeric_limits<double>::quiet_NaN()};
+  EXPECT_THROW(load({high}),std::invalid_argument);  // a bad yaw
+  high.yaw=0.0; high.size.x()=0.0;
+  EXPECT_THROW(load({high}),std::invalid_argument);  // no size
+  high.size.x()=0.4; high.pitch=std::numeric_limits<double>::infinity();
+  EXPECT_THROW(load({high}),std::invalid_argument);  // a bad tilt
+  high.pitch=0.0;
+  EXPECT_EQ(load({high}).grid->revision(),empty.grid->revision());
+}
+
 TEST(RoutingInputs, AnUprightAdditionKeepsItsMetadata)
 {
   MapFixture map;

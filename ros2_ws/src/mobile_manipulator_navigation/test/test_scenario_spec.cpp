@@ -219,6 +219,41 @@ TEST(ScenarioSpec, AnAngleMustBeFiniteAndWithinPi)
   }
 }
 
+// The second whole-branch review's M1: a box flat on the ground and turned half around is not below the ground by the
+// rounding of sin(pi), and one whose bottom is at the band's top stays above the band.
+TEST(ScenarioSpec, ABoxTurnedHalfAroundIsJudgedAsItStands)
+{
+  const auto & map = config().map();
+  for (const char * key : {"roll", "pitch"}) {
+    EXPECT_TRUE(mmn::obstacle_problems(map, obstacle_scenario({{key, M_PI}}), home()).empty()) << key;
+    // over the mapped wall at x 4.8-5.1 with its bottom at the band's top, as the level beam of the next test
+    const mmn::Json over = {{"x", 5.0}, {"z", 0.6}, {"height", 0.2}, {"size_x", 2.0}, {key, M_PI}};
+    EXPECT_TRUE(mmn::obstacle_problems(map, obstacle_scenario(over), home()).empty()) << key;
+  }
+}
+
+// The second whole-branch review's M1: every number of an obstacle is a finite number and its name a text; a bad one
+// is refused with the obstacle's name, not by an exception and not by a comparison that is false either way.
+TEST(ScenarioSpec, AnObstaclesNumbersMustBeFiniteNumbers)
+{
+  const auto & map = config().map();
+  const std::vector<mmn::Json> bad_values = {mmn::Json("wide"), mmn::Json(std::nan("")),
+                                             mmn::Json(std::numeric_limits<double>::infinity())};
+  for (const char * key : {"x", "y", "size_x", "size_y", "height", "z", "clearance_m"}) {
+    for (const auto & bad : bad_values) {
+      mmn::Json change = mmn::Json::object();
+      change[key] = bad;
+      std::vector<std::string> problems;
+      EXPECT_NO_THROW(problems = mmn::obstacle_problems(map, obstacle_scenario(change), home())) << key << " " << bad.dump();
+      EXPECT_TRUE(contains(problems, "box: x, y, z, the sizes, the height and clearance_m must be finite numbers"))
+        << key << " " << bad.dump();
+    }
+  }
+  std::vector<std::string> problems;
+  EXPECT_NO_THROW(problems = mmn::obstacle_problems(map, obstacle_scenario({{"name", 7}}), home()));
+  EXPECT_TRUE(contains(problems, "name must be a text"));
+}
+
 TEST(ScenarioSpec, ATiltedObstaclesLowCornerCountsForTheBaseBand)
 {
   const auto & map = config().map();

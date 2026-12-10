@@ -227,7 +227,23 @@ std::vector<std::string> obstacle_problems(const StaticMap & map, const Json & s
                          "(optionally 'clearance_m', 'z', 'known', 'roll', 'pitch' and 'yaw'): " + obstacle.dump());
       continue;
     }
+    // (Second whole-branch review M1) the name is a text and every number a finite number: a bad one is refused here
+    // with the obstacle's name, not by an exception and not by a comparison that is false either way.
+    if (!obstacle.at("name").is_string()) {
+      problems.push_back("obstacle name must be a text: " + obstacle.dump());
+      continue;
+    }
     const std::string label = obstacle.at("name").get<std::string>();
+    bool numbers_ok = true;
+    for (const char * key : {"x", "y", "size_x", "size_y", "height", "z", "clearance_m"}) {
+      if (!obstacle.contains(key)) continue;
+      const Json & value = obstacle.at(key);
+      numbers_ok = numbers_ok && value.is_number() && std::isfinite(value.get<double>());
+    }
+    if (!numbers_ok) {
+      problems.push_back(label + ": x, y, z, the sizes, the height and clearance_m must be finite numbers");
+      continue;
+    }
     // Campaign revision: the box may be turned about its centre, fixed-axis roll, pitch, yaw (rad). The geometry
     // below needs the angles, so an obstacle with a bad one gets no further check.
     bool angles_ok = true;
@@ -261,11 +277,14 @@ std::vector<std::string> obstacle_problems(const StaticMap & map, const Json & s
     // A tilted box is judged by its lowest corner: it may not dip below the ground, and once that corner is inside
     // the band the whole floor projection must stand in free space.
     const Box box = scenario_box(obstacle);
+    // (Second whole-branch review M1: a tilted box's lowest corner is computed, so it is compared to the nanometre;
+    // turned half around, a box on the ground is not below it by the rounding of sin(pi). An upright box's is its z.)
+    const double rounding = tilted(box) ? 1e-9 : 0.0;
     const double lowest = tilted(box) ? box.center.z() - half_extent(box).z() : z;
-    if (tilted(box) && lowest < 0.0) {
+    if (tilted(box) && lowest < -rounding) {
       problems.push_back(label + ": a tilted box's lowest corner must not be below the ground");
     }
-    const bool above_base_band = lowest >= kBaseBandTop;
+    const bool above_base_band = lowest >= kBaseBandTop - rounding;
     const auto points = box_points(obstacle);
     for (const auto & [x, y] : points) {
       const int col = static_cast<int>((x - map.origin_x) / map.resolution);

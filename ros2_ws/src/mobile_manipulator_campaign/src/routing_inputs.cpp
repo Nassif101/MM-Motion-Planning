@@ -116,13 +116,18 @@ mr::Polygon band_outline(const mobile_manipulator_navigation::Box & box)
   return polygon;
 }
 
-void rasterize(const mr::GridSnapshot & grid, std::vector<mr::Cell> & known,
-               const mobile_manipulator_navigation::Box & box)
+void require_valid(const mobile_manipulator_navigation::Box & box)
 {
   if (!box.center.allFinite() || !box.size.allFinite() || (box.size.array()<=0).any() ||
       box.center.cwiseAbs().maxCoeff()>1e6 || box.size.maxCoeff()>1e6 || !std::isfinite(box.yaw) ||
       !std::isfinite(box.roll) || !std::isfinite(box.pitch))
     throw std::invalid_argument("invalid explicitly known routing box");
+}
+
+void rasterize(const mr::GridSnapshot & grid, std::vector<mr::Cell> & known,
+               const mobile_manipulator_navigation::Box & box)
+{
+  require_valid(box);
   if (!in_route_band(box)) return;
   mr::Polygon polygon;
   if (mobile_manipulator_navigation::tilted(box)) {
@@ -193,8 +198,10 @@ RoutingInputs load_routing_inputs(const std::string & navigation_root, const std
   // so a run whose scenario obstacles are all overhead plans on the map alone, as before the obstacles were passed.
   std::vector<mobile_manipulator_navigation::Box> in_band;
   for (const auto & box:known_additions) {
-    if (!box.center.allFinite() || !box.size.allFinite()) throw std::invalid_argument("invalid explicitly known routing box");
-    if (in_route_band(box)) in_band.push_back(box);
+    require_valid(box);  // (second whole-branch review M2) above the band as inside it
+    // a tilted box that only touches the band (no outline inside it) marks no cell: it adds nothing either
+    if (in_route_band(box) && (!mobile_manipulator_navigation::tilted(box) || band_outline(box).size()>=3))
+      in_band.push_back(box);
   }
   if (!in_band.empty()) {
     auto known=grid.known();

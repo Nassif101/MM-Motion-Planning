@@ -118,3 +118,20 @@ TEST(CampaignArgs, RefusesWhatPlantCampaignRefused)
   EXPECT_THROW(parse({"--scenario", "x", "--mode", "realistic", "--out", "/tmp/x", "--routes", "lattice", "--bag", "b"}),
                std::invalid_argument);
 }
+
+// The second whole-branch review's I3: the worker policy is the medium layer's. B5 alone asked for it would record the
+// option and run without the policy (plant_campaign.py refuses the pair too); without the option, or with it off,
+// B5 alone runs as it is.
+TEST(CampaignArgs, RefusesTheWorkerPolicyForB5Alone)
+{
+  const std::vector<std::string> b5 = {"--scenario", "x", "--mode", "realistic", "--out", "/tmp/x", "--b5-only"};
+  auto with = [&](const std::string & option) { auto args = b5; args.push_back(option); return args; };
+  EXPECT_THROW(parse(with("--worker-policy")), std::invalid_argument);
+  auto first = b5;
+  first.insert(first.begin(), "--worker-policy");  // in either order
+  EXPECT_THROW(parse(first), std::invalid_argument);
+  EXPECT_NO_THROW(parse(b5));
+  EXPECT_EQ(parse(with("--no-worker-policy")).config.worker_policy, std::optional<bool>(false));
+  EXPECT_EQ(parse({"--scenario", "x", "--mode", "realistic", "--out", "/tmp/x", "--worker-policy"}).config.worker_policy,
+            std::optional<bool>(true));
+}

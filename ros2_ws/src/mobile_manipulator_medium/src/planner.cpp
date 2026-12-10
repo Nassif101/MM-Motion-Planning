@@ -201,7 +201,8 @@ Joints MediumPlanner::seed_pose(const std::string & name) const
     } catch (const std::exception &) {
       used = 0;
     }
-    if (used == 0 || used != value.size()) throw std::invalid_argument("MediumPlanner: seed " + name + ": bad offset " + value);
+    if (used == 0 || used != value.size() || !std::isfinite(offset))
+      throw std::invalid_argument("MediumPlanner: seed " + name + ": bad offset " + value);
     q(j) += offset;
     at = next;
   }
@@ -670,14 +671,23 @@ const PlanOutput & MediumPlanner::plan(double now, const mmm::State & measured, 
   // passage.retry_passable_seed do not offer the seed again. An admitted seed counts toward the passage clearance's
   // target below, as every offered pose does. With a fork's seed list (set_pose_seeds) the rooms compared are the
   // fork's poses' and a seed joins the fork's list, as the edge seeds do.
+  // (Second whole-branch review I6: a pose's room is asked for by the rule here and again by the target below, on
+  // the same task, world and time: one sweep per cycle and pose, inside the solve cap.)
+  std::vector<std::pair<Joints, std::optional<double>>> rooms;
+  const auto room_of = [&](const Joints & q) -> std::optional<double> {
+    for (const auto & [pose, room] : rooms)
+      if (pose == q) return room;
+    rooms.emplace_back(q, problem_.passage_room(q, task, world, now));
+    return rooms.back().second;
+  };
   if (!cfg.tilt_seeds.empty() && task.passage && task.passage->s_start > task.s0 + 1e-9) {
     double best = -std::numeric_limits<double>::infinity();
-    if (const auto room = problem_.passage_room(problem_.comfort(), task, world, now)) best = *room;
+    if (const auto room = room_of(problem_.comfort())) best = *room;
     for (const auto & name : poses)
-      if (const auto room = problem_.passage_room(seed_pose(name), task, world, now)) best = std::max(best, *room);
+      if (const auto room = room_of(seed_pose(name))) best = std::max(best, *room);
     std::vector<std::string> tilted;
     for (const auto & name : cfg.tilt_seeds) {
-      const auto room = problem_.passage_room(seed_pose(name), task, world, now);
+      const auto room = room_of(seed_pose(name));
       if (room && *room > best + cfg.tilt_seed_gain_m) tilted.push_back(name);
     }
     poses.insert(poses.end(), tilted.begin(), tilted.end());
@@ -688,7 +698,7 @@ const PlanOutput & MediumPlanner::plan(double now, const mmm::State & measured, 
   if (cfg.weights.passage_clearance > 0.0 && task.passage) {
     double best = -std::numeric_limits<double>::infinity();
     auto consider = [&](const Joints & q) {
-      if (const auto room = problem_.passage_room(q, task, world, now)) best = std::max(best, *room);
+      if (const auto room = room_of(q)) best = std::max(best, *room);
     };
     consider(problem_.comfort());
     // (review I1: every pose the planner knows, whatever seeds are offered this cycle: with the seeds off the target

@@ -816,7 +816,8 @@ TEST(Planner, WristSeedsOffsetAQualifiedPose)
   four.arm_joints = {"shoulder_pan_joint", "shoulder_lift_joint", "elbow_joint", "wrist_2_joint"};
   four.seeds = {"previous", "carry+wrist_3_joint:0.5"};
   EXPECT_THROW(planner(four), std::invalid_argument);
-  for (const char * bad : {"carry+wrist_3_joint", "nosuch+wrist_3_joint:0.5", "carry+nosuch_joint:0.5", "carry+wrist_3_joint:x"}) {
+  for (const char * bad : {"carry+wrist_3_joint", "nosuch+wrist_3_joint:0.5", "carry+nosuch_joint:0.5", "carry+wrist_3_joint:x",
+                           "carry+wrist_3_joint:nan", "carry+wrist_3_joint:inf"}) {  // (second whole-branch review M3)
     c.seeds = {"previous", bad};
     EXPECT_THROW(planner(c), std::invalid_argument) << bad;
   }
