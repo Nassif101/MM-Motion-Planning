@@ -585,6 +585,51 @@ scenarios:
       - {name: bay_fence_south, x: -3.2, y: -3.1, size_x: 2.6, size_y: 0.2, height: 0.5}
       - {name: bay_fence_north, x: -3.2, y: -0.3, size_x: 2.6, size_y: 0.2, height: 0.5}
       - {name: bay_fence_east, x: -1.8, y: -1.7, size_x: 0.2, size_y: 3.0, height: 0.5}
+  # Campaign revision (design 5.3, plan Task 9): the showcase, one scenario for the plant viewer's live demo. Not a
+  # campaign cell: no corpus of numbers lists it and no number comes from it. The two tilted passages stand exactly as
+  # in their cells (every obstacle with the cell's fields, the name with the cell's prefix), so their bays are dead
+  # ends here too: the robot leaves a bay through its lane. Copies of other cells' objects stand each on its own
+  # straight row, approaches and exits clear of one another: in the delivery yard the unknown pallet and the 1.23 m low
+  # beam on the row y -5.5 and E3's 0.60 m gap between raised braces on the row y -8.5; on the spine east of the bays a
+  # worker who crosses on walkway W2 once the robot is within 2.5 m of the crossing (set off by distance, so free
+  # drive meets the worker too). The worker is not in the yard: there a detour around the pallet set it off, and it
+  # then stood between the rows (the first layout's tour skipped the low beam). The tour stops on the row between
+  # the pallet and the beam: the route around the pallet runs 1.5 m beside the row and, without the stop, stayed
+  # there to the beam's end. Named outside v2_* as the tilted cells are (turned obstacles). The tour's goals:
+  # docs/experiments/campaign-revision/showcase_goals.json.
+  showcase_nav:
+    description: Showcase for the plant viewer (campaign revision) - the two tilted passages as in tilt_beam_nav and tilt_gap_nav, and in the delivery yard an unknown pallet, a 1.23 m low beam and a 0.60 m gap between raised braces, and on the spine a crossing worker; starting in carry at the sloping beam's lane. Not a campaign cell.
+    arm_pose: carry
+    footprint_profile: carry
+    start: [-10.0, 1.3, 0.0]
+    goal: [-3.2, 1.3, 0.0]
+    task: navigate_to_pose
+    timeout_s: 120
+    movers:
+      - {name: crossing_worker, start: [5.275, 3.0], end: [5.275, -3.0], size_x: 0.5, size_y: 0.5,
+         height: 1.8, speed_mps: 0.8, trigger_distance_m: 2.5, crossings: 1}
+    obstacles:
+      - {name: tilt_beam_lane_wall_south, x: -6.0, y: 0.5, size_x: 3.0, size_y: 0.2, height: 1.6}
+      - {name: tilt_beam_lane_wall_north, x: -6.0, y: 2.1, size_x: 3.0, size_y: 0.2, height: 1.6}
+      - {name: tilt_beam_sloped_beam, x: -6.0, y: 1.3, size_x: 0.2, size_y: 1.78, height: 0.2, z: 0.981, roll: 0.45}
+      - {name: tilt_beam_bay_fence_west_south, x: -4.4, y: 0.1, size_x: 0.2, size_y: 0.6, height: 0.5}
+      - {name: tilt_beam_bay_fence_west_north, x: -4.4, y: 2.5, size_x: 0.2, size_y: 0.6, height: 0.5}
+      - {name: tilt_beam_bay_fence_south, x: -3.2, y: -0.1, size_x: 2.6, size_y: 0.2, height: 0.5}
+      - {name: tilt_beam_bay_fence_north, x: -3.2, y: 2.7, size_x: 2.6, size_y: 0.2, height: 0.5}
+      - {name: tilt_beam_bay_fence_east, x: -1.8, y: 1.3, size_x: 0.2, size_y: 3.0, height: 0.5}
+      - {name: tilt_gap_lane_wall_south, x: -6.0, y: -2.5, size_x: 3.0, size_y: 0.2, height: 1.6}
+      - {name: tilt_gap_lane_wall_north, x: -6.0, y: -0.9, size_x: 3.0, size_y: 0.2, height: 1.6}
+      - {name: tilt_gap_sloped_beam, x: -6.0, y: -1.7, size_x: 0.2, size_y: 1.78, height: 0.2, z: 0.981, roll: -0.45}
+      - {name: tilt_gap_leaning_board, x: -6.0, y: -2.275, size_x: 0.4, size_y: 0.389, height: 0.05, z: 0.6947, roll: -0.45}
+      - {name: tilt_gap_bay_fence_west_south, x: -4.4, y: -2.9, size_x: 0.2, size_y: 0.6, height: 0.5}
+      - {name: tilt_gap_bay_fence_west_north, x: -4.4, y: -0.5, size_x: 0.2, size_y: 0.6, height: 0.5}
+      - {name: tilt_gap_bay_fence_south, x: -3.2, y: -3.1, size_x: 2.6, size_y: 0.2, height: 0.5}
+      - {name: tilt_gap_bay_fence_north, x: -3.2, y: -0.3, size_x: 2.6, size_y: 0.2, height: 0.5}
+      - {name: tilt_gap_bay_fence_east, x: -1.8, y: -1.7, size_x: 0.2, size_y: 3.0, height: 0.5}
+      - {name: pallet, x: -6.0, y: -5.5, size_x: 1.2, size_y: 0.8, height: 1.0, known: false}
+      - {name: low_beam, x: 1.0, y: -5.5, size_x: 0.2, size_y: 3.0, height: 0.2, z: 1.23, known: false}
+      - {name: brace_left, x: -1.0, y: -7.70, size_x: 0.4, size_y: 1.0, height: 1.45, z: 0.75}
+      - {name: brace_right, x: -1.0, y: -9.30, size_x: 0.4, size_y: 1.0, height: 1.45, z: 0.75}
   # Campaign revision (design 5.1, plan Tasks 2-4): the tests' fixture for turned obstacles, not a campaign cell. Across
   # the open delivery yard: a rolled beam over the route (underside 1.28 m at its low end), a rolled and pitched crate
   # beside the route that the map does not have, and a pallet with yaw alone.

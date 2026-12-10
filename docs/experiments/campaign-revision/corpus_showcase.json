@@ -1,0 +1,6 @@
+{
+ "description": "The showcase tour (campaign revision, design 5.3; plan Task 9): one run of the goal script through every passage of showcase_nav on generated routes (--routes lattice). Evidence for the demo, not a campaign cell: no number comes from it.",
+ "cells": [
+  {"cell": "showcase_tour", "scenario": "showcase_nav", "goals": "docs/experiments/campaign-revision/showcase_goals.json"}
+ ]
+}

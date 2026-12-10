@@ -595,6 +595,22 @@ A macOS player that renders the MuJoCo plant's live session and sends only the u
    - `-frame-times FILE`: an absolute path. The file is overwritten and written at exit. One line per frame: the wall
      time (s) and the simulation time drawn.
    - `-fps N`: caps the frame rate in place of vsync; `-fps 30` is the vsync lock instead.
+7. **The showcase** (campaign revision): the scenario `showcase_nav` holds the two tilted passages exactly as in
+   their cells (`tilt_beam_nav`, `tilt_gap_nav`; their bays are dead ends, the robot leaves through the lane), and
+   copies of other cells' objects: an unknown pallet and a 1.23 m low beam on the yard row y -5.5, a 0.60 m gap
+   between raised braces on the yard row y -8.5, and a worker who crosses the spine on walkway W2 (x 5.275) once
+   the robot is within 2.5 m. The viewer draws a tilted box with its roll and pitch, and every scenario box in one
+   orange material.
+   - **Live:** the server of step 1 with `--lidar`, then the player with `-scenario showcase_nav` (or F1); send
+     destinations on the minimap. The live server runs the given condition: the planners know the pallet and the
+     beam from the start.
+   - **The scripted tour** (perceived: the pallet and the beam are learned through the lidar), in the container or
+     on the host as the ensembles run:
+     `python3 tools/plant/plant_campaign.py run --corpus docs/experiments/campaign-revision/corpus_showcase.json
+     --mode realistic --routes lattice --kinds f2 --seeds 1 --stop-check --prediction --perception perceived --lidar
+     --scan-decimation 100 --out DIR`. Eleven goals
+     ([showcase_goals.json](experiments/campaign-revision/showcase_goals.json)), about 8 minutes of simulated time.
+     Watch it in the player with `-replay /abs/path/run.mmlog` (step 5).
 
 ## The ROS stack on the MuJoCo plant (spec 3)
 
