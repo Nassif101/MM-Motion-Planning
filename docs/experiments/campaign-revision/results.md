@@ -53,7 +53,7 @@ python3 tools/plant/plant_campaign.py run --corpus experiment_runs/campaign-revi
 ```
 
 The corpus names one cell, `tilt_fixture_nav` (no recorded route: the straight line from start to goal). The run
-reached its goal in 40.9 s without contact (0 contact ticks, 0 substep contacts; minimum clearance 0.184 m). The
+reached its goal in 40.9 s without contact (0 contact ticks, 0 substep contacts; minimum clearance 0.185 m). The
 perception found the unknown crate 2.1 s after its first return and built nothing on the known tilted beam (0 phantom
 boxes). The log's Hello carries `rpy` for the beam and the crate and none for the pallet; `view_run.py`'s scene built
 from that Hello has the three geoms with the expected quaternions, and the replay check applied all 2,563 frames.
@@ -277,7 +277,7 @@ spine, set off when the robot is within 2.5 m of the crossing. The layout's test
 a turn on the spot, out through the lane, the same for the leaning gap, then the low beam, the worker's crossing and
 the braces. Five seeds, lattice routes, realistic plant, perceived condition, lidar, stop check
 (`experiment_runs/campaign-revision/showcase/tour2`; the log of seed 1 is kept at
-`docs/reviews/campaign-revision/showcase_tour_s1.mmlog`, a local folder).
+`docs/reviews/campaign-revision/showcase_tour_s1.mmlog`, a local folder that is not tracked).
 
 | Passage | Over the five seeds |
 |---|---|
@@ -383,7 +383,8 @@ reached; mm, positive when the pair ends up closer than B5 predicted):
   from the true state. No go, as in E3 (-13 % to -2 %).
 - **History** (the commands of the last 0.5 s as further features): a gain of 0 % or less. **Linearization:** the
   rows' linearization error is 0.0 mm at 0.1 and 0.2 s.
-- The 0.03 m leg reads the same (panel 3.8 mm at 0.1 s; savings between -5 % and 5 %). On the ideal plant the
+- The 0.03 m leg reads the same (panel 3.8 mm at 0.1 s; savings between -5 % and 5 % from B5's state and between
+  -2 % and 11 % from the true state). On the ideal plant the
   tracking error is 0.0 mm in every group, the check that the measure is of tracking. With the rows against every
   obstacle of the world (the lane's walls give three quarters of the rows) the verdicts are the same.
 
@@ -505,6 +506,53 @@ cells: a question for the final run's host); B5 alone in a stop-check episode ag
 runs without an episode and the perceived pallet's re-plan); that no fixed four-joint posture passes the beam is a
 search's result, not a proof.
 
+**The second whole-branch review** (another agent, run by the user, 2026-12-10, on the forty-two commits with the
+first review's fixes; its report and the response are in `docs/reviews/campaign-revision/`, not tracked): no critical
+finding, seven important, seven minor. It recounted the ensembles, the sweep's sixteen legs and the posture reports
+and found the records to hold; it traced B5 alone through a stop-check episode against an obstacle and found the path
+sound.
+
+| Finding | Outcome |
+|---|---|
+| Important: the cut-in and the walk-in are run with movers that do not yield, and B1 and B2 were listed there, although the ROS bridge they run on has yielding movers only. | The two cells carry `movers_no_yield: true` and the corpus says that B1's and B2's runs there are another condition. Whether B1 and B2 leave the two cells or the bridge gets the switch is for the final run's plan. |
+| Important: the statistics' refusal covered F2 against B5 alone only. The four-joint runs are of kind `f2` too, and the margin sweep's table and the CP1 gather pooled kinds. | `perception_stats.summaries` refuses two conditions of one cell (kind, routes, perception, the medium and the B5 configuration); `margin_sweep.sweep_table` and `margin_cp1.gather` refuse two kinds. |
+| Important: the campaign binary took `--b5-only --worker-policy`, recorded the option and ran without the policy. | Refused, as `plant_campaign.py` refuses it; `--no-worker-policy` stays allowed. |
+| Important: `tilt_report.py` counted a run without states as reached and clean, and stopped at a broken summary. | Without states a run is not reached; a run with a broken summary is named as unreadable. No reported number changes: every run of the reports had its states. |
+| Important: `e3_tilt.sh` recorded the binary of `CONTAINER` and ran in the default container. | The runs take `--container`; the leg is checked before the first record. The sweep ran with the default, so its record is of the binary that ran. |
+| Important: the planner computed each pose's room through a passage twice per cycle while a passage lies ahead, inside the solve cap. | Once per cycle and pose. No behavior changes: the medium suite, the reference logs and two tilted runs' fingerprints (below). Graded a performance point, fixed because the 5 Hz profile halves the cap. |
+| Important: B1 and B2 were expected `not_reached` at the right-swing gate, which stands free in the yard. | Expected `reached` (around the gate; the plan-only check plans in carry). No run on the plant has shown it; the scenario's description says so. F2's and B5 alone's generated routes go through the gate (B5 alone: 20 of 20). |
+| Minor: an obstacle's numbers were not checked to be finite numbers; a box on the ground turned by pi was "below the ground". | Refused with the obstacle's name; a tilted box's lowest corner is compared to the nanometre. |
+| Minor: a tilted box that only touches the route band counted as an addition without marking a cell; a bad box above the band was not refused. | It adds nothing; every box is checked. |
+| Minor: a seed offset of `nan` or `inf` was accepted. | Refused. |
+| Minor: a short or null `rpy` in a Hello (Unity, `view_run.py`). | Drawn by the yaw in both. |
+| Minor: tool nits (a tag read as a pattern, obstacle names with spaces, a margin whose runs all died, an unknown kind). | Fixed. |
+| Minor: the 0.03 m leg's savings named one of two ranges; a clearance rounded down; no test of B5 alone in a stop-check episode. | Both ranges; 0.185 m; `Session.B5AloneHoldsAndReplansWhenAKnownBoxIsInTheChecksMargin` (the door's frame at a 0.13 m margin: refused, held, one re-plan after 1 s, no contact; it passes on the code as it was). |
+
+Decided by the user after the second review (2026-12-11):
+
+- **F2 and B5 alone do not run the three mission cells.** Both reviews found the comparison unsound: the in-process
+  runs do not read a mission's steps. On `v2_door_105_mission` and `v2_scaffold_tunnel_mission` B3's and B4's missions
+  stand beside F2's and B5 alone's runs of the navigate cells with the same start and goal; `v2_through_building_mission`
+  is B3's and B4's alone. This sets aside the design's "both on every cell" for these three.
+- **The tilt-seed rule stays as it is.** The second review constructed an upright passage (a beam at 1.30 m with a
+  shelf beside the route) where the upright poses pass with 0.060 m and a tilt seed would still be admitted with
+  0.224 m and raise the passage clearance's target. No cell of V2 has that geometry and the case was not run. It is a
+  known limit of the rule: a guard on the best room (`best < arm margin`) is future work, and the final run reports
+  the tilt seeds admitted per cell.
+
+Not changed, with the reason: with one tilt seed admitted the six seeds' rotation at 2.5 Hz takes 2.4 s, longer than
+the 2.0 s an interrupted seed's iterate is kept (a planner behavior the ensembles ran with; the 5 Hz profile does not
+have it); `plant_campaign.py` still takes a medium configuration or an iteration budget with the b5 kind; its resume
+check compares the known additions by name; the bench's posture tools' small checks; further tests of three combined
+angles.
+
+Checked after the second review's fixes (campaign binary `20dbbf4f…`): the suites of the seven rebuilt packages
+(navigation 224, manipulation 52, mpc 593 with 6 skipped, perception 107 with 1 skipped, medium 365, campaign 439
+with 18 skipped, the ROS bridge 67), the Python tools' tests (559 passed, 3 skipped), Unity EditMode 484 of 484; the
+nine reference logs equal in three repetitions; and seed 1 of `tilt_beam_nav` and of `tilt_gap_nav` rerun as in
+Task 7's ensemble (perceived, tilt seeds admitted) with fingerprints equal to that ensemble's logs: the planner's
+change does not alter a run.
+
 ## Problems and decisions
 
 | Problem | Cause | Resolution |
@@ -529,6 +577,6 @@ search's result, not a proof.
 | E3's numbers could not be set beside the tilted cells' (review of Task 10). | They date from 2026-11-18, before 5B, 5C and the tilt seeds. | A control stage reran two of E3's cells on the day's build. The error there is about half of E3's: the stack's change, not the tilt. |
 | Four session tests failed since Task 7 (found by Task 11's suite run). | Their helpers write a copy of the installed `medium.yaml` with the passage commitment off; since Task 7 the file holds tilt seeds, which need the commitment. Task 7 ran the medium suite and the generated-session tests only. | The helpers drop the tilt seeds with the commitment. The whole campaign suite runs before a task that changes an installed config closes. |
 | B5 alone held for good at the 1.05 m door in a first test of the stop check (Task 11's review tests). | The test widened the check's margin to 0.15 m, as F2's test does; B5 alone carries the panel 0.1498 m from wrist_1 there, so the check refused a pair of the robot with itself, which no re-plan avoids. | An artifact of the test's margin, not of the pipeline: the test for B5 alone uses the shipped margin (every cycle checked, none refused). |
-| The mission cells of the final corpus did not say that F2 and B5 alone drive to the goal only (whole-branch review). | A lattice run without a goal script submits the scenario's goal; the in-process runs never read a mission's steps, and campaign B's cells carried that drive in a bag the final corpus drops. | Each mission cell carries `f2_b5_drive: final_goal`; a test requires it or a goal script. The legs by a goal script are the user's decision. |
+| The mission cells of the final corpus did not say that F2 and B5 alone drive to the goal only (whole-branch review). | A lattice run without a goal script submits the scenario's goal; the in-process runs never read a mission's steps, and campaign B's cells carried that drive in a bag the final corpus drops. | First each mission cell carried `f2_b5_drive: final_goal`; then, on the user's ruling after the second review (2026-12-11), F2 and B5 alone do not run the mission cells. |
 | F2's and B5 alone's runs of one cell in one directory would be pooled by the statistics (whole-branch review). | The perception and 5C statistics key a directory's runs by cell; before Task 11 a generated-route directory held one kind. | `perception_stats.summaries` refuses such a directory. |
 | The recorded half of Task 11's comparison could not run. | The bags of campaign B's corpus went to the backup drive with the dated runs on 2026-12-03. | Open: the generated half is recorded; the recorded half follows when the three run directories are back. |

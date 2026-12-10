@@ -517,7 +517,7 @@ colcon build --packages-up-to mobile_manipulator_campaign --cmake-args -DCMAKE_B
   tool refuses `--worker-policy` with the b5 kind; the campaign tool: `--kinds b5 --routes lattice`, run names
   `<cell>-b5-<mode>-lattice[-<tag>]-s<seed>`; `--kinds` defaults to both, so name the kind, and keep the b5 runs in a
   directory of their own: the perception and 5C statistics group a directory's runs by cell and refuse a directory with
-  both kinds' runs of one cell). Without `--goals` the run takes the
+  runs of one cell under two conditions: kind, routes, perception, configuration). Without `--goals` the run takes the
   scenario's destination. `--goals FILE` runs a goal script (JSON: goals with `at_s` or `after: "previous"`, at most
   64), and `--sim-time-limit S` ends it. The summary records the route condition (`routes`), the routing fingerprint
   (`routing`) and, for a script, `script_success`. The campaign tool takes `--routes lattice` (run names `-lattice`;
