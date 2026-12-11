@@ -352,7 +352,7 @@ then waits for the reference host.
   `experiment_runs/phase6/probe/probe_f2_perc`: the Mac's directory travels as an archive and is unpacked on the
   reference host under `experiment_runs/phase6/mac/` (`--mac experiment_runs/phase6/mac/probe/probe_f2_perc`). The
   two run sets must come from one tree of `ros2_ws/src` (the table refuses others). A group that differs (Fisher
-  two-sided p < 0.05, or other contact runs) stops for the user.
+  two-sided p < 0.05, on the goals reached or on the contact runs; user, 2026-12-11) stops for the user.
 - [ ] **Step 6: the switch audit:** every ablation variant ran in the rehearsal at this host's build; the list of
   switches that run goes to `results.md`.
 
@@ -368,7 +368,9 @@ then waits for the reference host.
   (`medium_diag.py fingerprint LOG LOG`): the timed computation is the tabled one.
 - [ ] **Step 4:** `tables.py candidates`, `tables.py tilt` for the four candidates; `results.md`; commit.
 
-**Checkpoint 1 (stop for the user):** the transfer check, the audit, the candidates' tables, the rule's result. The
+**Checkpoint 1 (stop for the user):** the transfer check, the audit, the candidates' tables, the rule's result (the
+rule as the user loosened it on 2026-12-11, design 5.3: 5 Hz is taken when it holds its timing limit and is not
+worse; four workers also need a gain; the table prints every difference). The
 user names the main-table profile. Then: a comparability-log row if it is not the tag's; the medium variants
 derived again from it (Task 1's `variants`); `run_matrix.json` rebuilt with `"profile"`; commit.
 

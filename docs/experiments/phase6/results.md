@@ -76,19 +76,23 @@ table below (rows "the review"). What it checked and found right:
   run at the budget of 30 is another run (105 of 161 cycles capped, 64.2 s). On the open yard no solve is capped at
   30, so the yard does not test the budget. Runs: `experiment_runs/phase6/a3check/`.
 
-## Open for the user
+## Decided by the user (2026-12-11, at the pause)
 
-- **The tilt table counts tilt seeds solved, not admitted.** The log does not hold the admissions; logging them
-  would change the planner's code. The table says so and gives a lower bound.
-- **The transfer check's contact criterion.** As it stands the check flags any difference in the number of contact
-  runs between the two hosts (and goals reached at Fisher p < 0.05). One contact run more on one host in a group of
-  40 is likely by chance (Fisher p = 1.0); the alternative is to flag contact runs at p < 0.05 too and to print every
-  difference as a note.
-- **The rule for F2's rate and `parallel_seeds`** is judged in six sets and two conditions; each of the twelve can
-  veto on one more contact run or on an uncorrected "worse". This leans toward keeping the tag's profile.
+- **The tilt table counts tilt seeds solved, not admitted**, and stays so. The log does not hold the admissions;
+  logging them would change the planner's code. The table says so and gives a lower bound.
+- **The transfer check flags contact runs at Fisher p < 0.05**, as it flags goals reached, and names every other
+  difference in contact runs. Before, any difference was flagged; one contact run more on one host in a group of 40
+  is likely by chance (p = 1.0).
+- **The rule for F2's rate and `parallel_seeds` is loosened** ("if we can get 5 Hz on the PC then it is better").
+  5 Hz, the design rate, is taken when it holds its timing limit and is not worse than 2.5 Hz; four workers must
+  also be better in at least one set and condition. "Worse" in a set and condition: significantly fewer goals
+  reached (paired exact McNemar, Holm over the sets and conditions, p < 0.05) or significantly more contact runs
+  (exact McNemar, p < 0.05). The first version asked for a shown gain for the rate too, and each of the twelve sets
+  and conditions could veto on one more contact run or an uncorrected "worse". The candidates' table prints every
+  difference the rule judged. The user names the profile at checkpoint 1.
 - **The baselines run with no in-process run set beside them** (the review's I4, below). The design allowed sharing
-  the machine; this costs wall time on the reference host. Sharing needs the stack probe of plan Task 10 repeated
-  under that load.
+  the machine; this costs wall time on the reference host. Sharing would need the stack probe of plan Task 10
+  repeated under that load.
 - **A baseline run still invalid after two reruns** counts as not reached in its cell's n; the caption names the
   number.
 
@@ -110,11 +114,11 @@ table below (rows "the review"). What it checked and found right:
 | 2026-12-11 | "Goals reached" had two meanings: the baselines' summary tool counts a run as won only without a contact, the in-process summaries count the goal alone | two tools from two phases | in the tables "reached" is the goal reached for every method (a baseline: the task succeeded); the contact runs have their own column (`tables.py`) |
 | 2026-12-11 | A baseline's summary has no field for "no plan" | Nav2 reports a refused plan as an aborted task with the planner's error code (the door runs of spec 3: 207, the planner's time limit) | `no_plan` is a drive aborted with one of the planner's codes for "no route for this footprint" (206 goal occupied, 207 the time limit, 208 no valid path) before the robot drove 0.1 m; the planner's other codes (200 to 205: a fault of the stack) and a planner failure after driving are `not_reached` |
 | 2026-12-11 | "Expected outcome met" needs a rule for each expected value | the corpus names four outcomes, a run has more ends | `reached`, `no_plan` and `blocked` are met by that outcome alone; `not_reached` is met by any end short of the goal; a baseline run still invalid after its reruns meets nothing and counts as not reached |
-| 2026-12-11 | The rule for F2's rate and `parallel_seeds` says "in any set"; the runs have two conditions | the design names sets, not conditions | each set is judged in each condition (given, perceived) on its own: worse in none, better in at least one, no more contact runs in any; when 5 Hz misses its timing limit with one seed worker the rate is judged at four: against 2.5 Hz at four and against the tag's candidate (2.5 Hz, one worker), and it is taken only when both say so (four workers then stand); else the tag's rate stays |
+| 2026-12-11 | The rule for F2's rate and `parallel_seeds` says "in any set"; the runs have two conditions | the design names sets, not conditions | each set is judged in each condition (given, perceived) on its own; when 5 Hz misses its timing limit with one seed worker the rate is judged at four: against 2.5 Hz at four and against the tag's candidate (2.5 Hz, one worker), and it is taken only when both say so (four workers then stand); else the tag's rate stays. What "worse" and "taken" mean was loosened by the user on 2026-12-11 (above) |
 | 2026-12-11 | A B5 cycle's time "with the stop check" also held the stop checks of the ticks before it in which the session held (a route search, a cancel, a back-off) | the stop checks' time was summed since the last B5 cycle, not within the cycle's own tick | the sum starts at the tick (`Session::execute_cycle`); a hold's checks are in the stop check's own layer alone |
 | 2026-12-11 | The load of a timing run subtracted the scan's ray casting twice | the scan is cast inside the plant's step, whose time already holds it | the load is the process's CPU time over the wall time less the plant's step alone (`timing.py`) |
 | 2026-12-11 | A table of record was checked against its own manifest: a rehearsal's run set (fewer cells, other seeds) passed as complete, and an interrupted run counted as a run that died | the manifest holds what was asked for, not what the matrix needs | a table is complete only when the run set is the committed matrix's (its cells, its seeds) and every run of it is there; a directory without a summary is a dead run only with an exit code on record that is no interrupt, and a dead run meets no expectation; `--allow-incomplete` names what is short in the caption and gives no result of the rule |
-| 2026-12-11 | The run log holds the seeds F2 solved in a cycle, not the ones it admitted | with `seeds_per_cycle: 1` the admitted pose seeds are solved in turn | the tilt table counts the runs and cycles with a tilt seed solved and says so; a run with one solved is a run with one admitted (open for the user: whether the admissions themselves are needed) |
+| 2026-12-11 | The run log holds the seeds F2 solved in a cycle, not the ones it admitted | with `seeds_per_cycle: 1` the admitted pose seeds are solved in turn | the tilt table counts the runs and cycles with a tilt seed solved and says so; a run with one solved is a run with one admitted, so the count is a lower bound (the user, 2026-12-11: it stays so) |
 | 2026-12-11 | The tables put the p-values first | design 5.8 asks for effects and intervals first | the pair tables show the difference of the shares with Bonett and Price's 95 % interval, the unpaired tables with Newcombe's, before the p-values; the contact runs have a Wilson interval; the row over all sets is marked as outside Holm's family |
 | 2026-12-11 | Ctrl-C did not stop the baselines' runner: the runs it cut were filed as crashed attempts (one of a run's three), their reruns began, and the rest of the queue ran on | the workers were threads the interrupt does not reach, and every call was filed as an attempt whatever ended it | a run the runner's stop cut is no attempt (the child's exit code, or a stop with no summary); the queue ends; SIGTERM is passed to the runs in flight as one SIGINT; the runner ends with 130 and goes on where it stopped when it is started again. The workers' ends are waited for on events: a `Thread.join` that an interrupt cut takes the thread for ended (Python 3.12), found by a test with a real child process |
 | 2026-12-11 | A stack whose container was gone used up all three attempts of a run in seconds and drained the queue into runs "still invalid" | a call that left no run directory counted as an attempt | such a call is no attempt (the method never ran): the stack is left out, its run goes back to the queue, its console output is kept (`<run>.<stack>.not-started.log`); runs no stack made fail the runner (exit 1) and are named |

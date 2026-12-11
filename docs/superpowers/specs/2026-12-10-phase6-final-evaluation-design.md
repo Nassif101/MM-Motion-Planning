@@ -176,8 +176,9 @@ Linux for the runs of record (headless, the container only) and Windows for deve
    three and one perceived run per tilted cell).
 3. **The host transfer check.** A probe set of the final corpus (three door cells, two gap cells, two beam cells,
    two worker cells and the two tilted cells; F2 at the tag's defaults, perceived, 20 seeds) is run on the Mac at
-   the tag and on the PC: no cell group differs in goals reached (Fisher's exact, two-sided, p < 0.05) or in contact
-   runs. The Mac's earlier ensembles are not used: they ran before the tag. A difference stops the phase for a
+   the tag and on the PC: no cell group differs in goals reached or in contact runs (Fisher's exact, two-sided,
+   p < 0.05, each on its own; user, 2026-12-11: one contact run more on a host is likely chance, so every
+   difference in contact runs is printed and only a significant one is flagged). The Mac's earlier ensembles are not used: they ran before the tag. A difference stops the phase for a
    ruling: it would mean the results depend on the host beyond rounding.
 4. **The run matrix.** One file, `docs/experiments/phase6/run_matrix.json`, derived from `corpus_final.json` and
    the freeze row. The corpus gives, per cell: the set, the methods (`b1` to `b4`, `b5`, `f2`, `f2_4joint`), each
@@ -206,12 +207,18 @@ for the hot Mac's compute. So there are four candidates: (2.5 Hz, 1), the tag's;
 2. **The outcomes.** F2 on its forty-three cells of the final corpus, 20 seeds, given and perceived, for every
    candidate that passes its timing limit. These are the final run's F2 rows for the chosen candidate and the rows
    of ablations A1 and A2 for the others, so nothing is run twice.
-3. **The rule** (the user's "5 Hz first, and used if it gives better results", made exact; my call). A change of
-   one switch from the tag's default is taken if the changed candidate passes its timing limit, has no more contact
-   runs in any set, is worse in goals reached in no set, and is better in at least one (paired by cell and seed, the
-   exact McNemar test, p < 0.05 for "worse" and "better"). The rate is judged first, at one seed worker (at four if
-   5 Hz misses its timing limit with one); then `parallel_seeds` at the chosen rate. Where nothing is better, the
-   tag's value stays: it is what every qualification ensemble since 5B ran with.
+3. **The rule** (loosened by the user on 2026-12-11: "if we can get 5 Hz on the PC then it is better"; the first
+   version asked for a shown gain and let one more contact run in any set veto a change). A changed candidate must
+   pass its timing limit, and no set in either condition may stand against it. A set stands against it when the
+   changed candidate reaches significantly fewer goals there (paired by cell and seed, the exact McNemar test, Holm
+   over the sets and conditions, p < 0.05) or has significantly more contact runs there (the exact McNemar test on
+   the pairs' contacts, p < 0.05 in that set and condition, not adjusted: the stricter reading for contacts). The
+   rate is judged first, at one seed worker: 5 Hz is the design rate and is taken when it is not worse. If 5 Hz
+   misses its timing limit with one worker, it is judged at four, against 2.5 Hz at four and against the tag's
+   candidate, and is taken with four workers when it is worse than neither. Then `parallel_seeds` at the chosen
+   rate: four workers cost threads, so they must also be better in at least one set and condition (p < 0.05, not
+   adjusted). The candidates' table prints every difference the rule judged, with its interval, and names what it
+   saw and did not count as a veto. The user names the profile at checkpoint 1; the rule's result is the proposal.
 4. **Known before the runs.** The tilt seeds have never run at 5 Hz on the tilted cells. At 2.5 Hz a rotation over
    six seeds (2.4 s) outlives the 2.0 s an interrupted seed's iterate is kept; the 5 Hz profile does not have that.
    The tilted set is in the rule like every set.

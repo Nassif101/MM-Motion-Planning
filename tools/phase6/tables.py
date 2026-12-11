@@ -662,16 +662,20 @@ def transfer_table(args):
         raise ValueError("the two probe sets share no cell")
     lines = ["| Group | Reached, first host | Reached, second host | Difference (95 %) | Fisher p | Contact runs | "
              "Fisher p, contact runs | Verdict |", "|---|---|---|---|---|---|---|---|"]
-    differs = False
+    differs, notes = False, []
     for row in rows:
-        other = row["p"] < P_FLAG or row["contact"][0] != row["contact"][1]
+        other = row["p"] < P_FLAG or row["contact_p"] < P_FLAG
         differs = differs or other
+        if row["contact"][0] != row["contact"][1] and not row["contact_p"] < P_FLAG:
+            notes.append(f"{row['group']} ({row['contact'][0]} against {row['contact'][1]}, p {_p(row['contact_p'])})")
         lines.append(f"| {row['group']} | {row['a'][0]}/{row['a'][1]} | {row['b'][0]}/{row['b'][1]} | {row['difference']} | "
                      f"{_p(row['p'])} | {row['contact'][0]} / {row['contact'][1]} | {_p(row['contact_p'])} | "
                      f"{'DIFFERS' if other else 'same'} |")
     text = (f"### The host transfer check\n\nFirst host: {mac['record']['host'].get('cpu')}; second host: "
-            f"{pc['record']['host'].get('cpu')}. {text} A group differs when its goals reached differ (Fisher's exact "
-            f"test, two-sided, p < {P_FLAG}) or the number of its contact runs does (any difference; its p is shown).\n\n" + "\n".join(lines) + "\n\n"
+            f"{pc['record']['host'].get('cpu')}. {text} A group differs when its goals reached or its contact runs "
+            f"differ between the hosts (Fisher's exact test, two-sided, p < {P_FLAG}, each on its own).\n\n"
+            + "\n".join(lines) + "\n\n"
+            + (f"Contact runs differ without a flag in: {'; '.join(notes)}.\n\n" if notes else "")
             + ("**A group differs: stop for a ruling.**" if differs else "No group differs.") + "\n")
     Path(args.out).write_text(text)
     return int(differs)
@@ -679,59 +683,88 @@ def transfer_table(args):
 
 # ---- Stage 1: the candidates and the rule
 
-def judge(default, changed):
-    """{(set, condition): pair_row} of a changed candidate against the default one."""
-    judged = collections.OrderedDict()
+def compare(default, changed):
+    """The changed candidate against the default one, a row per set and condition: pair_row, and with it `holm` (the
+    goals' exact McNemar p, Holm-adjusted over the rows), the contact runs' discordant pairs (`contact_b`: the default
+    only, `contact_c`: the changed only) and their exact McNemar p."""
+    rows = []
     for condition, base in default["runs"].items():
         kept, _ = pairs(base, changed["runs"][condition])
         for set_name, items in _by_set(kept).items():
-            judged[(set_name, condition)] = pair_row(items, medians=False)
-    return judged
+            row = pair_row(items, medians=False)
+            contact_b = sum(1 for _, x, y in items if x.contact and not y.contact)
+            contact_c = sum(1 for _, x, y in items if y.contact and not x.contact)
+            row.update(set=set_name, condition=condition, contact_b=contact_b, contact_c=contact_c,
+                       contact_p=stats.mcnemar_exact(contact_b, contact_c))
+            rows.append(row)
+    for row, adjusted in zip(rows, stats.holm([row["p"] for row in rows])):
+        row["holm"] = adjusted
+    return rows
 
 
-def taken(default, changed):
-    """Design 5.3's rule for one switch: the changed candidate is taken if it passes its timing limit, has no more
-    contact runs in any set, is worse in goals reached in no set and better in at least one (paired, exact McNemar,
-    p < 0.05; a set is judged in each condition). (taken, the reasons: against it, or the sets it is better in)."""
-    against, better = [], []
+def taken(default, changed, needs_benefit=True):
+    """The rule for one switch (design 5.3 as the user loosened it on 2026-12-11). The changed candidate must pass its
+    timing limit. A set in a condition stands against it when it is worse there: fewer goals reached (paired by cell
+    and seed, exact McNemar, Holm over the sets and conditions, p < 0.05), or more contact runs (exact McNemar on the
+    pairs' contacts, p < 0.05 in that set and condition, not adjusted: the stricter reading for contacts).
+    `needs_benefit` (parallel_seeds: more workers cost threads): it must also be better in at least one set and
+    condition (p < 0.05, not adjusted). The rate does not need it: 5 Hz is the design rate and is taken when it is
+    not worse. (taken, the reasons: against it, or what it is better in and what was seen and is no veto, the rows of
+    compare)."""
+    against, better, notes = [], [], []
     if not changed["passes"]:
         against.append("misses its timing limit")
     if changed.get("runs") is None:
-        return False, against or ["no runs"]
+        return False, against or ["no runs"], []
     if default.get("runs") is None:
-        return False, against + ["no runs of the candidate it is judged against"]
-    for (set_name, condition), row in judge(default, changed).items():
-        where = f"{set_name}, {condition}"
-        counts = f"{row['variant_reached']}/{row['n']} against {row['base_reached']}/{row['n']}, p {_p(row['p'])}"
-        if row["variant_contact"] > row["base_contact"]:
-            against.append(f"more contact runs in {where} ({row['variant_contact']} against {row['base_contact']})")
-        if row["p"] < P_FLAG and row["b"] > row["c"]:
+        return False, against + ["no runs of the candidate it is judged against"], []
+    rows = compare(default, changed)
+    for row in rows:
+        where = f"{row['set']}, {row['condition']}"
+        counts = (f"{row['variant_reached']}/{row['n']} against {row['base_reached']}/{row['n']}, p {_p(row['p'])}, "
+                  f"Holm {_p(row['holm'])}")
+        if row["b"] > row["c"] and row["holm"] < P_FLAG:
             against.append(f"worse in {where} ({counts})")
-        if row["p"] < P_FLAG and row["c"] > row["b"]:
+        elif row["b"] > row["c"] and row["p"] < P_FLAG:
+            notes.append(f"fewer goals reached in {where} ({counts}): no veto after the correction")
+        if row["c"] > row["b"] and row["p"] < P_FLAG:
             better.append(f"better in {where} ({counts})")
-    if not better:
+        if row["variant_contact"] > row["base_contact"]:
+            contacts = (f"more contact runs in {where} ({row['variant_contact']} against {row['base_contact']}, "
+                        f"p {_p(row['contact_p'])})")
+            if row["contact_c"] > row["contact_b"] and row["contact_p"] < P_FLAG:
+                against.append(contacts)
+            else:
+                notes.append(contacts + ": no veto")
+    if needs_benefit and not better:
         against.append("better in no set")
-    return (False, against) if against else (True, better)
+    if against:
+        return False, against, rows
+    return True, (better or ["worse in no set"]) + notes, rows
 
 
 def rule(candidates):
-    """Design 5.3: the rate first, at one seed worker (at four if 5 Hz misses its timing limit with one), then
-    parallel_seeds at the chosen rate. candidates: {"25_1", "25_4", "50_1", "50_4"} -> {"passes", "runs": {condition:
-    {cell: [Run]}} or None}. ValueError when the tag's candidate misses its own limit."""
+    """Design 5.3 as loosened (user, 2026-12-11): the rate first, at one seed worker (at four if 5 Hz misses its timing
+    limit with one): 5 Hz is taken when it passes its limit and is not worse than 2.5 Hz. Then parallel_seeds at the
+    chosen rate: four are taken when they are not worse and better somewhere. candidates: {"25_1", "25_4", "50_1",
+    "50_4"} -> {"passes", "runs": {condition: {cell: [Run]}} or None}. The result's `comparisons`: (title, the rows of
+    compare) of every comparison made. ValueError when the tag's candidate misses its own limit."""
     if not candidates["25_1"]["passes"]:
         raise ValueError("25_1, the tag's candidate, misses its timing limit: nothing to judge the others against")
     if candidates["25_1"].get("runs") is None:
         raise ValueError("25_1, the tag's candidate, has no outcome runs: nothing to judge the others against")
-    steps, rate, forced = [], "25", False
+    steps, comparisons, rate, forced = [], [], "25", False
     if candidates["50_1"]["passes"]:
-        ok, why = taken(candidates["25_1"], candidates["50_1"])
+        ok, why, rows = taken(candidates["25_1"], candidates["50_1"], needs_benefit=False)
+        comparisons.append(("5 Hz against 2.5 Hz, one seed worker", rows))
         steps.append(f"The rate, 5 Hz against 2.5 Hz at one seed worker: {'taken' if ok else 'not taken'} ({'; '.join(why)}).")
         rate = "50" if ok else "25"
     elif candidates["50_4"]["passes"] and candidates["25_4"]["passes"]:
         # one switch changed: against 2.5 Hz at four; and, since four workers would then stand, against the tag too
-        # ("where nothing is better, the tag's value stays": Task 5 review I5)
-        at_four, why_four = taken(candidates["25_4"], candidates["50_4"])
-        over_tag, why_tag = taken(candidates["25_1"], candidates["50_4"])
+        at_four, why_four, rows_four = taken(candidates["25_4"], candidates["50_4"], needs_benefit=False)
+        over_tag, why_tag, rows_tag = taken(candidates["25_1"], candidates["50_4"], needs_benefit=False)
+        comparisons += [("5 Hz against 2.5 Hz, four seed workers", rows_four),
+                        ("5 Hz with four seed workers against the tag (2.5 Hz, one)", rows_tag)]
         ok = at_four and over_tag
         steps.append("The rate: 5 Hz misses its timing limit with one seed worker, so it is judged at four. Against "
                      f"2.5 Hz at four: {'taken' if at_four else 'not taken'} ({'; '.join(why_four)}). Against the tag "
@@ -745,12 +778,14 @@ def rule(candidates):
         workers = 4
         steps.append("parallel_seeds: 4 at 5 Hz (one seed worker misses the timing limit there).")
     else:
-        ok, why = taken(candidates[f"{rate}_1"], candidates[f"{rate}_4"])
+        hz = "5" if rate == "50" else "2.5"
+        ok, why, rows = taken(candidates[f"{rate}_1"], candidates[f"{rate}_4"])
+        if rows:
+            comparisons.append((f"four seed workers against one, {hz} Hz", rows))
         workers = 4 if ok else 1
-        steps.append(f"parallel_seeds, 4 against 1 at {'5' if rate == '50' else '2.5'} Hz: "
-                     f"{'taken' if ok else 'not taken'} ({'; '.join(why)}).")
+        steps.append(f"parallel_seeds, 4 against 1 at {hz} Hz: {'taken' if ok else 'not taken'} ({'; '.join(why)}).")
     return {"profile": f"{rate}_{workers}", "rate_hz": 5.0 if rate == "50" else 2.5, "parallel_seeds": workers,
-            "steps": steps}
+            "steps": steps, "comparisons": comparisons}
 
 
 CANDIDATE = re.compile(r"^t_f2_(?P<profile>\d\d_\d)_(?:given|perc)$")
@@ -820,11 +855,23 @@ def candidates_table(args):
             raise ValueError(f"the rule cannot be applied: {error}")
         verdict = ["**The rule's result: " + result["profile"] + f"** ({result['rate_hz']:g} Hz, parallel_seeds "
                    f"{result['parallel_seeds']}).", ""] + [f"- {step}" for step in result["steps"]]
+        verdict += ["", "| Comparison | Set | Condition | Reached, default | Reached, changed | Difference (95 %) | "
+                        "McNemar p | Holm p | Contact runs, default / changed | McNemar p, contact runs |",
+                    "|---|---|---|---|---|---|---|---|---|---|"]
+        for title, rows in result["comparisons"]:
+            verdict += [f"| {title} | {row['set']} | {row['condition']} | {row['base_reached']}/{row['n']} | "
+                        f"{row['variant_reached']}/{row['n']} | {_paired_difference(row)} | {_p(row['p'])} | "
+                        f"{_p(row['holm'])} | {row['base_contact']} / {row['variant_contact']} | {_p(row['contact_p'])} |"
+                        for row in rows]
     text = ("### Stage 1: F2's rate and parallel_seeds\n\n" + text + " The timing limit: F2's solve p99 at most 75 % of "
-            "the candidate's cap, on the timing set. The rule (design 5.3): a change of one switch is taken if the changed "
-            "candidate passes its timing limit, has no more contact runs in any set, is worse in goals reached in no set "
-            f"and better in at least one (paired by cell and seed, exact McNemar, p < {P_FLAG}; each set in each "
-            "condition); the rate first, then parallel_seeds at the chosen rate.\n\n" + "\n".join(lines) + "\n\n"
+            "the candidate's cap, on the timing set. The rule (design 5.3, loosened by the user on 2026-12-11): a "
+            "changed candidate must pass its timing limit, and no set in either condition may stand against it: fewer "
+            f"goals reached (paired by cell and seed, exact McNemar, Holm over the sets and conditions, p < {P_FLAG}) "
+            f"or more contact runs (exact McNemar on the pairs' contacts, p < {P_FLAG} in that set and condition). The "
+            "rate first: 5 Hz, the design rate, is taken when it is not worse. Then parallel_seeds at the chosen rate: "
+            f"four workers must also be better in at least one set and condition (p < {P_FLAG}, not adjusted). Every "
+            "difference the rule judged is in the last table (the default's share of goals reached subtracted from "
+            "the changed candidate's, with Bonett and Price's 95 % interval).\n\n" + "\n".join(lines) + "\n\n"
             + "\n".join(verdict) + "\n")
     Path(args.out).write_text(text)
     return 0
