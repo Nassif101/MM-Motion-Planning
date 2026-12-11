@@ -417,6 +417,107 @@ TEST(Session, ProfilesB5Timing)
   EXPECT_GE(cycle.at("p50").get<double>(), solve.at("p50").get<double>()) << "a cycle includes its solve";
 }
 
+TEST(Session, TheTimingRecordHasOneB5SamplePerCycle)
+{
+  // Phase 6 Task 3 (design 5.7): the raw per-cycle wall times, written beside the summary and never into the log
+  auto c = ideal();
+  c.profile_timing = true;
+  c.stop_check = true;
+  mmc::Session s(c);
+  s.reset("v2_open_yard_nav", "", std::nullopt, 3);
+  s.set_goal(ahead(s));
+  int cycles = 0;
+  while (s.step_cycle()) ++cycles;
+  const json r = s.summary(), t = s.timing_record();
+  ASSERT_GT(cycles, 0);
+  const json & b5 = t.at("b5");
+  for (const char * key : {"linearize_s", "collision_s", "setup_s", "solve_s", "total_s", "cycle_s"})
+    EXPECT_EQ(b5.at(key).size(), r.at("timing").at("b5_solve_ms").at("n").get<size_t>()) << key;
+  const auto solve = b5.at("solve_s").get<std::vector<double>>(), total = b5.at("total_s").get<std::vector<double>>(),
+             cycle = b5.at("cycle_s").get<std::vector<double>>();
+  ASSERT_FALSE(solve.empty());
+  size_t solved = 0;
+  for (size_t i = 0; i < solve.size(); ++i) {
+    solved += solve[i] > 0.0;  // a cycle without a QP (the hold at the goal) has a sample too, of 0
+    EXPECT_GE(solve[i], 0.0);
+    EXPECT_LE(solve[i], total[i]) << "a cycle includes its solve";
+    EXPECT_LE(total[i], cycle[i]) << "the cycle with the stop check includes B5's";
+  }
+  EXPECT_GT(2 * solved, solve.size());
+  const auto stop = t.at("stop_check_s").get<std::vector<double>>();
+  EXPECT_EQ(stop.size(), r.at("stop_check").at("checks").get<size_t>());
+  // the stop check's time is in cycle_s once: the sums agree
+  const double extra = std::accumulate(cycle.begin(), cycle.end(), 0.0) - std::accumulate(total.begin(), total.end(), 0.0);
+  EXPECT_NEAR(extra, std::accumulate(stop.begin(), stop.end(), 0.0), 1e-9 + stop.back());  // but the checks after the last B5 cycle
+  EXPECT_EQ(t.at("f2_solve_s"), r.at("medium_solve_s"));
+  EXPECT_FALSE(t.at("f2_solve_s").empty());
+  EXPECT_EQ(t.at("plant_step_s").size(), r.at("timing").at("plant_step_ms").at("n").get<size_t>());
+  EXPECT_TRUE(t.contains("perception_s") && t.contains("route_search_s") && t.contains("scan_cast_s") &&
+              t.contains("f2_round_wall_s"));
+  EXPECT_GT(t.at("process").at("cpu_user_s").get<double>(), 0.0);
+  EXPECT_GE(t.at("process").at("cpu_system_s").get<double>(), 0.0);
+  EXPECT_GT(t.at("process").at("peak_rss_kb").get<long>(), 0);
+  EXPECT_DOUBLE_EQ(t.at("sim_time_s").get<double>(), r.at("time_s").get<double>());
+  EXPECT_DOUBLE_EQ(t.at("medium_period_s").get<double>(), 0.4);
+  EXPECT_DOUBLE_EQ(t.at("medium_cap_s").get<double>(), 0.28);
+}
+
+TEST(Session, TheTimingRecordIsEmptyWithoutProfileTiming)
+{
+  mmc::Session s(ideal());
+  s.reset("v2_open_yard_nav", "", std::nullopt, 3);
+  s.set_goal(ahead(s));
+  for (int k = 0; k < 20 && s.step_cycle(); ++k) {
+  }
+  EXPECT_TRUE(s.timing_record().empty());
+}
+
+TEST(Session, TheTimingRecordOfB5AloneHasNoMediumCap)
+{
+  auto c = ideal();
+  c.profile_timing = true;
+  c.medium = false;
+  mmc::Session s(c);
+  s.reset("v2_open_yard_nav", "", std::nullopt, 1);
+  s.set_goal(ahead(s));
+  for (int k = 0; k < 20 && s.step_cycle(); ++k) {
+  }
+  const json t = s.timing_record();
+  EXPECT_TRUE(t.at("medium_cap_s").is_null());
+  EXPECT_TRUE(t.at("medium_period_s").is_null());
+  EXPECT_TRUE(t.at("f2_solve_s").empty());
+  EXPECT_EQ(t.at("b5").at("total_s").size(), 20u);
+}
+
+TEST(Session, ProfileTimingLeavesTheLogAsItIs)
+{
+  // the timed computation is the tabled one: the same frames with and without the timing record
+  std::vector<std::vector<std::string>> frames;
+  for (const bool profile : {false, true}) {
+    auto config = ideal();
+    config.profile_timing = profile;
+    config.stop_check = true;
+    config.log_path = (std::filesystem::temp_directory_path() / (profile ? "test_timing_on.mmlog" : "test_timing_off.mmlog")).string();
+    {
+      mmc::Session s(config);
+      s.reset("v2_open_yard_nav", "", std::nullopt, 3);
+      s.set_goal(ahead(s));
+      while (s.step_cycle()) {
+      }
+    }
+    mmp::RunLogReader r(config.log_path);
+    frames.emplace_back();
+    std::string frame;
+    while (r.next(frame)) frames.back().push_back(frame);
+    std::filesystem::remove(config.log_path);
+  }
+  ASSERT_GT(frames[0].size(), 50u);
+  ASSERT_EQ(frames[0].size(), frames[1].size());
+  size_t different = 0;
+  for (size_t i = 1; i < frames[0].size(); ++i) different += frames[0][i] != frames[1][i];  // 0: the Hello (its settings)
+  EXPECT_EQ(different, 0u);
+}
+
 TEST(Session, B5TimingSampleTakesTheCycleTimeAsTheControllerReportsIt)
 {
   // Task 9 review I3: CycleTiming::total_s already leaves the diagnostics out; the sample must not subtract them again

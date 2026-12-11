@@ -9,6 +9,7 @@
 #include <iterator>
 #include <sstream>
 
+#include <sys/resource.h>
 #include <unistd.h>
 #include <yaml-cpp/yaml.h>
 
@@ -696,6 +697,11 @@ void Session::reset(const std::string & scenario, const std::string & bag, std::
   medium_round_wall_s_.clear();
   b5_solve_s_.clear();
   b5_cycle_s_.clear();
+  b5_linearize_s_.clear();
+  b5_collision_s_.clear();
+  b5_setup_s_.clear();
+  b5_with_stop_s_.clear();
+  stop_s_since_b5_ = 0.0;
   scan_cast_s_.clear();
   search_tick_s_.clear();
   routing_setup_s_ = routing_setup_s;
@@ -1292,9 +1298,15 @@ bool Session::execute_cycle(bool holding)
     audit_applied_ = feed_->applied();
   }
   if (config_.profile_timing && stepper_->b5_cycles_stepped() > b5_before) {  // E2 Task 9 (T7)
-    const auto [solve, cycle] = b5_timing_sample(stepper_->last_b5_timing());
+    const mmm::CycleTiming & tm = stepper_->last_b5_timing();
+    const auto [solve, cycle] = b5_timing_sample(tm);
     b5_solve_s_.push_back(solve);
     b5_cycle_s_.push_back(cycle);
+    b5_linearize_s_.push_back(tm.linearize_s);  // Phase 6 Task 3: the timing record's parts
+    b5_collision_s_.push_back(tm.collision_s);
+    b5_setup_s_.push_back(tm.setup_s);
+    b5_with_stop_s_.push_back(cycle + stop_s_since_b5_);
+    stop_s_since_b5_ = 0.0;
   }
   if (stepped) {  // the plant moved one cycle
     if (config_.profile_timing) step_wall_s_.push_back(plant_->last_step_wall_s());
@@ -1573,7 +1585,9 @@ bool StopCheckRecord::replan(double t, bool blocks)
 
 void Session::note_stop_check(double t, const mmm::StopCheckResult & r, bool refused, double wall0)
 {
-  stop_record_.ms.push_back(1e3 * (now_s() - wall0));
+  const double wall = now_s() - wall0;
+  stop_record_.ms.push_back(1e3 * wall);
+  stop_s_since_b5_ += wall;  // Phase 6 Task 3: B5's cycle with the stop check (the timing record)
   ++stop_record_.checks;
   if (stop_record_.note(t, r, refused))
     event("stop_check", {{"reason", r.reason}, {"link", r.link}, {"obstacle", r.obstacle},
@@ -2371,6 +2385,36 @@ void Session::event(const std::string & name, json details)
   details["t"] = time();
   events_.push_back(details);
   emit(mmp::FrameType::Event, details);
+}
+
+json Session::timing_record() const
+{
+  if (!config_.profile_timing) return json::object();
+  const json s = summary();
+  const auto seconds_of = [](const std::vector<double> & ms) {
+    std::vector<double> out;
+    out.reserve(ms.size());
+    for (double x : ms) out.push_back(1e-3 * x);
+    return out;
+  };
+  struct rusage use {};
+  getrusage(RUSAGE_SELF, &use);
+  const auto seconds = [](const timeval & t) { return static_cast<double>(t.tv_sec) + 1e-6 * static_cast<double>(t.tv_usec); };
+  const bool medium = config_.medium && case_.bench;
+  return {{"b5", {{"linearize_s", b5_linearize_s_}, {"collision_s", b5_collision_s_}, {"setup_s", b5_setup_s_},
+                  {"solve_s", b5_solve_s_}, {"total_s", b5_cycle_s_}, {"cycle_s", b5_with_stop_s_}}},
+          {"stop_check_s", seconds_of(stop_record_.ms)},
+          {"f2_solve_s", s.value("medium_solve_s", json::array())},
+          {"f2_round_wall_s", medium_round_wall_s_},
+          {"perception_s", seconds_of(perception_ms_)},
+          {"route_search_s", search_tick_s_},
+          {"plant_step_s", step_wall_s_},
+          {"scan_cast_s", scan_cast_s_},
+          // ru_maxrss: kilobytes on Linux (the container the campaigns run in)
+          {"process", {{"cpu_user_s", seconds(use.ru_utime)}, {"cpu_system_s", seconds(use.ru_stime)}, {"peak_rss_kb", use.ru_maxrss}}},
+          {"sim_time_s", s.value("time_s", time())},
+          {"medium_period_s", medium ? json(1.0 / case_.bench->config().rate_hz) : json()},
+          {"medium_cap_s", medium ? json(case_.bench->config().solve_cap_s) : json()}};
 }
 
 json Session::record(const mmd::ClosedLoopResult & r, const mobile_manipulator_navigation::Pose2 & goal, double wall_s,

@@ -27,3 +27,37 @@ def test_the_default_reference_is_the_frozen_pipelines():
     assert {name: frozen.get(name) for name in before} == before
     tilted = [run["args"][run["args"].index("--scenario") + 1] for name, run in frozen.items() if name not in before]
     assert sorted(tilted) == ["tilt_beam_nav", "tilt_gap_nav"]
+
+
+def test_write_takes_the_runs_and_arguments_and_this_hosts_fingerprints(tmp_path, monkeypatch):
+    # Phase 6 Task 3: another host writes its own reference file from the frozen one's runs (design 5.2)
+    import json
+    reference = {"description": "the frozen pipeline's", "runs": {"a": {"args": ["--seed", "1"], "fingerprint": "mac-a"},
+                                                                  "b": {"args": ["--seed", "2"], "fingerprint": "mac-b"}}}
+    calls = []
+    monkeypatch.setattr(crl, "rerun", lambda ref, out, container: calls.append(out.name) or {"a": "pc-a", "b": "pc-b"})
+    target = tmp_path / "reference_logs_pc.json"
+    assert crl.write_reference(reference, tmp_path / "out", "c1", target, host={"cpu": "Test CPU"}) == []
+    assert calls == ["w1", "w2"]  # each run twice
+    written = json.loads(target.read_text())
+    assert written["runs"] == {"a": {"args": ["--seed", "1"], "fingerprint": "pc-a"},
+                               "b": {"args": ["--seed", "2"], "fingerprint": "pc-b"}}
+    assert written["host"] == {"cpu": "Test CPU"} and "Test CPU" in written["description"]
+    assert crl.compare(written, {"a": "pc-a", "b": "pc-b"}) == []
+
+
+def test_write_refuses_a_run_whose_two_repeats_differ(tmp_path, monkeypatch):
+    reference = {"runs": {"a": {"args": [], "fingerprint": "x"}, "b": {"args": [], "fingerprint": "y"}}}
+    answers = iter([{"a": "1", "b": "2"}, {"a": "1", "b": "3"}])
+    monkeypatch.setattr(crl, "rerun", lambda ref, out, container: next(answers))
+    target = tmp_path / "reference.json"
+    assert crl.write_reference(reference, tmp_path / "out", "c1", target, host={}) == ["b"]
+    assert not target.exists()
+
+
+def test_write_refuses_a_run_that_failed(tmp_path, monkeypatch):
+    reference = {"runs": {"a": {"args": [], "fingerprint": "x"}, "b": {"args": [], "fingerprint": "y"}}}
+    monkeypatch.setattr(crl, "rerun", lambda ref, out, container: {"a": "1"})  # b has no log
+    target = tmp_path / "reference.json"
+    assert crl.write_reference(reference, tmp_path / "out", "c1", target, host={}) == ["b"]
+    assert not target.exists()

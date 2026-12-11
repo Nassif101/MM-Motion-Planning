@@ -154,10 +154,12 @@ int run_campaign(const CampaignArgs & a)
   // perception plan Task 6b (the run-evidence review's I-4): a rerun into an earlier run's directory removes that run's
   // summary first, so a rerun that fails (a refused log, a throw) leaves no summary beside its own, short log
   const std::string done = out + "/summary.json", partial = done + ".partial";
+  const std::string timing_file = out + "/timing.json";  // Phase 6 Task 3: the raw timing samples, with --profile-timing
   std::filesystem::remove(done);
   std::filesystem::remove(partial);
+  std::filesystem::remove(timing_file);
   config.log_path = out + "/run.mmlog";
-  nlohmann::json summary;
+  nlohmann::json summary, timing;
   {
     Session session(config);
     session.reset(scenario, bag, std::nullopt, seed);
@@ -175,11 +177,17 @@ int run_campaign(const CampaignArgs & a)
       summary = session.summary();
     }
     summary["routes"] = routes;
+    timing = session.timing_record();
     // perception plan Task 6b (the plant review's F5): the run's last frames reach the disk only at the close, and a
     // refused close fails the run here (the session's destructor would swallow it), before a summary marks it done
     session.close_log();
   }
   summary["args"] = args;  // what tools/plant/plant_campaign.py's resume compares
+  if (!timing.empty()) {  // before the summary: a run that is done has its samples
+    std::ofstream file(timing_file);
+    file << timing.dump() << "\n";
+    if (!file.flush()) throw std::runtime_error("cannot write " + timing_file);
+  }
   {
     std::ofstream file(partial);
     file << summary.dump(1) << "\n";
