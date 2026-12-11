@@ -48,6 +48,10 @@ scenarios:
     goal: [16.275, 9.5, 1.570796]
     task: navigate_to_pose
     timeout_s: 150
+  # Phase 6 (the door missions' alignment step): the first drive ends about 5 cm west of the door's centre line (inside
+  # the goal tolerance), and the planner's path through the lane then starts there and stays there. The short drive
+  # to [16.275, 2.5] after the reconfiguration puts the robot on the centre line in front of the lane. Nothing but the
+  # steps changed (no tolerance, controller, costmap or collision-monitor value).
   v2_door_105_mission:
     description: Drive from carry to the spine in front of the 1.05 m door B lane, reconfigure to vertical carry there, drive through the lane and door B, drive into the east bay (B3/B4). Reconfiguration from carry is not physically qualified yet (MoveIt must plan it; smoke runs show whether it works). B4-static (no reconfiguration) expected to fail to plan through the door.
     arm_pose: carry
@@ -63,6 +67,7 @@ scenarios:
           position_tolerance: [0.01, 0.01, 0.01]
           orientation_tolerance: [0.01, 0.01, 0.01]
           footprint_profile: vertical_carry
+      - navigate: [16.275, 2.5, 1.570796]
       - navigate: [16.275, 9.5, 1.570796]
   # In through the 1.30 m door A, up C1, east along the hallway, down the east bay, out through the 1.05 m
   # door B and back along the spine to a goal west of door A: the route passes near itself. The mission
