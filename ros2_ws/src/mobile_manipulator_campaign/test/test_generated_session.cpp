@@ -209,6 +209,42 @@ TEST(GeneratedSession, B5AloneHoldsOnCancel)
   EXPECT_EQ(summary.at("goals")[0].at("end_status"), "canceled");
 }
 
+TEST(GeneratedSession, TheTimingRecordsCycleCarriesItsOwnStopCheckAlone)
+{
+  // Phase 6 Task 3 review I1: a session that holds (here after a cancel) checks its hold every tick and runs no B5
+  // cycle; the time of those checks belongs to no cycle, and not to the first cycle of the next goal
+  auto c = generated();
+  c.profile_timing = true;
+  c.stop_check = true;
+  mmc::Session s(c);
+  s.reset("v2_open_yard_nav", "", std::nullopt, 1);
+  ASSERT_EQ(s.submit_goal(request(s, 1, ahead(s, 3.0))).action, mmc::GoalAction::Accepted);
+  ASSERT_TRUE(advance_until(s, 10.0, [&] { return state_of(s) == mmc::GoalState::Tracking; })) << journal(s);
+  for (int k = 0; k < 25; ++k) s.advance();
+  EXPECT_EQ(s.cancel_goal().action, mmc::GoalAction::Applied);
+  for (int k = 0; k < 200; ++k) s.advance();  // holding
+  const size_t before = s.timing_record().at("b5").at("cycle_s").size();
+  ASSERT_EQ(s.submit_goal(request(s, 2, ahead(s, 3.0))).action, mmc::GoalAction::Accepted);
+  ASSERT_TRUE(advance_until(s, 30.0, [&] { return state_of(s) == mmc::GoalState::Tracking; })) << journal(s);
+  for (int k = 0; k < 25; ++k) s.advance();
+  const json t = s.timing_record();
+  const auto total = t.at("b5").at("total_s").get<std::vector<double>>(),
+             cycle = t.at("b5").at("cycle_s").get<std::vector<double>>(),
+             stop = t.at("stop_check_s").get<std::vector<double>>();
+  ASSERT_GT(cycle.size(), before + 20) << "no B5 cycle after the hold";
+  ASSERT_EQ(cycle.size(), total.size());
+  ASSERT_GT(stop.size(), cycle.size() + 150) << "the hold has no stop checks: the test shows nothing";
+  const double longest = *std::max_element(stop.begin(), stop.end());
+  double extra = 0.0, checks = 0.0;
+  for (size_t i = 0; i < cycle.size(); ++i) {
+    EXPECT_GE(cycle[i], total[i]);
+    EXPECT_LE(cycle[i] - total[i], longest + 1e-12) << "cycle " << i << " carries more than one stop check";
+    extra += cycle[i] - total[i];
+  }
+  for (const double v : stop) checks += v;
+  EXPECT_LT(extra, 0.9 * checks) << "the hold's checks are in no cycle";
+}
+
 TEST(GeneratedSession, B5AloneHoldsBaseAndArmWhileAReplacementIsPlanned)
 {
   // the planning hold on the realistic plant, as RealisticPlantHoldsBaseAndArmWhileAReplacementIsPlanned

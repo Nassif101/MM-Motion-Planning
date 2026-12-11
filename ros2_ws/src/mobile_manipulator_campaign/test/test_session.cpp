@@ -432,23 +432,27 @@ TEST(Session, TheTimingRecordHasOneB5SamplePerCycle)
   ASSERT_GT(cycles, 0);
   const json & b5 = t.at("b5");
   for (const char * key : {"linearize_s", "collision_s", "setup_s", "solve_s", "total_s", "cycle_s"})
-    EXPECT_EQ(b5.at(key).size(), r.at("timing").at("b5_solve_ms").at("n").get<size_t>()) << key;
+    EXPECT_EQ(b5.at(key).size(), r.at("b5_cycles").get<size_t>()) << key;
   const auto solve = b5.at("solve_s").get<std::vector<double>>(), total = b5.at("total_s").get<std::vector<double>>(),
              cycle = b5.at("cycle_s").get<std::vector<double>>();
   ASSERT_FALSE(solve.empty());
-  size_t solved = 0;
+  const auto stop = t.at("stop_check_s").get<std::vector<double>>();
+  EXPECT_EQ(stop.size(), r.at("stop_check").at("checks").get<size_t>());
+  const double longest = *std::max_element(stop.begin(), stop.end());
+  size_t solved = 0, checked = 0;
   for (size_t i = 0; i < solve.size(); ++i) {
     solved += solve[i] > 0.0;  // a cycle without a QP (the hold at the goal) has a sample too, of 0
     EXPECT_GE(solve[i], 0.0);
     EXPECT_LE(solve[i], total[i]) << "a cycle includes its solve";
-    EXPECT_LE(total[i], cycle[i]) << "the cycle with the stop check includes B5's";
+    // review I1: a cycle carries its own tick's stop check alone, never the checks of the hold before it
+    EXPECT_GE(cycle[i] - total[i], 0.0);
+    EXPECT_LE(cycle[i] - total[i], longest + 1e-12) << "cycle " << i << " carries more than one stop check";
+    checked += cycle[i] > total[i];
   }
   EXPECT_GT(2 * solved, solve.size());
-  const auto stop = t.at("stop_check_s").get<std::vector<double>>();
-  EXPECT_EQ(stop.size(), r.at("stop_check").at("checks").get<size_t>());
-  // the stop check's time is in cycle_s once: the sums agree
+  EXPECT_GT(2 * checked, cycle.size()) << "the stop check runs in B5's ticks";
   const double extra = std::accumulate(cycle.begin(), cycle.end(), 0.0) - std::accumulate(total.begin(), total.end(), 0.0);
-  EXPECT_NEAR(extra, std::accumulate(stop.begin(), stop.end(), 0.0), 1e-9 + stop.back());  // but the checks after the last B5 cycle
+  EXPECT_LE(extra, std::accumulate(stop.begin(), stop.end(), 0.0) + 1e-9);
   EXPECT_EQ(t.at("f2_solve_s"), r.at("medium_solve_s"));
   EXPECT_FALSE(t.at("f2_solve_s").empty());
   EXPECT_EQ(t.at("plant_step_s").size(), r.at("timing").at("plant_step_ms").at("n").get<size_t>());

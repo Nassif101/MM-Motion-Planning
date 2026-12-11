@@ -51,17 +51,17 @@ def rerun(reference, out_dir, container):
     return fingerprints
 
 
-def write_reference(reference, out_dir, container, target, host):
+def write_reference(reference, out_dir, container, target, host, build=None):
     """Runs the reference's runs twice (out_dir/w1, w2) and writes `target`: the same runs and arguments with this
-    host's fingerprints, and `host`. The names of the runs that failed or whose two logs differ; no file is written
-    when there are any."""
+    host's fingerprints, `host` and `build` (the binary that made them). The names of the runs that failed or whose
+    two logs differ; no file is written when there are any."""
     first, second = (rerun(reference, out_dir / f"w{k}", container) for k in (1, 2))
     unstable = [name for name in reference["runs"] if name not in first or first.get(name) != second.get(name)]
     if unstable:
         return unstable
     written = {"description": f"{reference.get('description', '')} Rewritten on {host.get('cpu', 'another host')}: the "
                               "same runs and arguments, this host's fingerprints (check_reference_logs.py --write).".strip(),
-               "host": host,
+               "host": host, "build": build,
                "runs": {name: {"args": run["args"], "fingerprint": first[name]} for name, run in reference["runs"].items()}}
     Path(target).parent.mkdir(parents=True, exist_ok=True)
     Path(target).write_text(json.dumps(written, indent=1) + "\n")
@@ -79,9 +79,13 @@ def main(argv=None):
     reference = json.loads((ROOT / args.reference).read_text())
     out_dir = (ROOT / args.out).resolve()
     if args.write:
+        if (ROOT / args.write).exists():  # never the frozen reference, never another host's file
+            print(f"{args.write} exists: --write makes a new file and replaces none", file=sys.stderr)
+            return 2
         sys.path.insert(0, str(ROOT / "tools/phase6"))
         import manifest
-        unstable = write_reference(reference, out_dir, args.container, ROOT / args.write, manifest.host_facts())
+        unstable = write_reference(reference, out_dir, args.container, ROOT / args.write, manifest.host_facts(),
+                                   manifest.build_facts(args.container))
         for name in reference["runs"]:
             print(f"{'UNSTABLE' if name in unstable else 'WRITTEN '} {name}")
         return 1 if unstable else 0

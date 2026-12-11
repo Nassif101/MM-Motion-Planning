@@ -1279,6 +1279,7 @@ bool Session::execute_cycle(bool holding)
 {
   if (!stepper_ || fork_done_) return false;  // medium diagnosis Task 4: a one-cycle fork ends the run
   const double wall0 = now_s();
+  stop_s_since_b5_ = 0.0;  // Task 3 review I1: a B5 cycle carries its own tick's stop check, not a hold's before it
   const long b5_before = stepper_->b5_cycles_stepped();
   if (worker_policy_) plan_for_workers(time(), *stepper_);  // phase 5C Tasks 4, 5: tracking and holding alike
   // the back-off amendment (B2): while a back-off runs, its step in place of the hold's or B5's

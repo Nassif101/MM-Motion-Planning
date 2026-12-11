@@ -6,14 +6,21 @@ summary with --profile-timing (timing.json: wall times on the run's host, never 
 
 Per run set and per layer, pooled over its runs: n, mean, median, p90, p95, p99, max (ms) and the share of samples over
 the layer's budget: B5's cycle with the stop check against the 20 ms period; F2's solve against the delay the campaigns
-assume (its cap) and against 75 % of it, the timing limit; perception against 30 ms. Per cell B5's cycle and F2's
-solve. The load: CPU seconds per simulated second, the same without the simulator's share, the peak memory.
+assume (its cap) and against 75 % of it, the timing limit; perception against 30 ms. Per cell the same for every layer
+(the CSV; the Markdown shows B5's cycle, F2's solve and perception). B5's parts (linearization, collision rows, QP
+setup, QP solve) are over the cycles with a QP: a cycle without one (a hold) has no parts and is in the cycle's rows
+only. The route search is per tick, and most ticks return at once. A percentile is the nearest rank (the smallest
+sample with at least that share of the samples at or below it); the run summaries' own p50 and p99 interpolate, so
+the tables of record are these. The load: the process's CPU seconds per simulated second (the whole process: the
+session's set-up, the logging and the campaign's own scoring of clearances and of the perception audit included), the
+same without the simulator's steps (the simulated scans are cast inside them), and the peak memory.
 
 A timing run set is a result only if it ran one run at a time and pinned: a manifest with jobs above 1 is refused, one
 without pinning too (--allow-unpinned shows it, marked: the Mac's dry run)."""
 import argparse
 import json
 import math
+import statistics
 import sys
 from pathlib import Path
 
@@ -24,11 +31,12 @@ B5_PERIOD_S = 0.020
 PERCEPTION_BUDGET_S = 0.030
 LIMIT_SHARE = 0.75  # F2's timing limit: p99 of the solve at most this share of the cap (user, 2026-12-10)
 B5_PARTS = ("linearize_s", "collision_s", "setup_s", "solve_s", "total_s", "cycle_s")
+QP_PARTS = ("linearize_s", "collision_s", "setup_s", "solve_s")  # only of the cycles with a QP (solve_s above 0)
 FLAT = ("stop_check_s", "f2_solve_s", "perception_s", "route_search_s", "plant_step_s", "scan_cast_s")
 # the tables' rows: key of the pooled samples, the CSV's name, the table's name
 LAYERS = [("b5_cycle_s", "b5_cycle", "B5 cycle with the stop check"), ("b5_total_s", "b5_total", "B5 cycle"),
           ("b5_linearize_s", "b5_linearize", "B5 linearization"), ("b5_collision_s", "b5_collision", "B5 collision rows"),
-          ("b5_setup_s", "b5_setup", "B5 QP setup"), ("b5_solve_s", "b5_solve", "B5 QP solve"),
+          ("b5_setup_s", "b5_setup", "B5 QP setup"), ("b5_solve_s", "b5_solve", "B5 QP solve (cycles with a QP)"),
           ("stop_check_s", "stop_check", "stop check"), ("f2_solve_s", "f2_solve", "F2 solve"),
           ("perception_s", "perception", "perception (per scan)"), ("route_search_s", "route_search", "route search (per tick)"),
           ("plant_step_s", "plant_step", "simulator step (not the stack's)"), ("scan_cast_s", "scan_cast", "simulated scan (not the stack's)")]
@@ -49,8 +57,13 @@ def pool(run_dirs):
     out.update({key: [] for key in FLAT})
     for run_dir in run_dirs:
         record = samples_of(run_dir)
+        b5 = record.get("b5", {})
+        with_qp = [x > 0.0 for x in b5.get("solve_s", [])]
         for part in B5_PARTS:
-            out[f"b5_{part}"] += record.get("b5", {}).get(part, [])
+            values = b5.get(part, [])
+            if part in QP_PARTS and len(values) == len(with_qp):
+                values = [v for v, keep in zip(values, with_qp) if keep]
+            out[f"b5_{part}"] += values
         for key in FLAT:
             out[key] += record.get(key, [])
     return out
@@ -93,17 +106,19 @@ def f2_limit(run_dirs):
     solves = pool(run_dirs)["f2_solve_s"]
     p99 = percentiles(solves).get("p99", 0.0)
     return {"p99_ms": p99, "limit_ms": 1e3 * LIMIT_SHARE * cap, "cap_ms": 1e3 * cap, "over_cap_share": over(solves, cap),
+            "over_limit_share": over(solves, LIMIT_SHARE * cap + 1e-12),
             "passes": bool(solves) and p99 <= 1e3 * LIMIT_SHARE * cap + 1e-9}
 
 
 def load(run_dirs):
     """The process's CPU seconds per simulated second over the runs, the same without the simulator's share (the
-    plant's steps and the simulated scans, wall time), and the largest peak memory (MB)."""
+    plant's steps, single-threaded wall time; they hold the simulated scans' ray casting), and the largest peak
+    memory (MB)."""
     cpu = simulator = sim = peak = 0.0
     for run_dir in run_dirs:
         record = samples_of(run_dir)
         cpu += record["process"]["cpu_user_s"] + record["process"]["cpu_system_s"]
-        simulator += sum(record.get("plant_step_s", [])) + sum(record.get("scan_cast_s", []))
+        simulator += sum(record.get("plant_step_s", []))  # a scan's ray casting runs inside the plant's step
         sim += record["sim_time_s"]
         peak = max(peak, record["process"]["peak_rss_kb"] / 1024.0)
     return {"cpu_s_per_sim_s": cpu / sim if sim else 0.0, "without_simulator": (cpu - simulator) / sim if sim else 0.0,
@@ -113,6 +128,23 @@ def load(run_dirs):
 def runs_of(run_set_dir):
     """A run set's run directories (those with a summary; the warm-up is not one)."""
     return sorted(p.parent for p in Path(run_set_dir).glob("*/summary.json"))
+
+
+def loads_of(runs, pinning):
+    """The 1-minute load averages at the runs' starts. ValueError for a run without a load record, or one that did not
+    run as the manifest says (one at a time, with the manifest's pin)."""
+    out = []
+    for run_dir in runs:
+        try:
+            record = json.loads((run_dir / "load.json").read_text())
+        except (OSError, ValueError):
+            raise ValueError(f"{run_dir.name}: no load.json: not a run of the timing runner")
+        if record.get("jobs") != 1:
+            raise ValueError(f"{run_dir.name}: ran with jobs {record.get('jobs')}: a timing run runs alone")
+        if record.get("pin") != (None if pinning in (None, "none") else pinning):
+            raise ValueError(f"{run_dir.name}: ran with pin {record.get('pin')}, the manifest says {pinning}")
+        out.append(record["loadavg"][0])
+    return out
 
 
 def budgets(cap):
@@ -159,13 +191,17 @@ def table(run_set_dirs, allow_unpinned=False):
         runs = runs_of(run_set_dir)
         pooled, cap = pool(runs), cap_of(runs)
         budget = budgets(cap)
-        loads = [json.loads((d / "load.json").read_text())["loadavg"][0] for d in runs if (d / "load.json").is_file()]
+        loads = loads_of(runs, record["pinning"])
+        died = sum(1 for d in run_set_dir.iterdir() if d.is_dir() and not d.name.startswith("_")) - len(runs)
         text += [f"### {name}", "",
                  f"Host: {record['host'].get('cpu')} ({record['host'].get('os')}); tag {record['tag']}; {len(runs)} runs "
                  f"({len(record['run_set']['cells'])} cells, seeds 1-{record['run_set']['seeds']}), one at a time, "
                  + (f"pinned to {record['pinning']}" if pinned else "**not pinned: no result**")
-                 + (f"; largest 1-minute load average at a run's start {max(loads):.2f} (it holds the run before, so about "
-                    "the binary's busy threads is a quiet host)" if loads else "") + ".", "",
+                 + (f"; 1-minute load average at a run's start: median {statistics.median(loads):.2f}, largest "
+                    f"{max(loads):.2f} (it holds the run before, so about the binary's busy threads is a quiet host)"
+                    if loads else "")
+                 + (f"; {died} run director{'y' if died == 1 else 'ies'} without a summary (died: not in the samples)"
+                    if died else "") + ". B5's parts are over the cycles with a QP.", "",
                  "| Layer | n | mean | p50 | p90 | p95 | p99 | max | budget (ms) | over |", "|---|---|---|---|---|---|---|---|---|---|"]
         for key, short, shown in LAYERS:
             row = _row(shown, pooled[key], budget.get(key))
@@ -176,26 +212,32 @@ def table(run_set_dirs, allow_unpinned=False):
             limit = f2_limit(runs)
             text += ["", f"F2's timing limit: solve p99 {_ms(limit['p99_ms'])} ms against {limit['limit_ms']:g} ms "
                          f"(75 % of the cap of {limit['cap_ms']:g} ms): {'holds' if limit['passes'] else 'does NOT hold'}; "
-                         f"{100 * limit['over_cap_share']:.2f} % of the solves over the cap."]
-        text += ["", "| Cell | B5 cycle with the stop check: p50 / p99 / max (ms), over 20 ms | F2 solve: p50 / p99 / max (ms), over the cap |",
-                 "|---|---|---|"]
+                         f"{100 * limit['over_limit_share']:.2f} % of the solves over 75 % of the cap, "
+                         f"{100 * limit['over_cap_share']:.2f} % over the cap."]
+        text += ["", "| Cell | B5 cycle with the stop check: p50 / p99 / max (ms), over 20 ms | F2 solve: p50 / p99 / max (ms), "
+                     "over the cap | Perception: p50 / p99 / max (ms), over 30 ms |", "|---|---|---|---|"]
         by_cell = {}
         for d in runs:
             by_cell.setdefault(json.loads((d / "summary.json").read_text()).get("cell", d.name), []).append(d)
         for cell, dirs in by_cell.items():
             part = pool(dirs)
             shown = []
-            for key, short in (("b5_cycle_s", "b5_cycle"), ("f2_solve_s", "f2_solve")):
+            for key, short, _ in LAYERS:  # every layer per cell in the CSV (design 5.7: per regime)
+                line = _csv(name, cell, short, part[key], budget.get(key))
+                if line:
+                    csv.append(line)
+            for key in ("b5_cycle_s", "f2_solve_s", "perception_s"):
                 p = percentiles(part[key])
                 if p["n"] and key in budget:
                     shown.append(f"{_ms(p['p50'])} / {_ms(p['p99'])} / {_ms(p['max'])}, {100 * over(part[key], budget[key]):.2f} %")
-                    csv.append(_csv(name, cell, short, part[key], budget[key]))
                 else:
                     shown.append("-")
-            text.append(f"| {cell} | {shown[0]} | {shown[1]} |")
+            text.append(f"| {cell} | {shown[0]} | {shown[1]} | {shown[2]} |")
         used = load(runs)
-        text += ["", f"Load: {used['cpu_s_per_sim_s']:.2f} CPU seconds per simulated second ({used['without_simulator']:.2f} "
-                     f"without the simulator's steps and scans); peak memory {used['peak_rss_mb']:.0f} MB.", ""]
+        text += ["", f"Load: {used['cpu_s_per_sim_s']:.2f} CPU seconds per simulated second for the whole process "
+                     f"({used['without_simulator']:.2f} without the simulator's steps, which hold the simulated scans; the "
+                     "session's set-up, its logging and the campaign's own scoring are in both numbers); peak memory "
+                     f"{used['peak_rss_mb']:.0f} MB.", ""]
     return "\n".join(text), csv
 
 

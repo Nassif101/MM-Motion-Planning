@@ -360,7 +360,7 @@ public:
   nlohmann::json summary() const;
   // Phase 6 Task 3 (design 5.7): with profile_timing the raw wall-time samples of this run, in seconds, for the file
   // beside the summary (timing.json; never the run log): B5 per cycle (linearize_s, collision_s, setup_s, solve_s,
-  // total_s as the controller reports them; cycle_s: total_s and the stop checks since the cycle before), the stop
+  // total_s as the controller reports them; cycle_s: total_s and the stop check of the same tick), the stop
   // check per call, F2's solves, F2's rounds, perception per scan, the route search per tick, the plant's step, the
   // simulated scan, the process's CPU time and peak memory (getrusage), the simulated time, F2's period and assumed
   // delay (null without the medium layer). Empty without profile_timing.
@@ -526,9 +526,10 @@ private:
   // review plan item 2, profile_timing with parallel_seeds above 1: per F2 cycle, each round's wall time (s)
   std::vector<std::vector<double>> medium_round_wall_s_;
   std::vector<double> b5_solve_s_, b5_cycle_s_;  // E2 Task 9 (T7): B5 per cycle, with profile_timing
-  // Phase 6 Task 3: the controller's other parts per cycle, and the cycle with the stop checks since the one before
+  // Phase 6 Task 3: the controller's other parts per cycle, and the cycle with its tick's stop check (a hold's or a
+  // back-off's tick has a stop check and no B5 cycle: those are in the stop check's samples only)
   std::vector<double> b5_linearize_s_, b5_collision_s_, b5_setup_s_, b5_with_stop_s_;
-  double stop_s_since_b5_ = 0.0;
+  double stop_s_since_b5_ = 0.0;  // the stop checks' wall time in the tick that runs now
   std::vector<double> search_tick_s_;  // spec 2 Task 14: wall time of each tick with a pending search
   double routing_setup_s_ = 0.0;      // spec 2 Task 14: routing inputs and the planner (costmap) at reset
   int last_contacts_ = 0;

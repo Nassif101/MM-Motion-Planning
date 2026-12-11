@@ -61,3 +61,27 @@ def test_write_refuses_a_run_that_failed(tmp_path, monkeypatch):
     target = tmp_path / "reference.json"
     assert crl.write_reference(reference, tmp_path / "out", "c1", target, host={}) == ["b"]
     assert not target.exists()
+
+
+def test_write_records_the_build_that_made_the_fingerprints(tmp_path, monkeypatch):
+    # Task 3 review M7: the file shows which binary wrote it
+    import json
+    reference = {"runs": {"a": {"args": [], "fingerprint": "mac-a"}}}
+    monkeypatch.setattr(crl, "rerun", lambda ref, out, container: {"a": "pc-a"})
+    target = tmp_path / "reference_logs_pc.json"
+    assert crl.write_reference(reference, tmp_path / "out", "c1", target, host={}, build={"binary_sha256": "b1"}) == []
+    assert json.loads(target.read_text())["build"] == {"binary_sha256": "b1"}
+
+
+def test_write_never_replaces_a_file(tmp_path, monkeypatch, capsys):
+    from pathlib import Path
+    calls = []
+    monkeypatch.setattr(crl, "rerun", lambda ref, out, container: calls.append(out) or {})
+    existing = tmp_path / "kept.json"
+    existing.write_text("{}")
+    frozen = Path(__file__).resolve().parents[2] / crl.REFERENCE
+    before = frozen.read_text()
+    for target in (existing, frozen):
+        assert crl.main(["--write", str(target), "--out", str(tmp_path / "out")]) == 2
+    assert calls == [] and existing.read_text() == "{}" and frozen.read_text() == before
+    assert "exists" in capsys.readouterr().err

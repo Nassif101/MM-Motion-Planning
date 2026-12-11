@@ -112,3 +112,30 @@ TEST(RunEvidence, PlantCampaignWritesNoSummaryAfterARefusedLog)
   EXPECT_NE(text.str().find("run log: the file refused a write"), std::string::npos) << "failed for another reason: " << text.str();
   EXPECT_FALSE(fs::exists(out / "summary.json")) << "a summary marks the run done; its log is short";
 }
+
+TEST(RunEvidence, PlantCampaignKeepsNoTimingRecordOfAnEarlierRun)
+{
+  // Phase 6 Task 3 review M6: timing.json is the run's own. A rerun without --profile-timing into an earlier run's
+  // directory removes that run's record; with the option the record is written anew beside the summary.
+  const fs::path out = fs::temp_directory_path() / ("run_evidence_timing_" + std::to_string(::getpid()));
+  struct Cleanup {
+    fs::path path;
+    ~Cleanup() { std::error_code ignored; fs::remove_all(path, ignored); }
+  } cleanup{out};
+  fs::remove_all(out);
+  fs::create_directories(out);
+  std::ofstream(out / "timing.json") << "{\"stale\": true}\n";  // an earlier run's
+  const std::string command = std::string(PLANT_CAMPAIGN_BIN) + " --scenario v2_open_yard_nav --mode realistic --routes lattice " +
+                              "--sim-time-limit 0.5 --seed 1 --out " + out.string();
+  int status = std::system((command + " > /dev/null 2>&1").c_str());
+  ASSERT_TRUE(WIFEXITED(status));
+  ASSERT_TRUE(fs::exists(out / "summary.json")) << "the run did not finish";
+  EXPECT_FALSE(fs::exists(out / "timing.json")) << "an earlier run's timing record beside this run's summary";
+  status = std::system((command + " --profile-timing > /dev/null 2>&1").c_str());
+  ASSERT_TRUE(WIFEXITED(status));
+  ASSERT_TRUE(fs::exists(out / "timing.json"));
+  const nlohmann::json t = nlohmann::json::parse(std::ifstream(out / "timing.json"));
+  EXPECT_FALSE(t.contains("stale"));
+  EXPECT_FALSE(t.at("b5").at("cycle_s").empty());
+  EXPECT_FALSE(t.at("plant_step_s").empty());
+}
