@@ -10,6 +10,8 @@
 (summary.json, run.mmlog). Seeds perturb the start pose (+-1 mm, +-1 mrad) and drive the plant's noise: judge results
 on the distributions over seeds (tune-with-ensembles). `table` prints the runs and the per-cell ensemble.
 """
+import datetime
+import re
 import os
 import argparse
 import hashlib
@@ -349,11 +351,15 @@ def container_path(path):
     return f"{WORKSPACE}/{path.as_posix()}"
 
 
-def command(run, out_dir, container=CONTAINER):
-    """The command for one run: through docker exec from the host, or the binary itself inside the container."""
+def command(run, out_dir, container=CONTAINER, pin=None):
+    """The command for one run: through docker exec from the host, or the binary itself inside the container. Phase 6:
+    `pin` (a CPU list as taskset takes it, "2-7" or "2,4,6") runs the binary under `taskset -c`, where it runs."""
+    if pin is not None and not re.fullmatch(r"[0-9]+([-,][0-9]+)*", pin):
+        raise ValueError(f"pin {pin!r}: a CPU list such as 2-7 or 2,4,6")
+    taskset = ["taskset", "-c", pin] if pin else []
     if not container:
-        return [str(ROOT / BINARY)] + run["args"] + ["--out", str(out_dir)]
-    inner = shlex.join([f"{WORKSPACE}/{BINARY}"] + run["args"] + ["--out", container_path(out_dir)])
+        return taskset + [str(ROOT / BINARY)] + run["args"] + ["--out", str(out_dir)]
+    inner = shlex.join(taskset + [f"{WORKSPACE}/{BINARY}"] + run["args"] + ["--out", container_path(out_dir)])
     return ["docker", "exec", container, "bash", "-lc", f"cd {WORKSPACE} && source ros2_ws/install/setup.bash && {inner}"]
 
 
@@ -410,16 +416,21 @@ def ensemble_table(records):
     return "\n".join(lines)
 
 
-def run_all(runs, out_dir, jobs, container=CONTAINER):
+def run_all(runs, out_dir, jobs, container=CONTAINER, pin=None):
     """Runs `runs` `jobs` at a time into out_dir/<name>/ (repository-relative or absolute), each run's output in
     out_dir/<name>.log; the number of failed runs. Ctrl-C stops this campaign's runs in the container too, then
-    re-raises."""
+    re-raises. Phase 6: `pin` as command() takes it; each run's directory gets load.json, the host's load average when
+    the run started, the runs side by side and the pinning (what a timing table checks)."""
     out = Path(out_dir)
 
     def one(r):
         log = ROOT / out / f"{r['name']}.log"
+        (ROOT / out / r["name"]).mkdir(parents=True, exist_ok=True)
+        (ROOT / out / r["name"] / "load.json").write_text(json.dumps({
+            "loadavg": list(os.getloadavg()), "jobs": jobs, "pin": pin,
+            "time": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}) + "\n")
         with open(log, "w") as f:
-            code = subprocess.run(command(r, out / r["name"], container), stdout=f, stderr=subprocess.STDOUT).returncode
+            code = subprocess.run(command(r, out / r["name"], container, pin), stdout=f, stderr=subprocess.STDOUT).returncode
         shown = log.relative_to(ROOT) if log.is_relative_to(ROOT) else log
         print(f"{r['name']}: {'ok' if code == 0 else f'exit {code} (see {shown})'}", flush=True)
         return code
@@ -453,7 +464,7 @@ def run(args):
     left = pending(runs, ROOT / out, args.container)
     print(f"{len(runs)} runs, {len(runs) - len(left)} already done", flush=True)
     try:
-        failed = run_all(left, out, args.jobs, args.container)
+        failed = run_all(left, out, args.jobs, args.container, args.pin)
     except KeyboardInterrupt:
         print("interrupted: this campaign's runs stopped; a rerun resumes", flush=True)
         return 130
@@ -507,6 +518,7 @@ def main():
                    help="the worker policy off, whatever the medium config says (baselines)")
     r.add_argument("--movers-no-yield", action="store_true",
                    help="movers walk on whatever the robot does (perception Task 9's stress case)")
+    r.add_argument("--pin", help="the CPUs every run's binary is pinned to (taskset -c), e.g. 2-7 (Phase 6 timing runs)")
     r.add_argument("--out", required=True)
     t = sub.add_parser("table")
     t.add_argument("--out", required=True)

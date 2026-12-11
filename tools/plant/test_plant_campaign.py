@@ -749,3 +749,34 @@ def test_an_unknown_kind_is_refused():
     # the second whole-branch review's M5
     with pytest.raises(ValueError, match="kinds"):
         pc.runs_of(PERCEPTION_CELLS, seeds=1, mode="realistic", kinds=("f2", "f2_4joint"), routes="lattice")
+
+
+def test_the_pin_prefixes_taskset(tmp_path):
+    # Phase 6 Task 2: a timing run is pinned to fixed cores, inside the container
+    run = pc.runs_of(pc.load_corpus(corpus(tmp_path)), seeds=1, mode="realistic", kinds=("b5",))[0]
+    inner = pc.command(run, "out/x", container="c1", pin="2-7")[-1]
+    assert f"&& taskset -c 2-7 {pc.WORKSPACE}/{pc.BINARY} " in inner
+    assert pc.command(run, "out/x", container="", pin="2-7")[:4] == ["taskset", "-c", "2-7", str(pc.ROOT / pc.BINARY)]
+    assert "taskset" not in " ".join(pc.command(run, "out/x", container="c1"))
+    with pytest.raises(ValueError, match="pin"):
+        pc.command(run, "out/x", container="c1", pin="2-7; rm")
+
+
+def test_run_all_records_the_load_at_each_runs_start_and_passes_the_pin(tmp_path, monkeypatch):
+    runs = pc.runs_of(pc.load_corpus(corpus(tmp_path)), seeds=1, mode="ideal", kinds=("f2",))
+    seen = []
+
+    def fake(cmd, stdout, stderr):
+        seen.append(cmd)
+        class Done:
+            returncode = 0
+        return Done()
+    monkeypatch.setattr(pc.subprocess, "run", fake)
+    monkeypatch.setattr(pc.os, "getloadavg", lambda: (1.5, 1.0, 0.5))
+    out = tmp_path / "out"
+    assert pc.run_all(runs, out, jobs=1, container="", pin="3") == 0
+    assert all(cmd[:3] == ["taskset", "-c", "3"] for cmd in seen)
+    for r in runs:
+        load = json.loads((out / r["name"] / "load.json").read_text())
+        assert load["loadavg"] == [1.5, 1.0, 0.5] and load["jobs"] == 1 and load["pin"] == "3" and load["time"].endswith("Z")
+
