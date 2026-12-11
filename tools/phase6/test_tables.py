@@ -1,0 +1,395 @@
+"""Phase 6 Task 5: the tables (design 5.3, 5.5, 5.8): outcomes, expectations, pairs, the candidates' rule."""
+import json
+
+import pytest
+
+import baseline_runner
+import manifest
+import run_matrix
+import run_sets
+import tables
+from tables import Run
+
+HOST = {"cpu": "AMD Ryzen 7 7800X3D", "machine": "x86_64", "os": "Ubuntu 24.04", "wsl": None, "governor": "performance"}
+MAC = {"cpu": "Apple M4", "machine": "arm64", "os": "macOS 26.6.2", "wsl": None, "governor": None}
+YARD, GAP, DOOR, STAYS = "v2_open_yard_nav", "e3_gap_straight_1", "v2_door_105_nav", "v2_worker_hallway_stays_nav"
+
+
+def write_manifest(run_dir, run_set, host=HOST):
+    run_dir.mkdir(parents=True, exist_ok=True)
+    (run_dir / manifest.NAME).write_text(json.dumps({
+        "run_set": run_set, "tag": manifest.TAG, "sha256": {}, "build": {"binary_sha256": "b"}, "host": host,
+        "jobs": 4, "pinning": None, "date": "2026-12-11T00:00:00Z"}))
+
+
+def in_process(seed, cell, reached=True, time_s=30.0, clearance=0.10, contacts=0, blocked=0, **more):
+    routes = "lattice" if tables._cells()[cell]["routes"] == "lattice" else "recorded"  # as the session writes it
+    return {"cell": cell, "seed": seed, "kind": "f2", "routes": routes, "reached": reached, "time_s": time_s,
+            "plant_min_clearance_m": clearance, "plant_contacts": contacts, "plant_substep_contacts": 0,
+            "end_status": "ok" if reached else "timeout", "timed_out": not reached, "stalled": False,
+            "worker_policy": {"on": True, "blocked_events": blocked}, **more}
+
+
+def make_set(root, name, cells, seeds=20, host=HOST, fill=in_process, skip=(), dead=()):
+    """A run set of the matrix under root, restricted to `cells`, with a summary per run from fill(seed, cell);
+    `skip`: (cell, seed) without a directory; `dead`: (cell, seed) with a directory and no summary."""
+    run_set = dict(run_sets.run_set_of(name), cells=list(cells), seeds=seeds)
+    run_dir = root / run_set["stage"] / name
+    write_manifest(run_dir, run_set, host)
+    for run_name, run in run_sets.expected_runs(run_set, run_sets.corpus()).items():
+        key = (run["cell"], run["seed"])
+        if key in skip:
+            continue
+        (run_dir / run_name).mkdir()
+        if key not in dead:
+            (run_dir / run_name / "summary.json").write_text(json.dumps(fill(run["seed"], run["cell"])))
+    return run_dir
+
+
+def baseline(seed, cell, status="succeeded", error_code=0, path_m=12.0, contacts=0, **more):
+    return {"scenario": {"name": cell, "task": "navigate_to_pose"}, "cell": cell, "seed": seed, "sim": "plant",
+            "task": {"status": status, "nav2_status": status, "error_code": error_code, "path_length_m": path_m,
+                     "time_s": 40.0},
+            "contacts": {"plant_contacts": contacts, "plant_substep_contacts": 0, "plant_truth_finished": True},
+            "plant_truth_finished": True, "stalls": 0, "bridge_steps": 1000, "late_steps": 0, "time_s": 40.0,
+            "plant_min_clearance_m": 0.2, **more}
+
+
+def make_baseline(root, name, cells, seeds=20, host=HOST, fill=baseline, attempts=None):
+    """A baseline run set; `attempts`: {(cell, seed): [summary or None, ...]} in place of the one filled run."""
+    run_set = dict(run_sets.run_set_of(name), cells=list(cells), seeds=seeds)
+    run_dir = root / run_set["stage"] / name
+    write_manifest(run_dir, run_set, host)
+    for run in run_matrix.baseline_runs(run_set):
+        tries = (attempts or {}).get((run["cell"], run["seed"]), [fill(run["seed"], run["cell"])])
+        for index, summary in enumerate(tries, start=1):
+            d = run_dir / baseline_runner.run_name(run, index)
+            d.mkdir()
+            if summary is not None:
+                (d / "summary.json").write_text(json.dumps(summary))
+    return run_dir
+
+
+def runs(cell, reached, contact=(), seeds=20, time_s=30.0):
+    """Twenty runs of a cell: `reached` and `contact` are the seeds that did."""
+    return [Run(cell, s, "reached" if s in reached else "not_reached", s in reached, s in contact, 0.1, time_s,
+                None if s in reached else "timeout", None, True) for s in range(1, seeds + 1)]
+
+
+ALL = set(range(1, 21))
+
+
+# ---- outcomes and expectations
+
+def test_outcome_of_an_in_process_run():
+    assert tables.outcome(in_process(1, YARD), "f2") == "reached"
+    assert tables.outcome(in_process(1, YARD, reached=False), "f2") == "not_reached"
+    assert tables.outcome(in_process(1, STAYS, reached=False, blocked=1), "f2") == "blocked"
+    assert tables.outcome(in_process(1, STAYS, reached=True, blocked=1), "f2") == "reached"
+    assert tables.outcome(None, "f2") == "not_reached"
+    # a scripted run's success is its script's (plant_campaign.succeeded)
+    assert tables.outcome(in_process(1, YARD, script_success=False), "f2") == "not_reached"
+
+
+def test_outcome_of_a_baseline_run():
+    assert tables.outcome(baseline(1, YARD), "b1") == "reached"
+    assert tables.outcome(baseline(1, DOOR, status="aborted", error_code=207, path_m=0.0), "b1") == "no_plan"
+    assert tables.outcome(baseline(1, DOOR, status="aborted", error_code=208, path_m=0.0), "b2") == "no_plan"
+    # the planner gave up after the robot had driven: no refusal of the scenario's plan
+    assert tables.outcome(baseline(1, DOOR, status="aborted", error_code=208, path_m=3.0), "b1") == "not_reached"
+    assert tables.outcome(baseline(1, DOOR, status="aborted", error_code=105, path_m=0.0), "b1") == "not_reached"
+    assert tables.outcome(baseline(1, YARD, status="off_goal"), "b1") == "not_reached"
+    mission = baseline(1, "v2_door_105_mission")
+    mission["task"] = {"status": "failed", "failed_step": 3, "total_time_s": 88.0, "steps": [
+        {"type": "navigate", "status": "succeeded", "error_code": 0, "path_length_m": 4.5},
+        {"type": "reconfigure", "status": "succeeded"},
+        {"type": "navigate", "status": "aborted", "error_code": 208, "path_length_m": 0.0}]}
+    assert tables.outcome(mission, "b3") == "not_reached"  # it drove before: no refusal at the start
+    assert tables.end_state(mission, "b3") == "failed at step 3 (navigate)"
+
+
+def test_a_dead_run_counts_as_not_reached(tmp_path):
+    run_dir = make_set(tmp_path, "f2_25_1_perc", [YARD], dead={(YARD, 7)})
+    by_cell = tables.load(run_dir)
+    assert len(by_cell[YARD]) == 20
+    died = [r for r in by_cell[YARD] if r.seed == 7][0]
+    assert died.outcome == "not_reached" and not died.reached and died.end_state == "died" and not died.contact
+    row = tables.cell_row(by_cell[YARD], "reached")
+    assert (row["reached"], row["n"], row["met"]) == (19, 20, 19) and row["ends"] == {"died": 1}
+
+
+def test_expected_no_plan_met_is_not_reached(tmp_path):
+    refused = lambda seed, cell: baseline(seed, cell, status="aborted", error_code=207, path_m=0.0)  # noqa: E731
+    run_dir = make_baseline(tmp_path, "b1", [DOOR], fill=refused)
+    by_cell = tables.load(run_dir)
+    assert tables.expected(DOOR, "b1") == "no_plan"
+    row = tables.cell_row(by_cell[DOOR], tables.expected(DOOR, "b1"))
+    assert (row["reached"], row["met"], row["n"]) == (0, 20, 20) and row["ends"] == {"no plan": 20}
+
+
+def test_blocked_meets_f2s_expectation_at_the_worker_that_stays(tmp_path):
+    held = lambda seed, cell: in_process(seed, cell, reached=False, blocked=1 if seed != 3 else 0)  # noqa: E731
+    by_cell = tables.load(make_set(tmp_path, "f2_25_1_perc", [STAYS], fill=held))
+    assert tables.expected(STAYS, "f2") == "blocked" and tables.expected(STAYS, "b5") == "not_reached"
+    row = tables.cell_row(by_cell[STAYS], "blocked")
+    assert (row["reached"], row["met"]) == (0, 19)  # seed 3 held without a report: not what the scenario allows F2
+    # B5 alone cannot report: any end short of the goal meets its "not_reached"; reaching does not
+    assert tables.cell_row(runs(STAYS, set()), "not_reached")["met"] == 20
+    assert tables.cell_row(runs(STAYS, {1, 2}), "not_reached")["met"] == 18
+    refused = tables.load(make_baseline(tmp_path, "b1", [YARD], seeds=1, fill=lambda seed, cell: baseline(
+        seed, cell, status="aborted", error_code=208, path_m=0.0)))[YARD]
+    assert refused[0].outcome == "no_plan" and tables.met(refused[0], "not_reached")  # a refusal is short of the goal
+    assert not tables.met(refused[0], "blocked") and not tables.met(refused[0], "reached")
+
+
+def test_an_invalid_baseline_run_keeps_its_last_attempt_and_meets_nothing(tmp_path):
+    stalled = baseline(2, YARD, stalls=1)
+    attempts = {(YARD, 2): [stalled, None, baseline(2, YARD)],                       # valid at the third attempt
+                (YARD, 5): [stalled, stalled, dict(stalled, task={"status": "aborted"})]}  # never valid
+    by_cell = tables.load(make_baseline(tmp_path, "b1", [YARD], attempts=attempts))
+    two, five = ([r for r in by_cell[YARD] if r.seed == s][0] for s in (2, 5))
+    assert two.reached and two.valid
+    assert not five.reached and not five.valid and five.end_state == "invalid (stalled)"
+    row = tables.cell_row(by_cell[YARD], "reached")
+    assert (row["reached"], row["n"], row["met"]) == (19, 20, 19)
+    assert tables.cell_row([five], "not_reached")["met"] == 0  # a spoiled run shows nothing about the scenario
+
+
+def test_cell_row_reads_clearance_time_and_contacts():
+    cell = runs(YARD, ALL - {4}, contact={2, 9})
+    cell[0] = cell[0]._replace(clearance_m=0.031, time_s=50.0)
+    cell[3] = cell[3]._replace(time_s=999.0)  # not reached: its time is no time to the goal
+    row = tables.cell_row(cell, "reached")
+    assert row["contact"] == 2 and row["clearance_m"] == 0.031 and row["time_s"] == 30.0 and row["ends"] == {"timeout": 1}
+    assert [round(x, 3) for x in row["wilson"]] == [0.764, 0.991]
+    late = [r if r.reached else r._replace(time_s=480.0) for r in runs(YARD, {1, 2, 3})]  # most ran out of time
+    assert tables.cell_row(late, "reached")["time_s"] == 30.0
+
+
+# ---- a table of record
+
+def test_a_cell_with_19_runs_is_refused_without_the_flag(tmp_path, capsys):
+    base = make_set(tmp_path, "f2_25_1_perc", [YARD, GAP])
+    variant = make_set(tmp_path, "b5_perc", [YARD, GAP], skip={(GAP, 20)})
+    out = tmp_path / "pair.md"
+    arguments = ["pair", "--base", str(base), "--variant", str(variant), "--out", str(out)]
+    assert tables.main(arguments) == 2
+    assert "e3_gap_straight_1" in capsys.readouterr().err and "19" not in out.name and not out.exists()
+    assert tables.main(arguments + ["--allow-incomplete"]) == 0
+    assert "not a table of record" in out.read_text()
+
+
+def test_a_rehearsal_with_two_seeds_is_incomplete(tmp_path, capsys):
+    base = make_set(tmp_path, "f2_25_1_perc", [YARD], seeds=2)
+    variant = make_set(tmp_path, "b5_perc", [YARD], seeds=2)
+    assert tables.main(["pair", "--base", str(base), "--variant", str(variant), "--out", str(tmp_path / "p.md")]) == 2
+    assert "fewer than 20" in capsys.readouterr().err
+
+
+def test_the_caption_names_host_tag_and_seeds(tmp_path):
+    base = make_set(tmp_path, "f2_25_1_perc", [YARD])
+    variant = make_set(tmp_path, "b5_perc", [YARD])
+    out = tmp_path / "pair.md"
+    assert tables.main(["pair", "--base", str(base), "--variant", str(variant), "--out", str(out)]) == 0
+    text = out.read_text()
+    for needle in ("AMD Ryzen 7 7800X3D", "Ubuntu 24.04", manifest.TAG, "seeds 1-20", "f2_25_1_perc", "b5_perc"):
+        assert needle in text, needle
+    assert "not a table of record" not in text
+
+
+def test_two_hosts_in_one_table_are_refused(tmp_path, capsys):
+    base = make_set(tmp_path / "pc", "f2_25_1_perc", [YARD])
+    variant = make_set(tmp_path / "mac", "b5_perc", [YARD], host=MAC)
+    out = tmp_path / "pair.md"
+    assert tables.main(["pair", "--base", str(base), "--variant", str(variant), "--out", str(out)]) == 2
+    assert "two hosts" in capsys.readouterr().err and not out.exists()
+
+
+# ---- pairs
+
+def test_a_pair_with_one_side_missing_is_dropped_and_counted():
+    base = {YARD: runs(YARD, ALL)}
+    variant = {YARD: [r for r in runs(YARD, ALL - {1, 2, 3, 4, 5, 6}) if r.seed != 20]}
+    kept, dropped = tables.pairs(base, variant)
+    assert len(kept) == 19 and dropped == 1
+    row = tables.pair_row(kept)
+    assert (row["n"], row["base_reached"], row["variant_reached"], row["b"], row["c"]) == (19, 19, 13, 6, 0)
+    assert row["p"] == pytest.approx(0.03125)
+
+
+def test_a_cell_only_one_side_runs_is_no_pair():
+    kept, dropped = tables.pairs({YARD: runs(YARD, ALL), GAP: runs(GAP, ALL)}, {YARD: runs(YARD, ALL)})
+    assert len(kept) == 20 and dropped == 0  # the variant's cells are the table's (an ablation runs a subset)
+
+
+def test_the_time_median_uses_only_pairs_both_reached():
+    base = {YARD: runs(YARD, ALL, time_s=30.0)}
+    variant = {YARD: runs(YARD, ALL - {1, 2}, time_s=40.0)}
+    base[YARD][0] = base[YARD][0]._replace(time_s=500.0)     # seed 1: the variant did not reach: out of the medians
+    variant[YARD][1] = variant[YARD][1]._replace(time_s=900.0)  # seed 2: not reached on the variant's side
+    row = tables.pair_row(tables.pairs(base, variant)[0])
+    assert row["both"] == 18 and row["base_time_s"][0] == 30.0 and row["variant_time_s"][0] == 40.0
+    assert row["base_time_s"][1] == 30.0 and row["variant_time_s"][2] == 40.0  # the interval's ends
+
+
+def test_the_pair_table_is_per_set_with_holm(tmp_path):
+    worse = lambda seed, cell: in_process(seed, cell, reached=cell == YARD or seed > 8)  # noqa: E731
+    base = make_set(tmp_path, "f2_25_1_perc", [YARD, GAP])
+    variant = make_set(tmp_path, "b5_perc", [YARD, GAP], fill=worse)
+    out = tmp_path / "pair.md"
+    assert tables.main(["pair", "--base", str(base), "--variant", str(variant), "--out", str(out)]) == 0
+    text = out.read_text()
+    core = [line for line in text.splitlines() if line.startswith("| core")][0]
+    tight = [line for line in text.splitlines() if line.startswith("| tightness")][0]
+    assert "20/20" in core and "| 0 | 0 |" in core and "1.000" in core
+    assert "12/20" in tight and "| 8 | 0 |" in tight and "0.0078" in tight and "0.0156" in tight  # Holm over two rows
+
+
+# ---- unpaired, transfer
+
+def test_unpaired_is_fishers_test_per_set(tmp_path):
+    half = lambda seed, cell: baseline(seed, cell, status="succeeded" if seed > 10 else "aborted")  # noqa: E731
+    a = make_baseline(tmp_path, "b1", [YARD], fill=half)
+    b = make_set(tmp_path, "f2_25_1_perc", [YARD])
+    out = tmp_path / "unpaired.md"
+    assert tables.main(["unpaired", "--a", str(a), "--b", str(b), "--out", str(out)]) == 0
+    text = out.read_text()
+    assert "10/20" in text and "20/20" in text and "Fisher" in text and "0.0004" in text
+
+
+def test_transfer_flags_a_group_that_differs(tmp_path):
+    cells = ["e3_gap_straight_3", "e3_gap_turn_3", "tilt_beam_nav"]
+    weak = lambda seed, cell: in_process(seed, cell, reached=not cell.startswith("e3_gap") or seed > 6)  # noqa: E731
+    mac = make_set(tmp_path / "mac", "probe_f2_perc", cells, host=MAC)
+    pc = make_set(tmp_path / "pc", "probe_f2_perc", cells, fill=weak)
+    out = tmp_path / "transfer.md"
+    assert tables.main(["transfer", "--mac", str(mac), "--pc", str(pc), "--out", str(out)]) == 1  # a difference
+    text = out.read_text()
+    gaps = [line for line in text.splitlines() if line.startswith("| gaps")][0]
+    tilted = [line for line in text.splitlines() if line.startswith("| tilted")][0]
+    assert "40/40" in gaps and "28/40" in gaps and "DIFFERS" in gaps and "DIFFERS" not in tilted
+    assert "Apple M4" in text and "AMD Ryzen 7 7800X3D" in text
+    same = make_set(tmp_path / "pc2", "probe_f2_perc", cells)
+    assert tables.main(["transfer", "--mac", str(mac), "--pc", str(same), "--out", str(out)]) == 0
+    touched = lambda seed, cell: in_process(seed, cell, contacts=int(seed == 1 and cell == "tilt_beam_nav"))  # noqa: E731
+    contact = make_set(tmp_path / "pc3", "probe_f2_perc", cells, fill=touched)
+    assert tables.main(["transfer", "--mac", str(mac), "--pc", str(contact), "--out", str(out)]) == 1
+    assert "DIFFERS" in [line for line in out.read_text().splitlines() if line.startswith("| tilted")][0]
+
+
+# ---- the candidates' rule (design 5.3)
+
+def candidate(passes=True, core=ALL, tight=ALL, contact=()):
+    side = {YARD: runs(YARD, core), GAP: runs(GAP, tight, contact=contact)}
+    return {"passes": passes, "runs": {"given": side, "perceived": side}}
+
+
+WEAK = ALL - {1, 2, 3, 4, 5, 6, 7, 8}  # 12 of 20: against 20 of 20 the exact McNemar p is 0.0078
+
+
+def test_the_rule_takes_5hz_only_when_better_in_a_set_and_worse_in_none():
+    tag = candidate(tight=WEAK)
+    assert tables.taken(tag, candidate())[0]                                     # better in the tightness set
+    assert not tables.taken(tag, candidate(tight=WEAK))[0]                       # equal: the tag's value stays
+    assert not tables.taken(tag, candidate(tight=WEAK | {1}))[0]                 # one more run: no evidence
+    assert not tables.taken(candidate(core=ALL, tight=WEAK), candidate(core=WEAK))[0]   # better in one, worse in one
+    assert not tables.taken(tag, candidate(contact={3}))[0]                      # one more contact run in a set
+    assert not tables.taken(tag, candidate(passes=False))[0]                     # the timing limit missed
+    reasons = tables.taken(candidate(core=ALL, tight=WEAK), candidate(core=WEAK, passes=False, contact={3}))[1]
+    assert any("timing limit" in r for r in reasons) and any("worse" in r and "core" in r for r in reasons)
+    assert any("contact" in r and "tightness" in r for r in reasons)
+
+
+def test_the_rule_judges_the_rate_before_parallel_seeds():
+    # 5 Hz is better than the tag; at 2.5 Hz four workers would be better too, at 5 Hz they add nothing
+    result = tables.rule({"25_1": candidate(tight=WEAK), "25_4": candidate(), "50_1": candidate(),
+                          "50_4": candidate()})
+    assert result["profile"] == "50_1" and len(result["steps"]) == 2
+    assert "rate" in result["steps"][0] and "parallel_seeds" in result["steps"][1]
+    # nothing better at 5 Hz: the rate stays, and four workers are judged at 2.5 Hz
+    assert tables.rule({"25_1": candidate(tight=WEAK), "25_4": candidate(), "50_1": candidate(tight=WEAK),
+                        "50_4": candidate()})["profile"] == "25_4"
+    assert tables.rule({name: candidate() for name in ("25_1", "25_4", "50_1", "50_4")})["profile"] == "25_1"
+
+
+def test_the_rule_judges_the_rate_at_four_workers_when_5hz_misses_its_limit_with_one():
+    result = tables.rule({"25_1": candidate(tight=WEAK), "25_4": candidate(tight=WEAK),
+                          "50_1": candidate(passes=False), "50_4": candidate()})
+    assert result["profile"] == "50_4"
+    stays = tables.rule({"25_1": candidate(tight=WEAK), "25_4": candidate(tight=WEAK),
+                         "50_1": candidate(passes=False), "50_4": candidate(passes=False)})
+    assert stays["profile"] == "25_1"
+
+
+def test_a_candidate_that_missed_its_limit_needs_no_runs():
+    result = tables.rule({"25_1": candidate(), "25_4": candidate(), "50_1": {"passes": False, "runs": None},
+                          "50_4": {"passes": False, "runs": None}})
+    assert result["profile"] == "25_1"
+
+
+def test_the_rule_stops_when_the_tags_candidate_misses_its_limit():
+    with pytest.raises(ValueError, match="25_1"):
+        tables.rule({"25_1": candidate(passes=False), "25_4": candidate(), "50_1": candidate(), "50_4": candidate()})
+
+
+# ---- the main tables
+
+def test_the_main_tables_set_the_missions_beside_their_navigate_cells(tmp_path):
+    root, out = tmp_path / "runs", tmp_path / "tables"
+    for name in ("f2_25_1_given", "f2_25_1_perc", "b5_given", "b5_perc"):
+        make_set(root, name, [YARD, DOOR, "v2_scaffold_tunnel_nav"], seeds=2)
+    refused = lambda seed, cell: (baseline(seed, cell) if cell == YARD  # noqa: E731
+                                  else baseline(seed, cell, status="aborted", error_code=207, path_m=0.0))
+    for name in ("b1", "b2"):
+        make_baseline(root, name, [YARD, DOOR], seeds=2, fill=refused)
+    for name in ("b3", "b4"):
+        make_baseline(root, name, ["v2_door_105_mission", "v2_through_building_mission"], seeds=2)
+    arguments = ["main", "--matrix", str(tables.ROOT / run_matrix.MATRIX), "--profile", "25_1", "--root", str(root),
+                 "--out", str(out)]
+    assert tables.main(arguments) == 2  # two seeds, four run sets missing: no table of record
+    assert tables.main(arguments + ["--allow-incomplete"]) == 0
+    core = (out / "main_core.md").read_text()
+    assert "| v2_open_yard_nav | F2, perceived | 2/2 |" in core and "| v2_door_105_nav | B1 | 0/2 |" in core
+    door_b1 = [line for line in core.splitlines() if line.startswith("| v2_door_105_nav | B1 ")][0]
+    assert "| no_plan | 2 |" in door_b1 and "no plan 2" in door_b1
+    assert "mission" not in core.split("\n\n")[2]  # the core table's rows are the navigate cells
+    assert "not a table of record" in core and "f2_25_1_perc" in core
+    missions = (out / "main_missions.md").read_text()
+    assert "v2_door_105_nav" in missions.split("\n\n")[1]  # the caption says whose rows stand beside B3 and B4
+    assert "| v2_door_105_mission | B3 | 2/2 |" in missions
+    assert "| v2_door_105_mission | F2, perceived (v2_door_105_nav) | 2/2 |" in missions
+    through = [line for line in missions.splitlines() if line.startswith("| v2_through_building_mission")]
+    assert len(through) == 2  # B3 and B4 alone
+    summary = (out / "main_summary.md").read_text()
+    assert "| core | F2, perceived | 6/6 |" in summary and "| core | B1 | 2/4 |" in summary
+    csv = (out / "main_core.csv").read_text().splitlines()
+    assert csv[0].startswith("set,cell,method,") and any(line.startswith("core,v2_door_105_nav,B1,") for line in csv)
+    assert "no worker policy" in (out / "main_workers.md").read_text()
+
+
+# ---- the tilt seeds
+
+def test_the_tilt_table_counts_runs_and_cycles_with_a_tilt_seed(tmp_path, monkeypatch):
+    run_dir = make_set(tmp_path, "f2_25_1_perc", ["tilt_beam_nav", YARD], seeds=3)
+    names = tables.tilt_seed_names(manifest.read(run_dir)["run_set"])
+    assert len(names) == 2 and all("wrist_1_joint" in name for name in names)
+
+    def cycles(frames):  # the open yard's runs offer none; the tilted cell's seed 1 in two cycles, seed 2 in one
+        cell, seed = frames
+        offered = {("tilt_beam_nav", 1): [names[0], names[1]], ("tilt_beam_nav", 2): [names[0]]}.get((cell, seed), [])
+        return [{"seeds": [{"name": "previous"}, {"name": name}]} for name in offered] + [{"seeds": [{"name": "fold"}]}]
+
+    monkeypatch.setattr(tables.medium_diag, "frames_of",
+                        lambda path: (path.parent.name.split("-f2-")[0], int(path.parent.name.rsplit("-s", 1)[1])))
+    monkeypatch.setattr(tables.medium_diag, "cycles", cycles)
+    for d in run_dir.iterdir():
+        if d.is_dir():
+            (d / "run.mmlog").write_text("")
+    by_cell = tables.load(run_dir, tilt=True)
+    assert sorted(r.tilt_seed_cycles for r in by_cell["tilt_beam_nav"]) == [0, 1, 2]
+    out = tmp_path / "tilt.md"
+    assert tables.main(["tilt", str(run_dir), "--out", str(out), "--allow-incomplete"]) == 0
+    text = out.read_text()
+    assert "| f2_25_1_perc | tilt_beam_nav | 2/3 | 3 |" in text and "| f2_25_1_perc | v2_open_yard_nav | 0/3 | 0 |" in text
+    notilt = make_set(tmp_path, "a14_notilt", ["tilt_beam_nav"], seeds=1)
+    assert tables.tilt_seed_names(manifest.read(notilt)["run_set"]) == []
