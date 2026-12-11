@@ -19,7 +19,36 @@ The Intel i5-14600KF is not used (user, 2026-12-11).
 
 ## Status
 
-Stage 0 on the Mac (plan Tasks 1 to 7) is in progress. The runs of record start when the reference host is ready.
+Stage 0 on the Mac (plan Tasks 1 to 7): the tools, the door mission's step and the dry run are done; the whole-branch
+review is next. The runs of record start when the reference host is ready.
+
+## The dry run (the Mac, 2026-12-11; its numbers are no results)
+
+`python3 tools/phase6/dry_run.py run`, then `python3 tools/phase6/dry_run.py tables`. One seed of every in-process
+run set of the matrix on at most three of its cells (46 run sets, 113 runs; `dry_run.py plan` lists the cells), the
+timing run sets on two cells one at a time and unpinned (macOS has no `taskset`), then B1 and B2 on
+`v2_open_yard_nav` on one stack. Runs: `experiment_runs/phase6/dryrun/`; tables: `experiment_runs/phase6/dryrun/tables/`.
+
+- **The runs.** Every in-process run set ended with exit 0 and a summary per run. F2 reaches the goal in every cell it
+  ran, at each of the four candidates. B5 alone reaches the open yard, the worker crossing and the unknown pallet and
+  not the beam, the gap and the tilted beam. The four-joint profile does not pass the tilted beam (it has no tilt
+  seeds). B1 reaches the open yard in 36.0 s. B2 ends 0.71 m off its goal there (a valid run, no contact; the smoke
+  of Task 4 showed the same on two seeds, one of them aborted).
+- **The switches (first pass).** Each variant's open-yard run differs from the main configuration's in its own
+  switch: the candidates and the F2 ablations in the medium configuration's checksum (A4 four joints, A5 F1 and F3,
+  A7 the contact margin, A14 no tilt seeds), A6, A8 and A9 in B5's configuration's checksum, A10 in the stop check's
+  counters (none), B5 alone in the run's kind. A11 (no tracking model) and A12 (no worker policy) change the run and
+  leave no checksum; their options are in the manifest. With `parallel_seeds: 4` the open yard's run is the same
+  run (only wall times differ), as it must be. Without tilt seeds (A14) F2 does not pass `tilt_beam_nav`; with them
+  it does, with a tilt seed solved in 11 cycles. No switch was found that does not run.
+- **The tables.** All twenty table commands render with `--allow-incomplete` (the main tables, the pairs of F2
+  against B5 alone, the four-joint profile and the twelve ablations, B1 against B2, the candidates, the transfer
+  check's form, the tilt seeds, the timing tables), and the captions name what is short.
+- **Timing on the Mac, unpinned (no result).** F2's solve p99 over the two timing cells: 73 ms (2.5 Hz, one worker),
+  59 ms (2.5 Hz, four), 53 ms (5 Hz, one), 48 ms (5 Hz, four), against limits of 210 ms and 105 ms. B5's cycle with
+  the stop check: p99 4.4 ms of the 20 ms period (`t_f2_25_1_perc`).
+- **What broke** is in the table below (2026-12-11, "the dry run"): every baseline run was invalid at first, and the
+  pair table failed on two run sets without a common cell.
 
 ## Problems and decisions
 
@@ -52,3 +81,5 @@ Stage 0 on the Mac (plan Tasks 1 to 7) is in progress. The runs of record start 
 | 2026-12-11 | A process of the stack that died under a run (Nav2, MoveIt) left a summary with clean pacing: a valid failure, against design 5.4 | the summary did not record it; Nav2's console output was not kept | the summary counts launch's "process has died" lines of the three logs with an exit code other than the stop's own (-2, -15) as `stack_process_deaths`; above 0 the run is invalid (`crashed`); `nav.log` is kept in the run directory. A goal Nav2 rejected in a mission (it had no robot pose) is invalid too (`goal_rejected`); in a navigate cell it already left no summary |
 | 2026-12-11 | The baselines' manifest recorded the development container's build and image | the default container of `manifest.build_facts` | the first stack's; stacks that do not run one image are refused |
 | 2026-12-11 | B3 and B4 did not pass the 1.05 m door of `v2_door_105_mission` on the plant: 0 of 6 runs (seeds 1 to 3 each); every run aborted the door drive in the lane at y 5.0 to 5.1 m (the wall is at 5.6 m), with the controller's "failed to make progress" (code 104) and no contact | the first drive ends 5 cm west of the door's centre line and 14 cm short (x 16.22 to 16.23, y 1.36, yaw 1.35 to 1.44 rad: inside Nav2's goal tolerance); the planner's path through the lane starts at that pose and keeps the offset (the robot follows it within 7 mm), which leaves 0.11 m to the lane's barrier, and the controller stalls | one `navigate` step to [16.275, 2.5, 1.5708] between the reconfiguration and the door drive (a 1 m drive in front of the lane): it ends at x 16.265 to 16.272, the door drive keeps 0.16 m to the static map, and 6 of 6 runs reach the goal in 62 to 64 s without a contact. Nothing but the steps changed. `v2_through_building_mission` stays as it is: 6 of 6 runs reach the goal as it stands (226 to 235 s, no contact, minimum clearance 0.147 to 0.150 m); its waypoint [16.275, 8.0] already lies on the centre line 2.4 m before the same door. Runs: `experiment_runs/phase6/door/` (`stock`, `aligned`, `tb_stock`), one stack on the Mac |
+| 2026-12-11 | The dry run: every baseline run on the open yard was invalid (`crashed`, `stack_process_deaths` 1), three attempts each | the new count read MoveIt's console log in every run; a navigate cell starts no MoveIt, and the container still held the log of the last mission's, whose `move_group` ends its stop with a segmentation fault (exit code -11) | the count reads the logs of the processes the run started: Nav2's and the plant's, and MoveIt's in a mission alone (`run_nav_scenario.stack_process_deaths`); both runs are valid on the second try (the first tries are kept under `dryrun/first_try`) |
+| 2026-12-11 | The dry run: the pair table failed (a division by zero) for F2 against the four-joint profile | the two run sets had no cell in common in the dry run, so the row over all sets had no pair | a row without a pair shows "-" for the difference |

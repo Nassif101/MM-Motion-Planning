@@ -868,7 +868,6 @@ def plant_suffix(args):
 
 DIED = re.compile(r"process has died \[pid \d+, exit code (-?\d+)")
 STOP_SIGNALS = (-2, -15)  # the stop's own SIGINT and SIGTERM: a process ended by them did not die under the run
-STACK_LOGS = ("/tmp/mm_nav.log", "/tmp/mm_moveit.log", "/tmp/mm_plant.log")
 
 
 def process_deaths(log):
@@ -876,10 +875,12 @@ def process_deaths(log):
     return sum(int(code) not in STOP_SIGNALS for code in DIED.findall(log))
 
 
-def stack_process_deaths(runner):
-    """Phase 6 (design 5.4): the processes of the run's stack (Nav2, MoveIt, the plant) that died under the run, read
-    before the run's own stops; None when the logs cannot be read."""
-    result = runner.ros("cat " + " ".join(STACK_LOGS) + " 2>/dev/null || true", check=False)
+def stack_process_deaths(runner, moveit):
+    """Phase 6 (design 5.4): the processes of the run's stack (Nav2, the plant, and MoveIt when the run started it: a
+    mission) that died under the run, read before the run's own stops; None when the logs cannot be read. A run that
+    starts no MoveIt leaves its log out: the container still holds the last mission's, with the deaths of its stop."""
+    logs = ["/tmp/mm_nav.log", "/tmp/mm_plant.log"] + (["/tmp/mm_moveit.log"] if moveit else [])
+    result = runner.ros("cat " + " ".join(logs) + " 2>/dev/null || true", check=False)
     return process_deaths(result.stdout) if result.returncode == 0 else None
 
 
@@ -1210,7 +1211,7 @@ def _run_scenario(runner, name, args, disturbances, plant_scope):
             raise RuntimeError(f"Unsupported task {scenario['task']}")
     finally:
         if plant:  # before the stops: what died under the run, and Nav2's console output beside the plant's
-            deaths = stack_process_deaths(runner)
+            deaths = stack_process_deaths(runner, moveit=bool(mission_steps))
             runner.ros("cp /tmp/mm_nav.log " + f"{WORKSPACE}/{run_dir}/nav.log", check=False)
         runner.stop("bag", ["[r]os2 bag record"])
         if mission_steps:

@@ -398,7 +398,7 @@ def main_tables(args):
                     pooled.setdefault(s["name"], (s, []))[1].append((s["runs"][source_cell], expected(source_cell, s["method"])))
         for s, groups in pooled.values():
             row = pooled_row(groups)
-            lines.append(_markdown(f"pooled ({row['cells']} cells)", s["label"], row))
+            lines.append(_markdown(f"pooled ({row['cells']} cell{'' if row['cells'] == 1 else 's'})", s["label"], row))
             csv.append(_csv(set_name, "pooled", s, "", row))
             low, high = row["wilson"]
             summary.append(f"| {set_name} | {s['label']} | {row['reached']}/{row['n']} | {low:.2f}-{high:.2f} | "
@@ -471,6 +471,12 @@ def _difference(value, interval):
     return f"{value:+.2f} [{interval[0]:+.2f}, {interval[1]:+.2f}]"
 
 
+def _paired_difference(row):
+    if not row["n"]:  # no pair (the two run sets ran no cell in common)
+        return "-"
+    return _difference((row["c"] - row["b"]) / row["n"], stats.paired_difference_ci(row["b"], row["c"], row["n"]))
+
+
 def _ci(value, digits):
     return "-" if value is None else f"{value[0]:.{digits}f} [{value[1]:.{digits}f}, {value[2]:.{digits}f}]"
 
@@ -499,7 +505,7 @@ def pair_table(args):
     for index, (set_name, label, row, dropped) in enumerate(rows):
         lines.append(
             f"| {set_name} | {label} | {row['n']} | {row['base_reached']}/{row['n']} | {row['variant_reached']}/{row['n']} | "
-            f"{_difference((row['c'] - row['b']) / row['n'], stats.paired_difference_ci(row['b'], row['c'], row['n']))} | "
+            f"{_paired_difference(row)} | "
             f"{row['b']} | {row['c']} | {_p(row['p'])} | {_p(adjusted[index]) if index in adjusted else '-'} | "
             f"{row['base_contact']} / {row['variant_contact']} | {_ci(row['base_time_s'], 1)} / {_ci(row['variant_time_s'], 1)} | "
             f"{_ci(row['base_clearance_m'], 3)} / {_ci(row['variant_clearance_m'], 3)} | {'' if dropped is None else dropped} |")

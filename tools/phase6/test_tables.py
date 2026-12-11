@@ -314,6 +314,16 @@ def test_the_pair_table_is_per_set_with_holm(tmp_path):
 
 # ---- unpaired, transfer
 
+def test_a_pair_table_without_a_pair_has_a_row_of_none(tmp_path):
+    # the Mac's dry run: the two run sets ran no cell in common
+    base = make_set(tmp_path, "f2_25_1_perc", [YARD], seeds=1)
+    variant = make_set(tmp_path, "b5_perc", [GAP], seeds=1)
+    out = tmp_path / "pair.md"
+    assert tables.main(["pair", "--base", str(base), "--variant", str(variant), "--out", str(out),
+                        "--allow-incomplete"]) == 0
+    assert "| all sets | f2_25_1_perc / b5_perc | 0 | 0/0 | 0/0 | - |" in out.read_text()
+
+
 def test_unpaired_is_fishers_test_per_set(tmp_path):
     half = lambda seed, cell: baseline(seed, cell, status="succeeded" if seed > 10 else "aborted")  # noqa: E731
     a = make_baseline(tmp_path, "b1", [YARD], fill=half)

@@ -641,3 +641,22 @@ def test_a_plant_summary_names_the_stacks_deaths_and_a_rejected_goal():
     drive = rns.plant_summary_fields(contacts, {"status": "succeeded", "time_s": 30.0})  # a navigate cell: no steps
     assert drive["goal_rejected"] is False and drive["stack_process_deaths"] is None and drive["reached"] is True
 
+
+def test_the_deaths_are_counted_in_the_logs_of_this_run_alone():
+    # Phase 6 Task 7 (the dry run): a navigate cell starts no MoveIt, and the container still holds the log of the last
+    # mission's, whose move_group ended its stop with a segmentation fault: that death is not this run's
+    class Runner:
+        def __init__(self):
+            self.commands = []
+
+        def ros(self, command, check=True):
+            self.commands.append(command)
+            return types.SimpleNamespace(returncode=0, stdout="[ERROR] [x-1]: process has died [pid 1, exit code -11, cmd 'x'].\n")
+
+    drive, mission = Runner(), Runner()
+    assert rns.stack_process_deaths(drive, moveit=False) == 1
+    assert "/tmp/mm_nav.log" in drive.commands[0] and "/tmp/mm_plant.log" in drive.commands[0]
+    assert "mm_moveit.log" not in drive.commands[0]
+    rns.stack_process_deaths(mission, moveit=True)
+    assert "/tmp/mm_moveit.log" in mission.commands[0]
+

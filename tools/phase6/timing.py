@@ -198,7 +198,8 @@ def table(run_set_dirs, allow_unpinned=False):
                  f"({len(record['run_set']['cells'])} cells, seeds 1-{record['run_set']['seeds']}), one at a time, "
                  + (f"pinned to {record['pinning']}" if pinned else "**not pinned: no result**")
                  + (f"; 1-minute load average at a run's start: median {statistics.median(loads):.2f}, largest "
-                    f"{max(loads):.2f} (it holds the run before, so about the binary's busy threads is a quiet host)"
+                    f"{max(loads):.2f} (the average still holds the run before it: on a quiet host it is about the number of the binary's "
+                    "busy threads)"
                     if loads else "")
                  + (f"; {died} run director{'y' if died == 1 else 'ies'} without a summary (died: not in the samples)"
                     if died else "") + ". B5's parts are over the cycles with a QP.", "",
