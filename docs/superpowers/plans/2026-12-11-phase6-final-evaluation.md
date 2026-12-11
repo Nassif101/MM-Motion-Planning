@@ -23,9 +23,10 @@ existing plant, bridge and Nav2/MoveIt stacks at the tag.
   B3 and B4 the 3 missions, `f2_4joint` the 2 tilted cells.
 - Tag defaults: F2 at 2.5 Hz (`medium.yaml`), `parallel_seeds: 1`, `workers.policy: true`, tilt seeds on; the stop
   check is a flag (`--stop-check`). Reference logs: `docs/experiments/campaign-revision/reference_logs.json` (5 runs).
-- Hosts: the Mac (development, tools, the probe set's Mac half); the Intel i5-14600KF (Windows, Docker Desktop/WSL2:
-  bring-up and rehearsal); the Ryzen 7 7800X3D with native Linux (the reference host, from about 2026-12-31).
-- Ledger: `.superpowers/sdd/2026-12-11-phase6/progress.md` (create at Task 1; read first on every resume).
+- Hosts (user, 2026-12-11): the Mac (the tools, the door missions' trial, a dry run, the probe set's Mac half);
+  then a pause; the Ryzen 7 7800X3D (the reference host, from about 2026-12-31) on its native Linux boot for every
+  run, its Windows boot for development, the viewer and the demo. The Intel is not used.
+- Ledger: `.superpowers/sdd/2026-12-11-phase6-final-evaluation/progress.md` (create at Task 1; read first on every resume).
 
 ## Global Constraints
 
@@ -41,8 +42,9 @@ existing plant, bridge and Nav2/MoveIt stacks at the tag.
 - No rerun of a failed run. Only the invalid-run rule (Task 4) reruns, at most twice, all attempts kept.
 - F2's timing limit: solve p99 at most 75 % of the cap (210 ms at 2.5 Hz, 105 ms at 5 Hz).
 - Process: implement inline. A task that changes code or a scenario ends with one Opus review, before its runs; fix
-  its findings and go on. A task that only runs has no review of its own: the whole-branch review of Task 8 stands
-  before every run of record, the one of Task 15 before the close. Stop only at checkpoints and for rulings. Check a running ensemble about every 30 minutes for wrong outcomes per cell
+  its findings and go on. A task that only runs has no review of its own: the whole-branch review of Task 7 stands
+  before every run of record, the one of Task 14 before the close. Stop only at checkpoints and for rulings.
+  Check a running ensemble about every 30 minutes for wrong outcomes per cell
   and stop it early if off. Record problems and decisions in `docs/experiments/phase6/results.md` as they are
   solved. No commits on main; one commit per step that says "commit"; merge and push on the user's word only.
 - Shell scripts LF; no host-absolute paths in the repository; new shell scripts read the container name from
@@ -66,7 +68,7 @@ Failure modes no task's happy path shows, most likely first. Each has its test i
 
 ---
 
-## Slice 1: the tools (any host; the Mac)
+## Slice 1: the tools (the Mac)
 
 ### Task 1: the run matrix, the variant configurations, the manifest
 
@@ -75,7 +77,7 @@ Failure modes no task's happy path shows, most likely first. Each has its test i
   `tools/phase6/manifest.py`, `tools/phase6/test_run_matrix.py`, `tools/phase6/test_variants.py`,
   `tools/phase6/test_manifest.py`
 - Create: `docs/experiments/phase6/run_matrix.json`, `docs/experiments/phase6/configs/*.yaml`,
-  `docs/experiments/phase6/results.md`, `.superpowers/sdd/2026-12-11-phase6/progress.md`
+  `docs/experiments/phase6/results.md`, `.superpowers/sdd/2026-12-11-phase6-final-evaluation/progress.md`
 - Modify: `tools/plant/plant_campaign.py`, `tools/medium_bench.py`, `tools/plant/model_rollout.py`,
   `tools/plant/compare_lidar.py`, `tools/run_nav_scenario.py` (the fixed container name)
 
@@ -95,7 +97,8 @@ Failure modes no task's happy path shows, most likely first. Each has its test i
   `a05_f1`, `a05_f3`, `a06_midstage`, `a07_contact`, `a08_osqp`, `a09_h10`, `a09_h30`, `a10_nostop`,
   `a11_nomodel`, `a12_nopolicy`, `a14_notilt`; perceived; `a04_4joint` leaves out the tilted cells, whose rows are
   `final/f2_4joint_perc`'s), `timing` (one per timed configuration, incl.
-  `a03_serial120`), `probe` (the host transfer check), `rehearsal` (every set above with 2 seeds).
+  `a03_serial120`), `probe` (the host transfer check), `dryrun` (the Mac: one seed, a few cells), `rehearsal` (every set above with 2
+  seeds).
 - Sets of cells per ablation (design 5.6): the core's 13 navigate cells always; plus tightness for A4, A6, A7, A8,
   A9, A11, A14; tilted for A4, A6, A11, A14; low passes for A4, A6, A14; workers for A9, A10, A12; unknown for A10.
   A5 runs the cells of `docs/experiments/f1-f3/` (branch `f1-f3`) that the final corpus holds.
@@ -270,79 +273,75 @@ Failure modes no task's happy path shows, most likely first. Each has its test i
   `test_the_caption_names_host_tag_and_seeds`; `test_two_hosts_in_one_table_are_refused`.
 - [ ] **Step 2:** fail. **Step 3:** implement, reusing `perception_stats.summaries` for reading a directory.
 - [ ] **Step 4:** tests pass; the tables of Task 2's smoke directory render with `--allow-incomplete`; commit.
-**Checkpoint A (stop for the user):** the tools are ready. The branch must reach the PCs: push `phase6` on the
-user's word.
-
 ---
 
-## Slice 2: the Intel (bring-up, the door missions, the rehearsal)
+## Slice 2: the Mac (the door missions, the dry run), then the pause
 
-### Task 6: the PC's bring-up
-
-**Files:** Modify `docs/running-the-stack.md` (a section "Phase 6 on a PC"); `scripts/setup-host.ps1` and
-`.gitattributes` only if the bring-up shows a need.
-
-- [ ] **Step 1:** the repository inside the WSL file system, the development container, the build at the branch's
-  head, every package's suite and `pytest -q tools` green. Fix only what is the host's (paths, line endings, the
-  container's name, `sysctl` or `caffeinate` in a script): a failing pipeline test stops for the user.
-- [ ] **Step 2:** `check_reference_logs.py --write docs/experiments/phase6/reference_logs_<host>.json`; then
-  `--reference` that file `--repeat 3`: EQUAL. (The Mac's fingerprints are not expected here.)
-- [ ] **Step 3:** Task 2's and Task 4's smokes on this host; `manifest.host_facts()` names the CPU, WSL and Docker.
-- [ ] **Step 4:** the runbook section (setup, `MM_CONTAINER`, the stacks, how to keep the machine awake); commit.
-
-### Task 7: the door missions' alignment step
+### Task 6: the door missions' alignment step
 
 **Files:** Modify `ros2_ws/src/mobile_manipulator_navigation/config/scenarios_site_v2.yaml`; `docs/roadmap.md`
 (comparability log); `docs/experiments/phase6/results.md`.
 
 - [ ] **Step 1: the stock result:** B3 and B4 on `v2_door_105_mission`, seeds 1 to 3, as the scenario stands (the
-  stall of spec 3's checkpoint 2 is expected). Keep the runs under `experiment_runs/phase6/door/stock`.
+  stall of spec 3's checkpoint 2 is expected), one stack, nothing else running. Keep the runs under
+  `experiment_runs/phase6/door/stock`.
 - [ ] **Step 2:** add one `navigate` step on the door's centre line (x 16.275) between the reconfiguration and the
   drive through door B, in front of the lane; the same six runs under `door/aligned`. Nothing but mission steps
   changes: no tolerance, no controller, costmap or collision-monitor value.
 - [ ] **Step 3:** if every aligned run passes door B: the same step in `v2_through_building_mission` before its
   1.05 m door, its three seeds for B3 and B4; `test_final_corpus.py` and the navigation suite green; commit with a
   comparability-log row. If not: revert the scenario file, record the stock result and the trial in `results.md`.
-- [ ] **Step 4:** in-process runs do not read the steps: `check_reference_logs.py --reference` this host's file,
-  EQUAL.
+- [ ] **Step 4:** in-process runs do not read the steps: `check_reference_logs.py --repeat 1` EQUAL.
 
-### Task 8: the rehearsal
+### Task 7: the Mac's dry run and the whole-branch review
 
-- [ ] **Step 1:** every run set of the matrix under the stage `rehearsal` with 2 seeds: the four Stage 1
-  candidates, the final sets, every ablation variant (this is the switch audit's first pass), B1-B4 on two stacks,
-  the timing protocol on two cells (pinning as far as WSL allows; these numbers are not results).
-- [ ] **Step 2:** every table of Task 5 from the rehearsal's directories with `--allow-incomplete`.
-- [ ] **Step 3:** `results.md`: what broke and how it was fixed; the switches that did not run; the measured time
-  per run and per stack, and from it the estimate for the reference host. Commit.
+- [ ] **Step 1: the dry run** (stage `dryrun`, one seed, under `caffeinate`, nothing else running): every in-process
+  run set of the matrix on at most three cells of its sets (the open yard and one cell of each named set); B1 and
+  B2 on `v2_open_yard_nav`; the timing protocol on two cells (unpinned: macOS has no `taskset`; these numbers are
+  not results). This is the switch audit's first pass.
+- [ ] **Step 2:** every table of Task 5 from the dry run's directories with `--allow-incomplete`.
+- [ ] **Step 3:** `results.md`: what broke and how it was fixed; the switches that did not run. Commit.
 - [ ] **Step 4: the whole-branch Opus review, before any run of record:** the tools against the design's 5.1 to 5.8,
-  the timing record, the matrix against the corpus; it recounts three of the rehearsal's tables from the summaries.
+  the timing record, the matrix against the corpus; it recounts three of the dry run's tables from the summaries.
   Fix its findings; the suites green; reference logs EQUAL x3.
 
-**Checkpoint 0 (stop for the user):** the rehearsal's findings, the door missions' trial, the switches that do not
-run (cited or dropped, not repaired), the estimate, and whether the Ryzen is ready (else: wait, or the Intel with
-its efficiency cores off).
+**Checkpoint 0 (stop for the user; the pause):** the dry run's findings, the door missions' trial, the switches
+that do not run (cited or dropped, not repaired). Push `phase6` on the user's word, so the PC can pull it. The phase
+then waits for the reference host.
 
 ---
 
 ## Slice 3: the reference host, Stage 1
 
-### Task 9: bring-up, the host transfer check, the switch audit
+### Task 8: bring-up, the rehearsal, the host transfer check, the switch audit
 
-- [ ] **Step 1:** Task 6's steps on the reference host (native Linux, Docker Engine): the build, the suites, this
-  host's reference file, EQUAL x3. The governor set to `performance`; the timing runs' pin set (six physical cores, their
-  sibling threads idle, two cores left to the system) and the outcome runs' `--jobs` written in the runbook (the
-  outcome runs may share cores: the fixed delay and the iteration budget make their results independent of the
-  load); `manifest.host_facts()` checked by eye.
-- [ ] **Step 2: the probe set** (`probe` stage: `v2_door_105_nav`, `v2_room_r4_nav`, `v2_store_room_nav`,
+**Files:** Modify `docs/running-the-stack.md` (a section "Phase 6 on the reference host").
+
+- [ ] **Step 1: bring-up** (the PC's Linux boot, Docker Engine; its Windows boot keeps development, the viewer and
+  the demo and takes no part here): the development container, the build at the branch's head, every package's
+  suite and `pytest -q tools` green. Fix only what is the host's (paths, the container's name, `sysctl` or
+  `caffeinate` in a script): a failing pipeline test stops for the user.
+- [ ] **Step 2:** `check_reference_logs.py --write docs/experiments/phase6/reference_logs_<host>.json`; then
+  `--reference` that file `--repeat 3`: EQUAL. (The Mac's fingerprints are not expected here.)
+- [ ] **Step 3:** the governor set to `performance`; the timing runs' pin set (six physical cores, their sibling
+  threads idle, two cores left to the system) and the outcome runs' `--jobs` written in the runbook (the outcome
+  runs may share cores: the fixed delay and the iteration budget make their results independent of the load);
+  `manifest.host_facts()` checked by eye; the runbook section (setup, `MM_CONTAINER`, the stacks, how to keep the
+  machine awake); commit.
+- [ ] **Step 4: the rehearsal** (stage `rehearsal`, 2 seeds): every run set of the matrix, B1-B4 on two stacks, the
+  timing protocol on two cells, every table with `--allow-incomplete`. `results.md`: what broke and how it was
+  fixed; the measured time per run and per stack, and from it the estimate for the phase. The door missions'
+  alignment step again on three seeds (the Mac's trial does not carry over).
+- [ ] **Step 5: the probe set** (`probe` stage: `v2_door_105_nav`, `v2_room_r4_nav`, `v2_store_room_nav`,
   `e3_gap_straight_3`, `e3_gap_turn_3`, `e3_beam_straight_3`, `e3_beam_turn_3`, `v2_worker_crossing_nav`,
   `v2_worker_late_crossing_nav`, `tilt_beam_nav`, `tilt_gap_nav`; F2 at the tag's defaults, perceived, 20 seeds) on
   the Mac (this branch's head: the tag's pipeline, its reference logs EQUAL; under `caffeinate`, nothing else
-  running) and on the reference host;
-  `tables.py transfer`. A group that differs (Fisher two-sided p < 0.05, or other contact runs) stops for the user.
-- [ ] **Step 3: the switch audit:** every ablation variant, one seed on one cell of its sets, at this host's build.
-  The list of switches that run goes to `results.md`.
+  running) and on the reference host; `tables.py transfer`. A group that differs (Fisher two-sided p < 0.05, or
+  other contact runs) stops for the user.
+- [ ] **Step 6: the switch audit:** every ablation variant ran in the rehearsal at this host's build; the list of
+  switches that run goes to `results.md`.
 
-### Task 10: F2's rate and `parallel_seeds`
+### Task 9: F2's rate and `parallel_seeds`
 
 - [ ] **Step 1: timing of the four candidates** (`timing` stage; the timing set: `v2_open_yard_nav`,
   `v2_door_105_nav`, `e3_gap_straight_3`, `v2_low_beam_123_nav`, `v2_door_then_beam_nav`,
@@ -362,7 +361,7 @@ derived again from it (Task 1's `variants`); `run_matrix.json` rebuilt with `"pr
 
 ## Slice 4: the final run
 
-### Task 11: the baselines' setup
+### Task 10: the baselines' setup
 
 - [ ] **Step 1: stacks side by side.** A probe (`v2_open_yard_nav` B1, `v2_chicane_nav` B2, `v2_door_105_mission`
   B3 and B4; seed 1) alone and with 2, 4 and 6 stacks: the number for the final run is the largest at which every
@@ -371,7 +370,7 @@ derived again from it (Task 1's `variants`); `run_matrix.json` rebuilt with `"pr
   at the candidate factor: used only if outcomes, times and clearances cannot be told apart and every run is valid.
 - [ ] **Step 3:** both results in `results.md`; commit.
 
-### Task 12: the final run and the main tables
+### Task 11: the final run and the main tables
 
 - [ ] **Step 1:** `final/b5_given`, `final/b5_perc`, `final/f2_4joint_*` (F2's rows are the chosen candidate's `s1`
   run sets); `final/b1` to `final/b4` on the stacks. Watch every 30 minutes; the invalid-run counts per baseline go
@@ -387,7 +386,7 @@ derived again from it (Task 1's `variants`); `run_matrix.json` rebuilt with `"pr
 
 ## Slice 5: the ablations and the timing
 
-### Task 13: the outcome ablations
+### Task 12: the outcome ablations
 
 - [ ] **Step 1:** the `abl` run sets that passed the audit, 20 seeds, perceived. A1 and A2 take Stage 1's run sets;
   A13 the final run's.
@@ -395,14 +394,14 @@ derived again from it (Task 1's `variants`); `run_matrix.json` rebuilt with `"pr
   collected in `docs/experiments/phase6/ablations.md`; for A5 the F1 row carries its measured solve time against the
   cap. Commit.
 
-### Task 14: the timing tables
+### Task 13: the timing tables
 
 - [ ] **Step 1:** the timing protocol for the main-table profile if Stage 1's runs are not it already, and for each
   ablation marked "timing" (three seeds, the timing set's cells that lie in the ablation's sets, plus the open
   yard), and `a03_serial120` (one worker, `--iteration-budget 120`; its fingerprints equal the four-worker runs' on
   one cell and seed).
 - [ ] **Step 2:** `timing.py table` per configuration into `docs/experiments/phase6/timing.md`: per layer, pooled
-  and per regime, the percentiles and the share over the budget; the load. The fingerprint check of Task 10 Step 3
+  and per regime, the percentiles and the share over the budget; the load. The fingerprint check of Task 9 Step 3
   for the main-table profile.
 - [ ] **Step 3 (optional, the user's word):** the same protocol on the Intel as a second host's tables, marked with
   its setup. Commit.
@@ -413,7 +412,7 @@ derived again from it (Task 1's `variants`); `run_matrix.json` rebuilt with `"pr
 
 ## Slice 6: the records
 
-### Task 15: records, the data, the close
+### Task 14: records, the data, the close
 
 **Files:** Modify `docs/experiments/phase6/results.md`, `docs/roadmap.md`, `docs/running-the-stack.md`.
 
@@ -424,7 +423,7 @@ derived again from it (Task 1's `variants`); `run_matrix.json` rebuilt with `"pr
   workflow; claims I-20 and I-22 stay for the author.
 - [ ] **Step 2: the data.** Each run set of record packed with its manifest (`tar` per run set, a checksum list) and
   copied to the user's backup; the copy's checksums verified. Rehearsal and smoke directories are not kept.
-- [ ] **Step 3: the closing whole-branch Opus review** (what changed since Task 8's; the records against the
+- [ ] **Step 3: the closing whole-branch Opus review** (what changed since Task 7's; the records against the
   tables; it recounts three tables of record from the summaries); fix its findings; the suites green; reference
   logs EQUAL x3 on the reference host.
 

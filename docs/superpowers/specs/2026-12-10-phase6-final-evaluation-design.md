@@ -1,7 +1,8 @@
 # Phase 6: the final run, the ablations, the timing (design)
 
 Date: 2026-12-10; checked against the campaign revision's outcome 2026-12-11 (Section 10). Status: accepted by the
-user 2026-12-10; the changes of Section 10 are for the user's check with the plan. Branch: `phase6` (on main
+user 2026-12-10; the changes of Section 10 are for the user's check with the plan; the rulings of
+Section 11 (2026-12-11, after the plan) change the hosts' roles. Branch: `phase6` (on main
 d25901a7 = the tag `pipeline-frozen-2026-12-11`; documents only).
 Context: [roadmap](../../roadmap.md) "Phase 6" with its "Scope (user decision 2026-12-05)", Section 7 (computational
 evaluation plan), the decision-log entries of 2026-12-05 (Phase 6 is a statistics phase), 2026-12-09 (spec 3: the
@@ -80,12 +81,11 @@ it.
   - **The reference host: the Ryzen 7 7800X3D with a native Linux boot** (my recommendation, 2026-12-10). Its eight
     cores are equal and nothing sits between the process and the hardware. It is available in three weeks at the
     earliest. Every table of record comes from it.
-  - **The Intel i5-14600KF** is available now, with Windows and Docker Desktop/WSL2 only (AGENTS.md's supported
-    setup). It carries the preparation and the rehearsal of 5.2. Its numbers enter no table of record.
-  - **The fallback.** If the Ryzen is not ready when the rehearsal is done and the freeze is set, the user decides
-    whether to wait or to run on the Intel. On the Intel the timing runs need the efficiency cores switched off in
-    the firmware: under WSL2 a process cannot be pinned to the performance cores (Windows schedules the virtual
-    machine's processors).
+  - **The Mac** carries the preparation (the tools, the door missions' trial, a dry run); the phase then pauses
+    until the Ryzen is ready (user, 2026-12-11; Section 11). Its numbers enter no table of record but the Mac half
+    of the host transfer check.
+  - **The Intel i5-14600KF** (Windows and Docker Desktop/WSL2 only) is not used: its rehearsal is dropped (user,
+    2026-12-11). It stays possible for the optional second host's timing (5.7).
   - The university's cluster, perhaps in one or two months: 5.10.
 - **Outcomes do not depend on the host's speed; timing does.** The in-process campaigns hand F2's plan over a fixed
   simulated delay after it is asked for (the profile's `solve_cap_s`, with the iteration budget of 30) and record the
@@ -141,7 +141,8 @@ own.
 
 ### 5.2 Stage 0: the preparation, the rehearsal, the reference host's bring-up
 
-**On the Intel, from the plan's approval,** at the tag:
+**On the Mac, from the plan's approval,** at the tag (the Intel's stage is dropped, Section 11; the rehearsal is the
+reference host's first step, and the Mac makes a dry run of a few cells with one seed):
 - the tools of this phase: the run matrix and its runner, the side-by-side baseline runner with the invalid-run
   rule, the manifests, the table generator, the measurement code of 5.7, the option that writes a host's reference
   file;
@@ -159,12 +160,12 @@ kernels itself):
 - the Mac's habits in the runners and the runbook: `caffeinate` (a sleep inhibitor or the desktop's power settings
   instead), the host facts read for the manifest;
 - the number of runs side by side for the host's cores, and one container per ROS stack (5.4);
-- on the Intel: the repository inside the WSL file system, LF line endings, `scripts/setup-host.ps1`;
 - the build as the tag defines it. No host-specific compiler flags are added: they would change the arithmetic.
   The manifest states the flags.
 Phase 6's runs are headless and need no viewer. The Ryzen PC does need the Unity viewer later: development
-continues on it (user, 2026-12-10). That setup is not part of this phase's runs; it is listed under Open, because a
-native Linux host is not among AGENTS.md's supported development hosts (Windows with WSL2, macOS).
+continues on it (user, 2026-12-10). That setup is not part of this phase's runs. Ruled 2026-12-11: the PC keeps two boots, native
+Linux for the runs of record (headless, the container only) and Windows for development, the viewer and the demo
+(AGENTS.md's supported host). The Unity Editor is not set up on Linux.
 
 **On the reference host, at the tag:**
 
@@ -394,9 +395,9 @@ campaign runs is reported only as "under load".
 
 ## 6. Stages and checkpoints
 
-0. **Preparation and rehearsal on the Intel; the reference host's bring-up** (5.2). The tools and the measurement
-   code are reviewed before the rehearsal. **Checkpoint 0:** the rehearsal's findings, the door missions' trial, and
-   whether the reference host is ready (else the fallback's decision).
+0. **Preparation on the Mac** (5.2): the tools, the measurement code, the door missions' trial, a dry run, a
+   whole-branch review. **Checkpoint 0:** the dry run's findings and the door missions' trial; then the phase
+   pauses until the reference host is ready. Its bring-up and the rehearsal open Stage 1.
 1. **The rate and `parallel_seeds`** (5.3). **Checkpoint 1:** the user names the main-table profile.
 2. **The baselines' setup, then the final run** (5.4, 5.5). The runner and the table tools are reviewed before the
    long runs start. **Checkpoint 2:** the main tables.
@@ -456,10 +457,7 @@ runs have it alone.
 
 ## 9. Open
 
-- When the Ryzen is ready, and the fallback's decision if it is late (checkpoint 0).
-- The Unity viewer on the Ryzen PC: a second boot with Windows for development and the viewer (a supported host
-  today) beside the Linux boot for the runs of record, or Linux alone with the Unity Editor on Linux (a new
-  supported host: AGENTS.md and an ADR). The user's decision when that PC is set up.
+- When the Ryzen is ready (the phase pauses until then).
 
 ## 10. What the campaign revision's outcome changed here (2026-12-11)
 
@@ -484,3 +482,16 @@ row. The stages, the hosts, the seeds, the statistics and the timing protocol st
 - **The probe set** of the host transfer check includes the two tilted cells (5.2).
 - The two deferred viewer overlays are no longer named here (user, 2026-12-11).
 - The runs of record are packed and backed up (5.9).
+
+## 11. Rulings after the plan (user, 2026-12-11)
+
+- **The Ryzen keeps two boots:** native Linux for the baselines, the final run and the timing; Windows for
+  development, the viewer and the demo. No Unity Editor on Linux, no new supported host.
+- **The Intel's rehearsal is dropped.** What the Mac can do is done now (the tools, the timing record, the door
+  missions' trial, a dry run of a few cells, the whole-branch review); then the phase pauses until the Ryzen is
+  ready. The two-seed rehearsal becomes the reference host's first step after its bring-up.
+- The fallback "run on the Intel if the Ryzen is late" is gone with it: the phase waits. The user writes the thesis
+  during the pause (the chapters that do not need the final tables).
+- A consequence: the door missions' trial is a Mac trial. The step is tried again on three seeds on the reference
+  host before the final run uses it.
+
