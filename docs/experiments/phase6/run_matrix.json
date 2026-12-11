@@ -1212,6 +1212,7 @@
    "condition": "perceived",
    "cells": [
     "v2_open_yard_nav",
+    "v2_door_105_nav",
     "e3_gap_straight_3",
     "v2_low_beam_123_nav",
     "v2_door_then_beam_nav",
@@ -1414,6 +1415,7 @@
    "condition": "perceived",
    "cells": [
     "v2_open_yard_nav",
+    "v2_door_105_nav",
     "e3_gap_straight_3",
     "v2_low_beam_123_nav",
     "v2_door_then_beam_nav",
@@ -1501,6 +1503,7 @@
    "condition": "perceived",
    "cells": [
     "v2_open_yard_nav",
+    "v2_door_105_nav",
     "e3_gap_straight_3"
    ],
    "seeds": 3,
@@ -1585,6 +1588,7 @@
    "condition": "perceived",
    "cells": [
     "v2_open_yard_nav",
+    "v2_door_105_nav",
     "e3_gap_straight_3"
    ],
    "seeds": 3,
@@ -1677,6 +1681,7 @@
    "condition": "perceived",
    "cells": [
     "v2_open_yard_nav",
+    "v2_door_105_nav",
     "e3_gap_straight_3",
     "v2_worker_crossing_nav"
    ],
@@ -1770,6 +1775,7 @@
    "condition": "perceived",
    "cells": [
     "v2_open_yard_nav",
+    "v2_door_105_nav",
     "e3_gap_straight_3",
     "v2_worker_crossing_nav"
    ],
@@ -1847,6 +1853,7 @@
    "condition": "perceived",
    "cells": [
     "v2_open_yard_nav",
+    "v2_door_105_nav",
     "v2_worker_crossing_nav",
     "v2_unknown_pallet_nav"
    ],
@@ -2043,6 +2050,7 @@
    "condition": "perceived",
    "cells": [
     "v2_open_yard_nav",
+    "v2_door_105_nav",
     "e3_gap_straight_3",
     "v2_low_beam_123_nav",
     "v2_door_then_beam_nav",

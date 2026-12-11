@@ -351,12 +351,33 @@ def container_path(path):
     return f"{WORKSPACE}/{path.as_posix()}"
 
 
+def check_pin(pin):
+    """A CPU list as taskset takes it ("2-7", "2,4,6"); ValueError otherwise (it goes into a shell line)."""
+    if not isinstance(pin, str) or not re.fullmatch(r"[0-9]+([-,][0-9]+)*", pin):
+        raise ValueError(f"pin {pin!r}: a CPU list such as 2-7 or 2,4,6")
+    return pin
+
+
+# Exit codes of a run that was stopped from outside (Ctrl-C's SIGINT, a kill, the container's out-of-memory killer):
+# such a run is not a result and is run again; any other exit without a summary is a dead run (--keep-dead).
+INTERRUPTED = {0, 130, 137, 143, -2, -9, -15}
+
+
+def dead(run_dir):
+    """Whether a run directory holds a dead run: no summary, and an exit code on record that is no interrupt."""
+    run_dir = Path(run_dir)
+    if (run_dir / "summary.json").is_file():
+        return False
+    try:
+        return json.loads((run_dir / "exit.json").read_text())["code"] not in INTERRUPTED
+    except (OSError, ValueError, KeyError):
+        return False
+
+
 def command(run, out_dir, container=CONTAINER, pin=None):
     """The command for one run: through docker exec from the host, or the binary itself inside the container. Phase 6:
     `pin` (a CPU list as taskset takes it, "2-7" or "2,4,6") runs the binary under `taskset -c`, where it runs."""
-    if pin is not None and not re.fullmatch(r"[0-9]+([-,][0-9]+)*", pin):
-        raise ValueError(f"pin {pin!r}: a CPU list such as 2-7 or 2,4,6")
-    taskset = ["taskset", "-c", pin] if pin else []
+    taskset = ["taskset", "-c", check_pin(pin)] if pin else []
     if not container:
         return taskset + [str(ROOT / BINARY)] + run["args"] + ["--out", str(out_dir)]
     inner = shlex.join(taskset + [f"{WORKSPACE}/{BINARY}"] + run["args"] + ["--out", container_path(out_dir)])
@@ -420,7 +441,8 @@ def run_all(runs, out_dir, jobs, container=CONTAINER, pin=None):
     """Runs `runs` `jobs` at a time into out_dir/<name>/ (repository-relative or absolute), each run's output in
     out_dir/<name>.log; the number of failed runs. Ctrl-C stops this campaign's runs in the container too, then
     re-raises. Phase 6: `pin` as command() takes it; each run's directory gets load.json, the host's load average when
-    the run started, the runs side by side and the pinning (what a timing table checks)."""
+    the run started, the runs side by side and the pinning (what a timing table checks), and exit.json, the run's exit code (what
+    --keep-dead reads)."""
     out = Path(out_dir)
 
     def one(r):
@@ -431,6 +453,7 @@ def run_all(runs, out_dir, jobs, container=CONTAINER, pin=None):
             "time": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}) + "\n")
         with open(log, "w") as f:
             code = subprocess.run(command(r, out / r["name"], container, pin), stdout=f, stderr=subprocess.STDOUT).returncode
+        (ROOT / out / r["name"] / "exit.json").write_text(json.dumps({"code": code}) + "\n")
         shown = log.relative_to(ROOT) if log.is_relative_to(ROOT) else log
         print(f"{r['name']}: {'ok' if code == 0 else f'exit {code} (see {shown})'}", flush=True)
         return code
@@ -448,10 +471,9 @@ def run_all(runs, out_dir, jobs, container=CONTAINER, pin=None):
     return sum(1 for c in codes if c != 0)
 
 
-def run(args):
-    out = Path(args.out)
-    (ROOT / out).mkdir(parents=True, exist_ok=True)
-    runs = runs_of(load_corpus(args.corpus), args.seeds, args.mode, tuple(args.kinds.split(",")), args.lidar, args.timeout_s,
+def runs_for(args):
+    """The runs of a parsed `run` command line."""
+    return runs_of(load_corpus(args.corpus), args.seeds, args.mode, tuple(args.kinds.split(",")), args.lidar, args.timeout_s,
                    args.profile, args.tag, args.b5_config, args.start_nudge,
                    seed_list=[int(v) for v in args.seed_list.split(",")] if args.seed_list else None,
                    cells_only=args.cells.split(",") if args.cells else None, diagnostics=args.diagnostics,
@@ -461,8 +483,19 @@ def run(args):
                    seed_detail=args.seed_detail, iteration_budget=args.iteration_budget, perception=args.perception,
                    stop_check=args.stop_check, scan_decimation=args.scan_decimation, route_approach=args.route_approach,
                    row_trace_all=args.row_trace_all, movers_no_yield=args.movers_no_yield, worker_policy=args.worker_policy)
+
+
+def run(args):
+    out = Path(args.out)
+    (ROOT / out).mkdir(parents=True, exist_ok=True)
+    runs = runs_for(args)
     left = pending(runs, ROOT / out, args.container)
-    print(f"{len(runs)} runs, {len(runs) - len(left)} already done", flush=True)
+    kept = []
+    if args.keep_dead:  # Phase 6: a run that died is a result (not reached), not run again until it passes
+        kept = [r for r in left if dead(ROOT / out / r["name"])]
+        left = [r for r in left if r not in kept]
+    print(f"{len(runs)} runs, {len(runs) - len(left) - len(kept)} already done"
+          + (f", {len(kept)} dead and kept ({', '.join(r['name'] for r in kept)})" if kept else ""), flush=True)
     try:
         failed = run_all(left, out, args.jobs, args.container, args.pin)
     except KeyboardInterrupt:
@@ -475,7 +508,7 @@ def collect(out):
     return [json.loads(p.read_text()) for p in sorted((ROOT / out).glob("*/summary.json"))]
 
 
-def main():
+def build_parser():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="step", required=True)
     r = sub.add_parser("run")
@@ -518,11 +551,17 @@ def main():
                    help="the worker policy off, whatever the medium config says (baselines)")
     r.add_argument("--movers-no-yield", action="store_true",
                    help="movers walk on whatever the robot does (perception Task 9's stress case)")
-    r.add_argument("--pin", help="the CPUs every run's binary is pinned to (taskset -c), e.g. 2-7 (Phase 6 timing runs)")
+    r.add_argument("--pin", type=check_pin, help="the CPUs every run's binary is pinned to (taskset -c), e.g. 2-7 (Phase 6 timing runs)")
+    r.add_argument("--keep-dead", action="store_true",
+                   help="do not run again a run that ended without a summary and was not interrupted (Phase 6)")
     r.add_argument("--out", required=True)
     t = sub.add_parser("table")
     t.add_argument("--out", required=True)
-    args = ap.parse_args()
+    return ap
+
+
+def main():
+    args = build_parser().parse_args()
     if args.step == "run":
         return run(args)
     records = collect(args.out)

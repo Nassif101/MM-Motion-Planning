@@ -24,9 +24,13 @@ CORPUS = "docs/experiments/campaign-revision/corpus_final.json"
 SHIPPED = {"medium": "ros2_ws/src/mobile_manipulator_medium/config/medium.yaml",
            "b5": "ros2_ws/src/mobile_manipulator_mpc/config/wholebody_mpc.yaml"}
 # What must be equal for a run set to go on in a directory. The commit is recorded and not compared: the tools and the
-# records change during the phase, the pipeline is held by the binary's checksum.
-COMPARED_BUILD = ("binary_sha256", "build_type")
-COMPARED_HOST = ("cpu", "machine")
+# records change during the phase. The pipeline is held by the campaign binary's checksum and by the tree of
+# ros2_ws/src at the commit, with no uncommitted change in it (the binary and the ROS stack read scenarios, models,
+# profiles and maps from there at run time). The host: its CPU and its operating system (the reference host has two
+# boots); for a timing run set its governor too.
+COMPARED_BUILD = ("binary_sha256", "build_type", "source_tree", "source_dirty")
+COMPARED_HOST = ("cpu", "machine", "os", "wsl")
+SOURCES = "ros2_ws/src"
 
 
 def _out(command, **kwargs):
@@ -47,7 +51,8 @@ def _read(path):
 
 def host_facts():
     """The host as the tables name it: CPU model, physical cores, threads, memory, operating system, kernel, machine,
-    Docker's version, WSL's kernel release (null outside WSL), the governor or power plan (null where none is read)."""
+    Docker's version, WSL's kernel release (null outside WSL), the governor, the energy preference and the boost
+    switch (null where the host has none to read)."""
     system = platform.system()
     cpu = cores = memory = name = None
     if system == "Darwin":
@@ -78,12 +83,15 @@ def host_facts():
             "memory_gb": round(memory, 1) if memory else 0.0, "os": name, "kernel": kernel, "machine": platform.machine(),
             "docker": _out(["docker", "version", "--format", "{{.Server.Version}}"]),
             "wsl": kernel if "microsoft" in kernel.lower() else None,
-            "governor": _read("/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor")}
+            "governor": _read("/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor"),
+            "epp": _read("/sys/devices/system/cpu/cpu0/cpufreq/energy_performance_preference"),
+            "boost": _read("/sys/devices/system/cpu/cpufreq/boost")}
 
 
 def build_facts(container=None):
-    """The commit, whether the tree has changes, the container's image, the build type and the campaign binary's
-    checksum (null where Docker or the build is not reachable)."""
+    """The commit, whether the tree has changes, the container's image, the build type and compiler flags, the
+    campaign binary's checksum (null where Docker or the build is not reachable), the tree of ros2_ws/src at the
+    commit and whether it has uncommitted changes."""
     container = plant_campaign.CONTAINER if container is None else container
     inside = not container or ROOT.as_posix() == plant_campaign.WORKSPACE
 
@@ -92,11 +100,14 @@ def build_facts(container=None):
 
     cache = f"{plant_campaign.WORKSPACE}/ros2_ws/build/mobile_manipulator_campaign/CMakeCache.txt"
     build_type = in_container(f"grep -m1 '^CMAKE_BUILD_TYPE' {cache} | cut -d= -f2")
+    flags = in_container(f"grep -E '^CMAKE_CXX_FLAGS(_RELWITHDEBINFO|_RELEASE)?:' {cache} | tr '\\n' ';'")
     binary = in_container(f"sha256sum {plant_campaign.WORKSPACE}/{plant_campaign.BINARY} | cut -d' ' -f1")
     return {"commit": _out(["git", "-C", str(ROOT), "rev-parse", "HEAD"]),
             "dirty": bool(_out(["git", "-C", str(ROOT), "status", "--porcelain", "--untracked-files=no"])),
             "image": None if inside else _out(["docker", "inspect", "--format", "{{.Image}}", container]),
-            "build_type": build_type, "binary_sha256": binary}
+            "build_type": build_type, "cxx_flags": flags, "binary_sha256": binary,
+            "source_tree": _out(["git", "-C", str(ROOT), "rev-parse", f"HEAD:{SOURCES}"]),
+            "source_dirty": bool(_out(["git", "-C", str(ROOT), "status", "--porcelain", "--", SOURCES]))}
 
 
 def _sha256(path):
@@ -116,9 +127,11 @@ def _current(run_set, container=None):
     return {"run_set": run_set, "tag": TAG, "sha256": checksums(run_set), "build": build_facts(container), "host": host_facts()}
 
 
-def matches(run_dir, run_set, container=None):
+def matches(run_dir, run_set, container=None, jobs=None, pinning=None):
     """What differs between the directory's manifest and this run set here and now (dotted fields, in a fixed order);
-    empty: the same run set, and its runs may go on. ["manifest.json"] for a directory without one."""
+    empty: the same run set, and its runs may go on. ["manifest.json"] for a directory without one. A timing run set
+    must also keep its pinning, its one run at a time and the host's governor; a baseline run set its number of
+    stacks (`jobs`)."""
     path = Path(run_dir) / NAME
     if not path.is_file():
         return [NAME]
@@ -130,22 +143,33 @@ def matches(run_dir, run_set, container=None):
     out += [f"sha256.{key}" for key in sorted(set(kept["sha256"]) | set(now["sha256"]))
             if kept["sha256"].get(key) != now["sha256"].get(key)]
     out += [f"build.{key}" for key in COMPARED_BUILD if kept["build"].get(key) != now["build"].get(key)]
-    out += [f"host.{key}" for key in COMPARED_HOST if kept["host"].get(key) != now["host"].get(key)]
+    timing = bool(run_set.get("timing"))
+    out += [f"host.{key}" for key in COMPARED_HOST + (("governor",) if timing else ())
+            if kept["host"].get(key) != now["host"].get(key)]
+    if (timing or run_set.get("condition") == "ros") and kept.get("jobs") != jobs:
+        out.append("jobs")
+    if timing and kept.get("pinning") != pinning:
+        out.append("pinning")
     return out
 
 
 def write(run_dir, run_set, jobs, pinning, container=None):
     """Writes the directory's manifest. A directory that has one keeps it (the run set goes on); ValueError naming the
-    fields when it is another run set's."""
+    fields when it is another run set's, when the directory holds files and no manifest, or when the campaign binary
+    cannot be read (a manifest without it would refuse every later resume)."""
     run_dir = Path(run_dir)
     if (run_dir / NAME).is_file():
-        differing = matches(run_dir, run_set, container)
+        differing = matches(run_dir, run_set, container, jobs, pinning)
         if differing:
             raise ValueError(f"{run_dir}: holds another run set ({', '.join(differing)}): one condition per directory")
         return
-    run_dir.mkdir(parents=True, exist_ok=True)
+    if run_dir.is_dir() and any(run_dir.iterdir()):
+        raise ValueError(f"{run_dir}: holds files and no {NAME}: not a run set's directory (one condition per directory)")
     record = dict(_current(run_set, container), jobs=jobs, pinning=pinning,
                   date=datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
+    if not record["build"].get("binary_sha256"):
+        raise ValueError("the campaign binary cannot be read (is the container up and the workspace built?): no manifest")
+    run_dir.mkdir(parents=True, exist_ok=True)
     (run_dir / NAME).write_text(json.dumps(record, indent=1) + "\n")
 
 

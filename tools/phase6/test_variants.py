@@ -1,4 +1,5 @@
 """Phase 6 Task 1: a variant configuration differs from its base in the ablated keys only (design 3, 5.6)."""
+import json
 from pathlib import Path
 
 import pytest
@@ -8,6 +9,7 @@ import variants
 
 ROOT = Path(__file__).resolve().parents[2]
 SPECS = variants.specs()
+PROFILE = json.loads((ROOT / "docs/experiments/phase6/run_matrix.json").read_text())["profile"]
 
 
 def test_the_variant_files_of_the_default_profile():
@@ -76,3 +78,24 @@ def test_derive_refuses_a_block_value(tmp_path):
     base.write_text("a:\n  b: 1\n")
     with pytest.raises(ValueError):
         variants.derive(base, {"a": 2}, tmp_path / "out.yaml")
+
+
+def test_the_committed_configurations_are_the_committed_matrixs_profiles(tmp_path):
+    # Task 1 review I2: the matrix and the configurations are written together; a matrix rebuilt for another profile
+    # with the old files beside it fails here
+    specs = variants.specs(PROFILE)
+    committed = sorted(p.name for p in (ROOT / variants.CONFIGS).glob("*.yaml"))
+    assert committed == sorted(specs)
+    for name, (base, changes) in specs.items():
+        variants.derive(ROOT / base, changes, tmp_path / name)
+        assert (tmp_path / name).read_text() == (ROOT / variants.CONFIGS / name).read_text(), name
+
+
+@pytest.mark.parametrize("profile, extra", [("25_4", "medium_4joint_ps4.yaml"), ("50_1", "medium_4joint_hz5.yaml"),
+                                            ("50_4", "medium_4joint_hz5ps4.yaml")])
+def test_another_profile_derives_the_medium_ablations_from_its_configuration(profile, extra):
+    specs = variants.specs(profile)
+    assert specs["medium_notilt.yaml"][0] == variants.PROFILE_BASE[profile]
+    assert specs["b5_h10.yaml"][0] == variants.B5 and extra in specs
+    assert specs[extra] == (variants.MEDIUM_4JOINT, variants.PROFILE_KEYS[profile])
+

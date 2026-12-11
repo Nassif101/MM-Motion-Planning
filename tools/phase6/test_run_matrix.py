@@ -187,7 +187,7 @@ def test_timing_run_sets_profile_and_the_others_do_not():
 def test_the_timing_ablations_take_three_seeds_and_the_open_yard():
     for name in ("t_a04_4joint", "t_a06_midstage", "t_a07_contact", "t_a08_osqp", "t_a09_h10", "t_a09_h30",
                  "t_a10_nostop", "t_a14_notilt", "t_a03_serial120", "t_a05_f1", "t_a05_f3"):
-        assert SETS[name]["seeds"] == 3 and "v2_open_yard_nav" in SETS[name]["cells"], name
+        assert SETS[name]["seeds"] == 3 and {"v2_open_yard_nav", "v2_door_105_nav"} <= set(SETS[name]["cells"]), name
         assert set(SETS[name]["cells"]) <= set(run_matrix.TIMING_CELLS)
 
 
@@ -225,3 +225,38 @@ def test_the_committed_matrix_equals_build_of_the_committed_corpus():
     committed = json.loads((ROOT / "docs/experiments/phase6/run_matrix.json").read_text())
     assert committed == json.loads(json.dumps(MATRIX))
     assert committed["tag"] == "pipeline-frozen-2026-12-11" and committed["profile"] == "25_1"
+
+
+@pytest.mark.parametrize("profile", sorted(run_matrix.PROFILES))
+def test_every_profile_builds_and_a3_runs_one_worker_at_the_profiles_rate(profile):
+    # Task 1 review I1: A3 times the plans of the profile's rate (its fingerprints are checked against that rate's
+    # four-worker candidate)
+    matrix = run_matrix.build(CORPUS, profile)
+    sets = {s["name"]: s for s in matrix["run_sets"]}
+    serial = sets["t_a03_serial120"]
+    hz5 = profile.startswith("50")
+    assert serial["medium_config"] == ("ros2_ws/src/mobile_manipulator_medium/config/medium_5hz.yaml" if hz5 else None)
+    assert serial["variant"] == ("hz5_ser120" if hz5 else "ser120")
+    four = sets["a04_4joint"]["medium_config"]
+    assert four.endswith("medium_4joint.yaml") if profile == "25_1" else four.startswith("docs/experiments/phase6/configs/medium_4joint_")
+    for run_set in matrix["run_sets"]:
+        if run_set["method"] in run_matrix.KINDS and run_set["stage"] == "abl":
+            assert (run_set["medium_config"] is None) == (profile == "25_1" and run_set["name"] in
+                                                         ("a06_midstage", "a08_osqp", "a09_h10", "a09_h30", "a10_nostop",
+                                                          "a11_nomodel", "a12_nopolicy")), run_set["name"]
+
+
+def test_the_campaign_tool_accepts_every_invocation(monkeypatch):
+    # Task 1 review M6: each invocation through plant_campaign.py's own parser and runs_of: cells x seeds runs, no bag
+    import sys
+    sys.path.insert(0, str(ROOT / "tools/plant"))
+    import plant_campaign as pc
+    monkeypatch.chdir(ROOT)
+    for run_set in IN_PROCESS:
+        names = []
+        for invocation in run_matrix.invocations(run_set, CORPUS, jobs=1):
+            runs = pc.runs_for(pc.build_parser().parse_args(invocation + ["--out", "x"]))
+            assert not [r for r in runs if "--bag" in r["args"]]
+            names += [r["name"] for r in runs]
+        assert len(names) == len(set(names)) == len(run_set["cells"]) * run_set["seeds"], run_set["name"]
+

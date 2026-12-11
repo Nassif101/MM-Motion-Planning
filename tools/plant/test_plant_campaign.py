@@ -780,3 +780,43 @@ def test_run_all_records_the_load_at_each_runs_start_and_passes_the_pin(tmp_path
         load = json.loads((out / r["name"] / "load.json").read_text())
         assert load["loadavg"] == [1.5, 1.0, 0.5] and load["jobs"] == 1 and load["pin"] == "3" and load["time"].endswith("Z")
 
+
+def test_runs_for_gives_the_runs_of_a_command_line(tmp_path):
+    # Phase 6 (Task 1 review M6): the parser and the runs of a command line, without running it
+    path = corpus(tmp_path)
+    args = pc.build_parser().parse_args(["run", "--corpus", str(path), "--mode", "realistic", "--kinds", "b5", "--seeds", "2",
+                                         "--stop-check", "--out", "x"])
+    assert pc.runs_for(args) == pc.runs_of(pc.load_corpus(path), seeds=2, mode="realistic", kinds=("b5",), stop_check=True)
+    assert args.pin is None and args.keep_dead is False
+    with pytest.raises(SystemExit):
+        pc.build_parser().parse_args(["run", "--corpus", str(path), "--mode", "ideal", "--out", "x", "--pin", "2-7;x"])
+
+
+def test_run_all_records_each_runs_exit_code(tmp_path, monkeypatch):
+    runs = pc.runs_of(pc.load_corpus(corpus(tmp_path)), seeds=1, mode="ideal", kinds=("f2",))
+
+    def fake(cmd, stdout, stderr):
+        class Done:
+            returncode = 139
+        return Done()
+    monkeypatch.setattr(pc.subprocess, "run", fake)
+    out = tmp_path / "out"
+    assert pc.run_all(runs, out, jobs=1, container="") == len(runs)
+    assert all(json.loads((out / r["name"] / "exit.json").read_text()) == {"code": 139} for r in runs)
+
+
+def test_a_dead_run_is_one_without_summary_that_was_not_interrupted(tmp_path):
+    # Phase 6 (Task 2 review I3): a crash is a result and is not run again; an interrupted run is
+    def run_dir(name, code=None, summary=False):
+        d = tmp_path / name
+        d.mkdir()
+        if code is not None:
+            (d / "exit.json").write_text(json.dumps({"code": code}))
+        if summary:
+            (d / "summary.json").write_text("{}")
+        return d
+    assert pc.dead(run_dir("crashed", 139)) and pc.dead(run_dir("threw", 1)) and pc.dead(run_dir("aborted", 134))
+    assert not pc.dead(run_dir("interrupted", 130)) and not pc.dead(run_dir("killed", 137))
+    assert not pc.dead(run_dir("never_ended")) and not pc.dead(run_dir("done", 1, summary=True))
+    assert not pc.dead(tmp_path / "not_there")
+

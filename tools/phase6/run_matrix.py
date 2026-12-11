@@ -20,6 +20,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 TAG = "pipeline-frozen-2026-12-11"
 CORPUS = "docs/experiments/campaign-revision/corpus_final.json"
 MATRIX = "docs/experiments/phase6/run_matrix.json"
@@ -74,8 +75,9 @@ def build(corpus, profile="25_1"):
     def tagged(tag):  # a variant on a profile that has its own configuration carries both in its tag
         return tag if base_tag is None else f"{base_tag}_{tag}"
 
-    def timed(names):  # an ablation's timing cells: the open yard and the timing set's cells in its sets
-        return [c for c in TIMING_CELLS if c == "v2_open_yard_nav" or c in of_set(*names)]
+    def timed(names):  # an ablation's timing cells: the core's two (the open yard, the 1.05 m door: every ablation
+        # runs them) and the timing set's cells in its sets; compared with the default's rows of the same cells
+        return [c for c in TIMING_CELLS if c in ("v2_open_yard_nav", "v2_door_105_nav") or c in of_set(*names)]
 
     run_sets = []
     # Stage 1 (5.3): the four candidates on F2's cells, both conditions; their timing on the timing set, seeds 1-5.
@@ -123,10 +125,13 @@ def build(corpus, profile="25_1"):
     # A5: F1's and F3's solve time against the cap (three cells' regimes are enough for that row).
     for name in ("a05_f1", "a05_f3"):
         short = name[-2:]
-        run_sets.append(_run_set(f"t_{name}", "timing", "f2", "perceived", timed(["tightness"]) + ["v2_door_105_nav"], seeds=3,
+        run_sets.append(_run_set(f"t_{name}", "timing", "f2", "perceived", timed(["tightness"]), seeds=3,
                                  variant=tagged(short), medium_config=f"{CONFIGS}/medium_{short}.yaml", timing=True))
-    # A3: the plans of four workers at the budget of 30, made by one worker at a budget of 120.
-    run_sets.append(_run_set("t_a03_serial120", "timing", "f2", "perceived", TIMING_CELLS, seeds=3, variant="ser120",
+    # A3: the plans of four workers at the budget of 30, made by one worker at a budget of 120, at the profile's rate
+    # (its fingerprints are checked against the four-worker candidate's of that rate).
+    serial_config, serial_tag = PROFILES[f"{profile[:2]}_1"]
+    run_sets.append(_run_set("t_a03_serial120", "timing", "f2", "perceived", TIMING_CELLS, seeds=3,
+                             variant="ser120" if serial_tag is None else f"{serial_tag}_ser120", medium_config=serial_config,
                              extra=["--iteration-budget", "120"], timing=True))
     # The host transfer check (5.2 item 3): F2 at the tag's defaults.
     run_sets.append(_run_set("probe_f2_perc", "probe", "f2", "perceived", PROBE_CELLS))
@@ -189,6 +194,8 @@ def main():
     sub.add_parser("list")
     args = ap.parse_args()
     if args.step == "write":
+        import variants  # the configurations belong to the profile: written with the matrix, never apart from it
+        variants.write_all(args.profile)
         matrix = build(json.loads((ROOT / CORPUS).read_text()), args.profile)
         (ROOT / MATRIX).write_text(json.dumps(matrix, indent=1) + "\n")
         print(f"{MATRIX}: {len(matrix['run_sets'])} run sets, profile {args.profile}")

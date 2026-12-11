@@ -307,7 +307,9 @@ The default's runs are the final run's. "Timing" means the variant also runs 5.7
 | A14 | the tilt seeds | on against off (`passage.tilt_seeds: []`) | tilted, tightness, low passes | yes |
 
 - A4: the four-joint profile (`medium_4joint.yaml`) is the comparison option qualified in Phase 5A. It also has 8
-  segments in place of 6; the table says so. It is used as it is, the one exception to "the ablated keys only".
+  segments in place of 6 and no tilt seeds (`passage.tilt_seeds: []`: its mask does not plan wrist_1); the table says
+  both, and names A14's run set as the six-joint reference without tilt seeds. It is used as it is, the one exception
+  to "the ablated keys only".
 - A5: F1 (dense) and F3 (MINCO) are configurations of the medium layer (`docs/experiments/f1-f3/` on branch
   `f1-f3`: cubic with 50 segments; quintic C4 with 6). They are derived again from the default and rerun on that
   record's cells. F1's solve was 25 to 50 times over the cap on 2026-12-01: its outcome rows hold under the fixed
@@ -319,7 +321,8 @@ The default's runs are the final run's. "Timing" means the variant also runs 5.7
   (2026-10-23, the second iteration dropped) is cited.
 - A9: B5's grid is uniform; `horizon` and `dt_s` are its only keys. `dt_s` stays (it sets the collision stages). The
   stop check derives its sweep from the same keys and follows. F2's horizon is not varied: its segment count and
-  collision samples are tuned to it.
+  collision samples are tuned to it. At 10 stages the plan is 1.0 s long, so the slack gate's resume check (2.0 s) is
+  clamped to 1.0 s; the table says so.
 - A2 and A3: four seed workers at the budget of 30 make the plans of one worker at a budget of 120, bit for bit. A2
   shows the gain in outcomes and the solve time with threads; A3 times the same plans made on one thread and checks
   one cell's fingerprints against A2's. A3 adds no outcome runs.
