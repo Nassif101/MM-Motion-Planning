@@ -18,6 +18,7 @@ Subcommands:
     .venv-plant/bin/python tools/plant/compare_lidar.py plant --out DIR   (host -> container: plant_lidar_fixture per fixture -> plant.mmlog)
     python3 tools/plant/compare_lidar.py compare DIR [--report docs/experiments/mujoco-plant/lidar.md]   (container: numpy)
 """
+import os
 import argparse
 import json
 import math
@@ -30,7 +31,7 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURES = Path(__file__).with_name("lidar_fixture_poses.json")
-CONTAINER = "mm-motion-planning-ma-robot-sim-1"
+CONTAINER = os.environ.get("MM_CONTAINER", "mm-motion-planning-ma-robot-sim-1")  # Phase 6: one container per stack, another host
 WORKSPACE = "/workspaces/mm-motion-planning"
 CLASSES = ["site", "scenario", "ground", "robot", "panel", "mover", "other"]
 GATED = ["site", "scenario", "ground", "robot", "panel"]

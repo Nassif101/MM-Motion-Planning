@@ -13,6 +13,7 @@ cmd[i0+1 .. i1]. The measured twist and the arm reference velocity are samples a
 
 Standard library only (the host's Python 3.9).
 """
+import os
 import argparse
 import math
 import shlex
@@ -24,7 +25,7 @@ from pathlib import Path
 import plant_stream as ps
 
 ROOT = Path(__file__).resolve().parents[2]
-CONTAINER = "mm-motion-planning-ma-robot-sim-1"
+CONTAINER = os.environ.get("MM_CONTAINER", "mm-motion-planning-ma-robot-sim-1")  # Phase 6: one container per stack, another host
 WORKSPACE = "/workspaces/mm-motion-planning"
 BINARY = "ros2_ws/install/mobile_manipulator_mpc/lib/mobile_manipulator_mpc/model_step"
 BINARY_PATH = ROOT / BINARY

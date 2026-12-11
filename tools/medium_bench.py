@@ -23,6 +23,7 @@ The corpus (JSON) lists cells: {"cell", "scenario", "bag" (a run's bag directory
 <variant>/<cell>.json. summarize prints one row per variant and kind (cold: a full multi-start from scratch; warm: the
 planner carried along the snapshots) and the backend choice by the rule of choose_backend.
 """
+import os
 import argparse
 import json
 import math
@@ -32,7 +33,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKSPACE = "/workspaces/mm-motion-planning"
-CONTAINER = "mm-motion-planning-ma-robot-sim-1"
+CONTAINER = os.environ.get("MM_CONTAINER", "mm-motion-planning-ma-robot-sim-1")  # Phase 6: one container per stack, another host
 BENCH = "install/mobile_manipulator_medium/lib/mobile_manipulator_medium/medium_bench"
 
 # Stage A: backend x tolerance at the default representation; stage B: one factor at a time around the default

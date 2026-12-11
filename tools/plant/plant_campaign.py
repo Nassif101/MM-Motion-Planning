@@ -10,6 +10,7 @@
 (summary.json, run.mmlog). Seeds perturb the start pose (+-1 mm, +-1 mrad) and drive the plant's noise: judge results
 on the distributions over seeds (tune-with-ensembles). `table` prints the runs and the per-cell ensemble.
 """
+import os
 import argparse
 import hashlib
 import json
@@ -22,7 +23,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-CONTAINER = "mm-motion-planning-ma-robot-sim-1"
+CONTAINER = os.environ.get("MM_CONTAINER", "mm-motion-planning-ma-robot-sim-1")  # Phase 6: one container per stack, another host
 WORKSPACE = "/workspaces/mm-motion-planning"
 BINARY = "ros2_ws/install/mobile_manipulator_campaign/lib/mobile_manipulator_campaign/plant_campaign"
 

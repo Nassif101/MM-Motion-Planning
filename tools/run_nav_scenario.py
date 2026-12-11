@@ -1357,7 +1357,8 @@ def build_parser():
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("scenarios", nargs="*", help="scenario names (default: all)")
-    parser.add_argument("--container", default="mm-motion-planning-ma-robot-sim-1")
+    parser.add_argument("--container", default=os.environ.get("MM_CONTAINER", "mm-motion-planning-ma-robot-sim-1"),
+                        help="the container of the stack (default: MM_CONTAINER, else %(default)s)")
     parser.add_argument("--new-epoch", action="store_true",
                         help="restart Play and arm control before the first scenario")
     parser.add_argument("--repeats", type=int, default=3,
