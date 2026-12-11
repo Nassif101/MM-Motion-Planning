@@ -67,7 +67,7 @@ class Stack:
 
 def note(**changes):
     return {"valid": 0, "invalid": {}, "reruns": 0, "pending": 0, "unresolved": 0, "invalid_not_reached": 0,
-            "invalid_with_contact": 0, **changes}
+            "invalid_with_contact": 0, "loop_rate_misses": 0, "runs_with_loop_rate_misses": 0, **changes}
 
 
 def attempt_dirs(run_set_dir):
@@ -78,6 +78,7 @@ def attempt_dirs(run_set_dir):
 def root(tmp_path, monkeypatch):
     monkeypatch.setattr(br, "ROOT", tmp_path)
     monkeypatch.setattr(br, "STOP", threading.Event())  # a runner's own: a stop of one test is not the next one's
+    monkeypatch.setattr(manifest, "HOST_LOCK", tmp_path / ".host.lock")  # not this computer's
     return tmp_path
 
 
@@ -95,6 +96,8 @@ def test_validity_names_what_the_stack_spoiled():
     assert br.validity(summary(stack_process_deaths=1)) == "crashed"  # review I1: Nav2 or MoveIt died under the run
     assert br.validity(summary(stack_process_deaths=0)) is None
     assert br.validity(summary(goal_rejected=True)) == "goal_rejected"  # review M8: Nav2 without a robot pose
+    # the whole-branch review's M6: a count the runner could not read (the logs were not readable) is no zero
+    assert br.validity(summary(stack_process_deaths=None)) == "deaths_unknown"
 
 
 def test_validity_never_reads_the_outcome():
@@ -407,3 +410,28 @@ def test_a_killed_runner_stops_its_runs_and_keeps_no_attempt(root, monkeypatch, 
     assert time.monotonic() - started < 20 and not br.CHILDREN
     assert attempt_dirs(root / "runs/final/b3") == [] and not list((root / "runs/final/b3").glob("*.log"))
     assert "interrupted" in capsys.readouterr().out
+
+
+def test_the_record_counts_the_controllers_loop_rate_misses_of_the_runs_that_stand(root):
+    # the whole-branch review's I4: a note for the caption (the load's trace), never the rule
+    run_set_dir = root / "runs/b1"
+    for index, (misses, late) in enumerate(((0, 0), (7, 0), (3, 0), (40, 900))):
+        d = run_set_dir / f"v2_open_yard_nav-b1-s{index + 1}"
+        d.mkdir(parents=True)
+        (d / "summary.json").write_text(json.dumps(summary(late_steps=late, controller_log={"loop_rate_misses": misses})))
+    note_ = br.record(run_set_dir)
+    assert (note_["valid"], note_["loop_rate_misses"], note_["runs_with_loop_rate_misses"]) == (3, 10, 2)
+    assert br.validity(summary(controller_log={"loop_rate_misses": 500})) is None
+
+
+def test_the_baselines_take_the_host_alone(root, monkeypatch, capsys):
+    # the whole-branch review's I4: the stacks' number is qualified without in-process runs beside them
+    stack = _stubbed(monkeypatch)
+    with manifest.host_lock(exclusive=False):  # an in-process run set runs
+        assert br.main(["run", "b3", "--seeds", "1", "--out-root", "runs"]) == 2
+    assert stack.calls == [] and "host" in capsys.readouterr().err
+    assert br.main(["run", "b3", "--seeds", "1", "--out-root", "runs"]) == 0
+    with pytest.raises(OSError):  # and while the baselines ran nobody else had it
+        seen = []
+        monkeypatch.setattr(br, "run_sets_on", lambda args, stacks: seen.append(manifest.host_lock(exclusive=False)))
+        br.main(["run", "b3", "--seeds", "1", "--out-root", "runs"])

@@ -9,7 +9,8 @@ import run_matrix
 
 ROOT = Path(__file__).resolve().parents[2]
 CORPUS = json.loads((ROOT / run_matrix.CORPUS).read_text())
-MATRIX = run_matrix.build(CORPUS)
+COMMITTED = json.loads((ROOT / "docs/experiments/phase6/run_matrix.json").read_text())
+MATRIX = run_matrix.build(CORPUS, COMMITTED["profile"])  # the main-table profile is named at checkpoint 1
 SETS = {s["name"]: s for s in MATRIX["run_sets"]}
 CELLS = {c["cell"]: c for c in CORPUS["cells"]}
 CORE_NAV = [c["cell"] for c in CORPUS["cells"] if c["set"] == "core" and "f2" in c["methods"]]
@@ -222,9 +223,8 @@ def test_baseline_runs():
 
 
 def test_the_committed_matrix_equals_build_of_the_committed_corpus():
-    committed = json.loads((ROOT / "docs/experiments/phase6/run_matrix.json").read_text())
-    assert committed == json.loads(json.dumps(MATRIX))
-    assert committed["tag"] == "pipeline-frozen-2026-12-11" and committed["profile"] == "25_1"
+    assert COMMITTED == json.loads(json.dumps(MATRIX))
+    assert COMMITTED["tag"] == "pipeline-frozen-2026-12-11" and COMMITTED["profile"] in run_matrix.PROFILES
 
 
 @pytest.mark.parametrize("profile", sorted(run_matrix.PROFILES))

@@ -807,16 +807,62 @@ def test_run_all_records_each_runs_exit_code(tmp_path, monkeypatch):
 
 def test_a_dead_run_is_one_without_summary_that_was_not_interrupted(tmp_path):
     # Phase 6 (Task 2 review I3): a crash is a result and is not run again; an interrupted run is
-    def run_dir(name, code=None, summary=False):
+    def run_dir(name, code=None, summary=False, log=True):
         d = tmp_path / name
         d.mkdir()
         if code is not None:
             (d / "exit.json").write_text(json.dumps({"code": code}))
         if summary:
             (d / "summary.json").write_text("{}")
+        if log:
+            (d / "run.mmlog").write_bytes(b"")
         return d
     assert pc.dead(run_dir("crashed", 139)) and pc.dead(run_dir("threw", 1)) and pc.dead(run_dir("aborted", 134))
     assert not pc.dead(run_dir("interrupted", 130)) and not pc.dead(run_dir("killed", 137))
     assert not pc.dead(run_dir("never_ended")) and not pc.dead(run_dir("done", 1, summary=True))
     assert not pc.dead(tmp_path / "not_there")
+    # the whole-branch review's C1: a run that never started (docker exec on a stopped container exits 1, the binary
+    # opened no log) is no run: it is run again
+    assert not pc.dead(run_dir("never_started", 1, log=False)) and not pc.dead(run_dir("no_binary", 127, log=False))
+
+
+@pytest.mark.parametrize("log", [False, True])
+def test_run_all_stops_when_the_container_is_gone(tmp_path, monkeypatch, log):
+    # the whole-branch review's C1: with the container stopped every queued run would fail in milliseconds; the queue
+    # stops at the first run that ended while the container does not run, and makes no further run directory. That
+    # run is no result, whether the binary had opened its log (the container went under it) or not: no exit code is
+    # kept, and it is run again
+    runs = pc.runs_of(pc.load_corpus(corpus(tmp_path)), seeds=3, mode="ideal", kinds=("f2",))
+    calls = []
+    out = tmp_path / "out"
+
+    def fake(cmd, **kwargs):
+        if cmd[:2] == ["docker", "inspect"]:
+            class Gone:
+                returncode, stdout = 1, ""
+            return Gone()
+        calls.append(cmd)
+        if log:
+            (out / runs[0]["name"] / "run.mmlog").write_bytes(b"")
+        class Failed:
+            returncode = 1
+        return Failed()
+    monkeypatch.setattr(pc.subprocess, "run", fake)
+    monkeypatch.setattr(pc, "command", lambda *a, **k: ["run"])
+    with pytest.raises(pc.ContainerGone):
+        pc.run_all(runs, out, jobs=1, container="mm-test")
+    assert len(calls) == 1 and len([p for p in out.iterdir() if p.is_dir()]) == 1
+    assert not pc.dead(out / runs[0]["name"]) and not (out / runs[0]["name"] / "exit.json").exists()
+
+
+def test_run_all_goes_on_after_a_run_that_failed_in_a_running_container(tmp_path, monkeypatch):
+    runs = pc.runs_of(pc.load_corpus(corpus(tmp_path)), seeds=2, mode="ideal", kinds=("f2",))
+
+    def fake(cmd, **kwargs):
+        class Result:
+            returncode, stdout = (0, "true\n") if cmd[:2] == ["docker", "inspect"] else (1, "")
+        return Result()
+    monkeypatch.setattr(pc.subprocess, "run", fake)
+    monkeypatch.setattr(pc, "command", lambda *a, **k: ["run"])
+    assert pc.run_all(runs, tmp_path / "out", jobs=2, container="mm-test") == len(runs)
 

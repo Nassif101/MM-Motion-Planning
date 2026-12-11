@@ -121,6 +121,8 @@ def validity(summary):
     """Why a run is invalid (the stack spoiled it), or None for a valid run. Reads the stack's records only."""
     if summary is None or (summary.get("stack_process_deaths") or 0) > 0:  # Nav2, MoveIt or the plant died under it
         return "crashed"
+    if "stack_process_deaths" in summary and summary["stack_process_deaths"] is None:
+        return "deaths_unknown"  # the runner could not read the processes' logs: not a count of zero
     if summary.get("plant_truth_finished") is not True:
         return "no_truth"
     if (summary.get("stalls") or 0) > 0:
@@ -269,13 +271,18 @@ def record(run_set_dir):
     """The table's note: runs whose last attempt is valid, the invalid attempts by reason, the reruns made, the runs
     with a rerun owed (pending: the run set is not finished), and the runs still invalid after their last attempt
     (unresolved: not reached in the tables). And, for the note alone and never for the rule, how many invalid
-    attempts did not reach the goal or had a contact (late steps can rise with the load of a contact)."""
-    valid = reruns = pending = unresolved = not_reached = contact = 0
+    attempts did not reach the goal or had a contact (late steps can rise with the load of a contact), and the
+    controller's loop-rate misses in the runs that stand valid (the trace of a loaded host that the plant's late steps
+    do not show: the controllers run on wall time)."""
+    valid = reruns = pending = unresolved = not_reached = contact = misses = with_misses = 0
     invalid = {}
     for summaries in attempts(run_set_dir).values():
         reasons = [validity(s) for s in summaries]
         reruns += len(summaries) - 1
         valid += reasons[-1] is None
+        if reasons[-1] is None:
+            missed = (summaries[-1].get("controller_log") or {}).get("loop_rate_misses") or 0
+            misses, with_misses = misses + missed, with_misses + (missed > 0)
         pending += not stands(summaries)
         unresolved += reasons[-1] is not None and stands(summaries)
         for summary, reason in zip(summaries, reasons):
@@ -286,7 +293,8 @@ def record(run_set_dir):
                     not_reached += (summary.get("task") or {}).get("status") != "succeeded"
                     contact += (contacts.get("plant_contacts") or 0) + (contacts.get("plant_substep_contacts") or 0) > 0
     return {"valid": valid, "invalid": invalid, "reruns": reruns, "pending": pending, "unresolved": unresolved,
-            "invalid_not_reached": not_reached, "invalid_with_contact": contact}
+            "invalid_not_reached": not_reached, "invalid_with_contact": contact, "loop_rate_misses": misses,
+            "runs_with_loop_rate_misses": with_misses}
 
 
 def inside_repository(out_root):
@@ -315,6 +323,12 @@ def run(args):
     if threading.current_thread() is threading.main_thread():
         signal.signal(signal.SIGTERM, terminate)
     with contextlib.ExitStack() as held:
+        try:  # the stacks' number is qualified with no in-process run beside them (plan Task 10): the host alone
+            held.enter_context(manifest.host_lock(exclusive=True))
+        except OSError:
+            print(f"another runner holds the host ({manifest.HOST_LOCK}): the baselines run with no in-process run "
+                  "set beside them", file=sys.stderr)
+            return 2
         stacks = take_stacks(up, held)
         if not stacks:
             print("no free stack: every stack that is up is another runner's", file=sys.stderr)

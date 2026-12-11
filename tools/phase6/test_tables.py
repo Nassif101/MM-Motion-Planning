@@ -15,11 +15,14 @@ MAC = {"cpu": "Apple M4", "machine": "arm64", "os": "macOS 26.6.2", "wsl": None,
 YARD, GAP, DOOR, STAYS = "v2_open_yard_nav", "e3_gap_straight_1", "v2_door_105_nav", "v2_worker_hallway_stays_nav"
 
 
-def write_manifest(run_dir, run_set, host=HOST):
+BUILD = {"commit": "c0ffee1234", "binary_sha256": "b", "source_tree": "t", "source_dirty": False}
+
+
+def write_manifest(run_dir, run_set, host=HOST, build=None, sha256=None):
     run_dir.mkdir(parents=True, exist_ok=True)
     (run_dir / manifest.NAME).write_text(json.dumps({
-        "run_set": run_set, "tag": manifest.TAG, "sha256": {}, "build": {"binary_sha256": "b"}, "host": host,
-        "jobs": 4, "pinning": None, "date": "2026-12-11T00:00:00Z"}))
+        "run_set": run_set, "tag": manifest.TAG, "sha256": dict(manifest.checksums(run_set), **(sha256 or {})),
+        "build": dict(BUILD, **(build or {})), "host": host, "jobs": 4, "pinning": None, "date": "2026-12-11T00:00:00Z"}))
 
 
 def in_process(seed, cell, reached=True, time_s=30.0, clearance=0.10, contacts=0, blocked=0, **more):
@@ -40,23 +43,27 @@ def matrix(monkeypatch):
 
 
 def make_set(root, name, cells, seeds=20, host=HOST, fill=in_process, skip=(), dead=(), interrupted=(), started=(),
-             of_record=True):
+             of_record=True, never_started=(), build=None, sha256=None, options=None):
     """A run set of the matrix under root, restricted to `cells`, with a summary per run from fill(seed, cell).
     (cell, seed) in `skip`: no directory; in `dead`: no summary and an exit code that is no interrupt; in
-    `interrupted`: no summary, exit code 130; in `started`: a directory alone. `of_record`: the tests' matrix holds
+    `interrupted`: no summary, exit code 130; in `started`: a directory alone; in `never_started`: exit code 1 and no
+    log (docker exec on a stopped container). `of_record`: the tests' matrix holds
     the run set with these cells (and 20 seeds); without it the real matrix's run set stands."""
     run_set = dict(run_sets.run_set_of(name), cells=list(cells), seeds=seeds)
     if of_record:
         MATRIX[name] = dict(run_set, seeds=20)
     run_dir = root / run_set["stage"] / name
-    write_manifest(run_dir, run_set, host)
+    write_manifest(run_dir, dict(run_set, **(options or {})), host, build, sha256)
     for run_name, run in run_sets.expected_runs(run_set, run_sets.corpus()).items():
         key = (run["cell"], run["seed"])
         if key in skip:
             continue
         (run_dir / run_name).mkdir()
-        if key in dead or key in interrupted:
+        if key in never_started:
+            (run_dir / run_name / "exit.json").write_text(json.dumps({"code": 1}))
+        elif key in dead or key in interrupted:
             (run_dir / run_name / "exit.json").write_text(json.dumps({"code": 139 if key in dead else 130}))
+            (run_dir / run_name / "run.mmlog").write_bytes(b"")
         elif key not in started:
             summary = fill(run["seed"], run["cell"])
             if "kind" in summary:
@@ -147,6 +154,16 @@ def test_an_interrupted_or_running_run_is_no_run(tmp_path, capsys):
     # Task 5 review I1: only a dead run (exit.json, no interrupt) is a result; the others leave the cell short
     base = make_set(tmp_path, "f2_25_1_perc", [YARD])
     variant = make_set(tmp_path, "b5_perc", [YARD], interrupted={(YARD, 3)}, started={(YARD, 4)})
+    assert len(tables.load(variant)[YARD]) == 18
+    out = tmp_path / "pair.md"
+    assert tables.main(["pair", "--base", str(base), "--variant", str(variant), "--out", str(out)]) == 2
+    assert "v2_open_yard_nav (18" in capsys.readouterr().err
+
+
+def test_a_run_that_never_started_is_no_run(tmp_path, capsys):
+    # the whole-branch review's C1: the container was down (exit 1, no log): no result, and the table is refused
+    base = make_set(tmp_path, "f2_25_1_perc", [YARD])
+    variant = make_set(tmp_path, "b5_perc", [YARD], never_started={(YARD, 3), (YARD, 4)})
     assert len(tables.load(variant)[YARD]) == 18
     out = tmp_path / "pair.md"
     assert tables.main(["pair", "--base", str(base), "--variant", str(variant), "--out", str(out)]) == 2
@@ -248,6 +265,47 @@ def test_the_caption_names_host_tag_and_seeds(tmp_path):
     for needle in ("AMD Ryzen 7 7800X3D", "Ubuntu 24.04", manifest.TAG, "seeds 1-20", "f2_25_1_perc", "b5_perc"):
         assert needle in text, needle
     assert "not a table of record" not in text
+
+
+def test_two_builds_in_one_table_are_refused(tmp_path, capsys):
+    # the whole-branch review's I1: the tag is a constant; the binary and the source tree say what ran
+    base = make_set(tmp_path, "f2_25_1_perc", [YARD])
+    out = tmp_path / "pair.md"
+    for build in ({"binary_sha256": "b2"}, {"source_tree": "t2"}):
+        variant = make_set(tmp_path / next(iter(build.values())), "b5_perc", [YARD], build=build)
+        assert tables.main(["pair", "--base", str(base), "--variant", str(variant), "--out", str(out)]) == 2
+        assert "two builds" in capsys.readouterr().err and not out.exists()
+    # --allow-incomplete shows a table, it does not mix builds
+    assert tables.main(["pair", "--base", str(base), "--variant", str(variant), "--out", str(out),
+                        "--allow-incomplete"]) == 2
+
+
+def test_a_run_set_made_with_uncommitted_sources_is_no_table_of_record(tmp_path, capsys):
+    base = make_set(tmp_path, "f2_25_1_perc", [YARD], build={"source_dirty": True})
+    variant = make_set(tmp_path, "b5_perc", [YARD], build={"source_dirty": True})
+    out = tmp_path / "pair.md"
+    assert tables.main(["pair", "--base", str(base), "--variant", str(variant), "--out", str(out)]) == 2
+    assert "uncommitted" in capsys.readouterr().err
+
+
+def test_the_caption_names_the_build(tmp_path):
+    base = make_set(tmp_path, "f2_25_1_perc", [YARD])
+    variant = make_set(tmp_path, "b5_perc", [YARD])
+    out = tmp_path / "pair.md"
+    assert tables.main(["pair", "--base", str(base), "--variant", str(variant), "--out", str(out)]) == 0
+    assert "commit c0ffee12" in out.read_text()
+
+
+def test_a_run_set_under_other_options_or_configurations_is_no_table_of_record(tmp_path, capsys):
+    # the whole-branch review's M2: the matrix's run set is its options and its configurations too
+    base = make_set(tmp_path, "f2_25_1_perc", [YARD])
+    out = tmp_path / "pair.md"
+    other = make_set(tmp_path / "options", "b5_perc", [YARD], options={"variant": "another"})
+    assert tables.main(["pair", "--base", str(base), "--variant", str(other), "--out", str(out)]) == 2
+    assert "b5_perc: variant" in capsys.readouterr().err
+    stale = make_set(tmp_path / "config", "b5_perc", [YARD], sha256={"b5": "0" * 64})
+    assert tables.main(["pair", "--base", str(base), "--variant", str(stale), "--out", str(out)]) == 2
+    assert "b5_perc: another b5" in capsys.readouterr().err
 
 
 def test_two_hosts_in_one_table_are_refused(tmp_path, capsys):
@@ -564,3 +622,89 @@ def test_the_tilt_table_counts_runs_and_cycles_with_a_tilt_seed(tmp_path, monkey
     assert tables.tilt_cycles(run_dir / "tilt_beam_nav-f2-realistic-s1", names) is None
     notilt = make_set(tmp_path, "a14_notilt", ["tilt_beam_nav"], seeds=1)
     assert tables.tilt_seed_names(manifest.read(notilt)["run_set"]) == []
+
+
+# ---- the whole-branch review's fixes
+
+def test_a_baselines_contact_counts_up_to_its_tasks_end(tmp_path):
+    # M5: the stack runs on (some 20 s) after the task until it is stopped; an in-process run ends at its goal
+    def run(**more):
+        return tables._run(YARD, 1, baseline(1, YARD, contacts=3, **more), "b1")
+    during = {"first_contact_t": 60.0}
+    after = {"first_contact_t": 80.0}
+    task = {"status": "succeeded", "time_s": 36.0, "started_s": 32.0, "finished_s": 68.0}
+    assert run().contact and run(**during).contact                       # no times on record: a contact
+    assert run(task=task, **during).contact and not run(task=task, **after).contact
+    assert not run(task=task, **after).clearance_late
+    # the smallest clearance after the task's end is kept (a lower bound) and marked
+    assert run(task=task, plant_min_clearance_t=70.0).clearance_late and run(task=task, plant_min_clearance_t=70.0).clearance_m == 0.2
+    assert not run(task=task, plant_min_clearance_t=68.0).clearance_late
+    # a run without a finished ground truth stays a contact run, whatever the times say
+    unfinished = baseline(1, YARD, contacts=0, task=task, **after)
+    unfinished["contacts"]["plant_truth_finished"] = False
+    assert tables._run(YARD, 1, unfinished, "b1").contact
+    # a mission: its end is its last step's, and only a drive's end is on record
+    drive = {"type": "navigate", "status": "succeeded", "started_s": 30.0, "finished_s": 50.0}
+    arm = {"type": "reconfigure", "time_s": 6.0}
+    mission = lambda steps, **more: {"status": "succeeded", "total_time_s": 60.0, "steps": steps, **more}  # noqa: E731
+    assert not run(task=mission([drive, arm, drive]), **after).contact
+    assert run(task=mission([drive, arm]), **after).contact               # it ended in a step without a time
+    assert run(task=mission([drive, arm, drive], failed_step=2, status="failed"), **after).contact
+    # an in-process run is scored by its own summary, as before
+    assert tables._run(YARD, 1, in_process(1, YARD, contacts=2, first_contact_t=99.0), "f2").contact
+
+
+def test_the_caption_names_the_baselines_late_clearances_and_loop_rate_misses(tmp_path):
+    task = {"status": "succeeded", "nav2_status": "succeeded", "error_code": 0, "path_length_m": 12.0, "time_s": 36.0,
+            "started_s": 32.0, "finished_s": 68.0}
+    fill = lambda seed, cell: baseline(seed, cell, task=task, plant_min_clearance_t=70.0 if seed <= 3 else 50.0,  # noqa: E731
+                                       controller_log={"loop_rate_misses": 4 if seed == 9 else 0})
+    a = make_baseline(tmp_path, "b1", [YARD], fill=fill)
+    b = make_baseline(tmp_path, "b2", [YARD])
+    out = tmp_path / "unpaired.md"
+    assert tables.main(["unpaired", "--a", str(a), "--b", str(b), "--out", str(out)]) == 0
+    text = out.read_text()
+    assert "in 3 runs the smallest clearance fell after the task's end" in text
+    assert "controller loop-rate misses in 1 of 20 valid runs (4 in all)" in text
+    assert "controller loop-rate misses in 0 of 20 valid runs" in text and text.count("fell after the task's end") == 1
+
+
+def test_the_median_time_has_its_bootstrap_interval(tmp_path):
+    # M4 (design 5.8): time is a median with a bootstrap 95 % interval
+    runs = [Run(YARD, seed, "reached", True, False, 0.1, 30.0 + seed, None, None, True) for seed in range(1, 21)]
+    row = tables.cell_row(runs, "reached")
+    median, low, high = tables.stats.median_ci([30.0 + seed for seed in range(1, 21)])
+    assert row["time_s"] == median and row["time_ci"] == (low, high) and low < median < high
+    assert f"| {median:.1f} ({low:.1f}-{high:.1f}) |" in tables._markdown(YARD, "F2", row)
+    assert tables.cell_row([r._replace(reached=False, outcome="not_reached") for r in runs], "reached")["time_ci"] is None
+    header = tables.CSV_HEADER.split(",")
+    assert header[header.index("median_time_s") + 1:][:2] == ["median_time_low_s", "median_time_high_s"]
+    source = {"method": "f2", "condition": "given"}
+    line = tables._csv("core", YARD, source, "cell", row).split(",")
+    assert line[header.index("median_time_low_s")] == f"{low:.2f}" and len(line) == len(header)
+
+
+def test_pair_refuses_two_conditions_unless_asked(tmp_path, capsys):
+    # M11: an ablation (perceived) against the given runs would change two things at once
+    base = make_set(tmp_path, "f2_25_1_given", [YARD])
+    variant = make_set(tmp_path, "f2_25_1_perc", [YARD])
+    out = tmp_path / "pair.md"
+    assert tables.main(["pair", "--base", str(base), "--variant", str(variant), "--out", str(out)]) == 2
+    assert "two conditions" in capsys.readouterr().err and not out.exists()
+    assert tables.main(["pair", "--base", str(base), "--variant", str(variant), "--out", str(out),
+                        "--across-conditions"]) == 0
+
+
+def test_a_baseline_run_set_of_record_carries_the_runners_factor(tmp_path):
+    # the runner writes its real-time factor into the manifest's options (a condition of the directory): the matrix
+    # has none there, and the run set is still the matrix's; the caption names the factor
+    a = make_baseline(tmp_path, "b1", [YARD])
+    b = make_baseline(tmp_path, "b2", [YARD])
+    for run_dir in (a, b):
+        record = json.loads((run_dir / manifest.NAME).read_text())
+        record["run_set"]["options"] = ["--real-time-factor", "1.0"]
+        (run_dir / manifest.NAME).write_text(json.dumps(record))
+    out = tmp_path / "unpaired.md"
+    assert tables.main(["unpaired", "--a", str(a), "--b", str(b), "--out", str(out)]) == 0
+    text = out.read_text()
+    assert "not a table of record" not in text and "B1: real-time factor 1.0;" in text

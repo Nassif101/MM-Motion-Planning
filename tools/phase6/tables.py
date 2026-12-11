@@ -73,9 +73,11 @@ NOTES = {
                 "v2_through_building_mission is B3's and B4's alone.",
 }
 CSV_HEADER = ("set,cell,method,condition,rows_of,n,reached,wilson_low,wilson_high,expected,met,contact_runs,"
-              "contact_wilson_low,contact_wilson_high,min_clearance_m,median_time_s,end_states")
+              "contact_wilson_low,contact_wilson_high,min_clearance_m,median_time_s,median_time_low_s,"
+              "median_time_high_s,end_states")
 
-Run = collections.namedtuple("Run", "cell seed outcome reached contact clearance_m time_s end_state tilt_seed_cycles valid")
+Run = collections.namedtuple("Run", "cell seed outcome reached contact clearance_m time_s end_state tilt_seed_cycles "
+                                    "valid clearance_late", defaults=(False,))
 
 
 # ---- the corpus
@@ -145,18 +147,52 @@ def end_state(summary, method):
     return "timeout" if task.get("timed_out") else str(task.get("status", "?")).replace("_", " ")
 
 
+def task_end(summary):
+    """The sim time at which a baseline's task ended (a mission: its last step's end); None when it is not on record
+    (a mission that ended in a reconfiguration: only a drive's times are kept)."""
+    task = summary.get("task") or {}
+    if "steps" not in task:
+        return task.get("finished_s")
+    steps, failed = task["steps"], task.get("failed_step")
+    if failed:
+        last = steps[failed - 1] if 0 < failed <= len(steps) else {}
+    else:
+        last = steps[-1] if steps else {}
+    return last.get("finished_s")
+
+
+def baseline_contact(summary):
+    """A baseline run's contact, up to its task's end as an in-process run's is up to its goal: the stack runs on
+    (some 20 s) until the runner has stopped it, and a contact that began then (a worker walking into the parked
+    robot) is not the run's. The plant's record gives the first contact's time at a 50 Hz sample; the contacts
+    between the samples have no time and are taken with it. Without a finished ground truth, the task's end or the
+    contact's time the run keeps its contact."""
+    contact = summarize_nav_runs.contact(summary)
+    finished = (summary.get("contacts") or {}).get("plant_truth_finished") is True
+    end, first = task_end(summary), summary.get("first_contact_t")
+    return contact and not (finished and end is not None and first is not None and first > end)
+
+
+def clearance_late(summary):
+    """Whether a baseline run's smallest clearance fell after its task's end: the number is then a lower bound of the
+    run's own (the plant's record holds the smallest value over the stack's whole life, and its time)."""
+    end, t = task_end(summary), summary.get("plant_min_clearance_t")
+    return end is not None and t is not None and t > end
+
+
 def _run(cell, seed, summary, method, invalid=None, tilt=None):
     if invalid is not None:  # the stack spoiled every attempt: not reached, and nothing about the scenario
         return Run(cell, seed, "not_reached", False, False, None, None, f"invalid ({invalid})", tilt, False)
     if summary is None:  # it died: not reached, and a crash shows nothing about the scenario
         return Run(cell, seed, "not_reached", False, False, None, None, "died", tilt, False)
     result = outcome(summary, method)
-    contact = plant_campaign.contact(summary) if method in IN_PROCESS else summarize_nav_runs.contact(summary)
+    contact = plant_campaign.contact(summary) if method in IN_PROCESS else baseline_contact(summary)
     time_s = summary.get("time_s")
     if time_s is None:
         time_s = (summary.get("task") or {}).get("total_time_s")
     return Run(cell, seed, result, result == "reached", bool(contact), summary.get("plant_min_clearance_m"), time_s,
-               None if result == "reached" else end_state(summary, method), tilt, True)
+               None if result == "reached" else end_state(summary, method), tilt, True,
+               method not in IN_PROCESS and clearance_late(summary))
 
 
 def _summary(run_dir):
@@ -228,8 +264,9 @@ def read_set(run_set_dir, tilt=False):
 
 
 def shortfalls(s):
-    """What keeps a run set from a table of record: it is not the matrix's run set (other cells, other seeds), or a
-    cell holds fewer runs than its seeds (a run missing, running, interrupted or with a rerun owed)."""
+    """What keeps a run set from a table of record: it is not the matrix's run set (other cells, other seeds, any other
+    field), its corpus or configurations are not the files' of now, it was made with uncommitted changes in the
+    sources, or a cell holds fewer runs than its seeds (a run missing, running, interrupted or with a rerun owed)."""
     out, run_set = [], s["run_set"]
     try:
         reference = matrix_run_set(s["name"])
@@ -239,6 +276,17 @@ def shortfalls(s):
         out.append(f"{s['name']}: seeds 1-{run_set['seeds']}, the matrix has 1-{reference['seeds']}")
     if list(run_set["cells"]) != list(reference["cells"]):
         out.append(f"{s['name']}: {len(run_set['cells'])} of the matrix's {len(reference['cells'])} cells")
+    own = ("seeds", "cells") + (() if run_set["method"] in IN_PROCESS else ("options",))  # a baseline's options are
+    # the runner's (its real-time factor: baseline_runner.py), not the matrix's; the caption names the factor
+    other = sorted(key for key in set(run_set) | set(reference) if key not in own and run_set.get(key) != reference.get(key))
+    if other:
+        out.append(f"{s['name']}: {', '.join(other)} not the matrix's")
+    kept, now = s["record"].get("sha256") or {}, manifest.checksums(reference)
+    stale = sorted(key for key in set(kept) | set(now) if kept.get(key) != now.get(key))
+    if stale:
+        out.append(f"{s['name']}: another {', '.join(stale)} than the files of now")
+    if s["record"]["build"].get("source_dirty"):
+        out.append(f"{s['name']}: made with uncommitted changes under {manifest.SOURCES}")
     for cell, runs in s["runs"].items():
         if len(runs) < run_set["seeds"]:
             out.append(f"{s['name']}: {cell} ({len(runs)} of {run_set['seeds']} runs)")
@@ -248,8 +296,9 @@ def shortfalls(s):
 
 
 def caption(sets, allow_incomplete, one_host=True):
-    """The caption every table carries: the host, the tag, the seeds, the run sets. ValueError for two hosts or tags
-    in one table, and for a run set that is short of the matrix's (shortfalls) unless `allow_incomplete`; then the
+    """The caption every table carries: the host, the tag, the build, the seeds, the run sets. ValueError for two
+    hosts, tags or builds in one table (the campaign binary and the tree of the sources; a table over two hosts: the
+    tree alone), and for a run set that is short of the matrix's (shortfalls) unless `allow_incomplete`; then the
     caption names what is short."""
     hosts = {tuple(s["record"]["host"].get(key) for key in manifest.COMPARED_HOST):
              f"{s['record']['host'].get('cpu')} ({s['record']['host'].get('os')})" for s in sets}
@@ -258,12 +307,22 @@ def caption(sets, allow_incomplete, one_host=True):
         raise ValueError(f"two hosts in one table ({'; '.join(sorted(hosts.values()))}): a table is one host's")
     if len(tags) > 1:
         raise ValueError(f"two tags in one table ({', '.join(tags)})")
+    compared = ("binary_sha256", "source_tree") if one_host else ("source_tree",)
+    builds = {}
+    for s in sets:
+        builds.setdefault(tuple(s["record"]["build"].get(key) for key in compared), []).append(s["name"])
+    if len(builds) > 1:
+        raise ValueError("two builds in one table (" + "; ".join(
+            f"{', '.join(names)}: {' / '.join(str(v)[:12] for v in build)}" for build, names in builds.items())
+            + f"; {' / '.join(compared)}): a table is one build's")
+    commits = sorted({str(s["record"]["build"].get("commit"))[:8] for s in sets})
     short = [line for s in sets for line in shortfalls(s)]
     if short and not allow_incomplete:
         raise ValueError(f"no table of record: {'; '.join(short[:8])}{'; ...' if len(short) > 8 else ''} "
                          f"({len(short)} in all; --allow-incomplete shows the table)")
     seeds = sorted({s["run_set"]["seeds"] for s in sets})
-    text = (f"Host: {' and '.join(sorted(set(hosts.values())))}; tag {tags[0]}; seeds 1-{seeds[0]}"
+    text = (f"Host: {' and '.join(sorted(set(hosts.values())))}; tag {tags[0]}; commit {', '.join(commits)}; "
+            f"seeds 1-{seeds[0]}"
             + (f" to 1-{seeds[-1]}" if len(seeds) > 1 else "") + f"; run sets: {', '.join(s['name'] for s in sets)}.")
     if short:
         text += (f" **Incomplete, not a table of record:** {'; '.join(short[:8])}"
@@ -275,6 +334,15 @@ def caption(sets, allow_incomplete, one_host=True):
                 reasons = ", ".join(f"{reason} {count}" for reason, count in sorted(note["invalid"].items()))
                 text += (f" {s['label']}: {sum(note['invalid'].values())} invalid attempts ({reasons}), "
                          f"{note['reruns']} reruns, {note['unresolved']} runs still invalid (not reached).")
+            options = s["run_set"].get("options") or []
+            factor = options[options.index("--real-time-factor") + 1] if "--real-time-factor" in options else "1.0"
+            text += (f" {s['label']}: real-time factor {factor}; controller loop-rate misses in "
+                     f"{note['runs_with_loop_rate_misses']} of {note['valid']} valid runs ({note['loop_rate_misses']} in all)")
+            late = sum(r.clearance_late for runs in s["runs"].values() for r in runs)
+            if late:
+                text += (f"; in {late} run{'' if late == 1 else 's'} the smallest clearance fell after the task's end "
+                         "(the robot stands at its goal until the stack is stopped): a lower bound of the run's own")
+            text += "."
     return text
 
 
@@ -296,13 +364,14 @@ def pooled_row(groups):
     times = [r.time_s for r in reached if r.time_s is not None]
     expectations = sorted({e for _, e in groups})
     contact = sum(r.contact for r in runs)
+    time = stats.median_ci(times) if times else None
     return {"n": len(runs), "cells": len(groups), "reached": len(reached),
             "wilson": stats.wilson(len(reached), len(runs)) if runs else None,
             "contact_wilson": stats.wilson(contact, len(runs)) if runs else None,
             "expected": expectations[0] if len(expectations) == 1 else "per cell",
             "met": sum(met(r, e) for group, e in groups for r in group), "contact": contact,
             "clearance_m": min(clearances) if clearances else None,
-            "time_s": statistics.median(times) if times else None,
+            "time_s": time[0] if time else None, "time_ci": time[1:] if time else None,
             "ends": dict(collections.Counter(r.end_state for r in runs if not r.reached))}
 
 
@@ -322,11 +391,17 @@ def _ends(ends):
     return ", ".join(f"{state} {count}" for state, count in sorted(ends.items())) or "-"
 
 
+def _time(row):
+    if row["time_s"] is None:
+        return "-"
+    return f"{row['time_s']:.1f} ({row['time_ci'][0]:.1f}-{row['time_ci'][1]:.1f})"
+
+
 def _markdown(first, label, row):
     low, high = row["wilson"]
     contact_low, contact_high = row["contact_wilson"]
     return (f"| {first} | {label} | {row['reached']}/{row['n']} | {low:.2f}-{high:.2f} | {row['expected']} | {row['met']} | "
-            f"{row['contact']} ({contact_low:.2f}-{contact_high:.2f}) | {_f(row['clearance_m'], 3)} | {_f(row['time_s'], 1)} | "
+            f"{row['contact']} ({contact_low:.2f}-{contact_high:.2f}) | {_f(row['clearance_m'], 3)} | {_time(row)} | "
             f"{_ends(row['ends'])} |")
 
 
@@ -340,15 +415,17 @@ def _csv(set_name, cell, source, rows_of, row):
     return ",".join([set_name, cell, METHODS[source["method"]], source["condition"], rows_of, str(row["n"]),
                      str(row["reached"]), f"{low:.4f}", f"{high:.4f}", row["expected"], str(row["met"]),
                      str(row["contact"]), f"{contact_low:.4f}", f"{contact_high:.4f}", number(row["clearance_m"], 4),
-                     number(row["time_s"], 2), ends])
+                     number(row["time_s"], 2), number((row["time_ci"] or (None, None))[0], 2),
+                     number((row["time_ci"] or (None, None))[1], 2), ends])
 
 
-HEAD = ["| Cell | Method | Reached | 95 % | Expected | Met | Contact runs (95 %) | Min clearance (m) | Median time (s) | "
+HEAD = ["| Cell | Method | Reached | 95 % | Expected | Met | Contact runs (95 %) | Min clearance (m) | Median time (s) (95 %) | "
         "Others ended |", "|---|---|---|---|---|---|---|---|---|---|"]
 LEGEND = (" Reached: goals reached of the runs, with the Wilson 95 % interval. Met: the runs with the cell's expected "
           "outcome for the method. Contact runs: the runs with a contact, with the Wilson 95 % interval of their share. "
           "Min clearance: the smallest true clearance over the runs (negative: a contact). Median time: of the runs "
-          "that reached. A pooled row is over the cells the method runs in the set (their number is given: the "
+          "that reached, with its bootstrap 95 % interval. A baseline's contact is one up to its task's end (its "
+          "stack runs on until it is stopped; an in-process run ends at its goal). A pooled row is over the cells the method runs in the set (their number is given: the "
           "methods do not all run the same cells).")
 
 
@@ -489,6 +566,11 @@ def pair_table(args):
     if ros:
         raise ValueError(f"{', '.join(ros)}: a ROS stack's runs are not reproducible bit for bit, so they have no pairs: "
                          "tables.py unpaired")
+    mixed = [f"{b['name']} ({b['condition']}) / {v['name']} ({v['condition']})" for b, v in zip(bases, variants)
+             if b["condition"] != v["condition"]]
+    if mixed and not args.across_conditions:
+        raise ValueError(f"two conditions in a pair ({'; '.join(mixed)}): a pair changes one thing; --across-conditions "
+                         "for the comparison of the conditions themselves (RQ3)")
     text = caption(bases + variants, args.allow_incomplete)
     rows, family = [], []
     for base, variant in zip(bases, variants):
@@ -768,7 +850,8 @@ def tilt_table(args):
         "### The tilt seeds solved\n\n" + text + " A tilt seed (the configuration's `passage.tilt_seeds`) is solved in a "
         "planning cycle when it is among the cycle's seed rows. The admitted pose seeds are solved in turn, one a cycle "
         "(`seeds_per_cycle: 1`), so a tilt seed is admitted in more cycles than it is solved in; the log does not hold "
-        "the admissions. A run with a tilt seed solved is a run in which one was admitted.\n\n" + "\n".join(lines) + "\n")
+        "the admissions. A run with a tilt seed solved is a run in which one was admitted: the runs counted here are a "
+        "lower bound of the runs with one admitted.\n\n" + "\n".join(lines) + "\n")
     return 0
 
 
@@ -792,6 +875,8 @@ def main(argv=None):
     p = step("pair", pair_table)
     p.add_argument("--base", nargs="+", required=True)
     p.add_argument("--variant", nargs="+", required=True)
+    p.add_argument("--across-conditions", action="store_true",
+                   help="pair a run set with one of the other condition (RQ3: perceived against given)")
     p.add_argument("--out", required=True)
     p = step("unpaired", unpaired_table)
     p.add_argument("--a", required=True)

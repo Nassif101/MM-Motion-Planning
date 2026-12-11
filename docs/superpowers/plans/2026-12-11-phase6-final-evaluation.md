@@ -36,9 +36,11 @@ existing plant, bridge and Nav2/MoveIt stacks at the tag.
 - After any C++ change: the touched packages' suites green and `check_reference_logs.py --repeat 3` EQUAL.
 - 20 seeds a cell (1-20), realistic mode, the stop check on in every in-process run of record, the given condition
   without the lidar, the perceived condition with `--lidar --scan-decimation 100`.
-- One condition per directory: `experiment_runs/phase6/<stage>/<run set>/`. A table holds one host, one tag, one seed
-  count.
-- Timing runs: one at a time, nothing else on the machine, pinned, after a warm-up run.
+- One condition per directory: `experiment_runs/phase6/<stage>/<run set>/`. A table holds one host, one tag, one
+  build (the campaign binary and the tree of `ros2_ws/src`) and one seed count.
+- Timing runs: one at a time, nothing else on the machine, pinned, after a warm-up run. The baselines run with no
+  in-process run set beside them (the stacks' number is qualified that way, Task 10). The host's lock enforces
+  both: a timing run set and the baseline runner take the host alone, the other in-process run sets share it.
 - No rerun of a failed run. Only the invalid-run rule (Task 4) reruns, at most twice, all attempts kept.
 - F2's timing limit: solve p99 at most 75 % of the cap (210 ms at 2.5 Hz, 105 ms at 5 Hz).
 - Process: implement inline. A task that changes code or a scenario ends with one Opus review, before its runs; fix
@@ -320,24 +322,37 @@ then waits for the reference host.
 - [ ] **Step 1: bring-up** (the PC's Linux boot, Docker Engine; its Windows boot keeps development, the viewer and
   the demo and takes no part here): the development container, the build at the branch's head, every package's
   suite and `pytest -q tools` green. Fix only what is the host's (paths, the container's name, `sysctl` or
-  `caffeinate` in a script): a failing pipeline test stops for the user.
-- [ ] **Step 2:** `check_reference_logs.py --write docs/experiments/phase6/reference_logs_<host>.json`; then
-  `--reference` that file `--repeat 3`: EQUAL. (The Mac's fingerprints are not expected here.)
+  `caffeinate` in a script): a failing pipeline test stops for the user. The host's user has UID 1000 (`id -u`):
+  the stacks' containers run as UID 1000 and share the run directories with the runner; with another UID the
+  stacks get `user:` in `.devcontainer/docker-compose.stacks.yml`.
+- [ ] **Step 2: the reference logs, at the tag and at the head** (design 5.2; the Mac's fingerprints are not
+  expected here). The tag's sources under the head's tools: `git checkout pipeline-frozen-2026-12-11 -- ros2_ws/src`,
+  build, `check_reference_logs.py --write docs/experiments/phase6/reference_logs_<host>.json`. Then the head's
+  sources back (`git checkout HEAD -- ros2_ws/src`, `git status` clean), build, `check_reference_logs.py
+  --reference` that file `--repeat 3`: EQUAL. This proves on this host that the measurement code changes no run.
 - [ ] **Step 3:** the governor set to `performance`; the timing runs' pin set (six physical cores, their sibling
   threads idle, two cores left to the system) and the outcome runs' `--jobs` written in the runbook (the outcome
   runs may share cores: the fixed delay and the iteration budget make their results independent of the load);
   `manifest.host_facts()` checked by eye; the runbook section (setup, `MM_CONTAINER`, the stacks, how to keep the
   machine awake); commit.
-- [ ] **Step 4: the rehearsal** (stage `rehearsal`, 2 seeds): every run set of the matrix, B1-B4 on two stacks, the
-  timing protocol on two cells, every table with `--allow-incomplete`. `results.md`: what broke and how it was
-  fixed; the measured time per run and per stack, and from it the estimate for the phase. The door missions'
-  alignment step again on three seeds (the Mac's trial does not carry over).
+- [ ] **Step 4: the rehearsal** (2 seeds): every run set of the matrix on every cell, B1-B4 on two stacks, the
+  timing protocol on two cells, every table with `--allow-incomplete`:
+  `baseline_runner.py up 2`, then `dry_run.py run --out-root experiment_runs/phase6/rehearsal --seeds 2 --all-cells
+  --baselines b1,b2,b3,b4 --pin CPUS --jobs J`, then `dry_run.py tables --out-root experiment_runs/phase6/rehearsal`.
+  `results.md`: what broke and how it was fixed; the measured time per run and per stack, and from it the estimate
+  for the phase. The door missions again, both of them, on two stacks side by side (the Mac's trial does not carry
+  over): `baseline_runner.py run b3 b4 --seeds 3 --cells v2_door_105_mission,v2_through_building_mission --out-root
+  experiment_runs/phase6/door_pc`. `v2_through_building_mission` has no alignment step (6 of 6 on the Mac as it
+  stands): if it fails at door B here, it gets the step of Task 6 with its comparability-log row.
 - [ ] **Step 5: the probe set** (`probe` stage: `v2_door_105_nav`, `v2_room_r4_nav`, `v2_store_room_nav`,
   `e3_gap_straight_3`, `e3_gap_turn_3`, `e3_beam_straight_3`, `e3_beam_turn_3`, `v2_worker_crossing_nav`,
   `v2_worker_late_crossing_nav`, `tilt_beam_nav`, `tilt_gap_nav`; F2 at the tag's defaults, perceived, 20 seeds) on
   the Mac (this branch's head: the tag's pipeline, its reference logs EQUAL; under `caffeinate`, nothing else
-  running) and on the reference host; `tables.py transfer`. A group that differs (Fisher two-sided p < 0.05, or
-  other contact runs) stops for the user.
+  running) and on the reference host; `tables.py transfer`. Both hosts write
+  `experiment_runs/phase6/probe/probe_f2_perc`: the Mac's directory travels as an archive and is unpacked on the
+  reference host under `experiment_runs/phase6/mac/` (`--mac experiment_runs/phase6/mac/probe/probe_f2_perc`). The
+  two run sets must come from one tree of `ros2_ws/src` (the table refuses others). A group that differs (Fisher
+  two-sided p < 0.05, or other contact runs) stops for the user.
 - [ ] **Step 6: the switch audit:** every ablation variant ran in the rehearsal at this host's build; the list of
   switches that run goes to `results.md`.
 
@@ -350,7 +365,7 @@ then waits for the reference host.
 - [ ] **Step 2: the outcomes:** the `s1` run sets of every candidate that passes its limit, 20 seeds. Watch every 30
   minutes (`run_sets.py status --stage s1`): a cell far from the Mac's known result is a reason to stop and look.
 - [ ] **Step 3:** the timing runs' log fingerprints equal the `s1` runs' of the same cell, seed and candidate
-  (`medium_diag.log_fingerprint`): the timed computation is the tabled one.
+  (`medium_diag.py fingerprint LOG LOG`): the timed computation is the tabled one.
 - [ ] **Step 4:** `tables.py candidates`, `tables.py tilt` for the four candidates; `results.md`; commit.
 
 **Checkpoint 1 (stop for the user):** the transfer check, the audit, the candidates' tables, the rule's result. The
@@ -365,7 +380,10 @@ derived again from it (Task 1's `variants`); `run_matrix.json` rebuilt with `"pr
 
 - [ ] **Step 1: stacks side by side.** A probe (`v2_open_yard_nav` B1, `v2_chicane_nav` B2, `v2_door_105_mission`
   B3 and B4; seed 1) alone and with 2, 4 and 6 stacks: the number for the final run is the largest at which every
-  run is valid, the achieved factor is 1.0 and the controller loop rates are the single stack's.
+  run is valid, the achieved factor is 1.0 and the controller loop rates are the single stack's
+  (`baseline_runner.py record` counts the loop-rate misses). No in-process run set runs beside the baselines, here
+  or in the final run: the runner takes the host's lock. (Sharing the machine, as the design allowed, would need
+  this probe again under that load.)
 - [ ] **Step 2: faster than real time** (optional; default 1x). Per baseline, three cells and five seeds at 1x and
   at the candidate factor: used only if outcomes, times and clearances cannot be told apart and every run is valid.
 - [ ] **Step 3:** both results in `results.md`; commit.
@@ -373,10 +391,11 @@ derived again from it (Task 1's `variants`); `run_matrix.json` rebuilt with `"pr
 ### Task 11: the final run and the main tables
 
 - [ ] **Step 1:** `final/b5_given`, `final/b5_perc`, `final/f2_4joint_*` (F2's rows are the chosen candidate's `s1`
-  run sets); `final/b1` to `final/b4` on the stacks. Watch every 30 minutes; the invalid-run counts per baseline go
-  to the tables' notes.
+  run sets); then, with no in-process run set running, `final/b1` to `final/b4` on the stacks. Watch every 30
+  minutes; the invalid-run counts and the loop-rate misses per baseline go to the tables' notes.
 - [ ] **Step 2:** `tables.py main` (six sets, the missions' table, the summary), `tables.py pair` F2 against B5
-  alone (given and perceived; RQ2) and F2 perceived against given (RQ3), `tables.py unpaired` for B1-B4,
+  alone (given and perceived; RQ2) and F2 perceived against given (RQ3; `--across-conditions`), `tables.py unpaired`
+  for B1-B4,
   `tables.py tilt`. On the worker set the caption says that B5 alone has no worker policy.
 - [ ] **Step 3:** `results.md` (the tables, what stands out per set, every run that died and why); commit.
 
@@ -398,10 +417,13 @@ derived again from it (Task 1's `variants`); `run_matrix.json` rebuilt with `"pr
 
 - [ ] **Step 1:** the timing protocol for the main-table profile if Stage 1's runs are not it already, and for each
   ablation marked "timing" (three seeds, the timing set's cells that lie in the ablation's sets, plus the open
-  yard), and `a03_serial120` (one worker, `--iteration-budget 120`; its fingerprints equal the four-worker runs' on
-  one cell and seed).
+  yard), and `a03_serial120` (one worker, `--iteration-budget 120`). Its plans are the four-worker runs': on
+  `v2_door_then_beam_nav`, seed 1 (a cell where the budget of 30 caps solves; the open yard caps none),
+  `medium_diag.py fingerprint --drop lanes` of the two logs says EQUAL (a four-worker run writes its seed lanes
+  into every Plans header, so the raw fingerprints differ).
 - [ ] **Step 2:** `timing.py table` per configuration into `docs/experiments/phase6/timing.md`: per layer, pooled
-  and per regime, the percentiles and the share over the budget; the load. The fingerprint check of Task 9 Step 3
+  and per regime, the percentiles and the share over the budget; the load. A timing table of record holds every
+  run of the matrix's run set, pinned, under the `performance` governor (the tool refuses others). The fingerprint check of Task 9 Step 3
   for the main-table profile.
 - [ ] **Step 3 (optional, the user's word):** the same protocol on the Intel as a second host's tables, marked with
   its setup. Commit.

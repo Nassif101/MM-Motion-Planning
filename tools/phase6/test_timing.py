@@ -10,6 +10,12 @@ RUN_SET = {"name": "t_f2_25_1_perc", "stage": "timing", "method": "f2", "conditi
            "medium_config": None, "b5_config": None, "timing": True}
 
 
+@pytest.fixture(autouse=True)
+def matrix(monkeypatch):
+    """The tests' matrix holds the tests' run set."""
+    monkeypatch.setattr(timing, "matrix_run_set", lambda name: RUN_SET)
+
+
 def run_dir(root, cell, seed=1, cap=0.28, f2=(0.05, 0.10), b5=(0.004, 0.006), cpu=30.0, sim=60.0, loadavg=0.4,
             solve=None, jobs=1, pin="2-7"):
     d = root / f"{cell}-f2-realistic-lattice-s{seed}"
@@ -27,10 +33,11 @@ def run_dir(root, cell, seed=1, cap=0.28, f2=(0.05, 0.10), b5=(0.004, 0.006), cp
     return d
 
 
-def manifest_of(root, jobs=1, pinning="2-7"):
+def manifest_of(root, jobs=1, pinning="2-7", run_set=RUN_SET, **host):
     (root / "manifest.json").write_text(json.dumps({
-        "run_set": RUN_SET, "tag": "pipeline-frozen-2026-12-11", "jobs": jobs, "pinning": pinning,
-        "host": {"cpu": "Test CPU 9000", "os": "Linux"}, "build": {"commit": "abc"}, "sha256": {}, "date": "2026-12-31T00:00:00Z"}))
+        "run_set": run_set, "tag": "pipeline-frozen-2026-12-11", "jobs": jobs, "pinning": pinning,
+        "host": dict({"cpu": "Test CPU 9000", "os": "Linux"}, **host), "build": {"commit": "abc"}, "sha256": {},
+        "date": "2026-12-31T00:00:00Z"}))
 
 
 def test_percentiles_of_a_known_series():
@@ -122,8 +129,38 @@ def test_table_counts_the_runs_that_died(tmp_path):
     (root / "v2_door_105_nav-f2-realistic-lattice-s1").mkdir()  # started, no summary
     (root / "_warmup").mkdir()
     manifest_of(root)
-    text, _ = timing.table([root])
+    with pytest.raises(ValueError, match=r"no table of record: t_f2_25_1_perc: v2_door_105_nav \(0 of 1 runs\)"):
+        timing.table([root])  # the whole-branch review's M3: a timing table of record holds every run of the matrix's
+    text, _ = timing.table([root], allow_incomplete=True)
     assert "1 runs" in text and "1 run directory without a summary (died: not in the samples)" in text
+    assert "**Incomplete, not a table of record:** t_f2_25_1_perc: v2_door_105_nav (0 of 1 runs)" in text
+
+
+def test_table_refuses_a_run_set_that_is_not_the_matrixs(tmp_path):
+    root = tmp_path / "t_f2_25_1_perc"
+    run_dir(root, "v2_open_yard_nav")
+    manifest_of(root, run_set=dict(RUN_SET, cells=["v2_open_yard_nav"]))
+    with pytest.raises(ValueError, match="cells not the matrix's"):
+        timing.table([root])
+    assert timing.main(["table", str(root), "--out", str(tmp_path / "t.md"), "--allow-incomplete"]) == 0
+    assert "cells not the matrix's" in (tmp_path / "t.md").read_text()
+
+
+def test_table_shows_the_governor_and_refuses_another_than_performance(tmp_path):
+    # the whole-branch review's M3: the frequency policy is part of a timing result
+    root = tmp_path / "t_f2_25_1_perc"
+    run_dir(root, "v2_open_yard_nav")
+    run_dir(root, "v2_door_105_nav")
+    manifest_of(root, governor="performance", epp="performance", boost="1")
+    text, _ = timing.table([root])
+    assert "governor performance (energy preference performance, boost 1)" in text
+    manifest_of(root, governor="powersave", epp="balance_power", boost="1")
+    with pytest.raises(ValueError, match="governor powersave"):
+        timing.table([root])
+    text, _ = timing.table([root], allow_unpinned=True)
+    assert "**governor powersave: no result**" in text
+    manifest_of(root)  # a host without the files (macOS): nothing to show
+    assert "governor" not in timing.table([root])[0]
 
 
 def test_table_refuses_a_run_that_did_not_run_as_the_manifest_says(tmp_path):
@@ -153,6 +190,7 @@ def test_table_refuses_a_run_set_without_pinning(tmp_path):
     for pinning in (None, "none"):
         root = tmp_path / f"t_{pinning}"
         run_dir(root, "v2_open_yard_nav", pin=None)
+        run_dir(root, "v2_door_105_nav", pin=None)
         manifest_of(root, pinning=pinning)
         with pytest.raises(ValueError, match="pinn"):
             timing.table([root])

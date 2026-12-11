@@ -58,12 +58,20 @@ def _raw_frames(data):
         buffer = buffer[pos:]
 
 
-def log_fingerprint(path):
-    """sha256 (hex) over the encoded bytes of every frame after the Hello, in order."""
+def log_fingerprint(path, drop=()):
+    """sha256 (hex) over the encoded bytes of every frame after the Hello, in order. `drop` (Phase 6): header fields
+    left out of every frame, the headers written again in one form (key-sorted, compact) on the way: two logs that
+    differ in those fields alone have one fingerprint (`lanes`: a Plans header's seed lanes, which only a run with
+    several seed workers writes). With `drop` a fingerprint compares only with another of the same `drop`."""
     digest = hashlib.sha256()
     frames = _raw_frames(open(path, "rb").read())
     next(frames, None)  # the Hello
     for frame in frames:
+        if drop:  # the frame: its length, the kind, the header's length, the header (JSON), the blocks
+            kind, length = struct.unpack_from("<HI", frame, 4)
+            header = {key: value for key, value in json.loads(frame[10:10 + length]).items() if key not in drop}
+            text = json.dumps(header, separators=(",", ":"), sort_keys=True).encode()
+            frame = struct.pack("<HI", kind, len(text)) + text + frame[10 + length:]
         digest.update(frame)
     return digest.hexdigest()
 
@@ -583,7 +591,18 @@ def main(argv=None):
     m = sub.add_parser("sets", help="phase 5B: the gap, door and beam sets of an ensemble, against a baseline")
     m.add_argument("--root", required=True, help="experiment_runs/phase5b/NAME")
     m.add_argument("--against", help="the baseline's root: the gap stalls' one-sided Fisher p")
+    f = sub.add_parser("fingerprint", help="the fingerprints of run logs; exit 1 when they are not all equal")
+    f.add_argument("logs", nargs="+", metavar="RUN_LOG")
+    f.add_argument("--drop", default="", help="comma-separated header fields left out (lanes: a four-worker run "
+                   "against the serial run of the round's budget, Phase 6 A3)")
     args = ap.parse_args(argv)
+    if args.step == "fingerprint":
+        drop = tuple(field for field in args.drop.split(",") if field)
+        prints = [log_fingerprint(log, drop) for log in args.logs]
+        for log, fingerprint in zip(args.logs, prints):
+            print(f"{fingerprint}  {log}")
+        print("EQUAL" if len(set(prints)) == 1 else "DIFFERENT")
+        return int(len(set(prints)) != 1)
     if args.step == "turn":
         if args.out:
             with open(args.out, "w") as f:

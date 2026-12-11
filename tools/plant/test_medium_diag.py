@@ -39,6 +39,25 @@ def test_fingerprint_ignores_the_hello_only(tmp_path):
     assert md.log_fingerprint(a) != md.log_fingerprint(c)  # one frame changed
 
 
+def test_the_fingerprint_without_a_header_field_sets_logs_with_and_without_it_equal(tmp_path, capsys):
+    # Phase 6 (the whole-branch review's I2): four seed workers write `lanes` into every Plans header; the plans are
+    # the serial run's at the round's budget, and the check of that must leave the field out
+    def plans(t, x, **extra):
+        return ps.encode(ps.PLANS, {"t": t, "status": "ok", **extra}, [[x, 0.0]])
+    serial = write_log(tmp_path / "serial.mmlog", [hello(), state(0.02), plans(0.4, 1.0), plans(0.8, 2.0)])
+    workers = write_log(tmp_path / "workers.mmlog", [hello(), state(0.02), plans(0.4, 1.0, lanes=[[0, 1], [2, 3]]),
+                                                     plans(0.8, 2.0, lanes=[[0], [1]])], split=2)
+    other = write_log(tmp_path / "other.mmlog", [hello(), state(0.02), plans(0.4, 1.0, lanes=[[0, 1]]), plans(0.8, 2.5)])
+    assert md.log_fingerprint(serial) != md.log_fingerprint(workers)
+    assert md.log_fingerprint(serial, drop=("lanes",)) == md.log_fingerprint(workers, drop=("lanes",))
+    assert md.log_fingerprint(serial, drop=("lanes",)) != md.log_fingerprint(other, drop=("lanes",))
+    assert md.main(["fingerprint", str(serial), str(workers), "--drop", "lanes"]) == 0
+    assert "EQUAL" in capsys.readouterr().out
+    assert md.main(["fingerprint", str(serial), str(workers)]) == 1
+    assert md.main(["fingerprint", str(serial), str(other), "--drop", "lanes"]) == 1
+    assert "DIFFERENT" in capsys.readouterr().out
+
+
 # --- Task 2: cycles, states, stall onset, fork point, classes, report ---
 
 def plan(t, status="ok", seeds=None, seed="previous", waiting=False, feasible_b5=None):

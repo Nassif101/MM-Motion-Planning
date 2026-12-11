@@ -19,8 +19,8 @@ The Intel i5-14600KF is not used (user, 2026-12-11).
 
 ## Status
 
-Stage 0 on the Mac (plan Tasks 1 to 7): the tools, the door mission's step and the dry run are done; the whole-branch
-review is next. The runs of record start when the reference host is ready.
+Stage 0 on the Mac (plan Tasks 1 to 7) is done: the tools, the door mission's step, the dry run, the whole-branch
+review and its fixes. The phase waits for the reference host (plan Task 8); the runs of record start there.
 
 ## The dry run (the Mac, 2026-12-11; its numbers are no results)
 
@@ -38,8 +38,8 @@ timing run sets on two cells one at a time and unpinned (macOS has no `taskset`)
   switch: the candidates and the F2 ablations in the medium configuration's checksum (A4 four joints, A5 F1 and F3,
   A7 the contact margin, A14 no tilt seeds), A6, A8 and A9 in B5's configuration's checksum, A10 in the stop check's
   counters (none), B5 alone in the run's kind. A11 (no tracking model) and A12 (no worker policy) change the run and
-  leave no checksum; their options are in the manifest. With `parallel_seeds: 4` the open yard's run is the same
-  run (only wall times differ), as it must be. Without tilt seeds (A14) F2 does not pass `tilt_beam_nav`; with them
+  leave no checksum; their options are in the manifest. With `parallel_seeds: 4` the open yard's run has the same
+  frames, except that every Plans header carries the seed lanes (`lanes`), as it must be. Without tilt seeds (A14) F2 does not pass `tilt_beam_nav`; with them
   it does, with a tilt seed solved in 11 cycles. No switch was found that does not run.
 - **The tables.** All twenty table commands render with `--allow-incomplete` (the main tables, the pairs of F2
   against B5 alone, the four-joint profile and the twelve ablations, B1 against B2, the candidates, the transfer
@@ -49,6 +49,48 @@ timing run sets on two cells one at a time and unpinned (macOS has no `taskset`)
   the stop check: p99 4.4 ms of the 20 ms period (`t_f2_25_1_perc`).
 - **What broke** is in the table below (2026-12-11, "the dry run"): every baseline run was invalid at first, and the
   pair table failed on two run sets without a common cell.
+
+## The whole-branch review (2026-12-11, before any run of record)
+
+One Opus review of the branch from the tag to the dry run's commit. It found one critical problem (a run that never
+started could count as a failed run), four important ones and fourteen minor ones; all are fixed or answered in the
+table below (rows "the review"). What it checked and found right:
+
+- **The recount.** Its own scripts over the dry run's summaries give the numbers of `main_core.md` (and all 32 rows
+  of the seven main CSV files), of the pair tables of F2 against B5 alone and against the four-joint profile, and of
+  the F2 timing table of `t_f2_25_1_perc` (the percentiles, the per-cell rows, B5's cycle, the load, the candidates'
+  p99 values).
+- **The matrix** matches the corpus and the design; each variant configuration differs from its base in its own
+  keys only, and the loaders read every ablated key. The statistics' formulas are right. The timing record counts
+  nothing twice.
+- **The switch audit.** Shown in effect by a field of the log or the summary: A1 (the period), A2 (the lanes, no
+  capped solve where one worker had 38), A4 (two wrist joints never move), A9 (10 and 30 stages), A10, A11, A12
+  (off in the log's header), A13 (the run's kind), A14 (no tilt-seed row), both conditions, the stop check.
+  Shown only as a changed run (the configuration is loaded, the fingerprint differs, no log field names the
+  switch): A5 (F1, F3), A6, A7, A8. No evidence in the dry run: `--movers-no-yield` (no cut-in or walk-in cell
+  ran) and the effect of A10 and A12 on behavior (no default run of the same condition on a worker cell to compare
+  with). The rehearsal on the reference host runs every cell and closes these.
+- **A3's premise, checked on a cell where the budget caps** (`v2_door_then_beam_nav`, seed 1, perceived; the Mac):
+  the four-worker run and the one-worker run with `--iteration-budget 120` have one fingerprint once `lanes` is
+  left out (`medium_diag.py fingerprint --drop lanes`); both reach in 84.3 s with no capped solve. The one-worker
+  run at the budget of 30 is another run (105 of 161 cycles capped, 64.2 s). On the open yard no solve is capped at
+  30, so the yard does not test the budget. Runs: `experiment_runs/phase6/a3check/`.
+
+## Open for the user
+
+- **The tilt table counts tilt seeds solved, not admitted.** The log does not hold the admissions; logging them
+  would change the planner's code. The table says so and gives a lower bound.
+- **The transfer check's contact criterion.** As it stands the check flags any difference in the number of contact
+  runs between the two hosts (and goals reached at Fisher p < 0.05). One contact run more on one host in a group of
+  40 is likely by chance (Fisher p = 1.0); the alternative is to flag contact runs at p < 0.05 too and to print every
+  difference as a note.
+- **The rule for F2's rate and `parallel_seeds`** is judged in six sets and two conditions; each of the twelve can
+  veto on one more contact run or on an uncorrected "worse". This leans toward keeping the tag's profile.
+- **The baselines run with no in-process run set beside them** (the review's I4, below). The design allowed sharing
+  the machine; this costs wall time on the reference host. Sharing needs the stack probe of plan Task 10 repeated
+  under that load.
+- **A baseline run still invalid after two reruns** counts as not reached in its cell's n; the caption names the
+  number.
 
 ## Problems and decisions
 
@@ -83,3 +125,13 @@ timing run sets on two cells one at a time and unpinned (macOS has no `taskset`)
 | 2026-12-11 | B3 and B4 did not pass the 1.05 m door of `v2_door_105_mission` on the plant: 0 of 6 runs (seeds 1 to 3 each); every run aborted the door drive in the lane at y 5.0 to 5.1 m (the wall is at 5.6 m), with the controller's "failed to make progress" (code 104) and no contact | the first drive ends 5 cm west of the door's centre line and 14 cm short (x 16.22 to 16.23, y 1.36, yaw 1.35 to 1.44 rad: inside Nav2's goal tolerance); the planner's path through the lane starts at that pose and keeps the offset (the robot follows it within 7 mm), which leaves 0.11 m to the lane's barrier, and the controller stalls | one `navigate` step to [16.275, 2.5, 1.5708] between the reconfiguration and the door drive (a 1 m drive in front of the lane): it ends at x 16.265 to 16.272, the door drive keeps 0.16 m to the static map, and 6 of 6 runs reach the goal in 62 to 64 s without a contact. Nothing but the steps changed. `v2_through_building_mission` stays as it is: 6 of 6 runs reach the goal as it stands (226 to 235 s, no contact, minimum clearance 0.147 to 0.150 m); its waypoint [16.275, 8.0] already lies on the centre line 2.4 m before the same door. Runs: `experiment_runs/phase6/door/` (`stock`, `aligned`, `tb_stock`), one stack on the Mac |
 | 2026-12-11 | The dry run: every baseline run on the open yard was invalid (`crashed`, `stack_process_deaths` 1), three attempts each | the new count read MoveIt's console log in every run; a navigate cell starts no MoveIt, and the container still held the log of the last mission's, whose `move_group` ends its stop with a segmentation fault (exit code -11) | the count reads the logs of the processes the run started: Nav2's and the plant's, and MoveIt's in a mission alone (`run_nav_scenario.stack_process_deaths`); both runs are valid on the second try (the first tries are kept under `dryrun/first_try`) |
 | 2026-12-11 | The dry run: the pair table failed (a division by zero) for F2 against the four-joint profile | the two run sets had no cell in common in the dry run, so the row over all sets had no pair | a row without a pair shows "-" for the difference |
+| 2026-12-11 | The review (C1): a run that never started was filed as a dead run, kept, and counted as not reached in a table of record | `docker exec` on a stopped container exits 1, and any exit code that is no interrupt marked a run without a summary as dead; with the container gone every queued run failed in milliseconds | a dead run needs the run's log (the binary opens it when the session starts); a run that fails while its container does not run is no result and keeps no exit code; the queue stops there (`plant_campaign.py` exit code 3), and `run_sets.py` and `dry_run.py` stop with it; a resume with the container down says that the binary cannot be read |
+| 2026-12-11 | The review (I1): a table could mix builds; its check of the tag could never fail | the tag is a constant of the tools; the binary's checksum and the source tree were compared on a resume only | a table refuses run sets of two campaign binaries or two trees of `ros2_ws/src` (the transfer check, over two hosts: the tree alone) and a run set made with uncommitted sources; the caption names the commit |
+| 2026-12-11 | The review (M2): a run set made under another configuration with the same name, cells and seeds passed as the matrix's | the completeness check compared cells and seeds only | every field of the run set is compared with the matrix's, and the manifest's checksums (the corpus, the configurations) with the files of now; a baseline's options are the runner's (its real-time factor), which the caption names |
+| 2026-12-11 | The review (I2): the plan's check of A3 could not pass (the fingerprints of a four-worker run and of the one-worker run at the budget of 120 always differ), and the open yard does not test the budget | a four-worker run writes `lanes` into every Plans header; no solve is capped at 30 on the yard | `medium_diag.py fingerprint --drop lanes` compares the logs without that field; the plan names `v2_door_then_beam_nav`; checked on the Mac (above) |
+| 2026-12-11 | The review (I3): the dry run's tool was named as the rehearsal's, with one seed, three cells a run set and B1 and B2 on the yard only | the rehearsal of design 5.2 is every run set on every cell with two seeds and B1 to B4 | `dry_run.py run --seeds 2 --all-cells --baselines b1,b2,b3,b4` is the rehearsal (851 cells in process; the timing run sets keep two cells); the plan's Task 8 gives the commands, and both door missions are tried again there |
+| 2026-12-11 | The review (I4): the number of stacks side by side is qualified with nothing else running, but in-process run sets could run beside the final baselines; a controller that misses its rate under load is not seen by the invalid-run rule | the controllers run on wall time; the rule reads the plant's late steps and stalls | the baselines take the host alone: a lock (`experiment_runs/.host.lock`) that the baseline runner and a timing run set hold alone and the other in-process run sets share; the record and the captions count the controller's loop-rate misses in the valid runs (a note, the rule is unchanged) |
+| 2026-12-11 | The review (M3): a timing table did not check that its run set was complete, and did not show the frequency governor | the checks were in the candidates' table only | `timing.py table` refuses a run set short of the matrix's (`--allow-incomplete` shows it, marked) and a governor other than `performance`, and names the governor, the energy preference and the boost |
+| 2026-12-11 | The review (M5): a baseline's contact and clearance covered the stack's whole life, some 20 s past the task's end (B1 on the yard: the smallest clearance 0.12 s after the end) | the plant records until the stack is stopped; an in-process run ends at its goal | a baseline's contact counts when its first contact is not after the task's end (the first contact's time is the plant's; a mission that ended in a reconfiguration has no end time and keeps its contact); a smallest clearance that fell after the end is kept as a lower bound and counted in the caption |
+| 2026-12-11 | The review (M6): a death count the runner could not read passed as zero | `None` was read as no death | such a run is invalid (`deaths_unknown`) |
+| 2026-12-11 | The review (M4, M11, M1): the main tables' median time had no interval; a pair of run sets under two conditions was accepted; a test fixed the matrix's profile to 2.5 Hz with one worker | design 5.8 asks for the interval; an ablation against the given runs changes two things; the profile is named at checkpoint 1 | the median time has its bootstrap 95 % interval; `tables.py pair` refuses two conditions without `--across-conditions` (RQ3); the test builds the matrix with the committed profile |

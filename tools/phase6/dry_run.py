@@ -1,16 +1,23 @@
 #!/usr/bin/env python3
-"""Phase 6: the dry run (plan Task 7; the rehearsal of Task 8 uses it too). One seed of every run set, on few cells,
-into its own root: the first pass of the switch audit and the test of the tools end to end. Its numbers are no results.
+"""Phase 6: the dry run (plan Task 7) and the rehearsal (plan Task 8, design 5.2). Every run set into its own root:
+the first pass of the switch audit and the test of the tools end to end. Its numbers are no results.
 
-    python3 tools/phase6/dry_run.py plan                      # the cells of every run set
-    python3 tools/phase6/dry_run.py run [--out-root DIR] [--pin CPUS] [--jobs J]
+    python3 tools/phase6/dry_run.py plan [--all-cells]        # the cells of every run set
+    python3 tools/phase6/dry_run.py run [--out-root DIR] [--seeds N] [--all-cells] [--baselines b1,b2] [--pin CPUS] [--jobs J]
     python3 tools/phase6/dry_run.py tables [--out-root DIR] [--profile 25_1]
 
-`run`: every in-process run set of the matrix on at most three of its cells (the open yard and one cell of two other
-sets: the set an ablation's switch acts in first, the others in turn, so that every set is run somewhere); the timing
-run sets on two cells, one run at a time (`--pin none` where the host cannot pin: the Mac); then B1 and B2 on the open
-yard, on the stacks that are up (baseline_runner.py up N first). `tables`: every table of tables.py and timing.py from
-those directories, with --allow-incomplete, into OUT_ROOT/tables; the exit code counts the tables that failed."""
+`run`, the dry run (the Mac; the defaults): one seed of every in-process run set of the matrix on at most three of
+its cells (the open yard and one cell of two other sets: the set an ablation's switch acts in first, the others in
+turn, so that every set is run somewhere); the timing run sets on two cells, one run at a time (`--pin none` where the
+host cannot pin: the Mac); then B1 and B2 on the open yard, on the stacks that are up (baseline_runner.py up N first).
+The rehearsal (the reference host):
+
+    python3 tools/phase6/dry_run.py run --out-root experiment_runs/phase6/rehearsal --seeds 2 --all-cells \
+        --baselines b1,b2,b3,b4 --pin CPUS --jobs J
+
+every run set on every cell of its own (the timing run sets on two), B1 to B4 on every cell of theirs, the missions
+with them. `tables`: every table of tables.py and timing.py from those directories, with --allow-incomplete, into
+OUT_ROOT/tables; the exit code counts the tables that failed."""
 import argparse
 import collections
 import subprocess
@@ -30,8 +37,9 @@ PREFER = {"notilt": "tilted", "nopolicy": "workers", "nostop": "workers", "nomod
           "h10": "workers", "h30": "workers"}
 
 
-def plan(matrix=None, corpus=None):
-    """[(run set, its cells of the dry run)] for the in-process run sets, in the matrix's order."""
+def plan(matrix=None, corpus=None, all_cells=False):
+    """[(run set, its cells of the dry run)] for the in-process run sets, in the matrix's order. `all_cells` (the
+    rehearsal): every cell of a run set; a timing run set keeps its two."""
     matrix = matrix or run_matrix.load()
     sets = {entry["cell"]: entry["set"] for entry in (corpus or run_sets.corpus())["cells"]}
     out, turn = [], 0
@@ -54,25 +62,56 @@ def plan(matrix=None, corpus=None):
                 if len(cells) < (2 if run_set["timing"] else 3) and cell not in cells:
                     cells.append(cell)
                     break
-        out.append((run_set, cells))
+        out.append((run_set, list(run_set["cells"]) if all_cells and not run_set["timing"] else cells))
     return out
+
+
+def run_commands(args):
+    """[(run set, the runner's command)] for the in-process run sets."""
+    out = []
+    for run_set, cells in plan(all_cells=args.all_cells):
+        command = [sys.executable, "tools/phase6/run_sets.py", "run", run_set["name"], "--seeds", str(args.seeds),
+                   "--cells", ",".join(cells), "--out-root", args.out_root]
+        command += ["--jobs", "1", "--pin", args.pin] if run_set["timing"] else ["--jobs", str(args.jobs)]
+        out.append((run_set, command))
+    return out
+
+
+def baseline_commands(args):
+    """The baseline runner's commands: every named baseline on every cell of its run set (`--all-cells`: one call),
+    else on one cell each (the open yard, or the run set's first cell: a mission), the baselines of one cell in one
+    call."""
+    names = [] if args.baselines == "none" else args.baselines.split(",")
+    head = [sys.executable, "tools/phase6/baseline_runner.py", "run"]
+    tail = ["--seeds", str(args.seeds), "--out-root", args.out_root]
+    if args.all_cells:
+        return [head + names + tail] if names else []
+    by_cell = collections.OrderedDict()
+    cells = {r["name"]: r["cells"] for r in run_matrix.load()["run_sets"]}
+    for name in names:
+        by_cell.setdefault(YARD if YARD in cells[name] else cells[name][0], []).append(name)
+    return [head + group + tail + ["--cells", cell] for cell, group in by_cell.items()]
+
+
+GONE = 3  # run_sets.py's exit code when the container does not run
 
 
 def run(args):
     failed = []
-    for run_set, cells in plan():
-        command = [sys.executable, "tools/phase6/run_sets.py", "run", run_set["name"], "--seeds", "1", "--cells",
-                   ",".join(cells), "--out-root", args.out_root]
-        command += ["--jobs", "1", "--pin", args.pin] if run_set["timing"] else ["--jobs", str(args.jobs)]
+    for run_set, command in run_commands(args):
         code = subprocess.run(command, cwd=ROOT).returncode
         print(f"## {run_set['name']}: exit {code}", flush=True)
         if code:
             failed.append(run_set["name"])
-    code = subprocess.run([sys.executable, "tools/phase6/baseline_runner.py", "run", "b1", "b2", "--seeds", "1",
-                           "--cells", YARD, "--out-root", args.out_root], cwd=ROOT).returncode
-    print(f"## b1, b2: exit {code}", flush=True)
-    if code:
-        failed.append("b1, b2")
+        if code == GONE:
+            print("the container does not run: the dry run stops here; started again it goes on", flush=True)
+            return 1
+    for command in baseline_commands(args):
+        names = ", ".join(command[3:command.index("--seeds")])
+        code = subprocess.run(command, cwd=ROOT).returncode
+        print(f"## {names}: exit {code}", flush=True)
+        if code:
+            failed.append(names)
     print("FAILED:", ", ".join(failed) if failed else "none", flush=True)
     return int(bool(failed))
 
@@ -111,7 +150,7 @@ def table_commands(out_root, profile):
     if timed:
         commands.append(timing + ["table"] + timed + ["--out", str(out / "timing.md"), "--csv", str(out / "timing.csv"),
                                   "--allow-unpinned"])
-    return [command + (["--allow-incomplete"] if command[0].endswith("tables.py") else []) for command in commands]
+    return [command + ["--allow-incomplete"] for command in commands]
 
 
 def make_tables(args):
@@ -124,23 +163,31 @@ def make_tables(args):
     return failed
 
 
-def main(argv=None):
+def parser():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="step", required=True)
-    sub.add_parser("plan")
+    p = sub.add_parser("plan")
+    p.add_argument("--all-cells", action="store_true")
     r = sub.add_parser("run")
     r.add_argument("--out-root", default=OUT_ROOT)
+    r.add_argument("--seeds", type=int, default=1, help="seeds 1..N of every run set (the rehearsal: 2)")
+    r.add_argument("--all-cells", action="store_true", help="every cell of every run set (the rehearsal)")
+    r.add_argument("--baselines", default="b1,b2", help="the baseline run sets, or none (the rehearsal: b1,b2,b3,b4)")
     r.add_argument("--pin", default="none", help="the timing run sets' CPUs (taskset -c), or none (the Mac)")
     r.add_argument("--jobs", type=int, default=2, help="the other run sets' runs side by side")
     t = sub.add_parser("tables")
     t.add_argument("--out-root", default=OUT_ROOT)
     t.add_argument("--profile", default="25_1")
-    args = ap.parse_args(argv)
+    return ap
+
+
+def main(argv=None):
+    args = parser().parse_args(argv)
     if args.step == "plan":
-        rows = plan()
+        rows = plan(all_cells=args.all_cells)
         for run_set, cells in rows:
             print(run_set["stage"], run_set["name"], ",".join(cells))
-        print(f"{len(rows)} run sets, {sum(len(cells) for _, cells in rows)} runs")
+        print(f"{len(rows)} run sets, {sum(len(cells) for _, cells in rows)} cells")
         return 0
     return run(args) if args.step == "run" else make_tables(args)
 

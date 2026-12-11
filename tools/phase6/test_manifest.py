@@ -93,6 +93,15 @@ def test_write_refuses_without_the_binarys_checksum(tmp_path, quiet, monkeypatch
     assert not (tmp_path / "new").exists()
 
 
+def test_a_resume_without_the_binary_says_so(tmp_path, quiet, monkeypatch):
+    # the whole-branch review's M12: with the container down a resume is no "other run set"
+    manifest.write(tmp_path, RUN_SET, jobs=6, pinning=None)
+    monkeypatch.setattr(manifest, "build_facts", lambda container=None: {"commit": "abc", "binary_sha256": None})
+    with pytest.raises(ValueError, match="binary cannot be read") as error:
+        manifest.write(tmp_path, RUN_SET, jobs=6, pinning=None)
+    assert "another run set" not in str(error.value)
+
+
 def test_matches_reports_a_directory_without_manifest(tmp_path, quiet):
     assert manifest.matches(tmp_path, RUN_SET) == ["manifest.json"]
 

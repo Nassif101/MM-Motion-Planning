@@ -18,6 +18,7 @@ same without the simulator's steps (the simulated scans are cast inside them), a
 A timing run set is a result only if it ran one run at a time and pinned: a manifest with jobs above 1 is refused, one
 without pinning too (--allow-unpinned shows it, marked: the Mac's dry run)."""
 import argparse
+import collections
 import json
 import math
 import statistics
@@ -176,9 +177,34 @@ def _csv(run_set, scope, layer, samples, budget):
     return ",".join([run_set, scope, layer, str(p["n"])] + values + tail)
 
 
-def table(run_set_dirs, allow_unpinned=False):
+def matrix_run_set(name):
+    """The committed matrix's run set of that name (KeyError otherwise): what a table of record must hold."""
+    import run_sets  # here: run_sets needs the corpus and the campaign tool, this module's numbers do not
+    return run_sets.run_set_of(name)
+
+
+def shortfalls(record, runs):
+    """What keeps a timing run set from a table of record: it is not the matrix's run set, or a cell holds fewer runs
+    with a summary than its seeds."""
+    run_set, out = record["run_set"], []
+    name = run_set["name"]
+    try:
+        reference = matrix_run_set(name)
+    except KeyError:
+        return [f"{name}: no run set of the matrix"]
+    other = sorted(key for key in set(run_set) | set(reference) if run_set.get(key) != reference.get(key))
+    if other:
+        out.append(f"{name}: {', '.join(other)} not the matrix's")
+    counts = collections.Counter(json.loads((d / "summary.json").read_text()).get("cell") for d in runs)
+    out += [f"{name}: {cell} ({counts[cell]} of {run_set['seeds']} runs)" for cell in run_set["cells"]
+            if counts[cell] < run_set["seeds"]]
+    return out
+
+
+def table(run_set_dirs, allow_unpinned=False, allow_incomplete=False):
     """The Markdown and the CSV lines of the timing tables of these run sets. ValueError for a run set that is no
-    timing result (jobs above 1, not pinned) or has a run without samples."""
+    timing result (jobs above 1, not pinned, a governor other than `performance`: `allow_unpinned` shows it, marked),
+    that is short of the matrix's (shortfalls; `allow_incomplete` shows it, marked) or has a run without samples."""
     text, csv = [], [CSV_HEADER]
     for run_set_dir in map(Path, run_set_dirs):
         record = manifest.read(run_set_dir)
@@ -188,21 +214,36 @@ def table(run_set_dirs, allow_unpinned=False):
         pinned = record["pinning"] not in (None, "none")
         if not pinned and not allow_unpinned:
             raise ValueError(f"{name}: no pinning in its manifest: no timing result (--allow-unpinned shows it)")
+        host = record["host"]
+        governor = host.get("governor")
+        if governor not in (None, "performance") and not allow_unpinned:
+            raise ValueError(f"{name}: governor {governor} in its manifest, not performance: no timing result "
+                             "(--allow-unpinned shows it)")
+        policy = ""
+        if governor is not None:
+            policy = (f"; governor {governor} (energy preference {host.get('epp')}, boost {host.get('boost')})"
+                      if governor == "performance" else f"; **governor {governor}: no result**")
         runs = runs_of(run_set_dir)
         pooled, cap = pool(runs), cap_of(runs)
         budget = budgets(cap)
         loads = loads_of(runs, record["pinning"])
+        short = shortfalls(record, runs)
+        if short and not allow_incomplete:
+            raise ValueError(f"no table of record: {'; '.join(short[:8])}{'; ...' if len(short) > 8 else ''} "
+                             f"({len(short)} in all; --allow-incomplete shows the table)")
         died = sum(1 for d in run_set_dir.iterdir() if d.is_dir() and not d.name.startswith("_")) - len(runs)
         text += [f"### {name}", "",
                  f"Host: {record['host'].get('cpu')} ({record['host'].get('os')}); tag {record['tag']}; {len(runs)} runs "
                  f"({len(record['run_set']['cells'])} cells, seeds 1-{record['run_set']['seeds']}), one at a time, "
-                 + (f"pinned to {record['pinning']}" if pinned else "**not pinned: no result**")
+                 + (f"pinned to {record['pinning']}" if pinned else "**not pinned: no result**") + policy
                  + (f"; 1-minute load average at a run's start: median {statistics.median(loads):.2f}, largest "
                     f"{max(loads):.2f} (the average still holds the run before it: on a quiet host it is about the number of the binary's "
                     "busy threads)"
                     if loads else "")
                  + (f"; {died} run director{'y' if died == 1 else 'ies'} without a summary (died: not in the samples)"
-                    if died else "") + ". B5's parts are over the cycles with a QP.", "",
+                    if died else "") + ". B5's parts are over the cycles with a QP."
+                 + (f" **Incomplete, not a table of record:** {'; '.join(short[:8])}"
+                    + (f"; and {len(short) - 8} more" if len(short) > 8 else "") + "." if short else ""), "",
                  "| Layer | n | mean | p50 | p90 | p95 | p99 | max | budget (ms) | over |", "|---|---|---|---|---|---|---|---|---|---|"]
         for key, short, shown in LAYERS:
             row = _row(shown, pooled[key], budget.get(key))
@@ -249,9 +290,11 @@ def main(argv=None):
     t.add_argument("run_sets", nargs="+", metavar="RUN_SET_DIR")
     t.add_argument("--out", required=True)
     t.add_argument("--csv")
-    t.add_argument("--allow-unpinned", action="store_true")
+    t.add_argument("--allow-unpinned", action="store_true", help="show a run set that is not pinned or not under the "
+                   "performance governor (marked: no result)")
+    t.add_argument("--allow-incomplete", action="store_true", help="show a run set short of the matrix's (marked)")
     args = ap.parse_args(argv)
-    text, csv = table(args.run_sets, args.allow_unpinned)
+    text, csv = table(args.run_sets, args.allow_unpinned, args.allow_incomplete)
     Path(args.out).write_text(text + "\n")
     if args.csv:
         Path(args.csv).write_text("\n".join(csv) + "\n")

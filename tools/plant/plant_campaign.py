@@ -20,6 +20,7 @@ import math
 import shlex
 import statistics
 import subprocess
+import threading
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -364,14 +365,25 @@ INTERRUPTED = {0, 130, 137, 143, -2, -9, -15}
 
 
 def dead(run_dir):
-    """Whether a run directory holds a dead run: no summary, and an exit code on record that is no interrupt."""
+    """Whether a run directory holds a dead run: no summary, an exit code on record that is no interrupt, and the
+    run's log (the binary opens it when the session starts). Without the log the binary never ran the scenario (docker
+    exec on a stopped container exits 1): no run, and it is run again."""
     run_dir = Path(run_dir)
-    if (run_dir / "summary.json").is_file():
+    if (run_dir / "summary.json").is_file() or not (run_dir / "run.mmlog").is_file():
         return False
     try:
         return json.loads((run_dir / "exit.json").read_text())["code"] not in INTERRUPTED
     except (OSError, ValueError, KeyError):
         return False
+
+
+class ContainerGone(RuntimeError):
+    """The container the runs go through does not run: the queue stopped, and the runs it did not make are no runs."""
+
+
+def container_runs(container):
+    result = subprocess.run(["docker", "inspect", "-f", "{{.State.Running}}", container], capture_output=True, text=True)
+    return result.returncode == 0 and result.stdout.strip() == "true"
 
 
 def command(run, out_dir, container=CONTAINER, pin=None):
@@ -440,12 +452,17 @@ def ensemble_table(records):
 def run_all(runs, out_dir, jobs, container=CONTAINER, pin=None):
     """Runs `runs` `jobs` at a time into out_dir/<name>/ (repository-relative or absolute), each run's output in
     out_dir/<name>.log; the number of failed runs. Ctrl-C stops this campaign's runs in the container too, then
-    re-raises. Phase 6: `pin` as command() takes it; each run's directory gets load.json, the host's load average when
+    re-raises; ContainerGone when a run failed and the container does not run (the queue stops: that run and the
+    runs it did not make are no dead runs). Phase 6: `pin` as command() takes it; each run's directory gets load.json, the host's load average when
     the run started, the runs side by side and the pinning (what a timing table checks), and exit.json, the run's exit code (what
     --keep-dead reads)."""
     out = Path(out_dir)
 
+    gone = threading.Event()
+
     def one(r):
+        if gone.is_set():  # the container stopped under an earlier run: no directory, no exit code
+            return None
         log = ROOT / out / f"{r['name']}.log"
         (ROOT / out / r["name"]).mkdir(parents=True, exist_ok=True)
         (ROOT / out / r["name"] / "load.json").write_text(json.dumps({
@@ -453,9 +470,12 @@ def run_all(runs, out_dir, jobs, container=CONTAINER, pin=None):
             "time": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}) + "\n")
         with open(log, "w") as f:
             code = subprocess.run(command(r, out / r["name"], container, pin), stdout=f, stderr=subprocess.STDOUT).returncode
-        (ROOT / out / r["name"] / "exit.json").write_text(json.dumps({"code": code}) + "\n")
         shown = log.relative_to(ROOT) if log.is_relative_to(ROOT) else log
         print(f"{r['name']}: {'ok' if code == 0 else f'exit {code} (see {shown})'}", flush=True)
+        if code != 0 and container and not container_runs(container):
+            gone.set()  # it ended with its container (or never started): no result, no exit code kept, run again
+            return code
+        (ROOT / out / r["name"] / "exit.json").write_text(json.dumps({"code": code}) + "\n")
         return code
 
     (ROOT / out).mkdir(parents=True, exist_ok=True)
@@ -468,6 +488,9 @@ def run_all(runs, out_dir, jobs, container=CONTAINER, pin=None):
             subprocess.run(stop_command(out, container), check=False)
         raise
     pool.shutdown()
+    if gone.is_set():
+        raise ContainerGone(f"the container {container} does not run: stopped after "
+                            f"{sum(c is not None for c in codes)} of {len(runs)} runs; a rerun resumes")
     return sum(1 for c in codes if c != 0)
 
 
@@ -501,6 +524,9 @@ def run(args):
     except KeyboardInterrupt:
         print("interrupted: this campaign's runs stopped; a rerun resumes", flush=True)
         return 130
+    except ContainerGone as error:
+        print(error, file=sys.stderr, flush=True)
+        return 3
     return 0 if failed == 0 else 1
 
 

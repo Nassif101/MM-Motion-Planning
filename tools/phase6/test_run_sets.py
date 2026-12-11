@@ -20,6 +20,7 @@ def stub(monkeypatch, tmp_path):
                                                          "governor": None})
     monkeypatch.setattr(plant_campaign, "pending",
                         lambda runs, out_dir, container=None: [r for r in runs if not (Path(out_dir) / r["name"] / "summary.json").is_file()])
+    monkeypatch.setattr(manifest, "HOST_LOCK", tmp_path / ".host.lock")  # not this computer's
     calls = []
 
     class Process:
@@ -44,13 +45,15 @@ def names_of(run_set_name, seeds, cells=None):
     return run_sets.expected_runs(run_set, run_sets.corpus())
 
 
-def summary(run_dir, name, reached=True, exit_code=None):
+def summary(run_dir, name, reached=True, exit_code=None, log=True):
     d = run_dir / name
     d.mkdir(parents=True, exist_ok=True)
     if reached is not None:
         (d / "summary.json").write_text(json.dumps({"reached": reached}))
     if exit_code is not None:
         (d / "exit.json").write_text(json.dumps({"code": exit_code}))
+    if log:
+        (d / "run.mmlog").write_bytes(b"")
 
 
 def test_run_writes_the_manifest_before_the_first_run(stub, tmp_path):
@@ -125,6 +128,19 @@ def test_a_dead_run_is_kept_and_not_run_again(stub, tmp_path, capsys):
     assert run_sets.main(["run", "f2_4joint_given", "--seeds", "2", "--out-root", str(tmp_path)]) == 0
     assert len(stub) == before + 1
     assert run_sets.status_of(run_dir)["dead"] == [names[2]]
+
+
+def test_a_run_that_never_started_is_run_again(stub, tmp_path):
+    # the whole-branch review's C1: docker exec on a stopped container exits 1 and the binary opened no log
+    assert run_sets.main(["run", "f2_4joint_given", "--seeds", "2", "--out-root", str(tmp_path)]) == 0
+    run_dir = tmp_path / "final" / "f2_4joint_given"
+    names = sorted(names_of("f2_4joint_given", 2))
+    for name in names[:3]:
+        summary(run_dir, name)
+    summary(run_dir, names[3], reached=None, exit_code=1, log=False)
+    before = len(stub)
+    assert run_sets.main(["run", "f2_4joint_given", "--seeds", "2", "--out-root", str(tmp_path)]) == 0
+    assert len(stub) == before + 1 and run_sets.status_of(run_dir)["dead"] == []
 
 
 def test_a_timing_run_set_refuses_jobs_above_one_and_no_pin(stub, tmp_path, capsys):
@@ -222,3 +238,27 @@ def test_status_counts_a_run_directory_without_summary_as_not_reached(stub, tmp_
     assert run_sets.main(["status", "--stage", "final", "--out-root", str(tmp_path)]) == 0
     out = capsys.readouterr().out
     assert "f2_4joint_given" in out and "2 of 4" in out and "tilt_gap_nav" in out and "_warmup" not in out
+
+
+def test_the_runner_stops_when_the_container_is_gone(stub, tmp_path, monkeypatch, capsys):
+    # the whole-branch review's C1: the campaign tool ends with 3 when its container does not run; no further call,
+    # no further run set
+    assert run_sets.main(["run", "f2_4joint_given", "--seeds", "2", "--out-root", str(tmp_path)]) == 0
+    before = len(stub)
+    monkeypatch.setattr(run_sets.subprocess.Popen, "code", 3)
+    assert run_sets.main(["run", "f2_4joint_perc", "b5_given", "--seeds", "2", "--out-root", str(tmp_path)]) == 3
+    assert len(stub) == before + 1 and "does not run" in capsys.readouterr().err
+    assert not (tmp_path / "final" / "b5_given").exists()
+
+
+def test_a_timing_run_set_takes_the_host_alone_and_the_others_share_it(stub, tmp_path, capsys):
+    # the whole-branch review's M3 and I4: "nothing else running" is a lock, not the printed load average
+    with manifest.host_lock(exclusive=False):  # another in-process run set runs
+        assert run_sets.main(["run", "f2_4joint_given", "--seeds", "1", "--out-root", str(tmp_path)]) == 0
+        before = len(stub)
+        assert run_sets.main(["run", "t_b5_given", "--pin", "2-7", "--seeds", "1", "--out-root", str(tmp_path)]) == 2
+        assert len(stub) == before and "host" in capsys.readouterr().err
+    with manifest.host_lock(exclusive=True):  # a timing run set or the baselines run
+        assert run_sets.main(["run", "f2_4joint_perc", "--seeds", "1", "--out-root", str(tmp_path)]) == 2
+        assert len(stub) == before and "host" in capsys.readouterr().err
+    assert run_sets.main(["run", "t_b5_given", "--pin", "2-7", "--seeds", "1", "--out-root", str(tmp_path)]) == 0

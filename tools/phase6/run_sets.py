@@ -101,8 +101,11 @@ def _call(arguments, out):
         raise
 
 
+GONE = 3  # the campaign tool's exit code when its container does not run (plant_campaign.ContainerGone)
+
+
 def run_one(name, args, all_cells):
-    """Runs one run set; 0, 1 (a campaign call failed) or 2 (refused)."""
+    """Runs one run set; 0, 1 (a campaign call failed), 2 (refused) or GONE (the container does not run)."""
     try:
         run_set = dict(run_set_of(name))
     except KeyError:
@@ -145,36 +148,56 @@ def run_one(name, args, all_cells):
         except OSError:
             print(f"{name}: another runner holds {out}: one runner per run set", file=sys.stderr)
             return 2
-        status = status_of(ROOT / out, all_cells)
-        if status["foreign"]:
-            print(f"{name}: {out} holds runs that are not this run set's ({', '.join(status['foreign'][:5])}): one "
-                  "condition per directory", file=sys.stderr)
+        try:  # a timing run set runs with nothing beside it; the others share the host among themselves
+            host = manifest.host_lock(exclusive=bool(run_set["timing"]))
+        except OSError:
+            print(f"{name}: another runner holds the host ({manifest.HOST_LOCK}): a timing run set and the baselines "
+                  "run with no other runner beside them", file=sys.stderr)
             return 2
-        left = pending_runs(run_set, out, all_cells)
-        tail = f", {len(status['dead'])} dead (not run again: {', '.join(status['dead'])})" if status["dead"] else ""
-        if not left:
-            print(f"{name}: finished ({status['finished']} of {status['expected']} runs, {status['reached']} reached{tail})",
-                  flush=True)
-            return 0
-        print(f"== {name}: {status['expected']} runs, {len(left)} to run{tail}, into {out} ==", flush=True)
-        extra = ["--pin", pin] if pin and pin != "none" else []
-        if run_set["timing"]:  # one run first whose numbers are not read: caches, the page cache, the frequency;
-            # made again at every start of the runner (a resumed run set is as cold as a new one)
-            shutil.rmtree(ROOT / out / WARMUP, ignore_errors=True)
-            warm = run_matrix.invocations(dict(run_set, cells=run_set["cells"][:1]), all_cells, 1, seeds=1)[0]
-            if _call(warm + extra, out / WARMUP) != 0:
-                print(f"{name}: the warm-up run failed: no timed run started", file=sys.stderr)
-                return 1
-        code = 0
-        for invocation in run_matrix.invocations(run_set, all_cells, jobs):
-            code = max(code, int(_call(invocation + extra, out) != 0))
-        return code
+        with host:
+            return _run_locked(name, run_set, out, jobs, pin, all_cells)
+
+
+def _run_locked(name, run_set, out, jobs, pin, all_cells):
+    """run_one with the run set's directory and the host held."""
+    status = status_of(ROOT / out, all_cells)
+    if status["foreign"]:
+        print(f"{name}: {out} holds runs that are not this run set's ({', '.join(status['foreign'][:5])}): one "
+              "condition per directory", file=sys.stderr)
+        return 2
+    left = pending_runs(run_set, out, all_cells)
+    tail = f", {len(status['dead'])} dead (not run again: {', '.join(status['dead'])})" if status["dead"] else ""
+    if not left:
+        print(f"{name}: finished ({status['finished']} of {status['expected']} runs, {status['reached']} reached{tail})",
+              flush=True)
+        return 0
+    print(f"== {name}: {status['expected']} runs, {len(left)} to run{tail}, into {out} ==", flush=True)
+    extra = ["--pin", pin] if pin and pin != "none" else []
+    if run_set["timing"]:  # one run first whose numbers are not read: caches, the page cache, the frequency;
+        # made again at every start of the runner (a resumed run set is as cold as a new one)
+        shutil.rmtree(ROOT / out / WARMUP, ignore_errors=True)
+        warm = run_matrix.invocations(dict(run_set, cells=run_set["cells"][:1]), all_cells, 1, seeds=1)[0]
+        warmed = _call(warm + extra, out / WARMUP)
+        if warmed != 0:
+            print(f"{name}: the warm-up run failed: no timed run started", file=sys.stderr)
+            return GONE if warmed == GONE else 1
+    code = 0
+    for invocation in run_matrix.invocations(run_set, all_cells, jobs):
+        ended = _call(invocation + extra, out)
+        if ended == GONE:  # the campaign tool's container does not run: every further call would fail at once
+            return GONE
+        code = max(code, int(ended != 0))
+    return code
 
 
 def run(args):
     all_cells, code = corpus(), 0
     for name in args.names:
         code = max(code, run_one(name, args, all_cells))
+        if code == GONE:
+            print(f"{name}: the container does not run: the runner stops here; started again it goes on where it "
+                  "stopped (a run that left no log is run again)", file=sys.stderr)
+            break
     return code
 
 

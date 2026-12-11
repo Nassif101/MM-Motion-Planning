@@ -6,6 +6,7 @@ holds one condition: `matches` names what differs between a directory's manifest
 
     python3 tools/phase6/manifest.py host    # this host's facts, as a manifest records them"""
 import datetime
+import fcntl
 import hashlib
 import json
 import os
@@ -160,6 +161,9 @@ def write(run_dir, run_set, jobs, pinning, container=None):
     run_dir = Path(run_dir)
     if (run_dir / NAME).is_file():
         differing = matches(run_dir, run_set, container, jobs, pinning)
+        if "build.binary_sha256" in differing and not build_facts(container).get("binary_sha256"):
+            raise ValueError(f"{run_dir}: the campaign binary cannot be read (is the container up and the workspace "
+                             "built?): the run set cannot go on")
         if differing:
             raise ValueError(f"{run_dir}: holds another run set ({', '.join(differing)}): one condition per directory")
         return
@@ -175,6 +179,24 @@ def write(run_dir, run_set, jobs, pinning, container=None):
 
 def read(run_dir):
     return json.loads((Path(run_dir) / NAME).read_text())
+
+
+HOST_LOCK = ROOT / "experiment_runs" / ".host.lock"
+
+
+def host_lock(exclusive):
+    """The host's lock over the runners, held until the returned file is closed (a `with` does it). A timing run set
+    and the baselines take the host alone (`exclusive`): a timing table needs a quiet machine, and the number of
+    stacks side by side is qualified without in-process runs beside them. The other in-process run sets share it:
+    their results do not depend on the load. OSError when another runner's lock stands against it."""
+    HOST_LOCK.parent.mkdir(parents=True, exist_ok=True)
+    lock = open(HOST_LOCK, "a")
+    try:
+        fcntl.flock(lock, (fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH) | fcntl.LOCK_NB)
+    except OSError:
+        lock.close()
+        raise
+    return lock
 
 
 if __name__ == "__main__":
