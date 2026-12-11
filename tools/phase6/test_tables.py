@@ -451,15 +451,50 @@ def test_the_rate_is_taken_when_it_holds_its_limit_and_is_not_worse():
     assert take(candidate(tight=WEAK))[0]                                        # equal: taken
     assert not take(candidate(passes=False))[0]                                  # the timing limit missed
     ok, why, _ = tables.taken(candidate(), candidate(tight=WEAK), needs_benefit=False)
-    assert not ok and any("worse in tightness" in r for r in why)                # Holm p 0.031 and 0.023 over four
-    # a difference that does not survive the correction over the sets and conditions is no veto, and is named
-    ok, why, _ = tables.taken(candidate(), candidate(tight=ALL - {1, 2, 3, 4, 5, 6}), needs_benefit=False)
+    assert not ok and any("worse in tightness" in r for r in why)                # Holm p 0.031 in both conditions
+    # a set's loss that does not survive the correction over the sets and conditions, and that another set's gain
+    # makes up for over all sets, is no veto, and is named
+    ok, why, _ = tables.taken(candidate(core=ALL - {15, 16, 17, 18, 19, 20}), candidate(tight=ALL - {1, 2, 3, 4, 5, 6}),
+                              needs_benefit=False)
     assert ok and any("fewer goals reached in tightness" in r and "0.0312" in r and "no veto" in r for r in why)
+    assert any("better in core" in r for r in why)
+    # Holm, not Bonferroni: 7 and 8 runs lost in two sets (p 0.0156 and 0.0078, four rows) are both vetoes
+    ok, why, _ = tables.taken(candidate(), candidate(core=ALL - set(range(1, 8)), tight=ALL - set(range(1, 9))),
+                              needs_benefit=False)
+    assert not ok and any("worse in core" in r for r in why)
     # contact runs: one more is named and no veto; significantly more (6 against 0: p 0.031) is one
     ok, why, _ = take(candidate(tight=WEAK, contact={3}))
     assert ok and any("more contact runs in tightness" in r and "1 against 0" in r and "no veto" in r for r in why)
     ok, why, _ = take(candidate(tight=WEAK, contact={1, 2, 3, 4, 5, 6}))
     assert not ok and any("more contact runs in tightness" in r and "6 against 0" in r for r in why)
+    # the pairs' contacts, not the totals: 10 against 16 of 20 with no pair the other way is p 0.031 (Fisher: 0.10)
+    assert not tables.taken(candidate(contact=set(range(1, 11))), candidate(contact=set(range(1, 17))),
+                            needs_benefit=False)[0]
+
+
+def test_slightly_worse_in_every_set_is_worse():
+    # the rule's review (I1): four runs lost in each set is no veto in any set (p 0.125 each) and eight lost over
+    # all sets is one (p 0.0078): "not worse" is judged over all sets of a condition too
+    ok, why, rows = tables.taken(candidate(), candidate(core=ALL - {1, 2, 3, 4}, tight=ALL - {1, 2, 3, 4}),
+                                 needs_benefit=False)
+    assert not ok and any("worse over all sets, given (32/40 against 40/40, p 0.0078)" in r for r in why)
+    assert not any("worse in " in r for r in why)
+    pooled = [r for r in rows if r["pooled"]]
+    assert [(r["set"], r["condition"], r["b"], r["c"]) for r in pooled] == [("all sets", "given", 8, 0),
+                                                                           ("all sets", "perceived", 8, 0)]
+    # fewer goals over all sets without significance is not worse: two runs lost in each set (p 0.125 over all)
+    assert tables.taken(candidate(), candidate(core=ALL - {1, 2}, tight=ALL - {1, 2}), needs_benefit=False)[0]
+    # contact runs the same way: three more in each set (p 0.25 each), six more over all sets (p 0.031)
+    def touched(contact):
+        side = {YARD: runs(YARD, ALL, contact=contact), GAP: runs(GAP, ALL, contact=contact)}
+        return {"passes": True, "runs": {"given": side, "perceived": side}}
+    ok, why, _ = tables.taken(touched(()), touched({1, 2, 3}), needs_benefit=False)
+    assert not ok and any("more contact runs over all sets, given (6 against 0" in r for r in why)
+    assert tables.taken(touched(()), touched({1, 2}), needs_benefit=False)[0]
+    # no pair at all is no evidence of "not worse" (M4)
+    empty = {"passes": True, "runs": {"given": {}, "perceived": {}}}
+    ok, why, _ = tables.taken(candidate(), empty, needs_benefit=False)
+    assert not ok and any("no pairs" in r for r in why)
 
 
 def test_four_workers_need_a_benefit():
@@ -470,6 +505,11 @@ def test_four_workers_need_a_benefit():
     assert not tables.taken(candidate(core=ALL, tight=WEAK), candidate(core=WEAK))[0]   # better in one, worse in one
     assert tables.taken(tag, candidate(contact={3}))[0]                          # one more contact run: named, no veto
     assert not tables.taken(tag, candidate(passes=False))[0]                     # the timing limit missed
+    # "better" is not adjusted: six runs gained in one set (p 0.031; Holm 0.125) are a gain
+    assert tables.taken(candidate(tight=ALL - {1, 2, 3, 4, 5, 6}), candidate())[0]
+    # the rule's review (I2): a gain in one set with as many runs lost in another is no net gain
+    ok, why, _ = tables.taken(candidate(core=ALL - {15, 16, 17, 18, 19, 20}), candidate(tight=ALL - {1, 2, 3, 4, 5, 6}))
+    assert not ok and any("no net gain" in r and "12 gained, 12 lost" in r for r in why)
     reasons = tables.taken(candidate(core=ALL, tight=WEAK),
                            candidate(core=WEAK, passes=False, contact={1, 2, 3, 4, 5, 6}))[1]
     assert any("timing limit" in r for r in reasons) and any("worse" in r and "core" in r for r in reasons)
@@ -478,8 +518,10 @@ def test_four_workers_need_a_benefit():
 
 def test_the_comparison_has_holms_p_over_the_sets_and_conditions():
     rows = tables.compare(candidate(), candidate(tight=WEAK))
-    assert [(r["set"], r["condition"]) for r in rows] == [("core", "given"), ("tightness", "given"),
-                                                           ("core", "perceived"), ("tightness", "perceived")]
+    assert [(r["set"], r["condition"]) for r in rows] == [
+        ("core", "given"), ("tightness", "given"), ("all sets", "given"),
+        ("core", "perceived"), ("tightness", "perceived"), ("all sets", "perceived")]
+    assert all(r["holm"] is None for r in rows if r["pooled"])  # the rows over all sets are outside Holm's family
     tight = [r for r in rows if r["set"] == "tightness"]
     assert all(abs(r["p"] - 0.0078125) < 1e-9 for r in tight)
     assert sorted(round(r["holm"], 4) for r in tight) == [0.0312, 0.0312]  # 4 p and then max(3 p, 4 p)
@@ -496,6 +538,7 @@ def test_the_rule_judges_the_rate_before_parallel_seeds():
     assert "rate" in result["steps"][0] and "parallel_seeds" in result["steps"][1]
     assert [title for title, _ in result["comparisons"]] == ["5 Hz against 2.5 Hz, one seed worker",
                                                              "four seed workers against one, 5 Hz"]
+    assert "no set and not over all sets" in result["steps"][1] or "better in no set" in result["steps"][1]
     # 5 Hz equal to the tag: taken (the design rate, not worse); four workers are then judged at 5 Hz
     assert tables.rule({"25_1": candidate(tight=WEAK), "25_4": candidate(), "50_1": candidate(tight=WEAK),
                         "50_4": candidate()})["profile"] == "50_4"
@@ -505,6 +548,10 @@ def test_the_rule_judges_the_rate_before_parallel_seeds():
                         "50_4": candidate()})["profile"] == "25_1"
     assert tables.rule({"25_1": candidate(tight=WEAK), "25_4": candidate(), "50_1": candidate(core=WEAK, tight=WEAK),
                         "50_4": candidate()})["profile"] == "25_4"
+    # at 2.5 Hz four workers against one is the comparison with the tag: 5 Hz with four workers is not asked
+    result = tables.rule({"25_1": candidate(tight=WEAK), "25_4": candidate(), "50_1": candidate(core=WEAK, tight=WEAK),
+                          "50_4": candidate(core=WEAK)})
+    assert result["profile"] == "25_4" and len(result["comparisons"]) == 2
 
 
 def test_the_rule_judges_the_rate_at_four_workers_when_5hz_misses_its_limit_with_one():
@@ -525,10 +572,38 @@ def test_5hz_at_four_is_taken_when_it_is_worse_than_neither_reference():
     # equal to both: taken (5 Hz is the design rate)
     assert tables.rule({"25_1": candidate(), "25_4": candidate(), "50_1": candidate(passes=False),
                         "50_4": candidate()})["profile"] == "50_4"
+    # both references count: worse than 2.5 Hz at four, equal to the tag: 2.5 Hz stays (and four workers are better there)
+    assert tables.rule({"25_1": candidate(core=WEAK), "25_4": candidate(), "50_1": candidate(passes=False),
+                        "50_4": candidate(core=WEAK)})["profile"] == "25_4"
     # worse than the tag: 2.5 Hz stays, although it equals 2.5 Hz at four
     result = tables.rule({"25_1": candidate(), "25_4": candidate(core=WEAK), "50_1": candidate(passes=False),
                           "50_4": candidate(core=WEAK)})
     assert result["profile"] == "25_1" and "2.5 Hz stays" in result["steps"][0]
+
+
+def test_four_workers_at_5hz_are_judged_against_the_tag_too():
+    # the rule's review (I3): "not worse" does not chain. 5 Hz at one worker is not worse than the tag, four workers
+    # are not worse than one at 5 Hz and better in a set; against the tag they lose half the core
+    # (2.5 Hz at four workers loses the same half: it is not the reference here)
+    step = {"25_1": candidate(tight=ALL - set(range(1, 13))), "25_4": candidate(core=ALL - set(range(1, 11))),
+            "50_1": candidate(core=ALL - {1, 2, 3, 4, 5}, tight=ALL - {1, 2, 3, 4, 5, 6}),
+            "50_4": candidate(core=ALL - set(range(1, 11)))}
+    assert tables.taken(step["25_1"], step["50_1"], needs_benefit=False)[0]
+    assert tables.taken(step["50_1"], step["50_4"])[0] and not tables.taken(step["25_1"], step["50_4"], needs_benefit=False)[0]
+    result = tables.rule(step)
+    assert result["profile"] == "50_1" and "the tag" in result["steps"][1] and "worse in core" in result["steps"][1]
+    assert [title for title, _ in result["comparisons"]] == [
+        "5 Hz against 2.5 Hz, one seed worker", "four seed workers against one, 5 Hz",
+        "5 Hz with four seed workers against the tag (2.5 Hz, one)"]
+    # not worse than the tag: four workers at 5 Hz stand, and the comparison is shown
+    result = tables.rule({"25_1": candidate(tight=WEAK), "25_4": candidate(), "50_1": candidate(tight=WEAK),
+                          "50_4": candidate()})
+    assert result["profile"] == "50_4" and len(result["comparisons"]) == 3
+    # against the tag "not worse" is enough: four workers better than one at 5 Hz and equal to the tag stand
+    late = {15, 16, 17, 18, 19, 20}
+    result = tables.rule({"25_1": candidate(core=ALL - late), "25_4": candidate(),
+                          "50_1": candidate(tight=ALL - {1, 2, 3, 4, 5, 6}), "50_4": candidate(core=ALL - (late - {20}))})
+    assert result["profile"] == "50_4" and "four workers stand" in result["steps"][1]
 
 
 def test_the_rule_needs_the_tags_runs():
@@ -618,7 +693,8 @@ def timing_set(root, profile, suffix, solve_s, cap_s, pin="2-7"):
 
 def test_the_candidates_table_applies_the_rule(tmp_path, capsys):
     root, out = tmp_path / "runs", tmp_path / "candidates.md"
-    weak = lambda seed, cell: in_process(seed, cell, reached=cell == YARD or seed > 8)  # noqa: E731
+    weak = lambda seed, cell: in_process(seed, cell, reached=cell == YARD or seed > 8,  # noqa: E731
+                                         contacts=int(cell == GAP and seed == 1))
     timed = []
     for profile, cap in (("25_1", 0.28), ("25_4", 0.28), ("50_1", 0.14), ("50_4", 0.14)):
         for suffix in ("given", "perc"):
@@ -632,6 +708,12 @@ def test_the_candidates_table_applies_the_rule(tmp_path, capsys):
     # every difference the rule judged is printed (design 5.8: effects and intervals before the tests)
     assert "| 5 Hz against 2.5 Hz, one seed worker | tightness | given | 12/20 | 20/20 | +0.40 [" in text
     assert "| 5 Hz against 2.5 Hz, one seed worker | core | perceived | 20/20 | 20/20 | +0.00 [" in text
+    assert "| 5 Hz against 2.5 Hz, one seed worker | all sets | given | 32/40 | 40/40 | +0.20 [" in text
+    # the rows over all sets have no Holm p; the contact runs and the pairs with a contact on one side only
+    compared = [line for line in text.splitlines() if line.startswith("| 5 Hz against 2.5 Hz, one seed worker |")]
+    assert [line.split(" | ", 6)[-1] for line in compared if "| given |" in line] == [
+        "1.000 | 1.000 | 0 / 0 | 0 / 0 | 1.000 |", "0.0078 | 0.0312 | 1 / 0 | 1 / 0 | 1.000 |",
+        "0.0078 | - | 1 / 0 | 1 / 0 | 1.000 |"]
     # one condition's timing alone, or a passing candidate without runs: no result
     assert tables.main(["candidates", "--timing"] + timed[1:] + ["--root", str(root), "--out", str(out)]) == 2
     assert "t_f2_25_1_given" in capsys.readouterr().err

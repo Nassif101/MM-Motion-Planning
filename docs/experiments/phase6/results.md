@@ -85,11 +85,18 @@ table below (rows "the review"). What it checked and found right:
   is likely by chance (p = 1.0).
 - **The rule for F2's rate and `parallel_seeds` is loosened** ("if we can get 5 Hz on the PC then it is better").
   5 Hz, the design rate, is taken when it holds its timing limit and is not worse than 2.5 Hz; four workers must
-  also be better in at least one set and condition. "Worse" in a set and condition: significantly fewer goals
-  reached (paired exact McNemar, Holm over the sets and conditions, p < 0.05) or significantly more contact runs
-  (exact McNemar, p < 0.05). The first version asked for a shown gain for the rate too, and each of the twelve sets
-  and conditions could veto on one more contact run or an uncorrected "worse". The candidates' table prints every
-  difference the rule judged. The user names the profile at checkpoint 1.
+  also be better in at least one set and condition (p < 0.05, not adjusted). "Worse" in a set and condition:
+  significantly fewer goals reached (paired exact McNemar, Holm over the sets and conditions, p < 0.05) or
+  significantly more contact runs (exact McNemar on the pairs' contacts, p < 0.05, not adjusted). The first version
+  asked for a shown gain for the rate too, and each of the twelve sets and conditions could veto on one more
+  contact run or an uncorrected "worse". The candidates' table prints every difference the rule judged. The user
+  names the profile at checkpoint 1.
+- **Three additions to the loosened rule, made after its review, for the user to check.** (a) "Worse" is also judged
+  over all sets of a condition (the same two tests on all the condition's pairs, p < 0.05, not adjusted): four
+  runs lost in each of the six sets is significant in no set and is a loss of 24 runs. (b) Four workers must
+  reach more goals over all pairs than they lose, besides being better in a set: a gain in one set with a larger
+  loss spread over the others is no gain. (c) 5 Hz with four workers differs from the tag in both switches and
+  must also be not worse than the tag; each step being "not worse" than the one before does not show that.
 - **The baselines run with no in-process run set beside them** (the review's I4, below). The design allowed sharing
   the machine; this costs wall time on the reference host. Sharing would need the stack probe of plan Task 10
   repeated under that load.
@@ -139,3 +146,4 @@ table below (rows "the review"). What it checked and found right:
 | 2026-12-11 | The review (M5): a baseline's contact and clearance covered the stack's whole life, some 20 s past the task's end (B1 on the yard: the smallest clearance 0.12 s after the end) | the plant records until the stack is stopped; an in-process run ends at its goal | a baseline's contact counts when its first contact is not after the task's end (the first contact's time is the plant's; a mission that ended in a reconfiguration has no end time and keeps its contact); a smallest clearance that fell after the end is kept as a lower bound and counted in the caption |
 | 2026-12-11 | The review (M6): a death count the runner could not read passed as zero | `None` was read as no death | such a run is invalid (`deaths_unknown`) |
 | 2026-12-11 | The review (M4, M11, M1): the main tables' median time had no interval; a pair of run sets under two conditions was accepted; a test fixed the matrix's profile to 2.5 Hz with one worker | design 5.8 asks for the interval; an ablation against the given runs changes two things; the profile is named at checkpoint 1 | the median time has its bootstrap 95 % interval; `tables.py pair` refuses two conditions without `--across-conditions` (RQ3); the test builds the matrix with the committed profile |
+| 2026-12-11 | The loosened rule's review: 5 Hz slightly worse in every set was taken; four workers could be taken with a net loss; the rule could end at 5 Hz with four workers without a comparison with the tag; a candidate without a pair was taken | "worse" was judged in each set alone (four runs lost in every set is significant in none); "better" was one set at an unadjusted p while "worse" was Holm-adjusted; each step was "not worse" than the one before, which does not chain; no pair gave no row and so no veto | "worse" is also judged over all sets of a condition (not adjusted); four workers need more goals reached than lost over all pairs; 5 Hz with four workers is judged against the tag too; a condition without a pair stands against the change; the table prints the rows over all sets and the pairs with a contact on one side only (30 mutants of the rule caught) |

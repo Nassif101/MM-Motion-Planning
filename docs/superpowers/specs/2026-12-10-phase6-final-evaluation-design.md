@@ -209,16 +209,22 @@ for the hot Mac's compute. So there are four candidates: (2.5 Hz, 1), the tag's;
    of ablations A1 and A2 for the others, so nothing is run twice.
 3. **The rule** (loosened by the user on 2026-12-11: "if we can get 5 Hz on the PC then it is better"; the first
    version asked for a shown gain and let one more contact run in any set veto a change). A changed candidate must
-   pass its timing limit, and no set in either condition may stand against it. A set stands against it when the
-   changed candidate reaches significantly fewer goals there (paired by cell and seed, the exact McNemar test, Holm
-   over the sets and conditions, p < 0.05) or has significantly more contact runs there (the exact McNemar test on
-   the pairs' contacts, p < 0.05 in that set and condition, not adjusted: the stricter reading for contacts). The
-   rate is judged first, at one seed worker: 5 Hz is the design rate and is taken when it is not worse. If 5 Hz
-   misses its timing limit with one worker, it is judged at four, against 2.5 Hz at four and against the tag's
-   candidate, and is taken with four workers when it is worse than neither. Then `parallel_seeds` at the chosen
-   rate: four workers cost threads, so they must also be better in at least one set and condition (p < 0.05, not
-   adjusted). The candidates' table prints every difference the rule judged, with its interval, and names what it
-   saw and did not count as a veto. The user names the profile at checkpoint 1; the rule's result is the proposal.
+   pass its timing limit and must not be worse. It is worse in a set and condition when it reaches significantly
+   fewer goals there (paired by cell and seed, the exact McNemar test, Holm over the sets and conditions, p < 0.05)
+   or has significantly more contact runs there (the exact McNemar test on the pairs' contacts, p < 0.05 in that
+   set and condition, not adjusted: the stricter reading for contacts). It is worse over all sets of a condition
+   when the same two tests on all the condition's pairs say so (p < 0.05, not adjusted): a small loss in every set
+   counts, although no set shows it alone. A condition without a pair is no evidence and stands against the
+   change. The rate is judged first, at one seed worker: 5 Hz is the design rate and is taken when it is not
+   worse. If 5 Hz misses its timing limit with one worker, it is judged at four, against 2.5 Hz at four and
+   against the tag's candidate, and is taken with four workers when it is worse than neither; if 2.5 Hz at four
+   misses its own limit, that reference is missing and 2.5 Hz stays. Then `parallel_seeds` at the chosen rate:
+   four workers cost threads, so they must also be better in at least one set and condition (p < 0.05, not
+   adjusted) and reach more goals over all pairs of both conditions than they lose. "Not worse" does not chain
+   over two steps: 5 Hz with four workers differs from the tag in both switches, so it must also be not worse
+   than the tag, or one worker stays. The candidates' table prints every difference the rule judged, with its
+   interval, and names what it saw and did not count as a veto. The user names the profile at checkpoint 1; the
+   rule's result is the proposal.
 4. **Known before the runs.** The tilt seeds have never run at 5 Hz on the tilted cells. At 2.5 Hz a rotation over
    six seeds (2.4 s) outlives the 2.0 s an interrupted seed's iterate is kept; the 5 Hz profile does not have that.
    The tilted set is in the rule like every set.
@@ -415,8 +421,8 @@ campaign runs is reported only as "under load".
 4. **The records** (5.9), the whole-branch review, the merge on the user's word. The second host's timing and the
    cluster's seeds are appended if those runs are made.
 
-Stages 1 to 3 run on the reference host. The long baseline runs and the in-process runs may share it; the timing
-runs have it alone.
+Stages 1 to 3 run on the reference host. The timing runs have it alone, and so do the baseline runs (the user's
+ruling of 2026-12-11: no in-process run set beside a ROS stack); the other in-process run sets may share it.
 
 ## 7. Left to the builder
 
@@ -446,7 +452,8 @@ runs have it alone.
 - The Ryzen with native Linux as the reference host; the Intel for the preparation and the rehearsal; the fallback.
 - One design for the final run, the ablations and the timing.
 - The rule that makes "better" exact (5.3): the four candidates, the rate judged first and `parallel_seeds`
-  second, the tag's value staying where nothing is better.
+  second. As first written the tag's value stayed where nothing was better; since 2026-12-11 the rate is taken
+  when it is not worse, and only `parallel_seeds` needs a gain.
 - The host transfer check and its stop (5.2).
 - The four kinds of change the phase may make (Section 3); a switch that no longer runs is not repaired.
 - The full pipeline is F2 in the perceived condition; the given condition is the control.

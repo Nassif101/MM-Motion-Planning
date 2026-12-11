@@ -370,7 +370,9 @@ then waits for the reference host.
 
 **Checkpoint 1 (stop for the user):** the transfer check, the audit, the candidates' tables, the rule's result (the
 rule as the user loosened it on 2026-12-11, design 5.3: 5 Hz is taken when it holds its timing limit and is not
-worse; four workers also need a gain; the table prints every difference). The
+worse, in a set and condition (Holm over them for the goals, the contact runs not adjusted) and over all sets of a
+condition (not adjusted); four workers also need a gain in a set (not adjusted) and more goals reached than lost
+over all pairs; 5 Hz with four workers is judged against the tag too; the table prints every difference). The
 user names the main-table profile. Then: a comparability-log row if it is not the tag's; the medium variants
 derived again from it (Task 1's `variants`); `run_matrix.json` rebuilt with `"profile"`; commit.
 
