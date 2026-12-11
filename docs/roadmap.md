@@ -1937,6 +1937,32 @@ Keep old variant as baseline? the representation and backend options remain in `
 Follow-up: Task 12 (closed loop): motion quality for both arm masks; Phase 6: tilted openings, contact points.
 References: [phase5a.md](experiments/medium-horizon/phase5a.md) "Open-loop bench, solver and seeds".
 
+## 2026-12-11 - Phase 6 planning: the final run, the ablations and the timing on one PC, the pipeline unchanged
+
+Phase: Phase 6 (planning; the user's rulings of 2026-12-10 and 2026-12-11)
+Component: the tools of the final evaluation (`tools/phase6/`, to be built), the campaign session's timing record, variant configuration files, the door missions' steps; no planner, controller or perception code
+Problem / hypothesis: the thesis needs main tables, ablations and timing evidence (RQ1 to RQ4) from one frozen pipeline on one named host; the Mac throttles and cannot carry timing claims, and two settings (F2's rate, `parallel_seeds`) were left open at the freeze.
+Variants considered: the final run on the Mac (rejected: fanless, timing depends on its temperature); the Intel i5-14600KF under Windows and WSL2 as the reference host (rejected: no native Linux, performance cores cannot be pinned; it prepares and rehearses); a live real-time run of the whole loop as RQ4's evidence, which needs an asynchronous planner (optional separate spec: the measured solve times under the assumed delay carry the claim); one ablation per switch on the whole corpus (rejected: layout A, each switch on the core's navigate cells and the sets it acts on); a tolerance or controller change for the door missions' stall (rejected: a scenario-side step only).
+Decision:
+- The reference host is the Ryzen 7 7800X3D with native Linux; the Intel builds the tools and runs the rehearsal; the Mac runs only its half of the host transfer check. A table holds one host, one tag, one seed count.
+- 20 seeds a cell (1-20); 50 only if the cluster is available, and a 50-seed table replaces a 20-seed table only when complete.
+- The pipeline is not changed. Allowed: tools, measurement code proved by equal reference logs, configuration files that differ in the ablated keys only, the door missions' alignment step.
+- F2's rate and `parallel_seeds` are decided on the reference host over four candidates (2.5 or 5 Hz, 1 or 4 workers): a candidate must hold the timing limit (solve p99 at most 75 % of its cap); the rate is judged first, then the workers; a candidate replaces the tag's value only if it has no more contact runs in any set, is worse in no set and better in at least one (paired exact McNemar, p < 0.05). The user names the profile at checkpoint 1.
+- RQ4's evidence is each layer's compute time against its period from raw per-cycle samples (mean, median, p90, p95, p99, max, share over the budget), F2's solve time under the delay the campaigns assume, and the process's load; one run at a time, pinned.
+- B1 to B4 run one stack per container at 1x; faster only if a probe cannot tell the results apart. A run the stack itself spoiled (bridge stall, late steps of 1 % or more, arm controller missing, a crashed process) is invalid and rerun up to twice with all attempts kept; nothing else is rerun.
+- The door missions get an added `navigate` step on the door's centre line if a trial on three seeds clears the stall; else the stock result stands.
+- Fourteen ablations (A1 to A14; the design's 5.6), the tilt seeds among them; B5's second QP iteration is not ablated (host-dependent; Phase 4B-B's record is cited).
+- The main tables report goals reached and expected outcome met; the three missions are B3's and B4's and stand beside F2's and B5 alone's navigate rows; the tilt seeds admitted are reported per cell.
+- An asynchronous planner is an optional later spec, not Phase 6.
+Reason: results that depend on one named, pinned host and one tag can be reproduced and defended; a frozen pipeline keeps the ablations comparable with the main tables.
+Benchmark scenario(s): the final corpus, `docs/experiments/campaign-revision/corpus_final.json` (46 cells, six sets).
+Metrics before: none on the reference host (all ensembles so far are Mac runs at 2.5 Hz).
+Metrics after: Phase 6's results.
+Trade-offs / regressions: the phase waits for the Ryzen (about three weeks from 2026-12-10); the Mac's ensembles are not reused in the tables.
+Keep old variant as baseline? n/a
+Follow-up: the viewer on the Ryzen (dual boot or Linux only) is open with the user; F4 (B-spline) stays optional future work.
+References: [design](superpowers/specs/2026-12-10-phase6-final-evaluation-design.md), [plan](superpowers/plans/2026-12-11-phase6-final-evaluation.md)
+
 ## 2026-12-10 - Campaign revision: tilted passages, the showcase, the final corpus, B5 alone on generated routes
 
 Phase: roadmap step 7 (campaign revision), before the freeze and Phase 6
