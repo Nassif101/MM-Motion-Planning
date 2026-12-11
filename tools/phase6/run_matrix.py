@@ -41,6 +41,10 @@ TIMING_CELLS = ["v2_open_yard_nav", "v2_door_105_nav", "e3_gap_straight_3", "v2_
 PROBE_CELLS = ["v2_door_105_nav", "v2_room_r4_nav", "v2_store_room_nav", "e3_gap_straight_3", "e3_gap_turn_3",
                "e3_beam_straight_3", "e3_beam_turn_3", "v2_worker_crossing_nav", "v2_worker_late_crossing_nav",
                "tilt_beam_nav", "tilt_gap_nav"]
+# the transfer check's cell groups (design 5.2: three door cells, two gap cells, two beam cells, two worker cells, the
+# two tilted cells)
+PROBE_GROUPS = {"doors": PROBE_CELLS[0:3], "gaps": PROBE_CELLS[3:5], "beams": PROBE_CELLS[5:7],
+                "workers": PROBE_CELLS[7:9], "tilted": PROBE_CELLS[9:11]}
 CONTROLLERS = {"b1": ["--controller", "dwb"], "b2": ["--controller", "mppi"], "b3": ["--controller", "rpp"],
                "b4": ["--controller", "rpp", "--footprint-mode", "dynamic"]}
 KINDS = {"f2": "f2", "f2_4joint": "f2", "b5": "b5"}

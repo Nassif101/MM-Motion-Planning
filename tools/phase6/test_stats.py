@@ -55,3 +55,23 @@ def test_median_ci_is_reproducible_with_a_seed():
     assert stats.median_ci([2.5]) == (2.5, 2.5, 2.5)
     with pytest.raises(ValueError):
         stats.median_ci([])
+
+
+def test_the_interval_of_a_paired_difference():
+    # Task 5 review M6 (design 5.8: intervals first): Bonett and Price's adjusted interval of the variant's share minus
+    # the base's, from the discordant pairs (b: the base only, c: the variant only)
+    low, high = stats.paired_difference_ci(8, 0, 20)
+    assert (round(low, 4), round(high, 4)) == (-0.6009, -0.1264)
+    low, high = stats.paired_difference_ci(0, 0, 20)
+    assert (round(low, 4), round(high, 4)) == (-0.1260, 0.1260)
+    assert stats.paired_difference_ci(0, 8, 20) == pytest.approx(tuple(-x for x in reversed(stats.paired_difference_ci(8, 0, 20))))
+    with pytest.raises(ValueError):
+        stats.paired_difference_ci(15, 10, 20)
+
+
+def test_the_interval_of_an_unpaired_difference():
+    # Newcombe's interval of the second share minus the first, from the two Wilson intervals
+    low, high = stats.difference_ci(18, 20, 10, 20)
+    assert (round(low, 4), round(high, 4)) == (-0.6133, -0.1159)
+    low, high = stats.difference_ci(20, 20, 20, 20)
+    assert low < 0.0 < high and round(high, 3) == 0.161

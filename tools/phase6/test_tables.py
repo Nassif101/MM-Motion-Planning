@@ -30,10 +30,24 @@ def in_process(seed, cell, reached=True, time_s=30.0, clearance=0.10, contacts=0
             "worker_policy": {"on": True, "blocked_events": blocked}, **more}
 
 
-def make_set(root, name, cells, seeds=20, host=HOST, fill=in_process, skip=(), dead=()):
-    """A run set of the matrix under root, restricted to `cells`, with a summary per run from fill(seed, cell);
-    `skip`: (cell, seed) without a directory; `dead`: (cell, seed) with a directory and no summary."""
+MATRIX = {}  # the matrix's run sets as the tests' tables see them: the fixtures' cells, 20 seeds
+
+
+@pytest.fixture(autouse=True)
+def matrix(monkeypatch):
+    MATRIX.clear()
+    monkeypatch.setattr(tables, "matrix_run_set", lambda name: MATRIX.get(name) or run_sets.run_set_of(name))
+
+
+def make_set(root, name, cells, seeds=20, host=HOST, fill=in_process, skip=(), dead=(), interrupted=(), started=(),
+             of_record=True):
+    """A run set of the matrix under root, restricted to `cells`, with a summary per run from fill(seed, cell).
+    (cell, seed) in `skip`: no directory; in `dead`: no summary and an exit code that is no interrupt; in
+    `interrupted`: no summary, exit code 130; in `started`: a directory alone. `of_record`: the tests' matrix holds
+    the run set with these cells (and 20 seeds); without it the real matrix's run set stands."""
     run_set = dict(run_sets.run_set_of(name), cells=list(cells), seeds=seeds)
+    if of_record:
+        MATRIX[name] = dict(run_set, seeds=20)
     run_dir = root / run_set["stage"] / name
     write_manifest(run_dir, run_set, host)
     for run_name, run in run_sets.expected_runs(run_set, run_sets.corpus()).items():
@@ -41,8 +55,13 @@ def make_set(root, name, cells, seeds=20, host=HOST, fill=in_process, skip=(), d
         if key in skip:
             continue
         (run_dir / run_name).mkdir()
-        if key not in dead:
-            (run_dir / run_name / "summary.json").write_text(json.dumps(fill(run["seed"], run["cell"])))
+        if key in dead or key in interrupted:
+            (run_dir / run_name / "exit.json").write_text(json.dumps({"code": 139 if key in dead else 130}))
+        elif key not in started:
+            summary = fill(run["seed"], run["cell"])
+            if "kind" in summary:
+                summary["kind"] = run["kind"]
+            (run_dir / run_name / "summary.json").write_text(json.dumps(summary))
     return run_dir
 
 
@@ -58,6 +77,7 @@ def baseline(seed, cell, status="succeeded", error_code=0, path_m=12.0, contacts
 def make_baseline(root, name, cells, seeds=20, host=HOST, fill=baseline, attempts=None):
     """A baseline run set; `attempts`: {(cell, seed): [summary or None, ...]} in place of the one filled run."""
     run_set = dict(run_sets.run_set_of(name), cells=list(cells), seeds=seeds)
+    MATRIX[name] = dict(run_set, seeds=20)
     run_dir = root / run_set["stage"] / name
     write_manifest(run_dir, run_set, host)
     for run in run_matrix.baseline_runs(run_set):
@@ -98,6 +118,9 @@ def test_outcome_of_a_baseline_run():
     # the planner gave up after the robot had driven: no refusal of the scenario's plan
     assert tables.outcome(baseline(1, DOOR, status="aborted", error_code=208, path_m=3.0), "b1") == "not_reached"
     assert tables.outcome(baseline(1, DOOR, status="aborted", error_code=105, path_m=0.0), "b1") == "not_reached"
+    for stack_fault in (200, 201, 202, 203, 204, 205):  # unknown, no such planner, TF, off the map, the start occupied
+        assert tables.outcome(baseline(1, DOOR, status="aborted", error_code=stack_fault, path_m=0.0), "b1") == "not_reached"
+    assert tables.outcome(baseline(1, DOOR, status="aborted", error_code=206, path_m=0.0), "b1") == "no_plan"
     assert tables.outcome(baseline(1, YARD, status="off_goal"), "b1") == "not_reached"
     mission = baseline(1, "v2_door_105_mission")
     mission["task"] = {"status": "failed", "failed_step": 3, "total_time_s": 88.0, "steps": [
@@ -116,6 +139,34 @@ def test_a_dead_run_counts_as_not_reached(tmp_path):
     assert died.outcome == "not_reached" and not died.reached and died.end_state == "died" and not died.contact
     row = tables.cell_row(by_cell[YARD], "reached")
     assert (row["reached"], row["n"], row["met"]) == (19, 20, 19) and row["ends"] == {"died": 1}
+    assert not died.valid and not tables.met(died, "not_reached")  # a crash shows nothing about the scenario
+    assert len(tables.load(make_set(tmp_path, "b5_perc", [YARD], dead={(YARD, 7)}))[YARD]) == 20
+
+
+def test_an_interrupted_or_running_run_is_no_run(tmp_path, capsys):
+    # Task 5 review I1: only a dead run (exit.json, no interrupt) is a result; the others leave the cell short
+    base = make_set(tmp_path, "f2_25_1_perc", [YARD])
+    variant = make_set(tmp_path, "b5_perc", [YARD], interrupted={(YARD, 3)}, started={(YARD, 4)})
+    assert len(tables.load(variant)[YARD]) == 18
+    out = tmp_path / "pair.md"
+    assert tables.main(["pair", "--base", str(base), "--variant", str(variant), "--out", str(out)]) == 2
+    assert "v2_open_yard_nav (18" in capsys.readouterr().err
+
+
+def test_a_run_set_that_is_not_the_matrixs_is_incomplete(tmp_path, capsys):
+    # Task 5 review I2: a rehearsal restricted with --cells, or another seed count, is no table of record
+    base = make_set(tmp_path, "f2_25_1_perc", [YARD], of_record=False)
+    variant = make_set(tmp_path, "b5_perc", [YARD], of_record=False)
+    out = tmp_path / "pair.md"
+    assert tables.main(["pair", "--base", str(base), "--variant", str(variant), "--out", str(out)]) == 2
+    assert "1 of the matrix's 43 cells" in capsys.readouterr().err
+    more = make_set(tmp_path / "more", "f2_25_1_perc", [YARD], seeds=25, skip={(YARD, s) for s in range(1, 6)})
+    assert tables.main(["pair", "--base", str(more), "--variant", str(variant), "--out", str(out)]) == 2
+    assert "seeds 1-25" in capsys.readouterr().err
+    assert tables.main(["pair", "--base", str(base), "--variant", str(variant), "--out", str(out),
+                        "--allow-incomplete"]) == 0
+    text = out.read_text()
+    assert "not a table of record" in text and "1 of the matrix's 43 cells" in text  # named in the caption
 
 
 def test_expected_no_plan_met_is_not_reached(tmp_path):
@@ -145,13 +196,15 @@ def test_blocked_meets_f2s_expectation_at_the_worker_that_stays(tmp_path):
 def test_an_invalid_baseline_run_keeps_its_last_attempt_and_meets_nothing(tmp_path):
     stalled = baseline(2, YARD, stalls=1)
     attempts = {(YARD, 2): [stalled, None, baseline(2, YARD)],                       # valid at the third attempt
-                (YARD, 5): [stalled, stalled, dict(stalled, task={"status": "aborted"})]}  # never valid
+                (YARD, 5): [stalled, stalled, dict(stalled, task={"status": "aborted"})],  # never valid
+                (YARD, 7): [stalled, stalled]}                                       # a rerun is still owed: no run yet
     by_cell = tables.load(make_baseline(tmp_path, "b1", [YARD], attempts=attempts))
     two, five = ([r for r in by_cell[YARD] if r.seed == s][0] for s in (2, 5))
     assert two.reached and two.valid
     assert not five.reached and not five.valid and five.end_state == "invalid (stalled)"
+    assert 7 not in [r.seed for r in by_cell[YARD]]
     row = tables.cell_row(by_cell[YARD], "reached")
-    assert (row["reached"], row["n"], row["met"]) == (19, 20, 19)
+    assert (row["reached"], row["n"], row["met"]) == (18, 19, 18)
     assert tables.cell_row([five], "not_reached")["met"] == 0  # a spoiled run shows nothing about the scenario
 
 
@@ -174,7 +227,7 @@ def test_a_cell_with_19_runs_is_refused_without_the_flag(tmp_path, capsys):
     out = tmp_path / "pair.md"
     arguments = ["pair", "--base", str(base), "--variant", str(variant), "--out", str(out)]
     assert tables.main(arguments) == 2
-    assert "e3_gap_straight_1" in capsys.readouterr().err and "19" not in out.name and not out.exists()
+    assert "e3_gap_straight_1 (19" in capsys.readouterr().err and not out.exists()
     assert tables.main(arguments + ["--allow-incomplete"]) == 0
     assert "not a table of record" in out.read_text()
 
@@ -183,7 +236,7 @@ def test_a_rehearsal_with_two_seeds_is_incomplete(tmp_path, capsys):
     base = make_set(tmp_path, "f2_25_1_perc", [YARD], seeds=2)
     variant = make_set(tmp_path, "b5_perc", [YARD], seeds=2)
     assert tables.main(["pair", "--base", str(base), "--variant", str(variant), "--out", str(tmp_path / "p.md")]) == 2
-    assert "fewer than 20" in capsys.readouterr().err
+    assert "seeds 1-2, the matrix has 1-20" in capsys.readouterr().err
 
 
 def test_the_caption_names_host_tag_and_seeds(tmp_path):
@@ -203,9 +256,20 @@ def test_two_hosts_in_one_table_are_refused(tmp_path, capsys):
     out = tmp_path / "pair.md"
     assert tables.main(["pair", "--base", str(base), "--variant", str(variant), "--out", str(out)]) == 2
     assert "two hosts" in capsys.readouterr().err and not out.exists()
+    # the same processor under another operating system is another host (the manifest's compared facts)
+    windows = make_set(tmp_path / "wsl", "b5_perc", [YARD], host=dict(HOST, os="Ubuntu 24.04 (WSL2)", wsl="2"))
+    assert tables.main(["pair", "--base", str(base), "--variant", str(windows), "--out", str(out)]) == 2
+    assert "two hosts" in capsys.readouterr().err
 
 
 # ---- pairs
+
+def test_pairs_are_for_in_process_run_sets(tmp_path, capsys):
+    base = make_set(tmp_path, "f2_25_1_perc", [YARD])
+    ros = make_baseline(tmp_path, "b1", [YARD])
+    assert tables.main(["pair", "--base", str(base), "--variant", str(ros), "--out", str(tmp_path / "p.md")]) == 2
+    assert "unpaired" in capsys.readouterr().err
+
 
 def test_a_pair_with_one_side_missing_is_dropped_and_counted():
     base = {YARD: runs(YARD, ALL)}
@@ -243,6 +307,9 @@ def test_the_pair_table_is_per_set_with_holm(tmp_path):
     tight = [line for line in text.splitlines() if line.startswith("| tightness")][0]
     assert "20/20" in core and "| 0 | 0 |" in core and "1.000" in core
     assert "12/20" in tight and "| 8 | 0 |" in tight and "0.0078" in tight and "0.0156" in tight  # Holm over two rows
+    # design 5.8: the effect and its interval first, the p-values after them
+    assert "-0.40 [-0.60, -0.13]" in tight and tight.index("-0.40 [") < tight.index("0.0078")
+    assert "+0.00 [-0.13, +0.13]" in core
 
 
 # ---- unpaired, transfer
@@ -255,9 +322,21 @@ def test_unpaired_is_fishers_test_per_set(tmp_path):
     assert tables.main(["unpaired", "--a", str(a), "--b", str(b), "--out", str(out)]) == 0
     text = out.read_text()
     assert "10/20" in text and "20/20" in text and "Fisher" in text and "0.0004" in text
+    assert "+0.50 [+0.24, +0.70]" in text and text.index("+0.50 [") < text.index("0.0004")
+
+
+def test_unpaired_sets_a_mission_against_its_navigate_cell(tmp_path):
+    a = make_baseline(tmp_path, "b3", ["v2_door_105_mission", "v2_through_building_mission"])
+    b = make_set(tmp_path, "f2_25_1_perc", [DOOR, YARD])
+    out = tmp_path / "unpaired.md"
+    assert tables.main(["unpaired", "--a", str(a), "--b", str(b), "--out", str(out)]) == 0
+    rows = [line for line in out.read_text().splitlines() if line.startswith("| missions")]
+    assert len(rows) == 1 and "| 20/20 | 20/20 |" in rows[0]  # the door mission against v2_door_105_nav alone
 
 
 def test_transfer_flags_a_group_that_differs(tmp_path):
+    assert [tables.group_of(c) for c in run_matrix.PROBE_CELLS] == ["doors"] * 3 + ["gaps"] * 2 + ["beams"] * 2 + [
+        "workers"] * 2 + ["tilted"] * 2  # review I3: the R4 and store-room cells are door cells
     cells = ["e3_gap_straight_3", "e3_gap_turn_3", "tilt_beam_nav"]
     weak = lambda seed, cell: in_process(seed, cell, reached=not cell.startswith("e3_gap") or seed > 6)  # noqa: E731
     mac = make_set(tmp_path / "mac", "probe_f2_perc", cells, host=MAC)
@@ -275,6 +354,8 @@ def test_transfer_flags_a_group_that_differs(tmp_path):
     contact = make_set(tmp_path / "pc3", "probe_f2_perc", cells, fill=touched)
     assert tables.main(["transfer", "--mac", str(mac), "--pc", str(contact), "--out", str(out)]) == 1
     assert "DIFFERS" in [line for line in out.read_text().splitlines() if line.startswith("| tilted")][0]
+    other = make_set(tmp_path / "pc4", "f2_25_1_perc", cells)
+    assert tables.main(["transfer", "--mac", str(mac), "--pc", str(other), "--out", str(out)]) == 2  # one run set, two hosts
 
 
 # ---- the candidates' rule (design 5.3)
@@ -321,6 +402,19 @@ def test_the_rule_judges_the_rate_at_four_workers_when_5hz_misses_its_limit_with
     assert stays["profile"] == "25_1"
 
 
+def test_5hz_at_four_is_not_taken_when_it_is_no_better_than_the_tag():
+    # Task 5 review I5: 2.5 Hz at four is worse than the tag in the core; 5 Hz at four only repairs that
+    result = tables.rule({"25_1": candidate(), "25_4": candidate(core=WEAK), "50_1": candidate(passes=False),
+                          "50_4": candidate()})
+    assert result["profile"] == "25_1" and "the tag" in result["steps"][0]
+
+
+def test_the_rule_needs_the_tags_runs():
+    with pytest.raises(ValueError, match="25_1"):
+        tables.rule({"25_1": {"passes": True, "runs": None}, "25_4": candidate(), "50_1": candidate(),
+                     "50_4": candidate()})
+
+
 def test_a_candidate_that_missed_its_limit_needs_no_runs():
     result = tables.rule({"25_1": candidate(), "25_4": candidate(), "50_1": {"passes": False, "runs": None},
                           "50_4": {"passes": False, "runs": None}})
@@ -365,6 +459,66 @@ def test_the_main_tables_set_the_missions_beside_their_navigate_cells(tmp_path):
     csv = (out / "main_core.csv").read_text().splitlines()
     assert csv[0].startswith("set,cell,method,") and any(line.startswith("core,v2_door_105_nav,B1,") for line in csv)
     assert "no worker policy" in (out / "main_workers.md").read_text()
+    assert "| pooled (3 cells) | F2, perceived | 6/6 |" in core and "| pooled (2 cells) | B1 | 2/4 |" in core
+    assert csv[0].split(",")[11:14] == ["contact_runs", "contact_wilson_low", "contact_wilson_high"]
+
+
+def test_the_csv_keeps_the_sign_of_a_clearance(tmp_path, capsys):
+    # Task 5 review C1: a contact run's clearance is negative
+    root, out = tmp_path / "runs", tmp_path / "tables"
+    touched = lambda seed, cell: in_process(seed, cell, clearance=-0.0333 if seed == 1 else 0.1, contacts=int(seed == 1))  # noqa: E731
+    make_set(root, "f2_25_1_perc", [YARD], seeds=2, fill=touched)
+    assert tables.main(["main", "--profile", "25_1", "--root", str(root), "--out", str(out), "--allow-incomplete"]) == 0
+    assert "| -0.033 |" in (out / "main_core.md").read_text()
+    row = [line for line in (out / "main_core.csv").read_text().splitlines() if line.startswith("core,v2_open_yard_nav,F2,")][0]
+    assert ",-0.0333," in row and ",1,0.0945,0.9055," in row  # one contact run of two, with its interval
+    capsys.readouterr()
+    assert tables.main(["main", "--profile", "50_4", "--root", str(root), "--out", str(out)]) == 2
+    assert "the matrix's profile is 25_1" in capsys.readouterr().err
+
+
+# ---- the candidates' table
+
+def timing_set(root, profile, suffix, solve_s, cap_s, pin="2-7"):
+    name = f"t_f2_{profile}_{suffix}"
+    run_dir = root / "timing" / name
+    run_set = dict(run_sets.run_set_of(name), cells=[YARD], seeds=1)  # the tests' matrix: one run is the whole set
+    MATRIX[name] = run_set
+    write_manifest(run_dir, run_set)
+    record = json.loads((run_dir / manifest.NAME).read_text())
+    (run_dir / manifest.NAME).write_text(json.dumps(dict(record, jobs=1, pinning=pin)))
+    d = run_dir / "v2_open_yard_nav-f2-realistic-lattice-s1"
+    d.mkdir()
+    (d / "summary.json").write_text(json.dumps({"cell": YARD, "seed": 1, "reached": True}))
+    (d / "timing.json").write_text(json.dumps({"f2_solve_s": [solve_s] * 10, "medium_cap_s": cap_s}))
+    return run_dir
+
+
+def test_the_candidates_table_applies_the_rule(tmp_path, capsys):
+    root, out = tmp_path / "runs", tmp_path / "candidates.md"
+    weak = lambda seed, cell: in_process(seed, cell, reached=cell == YARD or seed > 8)  # noqa: E731
+    timed = []
+    for profile, cap in (("25_1", 0.28), ("25_4", 0.28), ("50_1", 0.14), ("50_4", 0.14)):
+        for suffix in ("given", "perc"):
+            timed.append(str(timing_set(root, profile, suffix, 0.12 if profile == "50_4" else 0.05, cap)))
+            if profile != "50_4":  # it misses its limit (120 ms against 105): no outcome runs are needed
+                make_set(root, f"f2_{profile}_{suffix}", [YARD, GAP], fill=weak if profile == "25_1" else in_process)
+    assert tables.main(["candidates", "--timing"] + timed + ["--root", str(root), "--out", str(out)]) == 0
+    text = out.read_text()
+    assert "**The rule's result: 50_1**" in text and "| 50_4 | 120.0 | 105 | 140 |" in text and "MISSED" in text
+    assert "| 25_1 | perceived | tightness | 12/20 |" in text and "better in tightness, given" in text
+    # one condition's timing alone, or a passing candidate without runs: no result
+    assert tables.main(["candidates", "--timing"] + timed[1:] + ["--root", str(root), "--out", str(out)]) == 2
+    assert "t_f2_25_1_given" in capsys.readouterr().err
+    assert tables.main(["candidates", "--timing"] + timed[1:] + ["--root", str(root), "--out", str(out),
+                                                                "--allow-incomplete"]) == 0
+    assert "The rule's result" not in out.read_text() and "cannot be applied" in out.read_text()
+    # a timing run set short of its runs is no measurement of the limit
+    capsys.readouterr()
+    for summary in (root / "timing" / "t_f2_25_4_perc").glob("*/summary.json"):
+        summary.unlink()
+    assert tables.main(["candidates", "--timing"] + timed + ["--root", str(root), "--out", str(out)]) == 2
+    assert "t_f2_25_4_perc: 0 of 1 timing runs" in capsys.readouterr().err
 
 
 # ---- the tilt seeds
@@ -391,5 +545,12 @@ def test_the_tilt_table_counts_runs_and_cycles_with_a_tilt_seed(tmp_path, monkey
     assert tables.main(["tilt", str(run_dir), "--out", str(out), "--allow-incomplete"]) == 0
     text = out.read_text()
     assert "| f2_25_1_perc | tilt_beam_nav | 2/3 | 3 |" in text and "| f2_25_1_perc | v2_open_yard_nav | 0/3 | 0 |" in text
+    assert "solved" in text and "in turn" in text  # review I4: the log holds the seeds solved, not those admitted
+
+    def broken(path):
+        raise StopIteration  # a log of the eight magic bytes alone (review M11)
+
+    monkeypatch.setattr(tables.medium_diag, "frames_of", broken)
+    assert tables.tilt_cycles(run_dir / "tilt_beam_nav-f2-realistic-s1", names) is None
     notilt = make_set(tmp_path, "a14_notilt", ["tilt_beam_nav"], seeds=1)
     assert tables.tilt_seed_names(manifest.read(notilt)["run_set"]) == []

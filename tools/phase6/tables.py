@@ -16,11 +16,14 @@ ended. pair: in-process run sets paired by cell and seed (the exact McNemar test
 table; medians of time and clearance over the pairs both reached). unpaired: Fisher's exact test per set (B1 to B4
 against the others). candidates: Stage 1's timing limits, outcomes and the rule's result. transfer: the probe set on
 two hosts, per cell group; exit 1 when a group differs. tilt: per F2 run set and cell, the runs and cycles in which a
-tilt seed was offered (the Plans frames' seed rows).
+tilt seed was solved (the Plans frames' seed rows; the log does not hold the seeds admitted and not solved).
 
-A run directory without a readable summary is a run that died: not reached. A baseline run is its last attempt; one
-still invalid then is not reached and meets no expectation. A table of record needs 20 run directories in every cell
-and one host: --allow-incomplete renders what is there and says so in the caption."""
+A run directory without a summary whose exit code is on record and is no interrupt is a run that died: not reached,
+and it meets no expectation. A directory without a summary and without such a record (running, interrupted) is no
+run. A baseline run is its last attempt; one still invalid after its reruns is not reached and meets no expectation;
+one with reruns left is no run yet. A table of record needs the matrix's run set (its cells, its seeds), every run of
+it, and one host: --allow-incomplete renders what is there and names what is short in the caption. Effects and their
+intervals stand before the p-values (design 5.8)."""
 import argparse
 import collections
 import functools
@@ -50,7 +53,10 @@ import timing  # noqa: E402
 IN_PROCESS = ("f2", "b5", "f2_4joint")
 RECORD_SEEDS = 20           # a table of record: this many run directories in every cell
 P_FLAG = 0.05               # design 5.3: "worse" and "better"; the transfer check's difference
-PLANNER_ERRORS = range(200, 300)  # nav2_msgs ComputePathToPose's error codes (207 TIMEOUT, 208 NO_VALID_PATH, ...)
+# nav2_msgs ComputePathToPose's error codes that say "no route for this footprint": GOAL_OCCUPIED, TIMEOUT (the lattice
+# search ran out: the door runs of spec 3), NO_VALID_PATH. The others (unknown, no such planner, TF, off the map, the
+# start occupied) are faults of the stack, not refusals of the scenario's plan.
+PLANNER_ERRORS = (206, 207, 208)
 NO_PLAN_PATH_M = 0.1        # a refused plan: the planner's error before the robot drove this far
 SETS = ("core", "low_passes", "tightness", "workers", "unknown", "tilted")
 TITLES = {"core": "Core (the navigate cells)", "low_passes": "Low passes", "tightness": "Tightness",
@@ -67,7 +73,7 @@ NOTES = {
                 "v2_through_building_mission is B3's and B4's alone.",
 }
 CSV_HEADER = ("set,cell,method,condition,rows_of,n,reached,wilson_low,wilson_high,expected,met,contact_runs,"
-              "min_clearance_m,median_time_s,end_states")
+              "contact_wilson_low,contact_wilson_high,min_clearance_m,median_time_s,end_states")
 
 Run = collections.namedtuple("Run", "cell seed outcome reached contact clearance_m time_s end_state tilt_seed_cycles valid")
 
@@ -89,12 +95,16 @@ def set_of(cell):
 
 
 def group_of(cell):
-    """The transfer check's cell groups (design 5.2): doors, gaps, beams, workers, tilted; else the cell's set."""
-    for key, group in (("tilt_", "tilted"), ("worker", "workers"), ("e3_gap", "gaps"), ("e3_beam", "beams"),
-                       ("door", "doors")):
-        if key in cell:
+    """The transfer check's cell groups (design 5.2; run_matrix.PROBE_GROUPS); another cell: its set."""
+    for group, cells in run_matrix.PROBE_GROUPS.items():
+        if cell in cells:
             return group
     return set_of(cell)
+
+
+def matrix_run_set(name):
+    """The committed matrix's run set of that name (KeyError otherwise): what a table of record must hold."""
+    return run_sets.run_set_of(name)
 
 
 # ---- one run
@@ -138,8 +148,8 @@ def end_state(summary, method):
 def _run(cell, seed, summary, method, invalid=None, tilt=None):
     if invalid is not None:  # the stack spoiled every attempt: not reached, and nothing about the scenario
         return Run(cell, seed, "not_reached", False, False, None, None, f"invalid ({invalid})", tilt, False)
-    if summary is None:
-        return Run(cell, seed, "not_reached", False, False, None, None, "died", tilt, True)
+    if summary is None:  # it died: not reached, and a crash shows nothing about the scenario
+        return Run(cell, seed, "not_reached", False, False, None, None, "died", tilt, False)
     result = outcome(summary, method)
     contact = plant_campaign.contact(summary) if method in IN_PROCESS else summarize_nav_runs.contact(summary)
     time_s = summary.get("time_s")
@@ -166,12 +176,14 @@ def tilt_seed_names(run_set):
 
 def tilt_cycles(run_dir, names):
     """The planning cycles of a run in which a tilt seed was offered (a seed row of the Plans frame; the F2 run sets
-    record --seed-detail). 0 for a configuration without tilt seeds; None without a readable log."""
+    record --seed-detail): the cycles in which one was solved. With `seeds_per_cycle: 1` the admitted pose seeds are
+    solved in turn, one a cycle, so a seed is admitted in more cycles than it has rows; the log does not hold the
+    admissions. 0 for a configuration without tilt seeds; None without a readable log."""
     if not names:
         return 0
     try:
         cycles = medium_diag.cycles(medium_diag.frames_of(Path(run_dir) / "run.mmlog"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, StopIteration):  # no log, a cut one, one of the magic bytes alone
         return None
     return sum(any(row.get("name") in names for row in cycle["seeds"]) for cycle in cycles)
 
@@ -180,8 +192,10 @@ def tilt_cycles(run_dir, names):
 
 def load(run_set_dir, tilt=False):
     """{cell: [Run]} of a run set's directory, in the order of its manifest's cells and by seed. The runs are the run
-    set's own (the names its manifest gives); one without a directory is missing, one without a summary died.
-    `tilt`: the F2 runs' logs are read for the tilt seeds."""
+    set's own (the names its manifest gives). In process: a run without a directory is missing; one without a summary
+    is a run that died if its exit code is on record and is no interrupt (plant_campaign.dead), else no run (it runs,
+    or it was interrupted and will be run again). A baseline: the last attempt; a run whose last attempt is invalid
+    with reruns left is no run yet. `tilt`: the F2 runs' logs are read for the tilt seeds."""
     run_set_dir = Path(run_set_dir)
     run_set = manifest.read(run_set_dir)["run_set"]
     method = run_set["method"]
@@ -191,16 +205,18 @@ def load(run_set_dir, tilt=False):
         names = tilt_seed_names(run_set) if tilt and method != "b5" else None
         for name, run in run_sets.expected_runs(run_set, run_sets.corpus()).items():
             run_dir = run_set_dir / name
-            if run_dir.is_dir():
+            summary = _summary(run_dir)
+            if summary is not None or plant_campaign.dead(run_dir):
                 cycles = tilt_cycles(run_dir, names) if names is not None else None
-                by_cell[run["cell"]].append(_run(run["cell"], run["seed"], _summary(run_dir), method, tilt=cycles))
+                by_cell[run["cell"]].append(_run(run["cell"], run["seed"], summary, method, tilt=cycles))
     else:
         attempts = baseline_runner.attempts(run_set_dir)
         for run in run_matrix.baseline_runs(run_set):
             summaries = attempts.get(baseline_runner.run_name(run))
             if summaries:
-                by_cell[run["cell"]].append(_run(run["cell"], run["seed"], summaries[-1], method,
-                                                 invalid=baseline_runner.validity(summaries[-1])))
+                invalid = baseline_runner.validity(summaries[-1])
+                if invalid is None or len(summaries) >= baseline_runner.MAX_ATTEMPTS:  # else a rerun is still owed
+                    by_cell[run["cell"]].append(_run(run["cell"], run["seed"], summaries[-1], method, invalid=invalid))
     return {cell: sorted(runs, key=lambda r: r.seed) for cell, runs in by_cell.items()}
 
 
@@ -212,25 +228,47 @@ def read_set(run_set_dir, tilt=False):
             "method": run_set["method"], "condition": run_set["condition"], "runs": load(run_set_dir, tilt)}
 
 
+def shortfalls(s):
+    """What keeps a run set from a table of record: it is not the matrix's run set (other cells, other seeds), or a
+    cell holds fewer runs than its seeds (a run missing, running, interrupted or with a rerun owed)."""
+    out, run_set = [], s["run_set"]
+    try:
+        reference = matrix_run_set(s["name"])
+    except KeyError:
+        return [f"{s['name']}: no run set of the matrix"]
+    if run_set["seeds"] != reference["seeds"]:
+        out.append(f"{s['name']}: seeds 1-{run_set['seeds']}, the matrix has 1-{reference['seeds']}")
+    if list(run_set["cells"]) != list(reference["cells"]):
+        out.append(f"{s['name']}: {len(run_set['cells'])} of the matrix's {len(reference['cells'])} cells")
+    for cell, runs in s["runs"].items():
+        if len(runs) < run_set["seeds"]:
+            out.append(f"{s['name']}: {cell} ({len(runs)} of {run_set['seeds']} runs)")
+    if "timing_runs" in s and s["timing_runs"] < len(run_set["cells"]) * run_set["seeds"]:
+        out.append(f"{s['name']}: {s['timing_runs']} of {len(run_set['cells']) * run_set['seeds']} timing runs")
+    return out
+
+
 def caption(sets, allow_incomplete, one_host=True):
     """The caption every table carries: the host, the tag, the seeds, the run sets. ValueError for two hosts or tags
-    in one table, and for a cell with fewer than 20 run directories unless `allow_incomplete`."""
-    hosts = sorted({f"{s['record']['host'].get('cpu')} ({s['record']['host'].get('os')})" for s in sets})
+    in one table, and for a run set that is short of the matrix's (shortfalls) unless `allow_incomplete`; then the
+    caption names what is short."""
+    hosts = {tuple(s["record"]["host"].get(key) for key in manifest.COMPARED_HOST):
+             f"{s['record']['host'].get('cpu')} ({s['record']['host'].get('os')})" for s in sets}
     tags = sorted({s["record"]["tag"] for s in sets})
     if one_host and len(hosts) > 1:
-        raise ValueError(f"two hosts in one table ({'; '.join(hosts)}): a table is one host's")
+        raise ValueError(f"two hosts in one table ({'; '.join(sorted(hosts.values()))}): a table is one host's")
     if len(tags) > 1:
         raise ValueError(f"two tags in one table ({', '.join(tags)})")
-    short = [f"{s['name']}: {cell} ({len(runs)})" for s in sets for cell, runs in s["runs"].items()
-             if len(runs) < RECORD_SEEDS]
+    short = [line for s in sets for line in shortfalls(s)]
     if short and not allow_incomplete:
-        raise ValueError(f"fewer than {RECORD_SEEDS} run directories in {len(short)} cells ({'; '.join(short[:6])}"
-                         f"{', ...' if len(short) > 6 else ''}): no table of record (--allow-incomplete shows it)")
+        raise ValueError(f"no table of record: {'; '.join(short[:8])}{'; ...' if len(short) > 8 else ''} "
+                         f"({len(short)} in all; --allow-incomplete shows the table)")
     seeds = sorted({s["run_set"]["seeds"] for s in sets})
-    text = (f"Host: {' and '.join(hosts)}; tag {tags[0]}; seeds 1-{seeds[0]}"
+    text = (f"Host: {' and '.join(sorted(set(hosts.values())))}; tag {tags[0]}; seeds 1-{seeds[0]}"
             + (f" to 1-{seeds[-1]}" if len(seeds) > 1 else "") + f"; run sets: {', '.join(s['name'] for s in sets)}.")
     if short:
-        text += f" **Incomplete ({len(short)} cells with fewer than {RECORD_SEEDS} runs): not a table of record.**"
+        text += (f" **Incomplete, not a table of record:** {'; '.join(short[:8])}"
+                 + (f"; and {len(short) - 8} more" if len(short) > 8 else "") + ".")
     for s in sets:
         if s["method"] not in IN_PROCESS:
             note = baseline_runner.record(s["dir"])
@@ -258,9 +296,12 @@ def pooled_row(groups):
     clearances = [r.clearance_m for r in runs if r.clearance_m is not None]
     times = [r.time_s for r in reached if r.time_s is not None]
     expectations = sorted({e for _, e in groups})
-    return {"n": len(runs), "reached": len(reached), "wilson": stats.wilson(len(reached), len(runs)) if runs else None,
+    contact = sum(r.contact for r in runs)
+    return {"n": len(runs), "cells": len(groups), "reached": len(reached),
+            "wilson": stats.wilson(len(reached), len(runs)) if runs else None,
+            "contact_wilson": stats.wilson(contact, len(runs)) if runs else None,
             "expected": expectations[0] if len(expectations) == 1 else "per cell",
-            "met": sum(met(r, e) for group, e in groups for r in group), "contact": sum(r.contact for r in runs),
+            "met": sum(met(r, e) for group, e in groups for r in group), "contact": contact,
             "clearance_m": min(clearances) if clearances else None,
             "time_s": statistics.median(times) if times else None,
             "ends": dict(collections.Counter(r.end_state for r in runs if not r.reached))}
@@ -284,24 +325,32 @@ def _ends(ends):
 
 def _markdown(first, label, row):
     low, high = row["wilson"]
+    contact_low, contact_high = row["contact_wilson"]
     return (f"| {first} | {label} | {row['reached']}/{row['n']} | {low:.2f}-{high:.2f} | {row['expected']} | {row['met']} | "
-            f"{row['contact']} | {_f(row['clearance_m'], 3)} | {_f(row['time_s'], 1)} | {_ends(row['ends'])} |")
+            f"{row['contact']} ({contact_low:.2f}-{contact_high:.2f}) | {_f(row['clearance_m'], 3)} | {_f(row['time_s'], 1)} | "
+            f"{_ends(row['ends'])} |")
 
 
 def _csv(set_name, cell, source, rows_of, row):
-    low, high = row["wilson"]
+    (low, high), (contact_low, contact_high) = row["wilson"], row["contact_wilson"]
     ends = "; ".join(f"{state} {count}" for state, count in sorted(row["ends"].items()))
+
+    def number(value, digits):  # empty for none; a clearance keeps its sign (a contact run's is negative)
+        return "" if value is None else f"{value:.{digits}f}"
+
     return ",".join([set_name, cell, METHODS[source["method"]], source["condition"], rows_of, str(row["n"]),
                      str(row["reached"]), f"{low:.4f}", f"{high:.4f}", row["expected"], str(row["met"]),
-                     str(row["contact"]), _f(row["clearance_m"], 4).replace("-", ""),
-                     _f(row["time_s"], 2).replace("-", ""), ends])
+                     str(row["contact"]), f"{contact_low:.4f}", f"{contact_high:.4f}", number(row["clearance_m"], 4),
+                     number(row["time_s"], 2), ends])
 
 
-HEAD = ["| Cell | Method | Reached | 95 % | Expected | Met | Contact runs | Min clearance (m) | Median time (s) | "
+HEAD = ["| Cell | Method | Reached | 95 % | Expected | Met | Contact runs (95 %) | Min clearance (m) | Median time (s) | "
         "Others ended |", "|---|---|---|---|---|---|---|---|---|---|"]
 LEGEND = (" Reached: goals reached of the runs, with the Wilson 95 % interval. Met: the runs with the cell's expected "
-          "outcome for the method. Min clearance: the smallest true clearance over the runs. Median time: of the runs "
-          "that reached.")
+          "outcome for the method. Contact runs: the runs with a contact, with the Wilson 95 % interval of their share. "
+          "Min clearance: the smallest true clearance over the runs (negative: a contact). Median time: of the runs "
+          "that reached. A pooled row is over the cells the method runs in the set (their number is given: the "
+          "methods do not all run the same cells).")
 
 
 # ---- the main tables
@@ -312,6 +361,10 @@ def main_tables(args):
              "f2_4joint_perc", "b1", "b2", "b3", "b4"]
     if names[0] not in matrix:
         raise ValueError(f"no candidate {args.profile} in {args.matrix}")
+    profile = json.loads(Path(args.matrix).read_text()).get("profile")
+    if profile != args.profile and not args.allow_incomplete:
+        raise ValueError(f"--profile {args.profile}: the matrix's profile is {profile} (its ablation variants are derived "
+                         "from it): write the matrix for the main table's profile first")
     root = Path(args.root)
     sets, missing = [], []
     for name in names:
@@ -327,6 +380,8 @@ def main_tables(args):
     base = caption(sets, args.allow_incomplete)
     if missing:
         base += f" Run sets not there: {', '.join(missing)}."
+    if profile != args.profile:
+        base += f" **The matrix's profile is {profile}, not {args.profile}.**"
     files, summary, summary_csv = {}, [], ["set,method,condition,n,reached,wilson_low,wilson_high,met,contact_runs"]
     for set_name in SETS + ("missions",):
         cells = [cell for cell in _cells() if set_of(cell) == set_name]
@@ -344,11 +399,11 @@ def main_tables(args):
                     pooled.setdefault(s["name"], (s, []))[1].append((s["runs"][source_cell], expected(source_cell, s["method"])))
         for s, groups in pooled.values():
             row = pooled_row(groups)
-            lines.append(_markdown("pooled", s["label"], row))
+            lines.append(_markdown(f"pooled ({row['cells']} cells)", s["label"], row))
             csv.append(_csv(set_name, "pooled", s, "", row))
             low, high = row["wilson"]
             summary.append(f"| {set_name} | {s['label']} | {row['reached']}/{row['n']} | {low:.2f}-{high:.2f} | "
-                           f"{row['met']} | {row['contact']} |")
+                           f"{row['met']} | {row['contact']} | {row['cells']} |")
             summary_csv.append(",".join([set_name, METHODS[s["method"]], s["condition"], str(row["n"]),
                                          str(row["reached"]), f"{low:.4f}", f"{high:.4f}", str(row["met"]),
                                          str(row["contact"])]))
@@ -358,7 +413,8 @@ def main_tables(args):
                                      + "\n".join(lines) + "\n", "\n".join(csv) + "\n")
     files["main_summary"] = (
         f"### Summary over the sets\n\n{base} Pooled over each set's cells; the missions are B3's and B4's (their set in "
-        "the corpus is the core).\n\n| Set | Method | Reached | 95 % | Met | Contact runs |\n|---|---|---|---|---|---|\n"
+        "the corpus is the core). The methods do not all run the same cells of a set (the last column).\n\n"
+        "| Set | Method | Reached | 95 % | Met | Contact runs | Cells |\n|---|---|---|---|---|---|---|\n"
         + "\n".join(summary) + "\n", "\n".join(summary_csv) + "\n")
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -412,6 +468,10 @@ def _by_set(kept):
     return collections.OrderedDict((name, items) for name, items in by_set.items() if items)
 
 
+def _difference(value, interval):
+    return f"{value:+.2f} [{interval[0]:+.2f}, {interval[1]:+.2f}]"
+
+
 def _ci(value, digits):
     return "-" if value is None else f"{value[0]:.{digits}f} [{value[1]:.{digits}f}, {value[2]:.{digits}f}]"
 
@@ -420,6 +480,10 @@ def pair_table(args):
     if len(args.base) != len(args.variant):
         raise ValueError("--base and --variant: as many directories on each side (paired in the order given)")
     bases, variants = [read_set(d) for d in args.base], [read_set(d) for d in args.variant]
+    ros = [s["name"] for s in bases + variants if s["method"] not in IN_PROCESS]
+    if ros:
+        raise ValueError(f"{', '.join(ros)}: a ROS stack's runs are not reproducible bit for bit, so they have no pairs: "
+                         "tables.py unpaired")
     text = caption(bases + variants, args.allow_incomplete)
     rows, family = [], []
     for base, variant in zip(bases, variants):
@@ -430,18 +494,21 @@ def pair_table(args):
             family.append(len(rows) - 1)
         rows.append(("all sets", label, pair_row(kept), dropped))
     adjusted = dict(zip(family, stats.holm([rows[i][2]["p"] for i in family])))
-    lines = ["| Set | Base / variant | Pairs | Reached, base | Reached, variant | Base only | Variant only | McNemar p | "
-             "Holm p | Contact runs | Median time (s), both reached | Median clearance (m), both reached | Dropped |",
-             "|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
+    lines = ["| Set | Base / variant | Pairs | Reached, base | Reached, variant | Difference (95 %) | Base only | "
+             "Variant only | McNemar p | Holm p | Contact runs | Median time (s), both reached | "
+             "Median clearance (m), both reached | Dropped |", "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for index, (set_name, label, row, dropped) in enumerate(rows):
         lines.append(
             f"| {set_name} | {label} | {row['n']} | {row['base_reached']}/{row['n']} | {row['variant_reached']}/{row['n']} | "
+            f"{_difference((row['c'] - row['b']) / row['n'], stats.paired_difference_ci(row['b'], row['c'], row['n']))} | "
             f"{row['b']} | {row['c']} | {_p(row['p'])} | {_p(adjusted[index]) if index in adjusted else '-'} | "
             f"{row['base_contact']} / {row['variant_contact']} | {_ci(row['base_time_s'], 1)} / {_ci(row['variant_time_s'], 1)} | "
             f"{_ci(row['base_clearance_m'], 3)} / {_ci(row['variant_clearance_m'], 3)} | {'' if dropped is None else dropped} |")
     text = ("### " + ", ".join(b["name"] for b in bases) + " against " + ", ".join(v["name"] for v in variants) + "\n\n"
-            + text + " Paired by cell and seed over the variant's cells; base only and variant only are the pairs in which "
-            "one side alone reached the goal (the exact McNemar test, two-sided; Holm over the rows by set). Times and "
+            + text + " Paired by cell and seed over the variant's cells. Difference: the variant's share of goals reached "
+            "minus the base's, with Bonett and Price's 95 % interval for paired shares. Base only and variant only are the "
+            "pairs in which one side alone reached the goal (the exact McNemar test, two-sided; Holm over the rows by set; "
+            "the row over all sets is not in that family and its p is uncorrected). Times and "
             "clearances are medians with bootstrap 95 % intervals over the pairs in which both sides reached. Dropped: "
             "pairs with a run directory on one side only.\n\n" + "\n".join(lines) + "\n")
     Path(args.out).write_text(text)
@@ -468,7 +535,8 @@ def _unpaired_rows(a_runs, b_runs, key, twins=False):
     for group, (a, b) in groups.items():
         (ka, na, ca), (kb, nb, cb) = _counts(a), _counts(b)
         rows.append({"group": group, "a": (ka, na), "b": (kb, nb), "p": stats.fisher_two_sided(ka, na, kb, nb),
-                     "contact": (ca, cb)})
+                     "difference": _difference(kb / nb - ka / na, stats.difference_ci(ka, na, kb, nb)),
+                     "contact": (ca, cb), "contact_p": stats.fisher_two_sided(ca, na, cb, nb)})
     return rows
 
 
@@ -479,13 +547,15 @@ def unpaired_table(args):
     if not rows:
         raise ValueError(f"{a['name']} and {b['name']} share no cell")
     adjusted = stats.holm([row["p"] for row in rows])
-    lines = [f"| Set | Reached, {a['label']} | Reached, {b['label']} | Fisher p | Holm p | Contact runs |", "|---|---|---|---|---|---|"]
+    lines = [f"| Set | Reached, {a['label']} | Reached, {b['label']} | Difference (95 %) | Fisher p | Holm p | Contact runs |",
+             "|---|---|---|---|---|---|---|"]
     for row, holm_p in zip(rows, adjusted):
-        lines.append(f"| {row['group']} | {row['a'][0]}/{row['a'][1]} | {row['b'][0]}/{row['b'][1]} | {_p(row['p'])} | "
-                     f"{_p(holm_p)} | {row['contact'][0]} / {row['contact'][1]} |")
+        lines.append(f"| {row['group']} | {row['a'][0]}/{row['a'][1]} | {row['b'][0]}/{row['b'][1]} | {row['difference']} | "
+                     f"{_p(row['p'])} | {_p(holm_p)} | {row['contact'][0]} / {row['contact'][1]} |")
     text = (f"### {a['name']} against {b['name']} (unpaired)\n\n{text} Over the cells both ran (a mission against its "
-            "navigate cell), pooled by set: Fisher's exact test, two-sided, on the goals reached (a ROS stack's run is "
-            "not reproducible bit for bit, so no pairs); Holm over the rows.\n\n" + "\n".join(lines) + "\n")
+            "navigate cell), pooled by set. Difference: the second's share of goals reached minus the first's, with "
+            "Newcombe's 95 % interval. Fisher's exact test, two-sided, on the goals reached (a ROS stack's run is not "
+            "reproducible bit for bit, so no pairs); Holm over the rows.\n\n" + "\n".join(lines) + "\n")
     if args.out:
         Path(args.out).write_text(text)
     else:
@@ -497,20 +567,24 @@ def unpaired_table(args):
 
 def transfer_table(args):
     mac, pc = read_set(args.mac), read_set(args.pc)
+    if mac["run_set"] != pc["run_set"]:
+        raise ValueError(f"{mac['name']} and {pc['name']}: the transfer check is one run set on two hosts")
     text = caption([mac, pc], args.allow_incomplete, one_host=False)
     rows = _unpaired_rows(mac["runs"], pc["runs"], group_of)
     if not rows:
         raise ValueError("the two probe sets share no cell")
-    lines = ["| Group | Reached, first host | Reached, second host | Fisher p | Contact runs | Verdict |", "|---|---|---|---|---|---|"]
+    lines = ["| Group | Reached, first host | Reached, second host | Difference (95 %) | Fisher p | Contact runs | "
+             "Fisher p, contact runs | Verdict |", "|---|---|---|---|---|---|---|---|"]
     differs = False
     for row in rows:
         other = row["p"] < P_FLAG or row["contact"][0] != row["contact"][1]
         differs = differs or other
-        lines.append(f"| {row['group']} | {row['a'][0]}/{row['a'][1]} | {row['b'][0]}/{row['b'][1]} | {_p(row['p'])} | "
-                     f"{row['contact'][0]} / {row['contact'][1]} | {'DIFFERS' if other else 'same'} |")
+        lines.append(f"| {row['group']} | {row['a'][0]}/{row['a'][1]} | {row['b'][0]}/{row['b'][1]} | {row['difference']} | "
+                     f"{_p(row['p'])} | {row['contact'][0]} / {row['contact'][1]} | {_p(row['contact_p'])} | "
+                     f"{'DIFFERS' if other else 'same'} |")
     text = (f"### The host transfer check\n\nFirst host: {mac['record']['host'].get('cpu')}; second host: "
             f"{pc['record']['host'].get('cpu')}. {text} A group differs when its goals reached differ (Fisher's exact "
-            f"test, two-sided, p < {P_FLAG}) or its contact runs do.\n\n" + "\n".join(lines) + "\n\n"
+            f"test, two-sided, p < {P_FLAG}) or the number of its contact runs does (any difference; its p is shown).\n\n" + "\n".join(lines) + "\n\n"
             + ("**A group differs: stop for a ruling.**" if differs else "No group differs.") + "\n")
     Path(args.out).write_text(text)
     return int(differs)
@@ -537,6 +611,8 @@ def taken(default, changed):
         against.append("misses its timing limit")
     if changed.get("runs") is None:
         return False, against or ["no runs"]
+    if default.get("runs") is None:
+        return False, against + ["no runs of the candidate it is judged against"]
     for (set_name, condition), row in judge(default, changed).items():
         where = f"{set_name}, {condition}"
         counts = f"{row['variant_reached']}/{row['n']} against {row['base_reached']}/{row['n']}, p {_p(row['p'])}"
@@ -557,15 +633,23 @@ def rule(candidates):
     {cell: [Run]}} or None}. ValueError when the tag's candidate misses its own limit."""
     if not candidates["25_1"]["passes"]:
         raise ValueError("25_1, the tag's candidate, misses its timing limit: nothing to judge the others against")
+    if candidates["25_1"].get("runs") is None:
+        raise ValueError("25_1, the tag's candidate, has no outcome runs: nothing to judge the others against")
     steps, rate, forced = [], "25", False
     if candidates["50_1"]["passes"]:
         ok, why = taken(candidates["25_1"], candidates["50_1"])
         steps.append(f"The rate, 5 Hz against 2.5 Hz at one seed worker: {'taken' if ok else 'not taken'} ({'; '.join(why)}).")
         rate = "50" if ok else "25"
     elif candidates["50_4"]["passes"] and candidates["25_4"]["passes"]:
-        ok, why = taken(candidates["25_4"], candidates["50_4"])
-        steps.append("The rate: 5 Hz misses its timing limit with one seed worker, so it is judged at four, against "
-                     f"2.5 Hz at four: {'taken' if ok else 'not taken'} ({'; '.join(why)}).")
+        # one switch changed: against 2.5 Hz at four; and, since four workers would then stand, against the tag too
+        # ("where nothing is better, the tag's value stays": Task 5 review I5)
+        at_four, why_four = taken(candidates["25_4"], candidates["50_4"])
+        over_tag, why_tag = taken(candidates["25_1"], candidates["50_4"])
+        ok = at_four and over_tag
+        steps.append("The rate: 5 Hz misses its timing limit with one seed worker, so it is judged at four. Against "
+                     f"2.5 Hz at four: {'taken' if at_four else 'not taken'} ({'; '.join(why_four)}). Against the tag "
+                     f"(2.5 Hz, one worker): {'taken' if over_tag else 'not taken'} ({'; '.join(why_tag)}). "
+                     f"{'5 Hz with four workers.' if ok else '2.5 Hz stays.'}")
         rate, forced = ("50", True) if ok else ("25", False)
     else:
         steps.append("The rate: 5 Hz misses its timing limit (or 2.5 Hz at four seed workers does, its reference at "
@@ -586,7 +670,7 @@ CANDIDATE = re.compile(r"^t_f2_(?P<profile>\d\d_\d)_(?:given|perc)$")
 
 
 def candidates_table(args):
-    timed = collections.defaultdict(list)
+    timed, given = collections.defaultdict(list), collections.defaultdict(set)
     records = []
     for run_dir in map(Path, args.timing):
         record = manifest.read(run_dir)
@@ -596,12 +680,18 @@ def candidates_table(args):
         if record["jobs"] != 1 or (record["pinning"] in (None, "none") and not args.allow_unpinned):
             raise ValueError(f"{record['run_set']['name']}: not one at a time and pinned: no timing result "
                              "(--allow-unpinned shows it)")
-        timed[m.group("profile")] += timing.runs_of(run_dir)
+        runs = timing.runs_of(run_dir)
+        timed[m.group("profile")] += runs
+        given[m.group("profile")].add(record["run_set"]["name"])
         records.append({"record": record, "name": record["run_set"]["name"], "runs": {}, "run_set": record["run_set"],
-                        "method": "f2", "dir": run_dir, "label": "F2"})
-    root, sets, candidates, limits = Path(args.root), [], {}, {}
+                        "method": "f2", "dir": run_dir, "label": "F2", "timing_runs": len(runs)})
+    root, sets, candidates, limits, open_items = Path(args.root), [], {}, {}, []
     for profile in run_matrix.PROFILES:
-        limits[profile] = timing.f2_limit(timed[profile]) if timed.get(profile) else None
+        # the limit is over both conditions' timing runs (design 5.3): one condition alone is no measurement of it
+        lacking = sorted({f"t_f2_{profile}_given", f"t_f2_{profile}_perc"} - given[profile])
+        if lacking:
+            open_items.append(f"no timing run set {', '.join(lacking)}")
+        limits[profile] = timing.f2_limit(timed[profile]) if timed.get(profile) and not lacking else None
         runs = {}
         for condition, suffix in (("given", "given"), ("perceived", "perc")):
             run_dir = root / "s1" / f"f2_{profile}_{suffix}"
@@ -610,14 +700,16 @@ def candidates_table(args):
                 runs[condition] = sets[-1]["runs"]
         candidates[profile] = {"passes": bool(limits[profile] and limits[profile]["passes"]),
                                "runs": runs if len(runs) == 2 else None}
-        if candidates[profile]["passes"] and candidates[profile]["runs"] is None and not args.allow_incomplete:
-            raise ValueError(f"candidate {profile} passes its timing limit and has no outcome runs under {root}/s1")
-        if limits[profile] is None and not args.allow_incomplete:
-            raise ValueError(f"candidate {profile}: no timing run set given (t_f2_{profile}_given, _perc)")
+        if candidates[profile]["passes"] and candidates[profile]["runs"] is None:
+            open_items.append(f"candidate {profile} passes its timing limit and has no outcome runs of both conditions "
+                              f"under {root}/s1")
+    if open_items and not args.allow_incomplete:
+        raise ValueError("the rule cannot be applied: " + "; ".join(open_items))
     text = caption(records + sets, args.allow_incomplete)
+    open_items += [line for s in records + sets for line in shortfalls(s)]
     lines = ["| Candidate | F2 solve p99 (ms) | Limit (ms) | Cap (ms) | Solves over the cap | Timing limit |", "|---|---|---|---|---|---|"]
     for profile, limit in limits.items():
-        lines.append(f"| {profile} | - | - | - | - | not measured |" if limit is None else
+        lines.append(f"| {profile} | - | - | - | - | not measured (both conditions' timing run sets) |" if limit is None else
                      f"| {profile} | {limit['p99_ms']:.1f} | {limit['limit_ms']:.0f} | {limit['cap_ms']:.0f} | "
                      f"{100 * limit['over_cap_share']:.2f} % | {'passes' if limit['passes'] else 'MISSED'} |")
     lines += ["", "| Candidate | Condition | Set | Reached | 95 % | Contact runs |", "|---|---|---|---|---|---|"]
@@ -631,14 +723,16 @@ def candidates_table(args):
                     k, n, contact = _counts(runs)
                     low, high = stats.wilson(k, n)
                     lines.append(f"| {profile} | {condition} | {set_name} | {k}/{n} | {low:.2f}-{high:.2f} | {contact} |")
-    try:
-        result = rule(candidates)
+    if open_items:  # --allow-incomplete: the numbers that are there, and no result (Task 5 review M1, M7)
+        verdict = ["**The rule cannot be applied** (" + "; ".join(open_items[:8])
+                   + (f"; and {len(open_items) - 8} more" if len(open_items) > 8 else "") + ")."]
+    else:
+        try:
+            result = rule(candidates)
+        except ValueError as error:
+            raise ValueError(f"the rule cannot be applied: {error}")
         verdict = ["**The rule's result: " + result["profile"] + f"** ({result['rate_hz']:g} Hz, parallel_seeds "
                    f"{result['parallel_seeds']}).", ""] + [f"- {step}" for step in result["steps"]]
-    except (ValueError, KeyError, TypeError) as error:
-        if not args.allow_incomplete:
-            raise ValueError(f"the rule cannot be applied: {error}")
-        verdict = [f"**The rule cannot be applied: {error}.**"]
     text = ("### Stage 1: F2's rate and parallel_seeds\n\n" + text + " The timing limit: F2's solve p99 at most 75 % of "
             "the candidate's cap, on the timing set. The rule (design 5.3): a change of one switch is taken if the changed "
             "candidate passes its timing limit, has no more contact runs in any set, is worse in goals reached in no set "
@@ -657,16 +751,19 @@ def tilt_table(args):
         if s["method"] not in ("f2", "f2_4joint"):
             raise ValueError(f"{s['name']}: not an F2 run set (the tilt seeds are the medium layer's)")
     text = caption(sets, args.allow_incomplete)
-    lines = ["| Run set | Cell | Runs with a tilt seed | Cycles with a tilt seed | Runs without a log |", "|---|---|---|---|---|"]
+    lines = ["| Run set | Cell | Runs with a tilt seed solved | Cycles with a tilt seed solved | Runs without a log |",
+             "|---|---|---|---|---|"]
     for s in sets:
         for cell, runs in s["runs"].items():
             read = [r for r in runs if r.tilt_seed_cycles is not None]
             if runs:
                 lines.append(f"| {s['name']} | {cell} | {sum(r.tilt_seed_cycles > 0 for r in read)}/{len(read)} | "
                              f"{sum(r.tilt_seed_cycles for r in read)} | {len(runs) - len(read)} |")
-    Path(args.out).write_text("### The tilt seeds admitted\n\n" + text + " A tilt seed is admitted in a planning cycle "
-                              "when it is among the cycle's seed rows (the configuration's `passage.tilt_seeds`).\n\n"
-                              + "\n".join(lines) + "\n")
+    Path(args.out).write_text(
+        "### The tilt seeds solved\n\n" + text + " A tilt seed (the configuration's `passage.tilt_seeds`) is solved in a "
+        "planning cycle when it is among the cycle's seed rows. The admitted pose seeds are solved in turn, one a cycle "
+        "(`seeds_per_cycle: 1`), so a tilt seed is admitted in more cycles than it is solved in; the log does not hold "
+        "the admissions. A run with a tilt seed solved is a run in which one was admitted.\n\n" + "\n".join(lines) + "\n")
     return 0
 
 

@@ -49,6 +49,25 @@ def fisher_two_sided(k1, n1, k2, n2):
     return min(1.0, p)
 
 
+def paired_difference_ci(b, c, n):
+    """The 95 % interval of the variant's share reached minus the base's over n pairs, from the discordant pairs (b: the
+    base alone reached, c: the variant alone): Bonett and Price's adjusted Wald interval, which stays sound at small n
+    and at no discordant pair."""
+    if n <= 0 or b < 0 or c < 0 or b + c > n:
+        raise ValueError(f"{b} and {c} discordant pairs of {n}: no pairs")
+    pb, pc = (b + 1) / (n + 2), (c + 1) / (n + 2)
+    difference = pc - pb
+    half = Z95 * math.sqrt((pb + pc - difference * difference) / (n + 2))
+    return (max(-1.0, difference - half), min(1.0, difference + half))
+
+
+def difference_ci(k1, n1, k2, n2):
+    """The 95 % interval of k2/n2 minus k1/n1, unpaired: Newcombe's interval from the two Wilson intervals."""
+    (l1, u1), (l2, u2) = wilson(k1, n1), wilson(k2, n2)
+    p1, p2 = k1 / n1, k2 / n2
+    return (p2 - p1 - math.sqrt((p2 - l2) ** 2 + (u1 - p1) ** 2), p2 - p1 + math.sqrt((u2 - p2) ** 2 + (p1 - l1) ** 2))
+
+
 def median_ci(values, seed=0, draws=10000):
     """The median and its bootstrap 95 % interval (the percentile method; `seed` makes it reproducible)."""
     values = list(values)
