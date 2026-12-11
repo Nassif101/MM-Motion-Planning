@@ -11,14 +11,22 @@ up, one run per stack at a time (tools/run_nav_scenario.py --sim plant, which st
 run goes to OUT_ROOT/<stage>/<name>/<cell>-<method>-s<seed>, its console output beside it.
 
 The invalid-run rule: a run is invalid, not failed, when the stack itself spoiled it, judged from the stack's own
-records and never from the outcome: no summary (the stack or the runner died), no finished ground truth, a stall of the
-bridge, late steps of 1 % or more, an arm controller that had to be restarted, an out-of-memory kill, a host that
-slept. An invalid run is run again with the same seed, at most twice (-r1, -r2); every attempt is kept. A failed run
-that is valid is never run again. A run set that is resumed goes on where it stopped."""
+records and never from the outcome: no summary (the stack died; an arm controller that does not come up ends the run
+this way too), a process of the stack that died under the run, no finished ground truth, a stall of the bridge, late
+steps of 1 % or more, an out-of-memory kill, a goal Nav2 rejected (it had no robot pose), a host that slept (macOS
+alone records it; the reference host under Linux does not sleep). An invalid run is run again with the same seed, at
+most twice (-r1, -r2); every attempt is kept. A failed run that is valid is never run again. A run set that is resumed
+goes on where it stopped.
+
+What is no attempt: a run the runner's own stop cut (Ctrl-C in the terminal reaches the runs in flight too; SIGTERM is
+passed on to them), and a call that left no run directory (the stack's container is gone or the call was refused: the
+method never ran). Such a stack is left out and its run goes back to the queue. A stack is one runner's at a time."""
 import argparse
+import contextlib
 import fcntl
 import json
 import shutil
+import signal
 import subprocess
 import sys
 import threading
@@ -33,7 +41,38 @@ COMPOSE = ".devcontainer/docker-compose.stacks.yml"
 OUT_ROOT = "experiment_runs/phase6"
 MAX_ATTEMPTS = 3   # the run and two reruns
 LATE_SHARE = 0.01  # late steps of 1 % or more (the bridge's 2 ms steps more than 20 ms late)
-EXECUTE = subprocess.run
+INTERRUPTED = {130, 137, 143, -2, -9, -15}  # a child that was stopped (as plant_campaign.INTERRUPTED): no attempt
+STOP = threading.Event()  # the runner is told to stop: no attempt is begun, a cut one is not kept
+CHILDREN = set()          # the run_nav_scenario.py processes under way
+_CHILDREN_LOCK = threading.Lock()
+
+
+def _execute(command, **kwargs):
+    """subprocess.run, with the child on record while it runs (terminate passes the stop on to it)."""
+    child = subprocess.Popen(command, **kwargs)
+    with _CHILDREN_LOCK:
+        CHILDREN.add(child)
+    try:
+        child.wait()
+    finally:
+        with _CHILDREN_LOCK:
+            CHILDREN.discard(child)
+    return child
+
+
+EXECUTE = _execute
+
+
+def terminate(signum, frame):
+    """SIGTERM as Ctrl-C in the terminal: the children get SIGINT once (they stop their stacks on it; a second one
+    would cut that short), the runner stops."""
+    STOP.set()
+    with _CHILDREN_LOCK:
+        children = list(CHILDREN)
+    for child in children:
+        with contextlib.suppress(OSError):
+            child.send_signal(signal.SIGINT)
+    raise KeyboardInterrupt
 
 
 def container(index):
@@ -51,9 +90,36 @@ def running_stacks():
     return sorted(out, key=lambda name: int(name.split("-")[2]))
 
 
+def stack_images(names):
+    """Container -> its image's id."""
+    return {name: subprocess.run(["docker", "inspect", "--format", "{{.Image}}", name], capture_output=True, text=True,
+                                 check=True).stdout.strip() for name in names}
+
+
+def stack_lock(name):
+    """A stack's lock file: whatever the run set and its root, a stack runs one runner's runs (a run begins by
+    stopping the stack's processes, so two runners on one stack spoil each other's runs)."""
+    return ROOT / "experiment_runs" / f".stack-{name}.lock"
+
+
+def take_stacks(names, held):
+    """The stacks no other runner holds, locked for as long as `held` (an ExitStack) is open."""
+    free = []
+    for name in names:
+        stack_lock(name).parent.mkdir(parents=True, exist_ok=True)
+        lock = held.enter_context(open(stack_lock(name), "w"))
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            print(f"{name}: another runner uses it: left out", flush=True)
+            continue
+        free.append(name)
+    return free
+
+
 def validity(summary):
     """Why a run is invalid (the stack spoiled it), or None for a valid run. Reads the stack's records only."""
-    if summary is None:
+    if summary is None or (summary.get("stack_process_deaths") or 0) > 0:  # Nav2, MoveIt or the plant died under it
         return "crashed"
     if summary.get("plant_truth_finished") is not True:
         return "no_truth"
@@ -66,9 +132,17 @@ def validity(summary):
         return "arm_control"
     if (summary.get("container_oom_kills_during_run") or 0) > 0:
         return "oom"
+    if summary.get("goal_rejected"):  # Nav2 rejects a goal when it has no robot pose: the stack's fault
+        return "goal_rejected"
     if summary.get("host_woke_during_run"):
         return "host_slept"
     return None
+
+
+def stands(summaries):
+    """Whether a run's attempts are its result: the last one is valid, or no rerun is left. False while a rerun is
+    owed: the run is not finished (the tables leave it out and call the run set incomplete)."""
+    return bool(summaries) and (validity(summaries[-1]) is None or len(summaries) >= MAX_ATTEMPTS)
 
 
 def run_name(run, attempt=1):
@@ -93,10 +167,13 @@ def next_attempt(run_set_dir, run):
     return None
 
 
-def run_one(run, attempt, stack, run_set_dir, factor, execute=None):
+def run_one(run, attempt, stack, run_set_dir, factor, execute=None, stop=None):
     """One attempt on one stack: run_nav_scenario.py into the stack's own scratch directory, then the run's directory
-    moved to its name (an attempt that left no directory gets an empty one: it counts)."""
-    execute = execute or EXECUTE
+    moved to its name. "valid" or "invalid": the attempt is made and kept. "interrupted": the child was stopped (its
+    exit code), or the runner was told to stop and the run left no summary: nothing is kept. "not_started": the call
+    left no run directory (the container is gone, the call was refused): the method did not run, nothing is kept
+    but the console output."""
+    execute, stop = execute or EXECUTE, stop or STOP
     scratch = Path(run_set_dir) / f"_stack_{stack}"
     shutil.rmtree(ROOT / scratch, ignore_errors=True)
     (ROOT / scratch).mkdir(parents=True)
@@ -104,38 +181,78 @@ def run_one(run, attempt, stack, run_set_dir, factor, execute=None):
                + run["controller_args"] + ["--seed", str(run["seed"]), "--real-time-factor", str(factor),
                                            "--container", stack, "--out-root", scratch.as_posix(), run["cell"]])
     name = run_name(run, attempt)
-    with open(ROOT / run_set_dir / f"{name}.log", "w") as log:
-        execute(command, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT)
+    console = ROOT / run_set_dir / f"{name}.log"
+    with open(console, "w") as log:
+        done = execute(command, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT)
     made = sorted(p for p in (ROOT / scratch).iterdir() if p.is_dir())
+    if getattr(done, "returncode", 0) in INTERRUPTED or (stop.is_set() and (not made or read_summary(made[-1]) is None)):
+        shutil.rmtree(ROOT / scratch, ignore_errors=True)
+        console.unlink()
+        print(f"{name} on {stack}: interrupted (no attempt)", flush=True)
+        return "interrupted"
+    if not made:
+        kept = console.with_name(f"{name}.{stack}.not-started.log")
+        console.replace(kept)
+        print(f"{name} on {stack}: NOT STARTED, no run directory (is the container up? {kept.name})", flush=True)
+        return "not_started"
     final = ROOT / run_set_dir / name
-    if made:
-        shutil.move(str(made[-1]), str(final))
-    else:
-        final.mkdir()
+    shutil.move(str(made[-1]), str(final))
     reason = validity(read_summary(final))
     print(f"{name} on {stack}: {'valid' if reason is None else 'INVALID (' + reason + ')'}", flush=True)
+    return "valid" if reason is None else "invalid"
 
 
-def run_queue(runs, run_set_dir, stacks, factor, execute=None):
-    """Every run of `runs` that is not done, one per stack at a time; an invalid attempt is followed by the next on
-    the same stack."""
+def run_queue(runs, run_set_dir, stacks, factor, execute=None, stop=None):
+    """Every run of `runs` that is not done, one per stack at a time. An invalid attempt's rerun goes back to the head
+    of the queue (the stack that is free first takes it). A stack whose call did not start, or whose worker failed,
+    is left out and its run goes back; an interrupted attempt stops the queue (the stop reached the children).
+    True when the queue was stopped."""
+    stop = stop or STOP
     (ROOT / run_set_dir).mkdir(parents=True, exist_ok=True)
     pending, lock = list(runs), threading.Lock()
 
-    def work(stack):
-        while True:
+    def work(stack, finished):
+        try:
+            serve(stack)
+        finally:
+            finished.set()
+
+    def serve(stack):
+        while not stop.is_set():
             with lock:
                 if not pending:
                     return
                 run = pending.pop(0)
-            while (attempt := next_attempt(run_set_dir, run)) is not None:
-                run_one(run, attempt, stack, run_set_dir, factor, execute)
+            attempt = next_attempt(run_set_dir, run)
+            if attempt is None:
+                continue
+            try:
+                result = run_one(run, attempt, stack, run_set_dir, factor, execute, stop)
+            except Exception as error:  # the disk, a move: this stack makes no more runs; its run is another's
+                print(f"{run_name(run, attempt)} on {stack}: the runner failed ({error}): the stack is left out", flush=True)
+                result = "not_started"
+            if result != "valid":
+                with lock:
+                    pending.insert(0, run)
+            if result == "interrupted":
+                stop.set()
+            if result == "not_started":
+                return
 
-    threads = [threading.Thread(target=work, args=(stack,)) for stack in stacks]
-    for thread in threads:
-        thread.start()
-    for thread in threads:
-        thread.join()
+    # the workers' ends are waited for on events, not with Thread.join: a join that an interrupt cut takes the thread
+    # for ended (Python 3.12), and the runner would leave while its runs still stop their stacks
+    ends = [threading.Event() for _ in stacks]
+    for stack, finished in zip(stacks, ends):
+        threading.Thread(target=work, args=(stack, finished)).start()
+    try:
+        for finished in ends:
+            finished.wait()
+    except KeyboardInterrupt:  # Ctrl-C: the children got it too and stop their stacks; wait for them, start nothing
+        stop.set()
+        for finished in ends:
+            finished.wait()
+        raise
+    return stop.is_set()
 
 
 def attempts(run_set_dir):
@@ -149,35 +266,72 @@ def attempts(run_set_dir):
 
 
 def record(run_set_dir):
-    """The table's note: runs whose last attempt is valid, the invalid attempts by reason, the reruns made, and the
-    runs still invalid after their last attempt (counted as not reached in the tables)."""
-    valid = reruns = unresolved = 0
+    """The table's note: runs whose last attempt is valid, the invalid attempts by reason, the reruns made, the runs
+    with a rerun owed (pending: the run set is not finished), and the runs still invalid after their last attempt
+    (unresolved: not reached in the tables). And, for the note alone and never for the rule, how many invalid
+    attempts did not reach the goal or had a contact (late steps can rise with the load of a contact)."""
+    valid = reruns = pending = unresolved = not_reached = contact = 0
     invalid = {}
     for summaries in attempts(run_set_dir).values():
         reasons = [validity(s) for s in summaries]
         reruns += len(summaries) - 1
         valid += reasons[-1] is None
-        unresolved += reasons[-1] is not None
-        for reason in reasons:
+        pending += not stands(summaries)
+        unresolved += reasons[-1] is not None and stands(summaries)
+        for summary, reason in zip(summaries, reasons):
             if reason is not None:
                 invalid[reason] = invalid.get(reason, 0) + 1
-    return {"valid": valid, "invalid": invalid, "reruns": reruns, "unresolved": unresolved}
+                if summary is not None:
+                    contacts = summary.get("contacts") or {}
+                    not_reached += (summary.get("task") or {}).get("status") != "succeeded"
+                    contact += (contacts.get("plant_contacts") or 0) + (contacts.get("plant_substep_contacts") or 0) > 0
+    return {"valid": valid, "invalid": invalid, "reruns": reruns, "pending": pending, "unresolved": unresolved,
+            "invalid_not_reached": not_reached, "invalid_with_contact": contact}
+
+
+def inside_repository(out_root):
+    """--out-root as run_nav_scenario.py takes it: relative to the repository's root and inside it."""
+    path = Path(out_root)
+    return not path.is_absolute() and ".." not in path.parts
 
 
 def run(args):
-    stacks = running_stacks()
-    if not stacks:
+    if not inside_repository(args.out_root):
+        print(f"--out-root {args.out_root}: a directory inside the repository, relative to its root", file=sys.stderr)
+        return 2
+    of_record = (ROOT / args.out_root).resolve() == (ROOT / OUT_ROOT).resolve()
+    if (args.seeds or args.cells) and of_record:
+        print(f"--seeds and --cells are for a rehearsal or a trial: name another --out-root than {OUT_ROOT} "
+              "(the runs of record are the matrix's)", file=sys.stderr)
+        return 2
+    up = running_stacks()
+    if not up:
         print("no stack is up: baseline_runner.py up N", file=sys.stderr)
         return 2
+    if len(set(stack_images(up).values())) > 1:
+        print(f"the stacks do not run one image ({stack_images(up)}): baseline_runner.py down, then up", file=sys.stderr)
+        return 2
+    STOP.clear()
+    if threading.current_thread() is threading.main_thread():
+        signal.signal(signal.SIGTERM, terminate)
+    with contextlib.ExitStack() as held:
+        stacks = take_stacks(up, held)
+        if not stacks:
+            print("no free stack: every stack that is up is another runner's", file=sys.stderr)
+            return 2
+        try:
+            return run_sets_on(args, stacks)
+        except KeyboardInterrupt:
+            print("interrupted: the runs that were cut are no attempts; run again to go on", flush=True)
+            return 130
+
+
+def run_sets_on(args, stacks):
     code = 0
     for name in args.names:
         run_set = next((dict(s) for s in run_matrix.load()["run_sets"] if s["name"] == name), None)
         if run_set is None or run_set["method"] not in run_matrix.CONTROLLERS:
             print(f"{name}: not a baseline run set of {run_matrix.MATRIX} (b1 to b4)", file=sys.stderr)
-            return 2
-        if (args.seeds or args.cells) and Path(args.out_root) == Path(OUT_ROOT):
-            print(f"--seeds and --cells are for a rehearsal or a trial: name another --out-root than {OUT_ROOT} "
-                  "(the runs of record are the matrix's)", file=sys.stderr)
             return 2
         if args.seeds:
             run_set["seeds"] = args.seeds
@@ -188,23 +342,29 @@ def run(args):
                 continue
         run_set["options"] = ["--real-time-factor", str(args.real_time_factor)]  # a condition: one per directory
         out = Path(args.out_root) / run_set["stage"] / name
-        try:
-            manifest.write(ROOT / out, run_set, len(stacks), None)
+        try:  # the build and the image on record are the stacks' (they run the baselines)
+            manifest.write(ROOT / out, run_set, len(stacks), None, container=stacks[0])
         except ValueError as error:
             print(error, file=sys.stderr)
             return 2
+        runs = run_matrix.baseline_runs(run_set)
         with open(ROOT / out / ".lock", "w") as lock:
             try:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except OSError:
                 print(f"{name}: another runner holds {out}: one runner per run set", file=sys.stderr)
                 return 2
-            print(f"== {name}: {len(run_set['cells']) * run_set['seeds']} runs on {len(stacks)} stacks, into {out} ==",
-                  flush=True)
-            run_queue(run_matrix.baseline_runs(run_set), out, stacks, args.real_time_factor)
+            print(f"== {name}: {len(runs)} runs on {len(stacks)} stacks, into {out} ==", flush=True)
+            stopped = run_queue(runs, out, stacks, args.real_time_factor)
         note = record(ROOT / out)
+        left = [run_name(r) for r in runs if next_attempt(out, r) is not None]
         print(f"{name}: {json.dumps(note)}", flush=True)
-        code = max(code, int(note["unresolved"] > 0))
+        if left:
+            print(f"{name}: {len(left)} runs not made ({', '.join(left[:6])}{', ...' if len(left) > 6 else ''}): run "
+                  "again when the stacks are up", flush=True)
+        if stopped:
+            raise KeyboardInterrupt
+        code = max(code, int(note["unresolved"] > 0 or bool(left)))
     return code
 
 

@@ -146,7 +146,7 @@ def test_the_plant_summary_takes_the_truth_and_the_outcome():
                                       {"status": "succeeded", "time_s": 36.0})
     # host: the bridge's hostname, a string as plant_campaign writes it (the machine context stays under "machine")
     assert fields == {"sim": "plant", "plant_contacts": 0, "cell": "c", "host": "container-1", "reached": True,
-                      "time_s": 36.0}
+                      "time_s": 36.0, "stack_process_deaths": None, "goal_rejected": False}  # Phase 6: the stack's faults
 
 
 def test_a_failure_after_the_start_stops_nav2_and_the_stack(tmp_path):

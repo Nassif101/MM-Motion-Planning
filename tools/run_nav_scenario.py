@@ -866,10 +866,30 @@ def plant_suffix(args):
     return "-plant" + (f"-s{args.seed}" if args.seed != 1 else "")
 
 
-def plant_summary_fields(contacts, task):
+DIED = re.compile(r"process has died \[pid \d+, exit code (-?\d+)")
+STOP_SIGNALS = (-2, -15)  # the stop's own SIGINT and SIGTERM: a process ended by them did not die under the run
+STACK_LOGS = ("/tmp/mm_nav.log", "/tmp/mm_moveit.log", "/tmp/mm_plant.log")
+
+
+def process_deaths(log):
+    """How many processes launch reports as died in a console log, the ones the stop's signals ended left out."""
+    return sum(int(code) not in STOP_SIGNALS for code in DIED.findall(log))
+
+
+def stack_process_deaths(runner):
+    """Phase 6 (design 5.4): the processes of the run's stack (Nav2, MoveIt, the plant) that died under the run, read
+    before the run's own stops; None when the logs cannot be read."""
+    result = runner.ros("cat " + " ".join(STACK_LOGS) + " 2>/dev/null || true", check=False)
+    return process_deaths(result.stdout) if result.returncode == 0 else None
+
+
+def plant_summary_fields(contacts, task, deaths=None):
     """The fields a plant run adds to its summary: the plant's ground truth (with the bridge's hostname as `host`, a
-    string as plant_campaign writes it) and the task's outcome, in the in-process summaries' keys (spec 3, design 5.3)."""
-    return {"sim": "plant", **contacts, **plant_stack.task_outcome(task)}
+    string as plant_campaign writes it), the task's outcome in the in-process summaries' keys (spec 3, design 5.3),
+    and the stack's faults the invalid-run rule reads (Phase 6, design 5.4): the processes that died under the run,
+    and a goal Nav2 rejected in a mission (it had no robot pose; in a navigate cell that leaves no summary)."""
+    return {"sim": "plant", **contacts, **plant_stack.task_outcome(task), "stack_process_deaths": deaths,
+            "goal_rejected": any(step.get("status") == "rejected" for step in task.get("steps", []))}
 
 
 def contact_line(contacts):
@@ -1115,6 +1135,7 @@ def _run_scenario(runner, name, args, disturbances, plant_scope):
         runner.ros(f"timeout 15 ros2 param set /nav_telemetry scenario {name}", check=False)
 
     octomap_check = None
+    deaths = None
     if mission_steps and args.scene_source == "octomap":
         # What the lidar Octomap holds in each scenario box, with the robot stopped at the start
         # where the first reconfiguration happens (evidence of perception, e.g. a blind-zone box).
@@ -1188,6 +1209,9 @@ def _run_scenario(runner, name, args, disturbances, plant_scope):
         else:
             raise RuntimeError(f"Unsupported task {scenario['task']}")
     finally:
+        if plant:  # before the stops: what died under the run, and Nav2's console output beside the plant's
+            deaths = stack_process_deaths(runner)
+            runner.ros("cp /tmp/mm_nav.log " + f"{WORKSPACE}/{run_dir}/nav.log", check=False)
         runner.stop("bag", ["[r]os2 bag record"])
         if mission_steps:
             runner.ros("cp /tmp/mm_moveit.log " + f"{WORKSPACE}/{run_dir}/moveit.log", check=False)
@@ -1276,7 +1300,7 @@ def _run_scenario(runner, name, args, disturbances, plant_scope):
                "scene_source": args.scene_source if mission_steps else None, "octomap_check": octomap_check}
     if plant:
         # the measures shared with the in-process runs, in plant_campaign's keys (spec 3, design 5.3)
-        summary.update(plant_summary_fields(contacts, task))
+        summary.update(plant_summary_fields(contacts, task, deaths))
     (ROOT / run_dir / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
     if mission_steps:
         print(f"   mission {task['status']} in {task['total_time_s']} s (drives {task['drive_time_s']} s, "
@@ -1486,6 +1510,7 @@ def main():
     args = build_parser().parse_args()
 
     check_plant_args(args)
+    out_root(args)  # refused here, before anything is started
     keep_host_awake()
     runner = Runner(args.container)
     runner.domain = args.domain

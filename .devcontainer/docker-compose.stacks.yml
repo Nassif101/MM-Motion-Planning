@@ -8,6 +8,7 @@
 services:
   stack:
     image: mm-motion-planning:${ROS_DISTRO:-jazzy}
+    pull_policy: never  # the development container's image, built here: never a registry's
     command: ["/bin/bash", "-lc", "exec sleep infinity"]
     init: true
     tty: true

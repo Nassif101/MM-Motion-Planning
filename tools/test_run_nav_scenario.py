@@ -598,3 +598,46 @@ def test_out_root_is_a_directory_inside_the_repository():
     for bad in ("/tmp/runs", "experiment_runs/../../elsewhere"):
         with pytest.raises(SystemExit):
             rns.out_root(parser.parse_args(["x", "--out-root", bad]))
+
+
+def test_a_bad_out_root_is_refused_before_anything_is_touched(monkeypatch):
+    # Phase 6 Task 4 review M2: not after the first docker exec, when a runner has counted the call as an attempt
+    def touched(*args, **kwargs):
+        raise AssertionError("the runner went on")
+
+    monkeypatch.setattr(rns, "Runner", touched)
+    monkeypatch.setattr(rns, "keep_host_awake", touched)
+    monkeypatch.setattr(sys, "argv", ["run_nav_scenario.py", "--sim", "plant", "--site", "construction_site_v2",
+                                      "--controller", "rpp", "--out-root", "/tmp/elsewhere", "v2_open_yard_nav"])
+    with pytest.raises(SystemExit) as refused:
+        rns.main()
+    assert "inside the repository" in str(refused.value)
+
+
+def test_a_process_that_died_under_the_run_is_counted_and_a_stopped_one_is_not():
+    # Phase 6 Task 4 review I1: launch's line for a node that died; -2 and -15 are the stop's own signals
+    log = """[controller_server-5] [INFO] [1.0] [controller_server]: Passing new path to controller.
+[ERROR] [controller_server-5]: process has died [pid 812, exit code -11, cmd '/opt/ros/jazzy/lib/nav2_controller/controller_server --ros-args'].
+[INFO] [planner_server-6]: process has finished cleanly [pid 813]
+[ERROR] [bt_navigator-8]: process has died [pid 815, exit code -2, cmd '/opt/ros/jazzy/lib/nav2_bt_navigator/bt_navigator'].
+[ERROR] [move_group-1]: process has died [pid 90, exit code -15, cmd 'move_group'].
+[ERROR] [plant_bridge-2]: process has died [pid 91, exit code 1, cmd 'plant_bridge'].
+"""
+    assert rns.process_deaths(log) == 2
+    assert rns.process_deaths("") == 0 and rns.process_deaths("[INFO] nothing has died here\n") == 0
+
+
+def test_a_plant_summary_names_the_stacks_deaths_and_a_rejected_goal():
+    # Phase 6 Task 4 review I1, M8: the stack's faults on record, for the invalid-run rule
+    contacts = {"plant_contacts": 0, "cell": "c", "host": "container-1"}
+    mission = {"status": "failed", "total_time_s": 12.0, "failed_step": 3,
+               "steps": [{"type": "navigate", "status": "succeeded"}, {"type": "reconfigure"},
+                         {"type": "navigate", "status": "rejected", "error": "NavigateToPose goal rejected"}]}
+    fields = rns.plant_summary_fields(contacts, mission, deaths=1)
+    assert fields["stack_process_deaths"] == 1 and fields["goal_rejected"] is True
+    aborted = dict(mission, steps=mission["steps"][:2] + [{"type": "navigate", "status": "aborted", "error_code": 207}])
+    fields = rns.plant_summary_fields(contacts, aborted, deaths=0)
+    assert fields["stack_process_deaths"] == 0 and fields["goal_rejected"] is False
+    drive = rns.plant_summary_fields(contacts, {"status": "succeeded", "time_s": 30.0})  # a navigate cell: no steps
+    assert drive["goal_rejected"] is False and drive["stack_process_deaths"] is None and drive["reached"] is True
+

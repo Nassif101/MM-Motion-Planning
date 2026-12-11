@@ -213,10 +213,9 @@ def load(run_set_dir, tilt=False):
         attempts = baseline_runner.attempts(run_set_dir)
         for run in run_matrix.baseline_runs(run_set):
             summaries = attempts.get(baseline_runner.run_name(run))
-            if summaries:
-                invalid = baseline_runner.validity(summaries[-1])
-                if invalid is None or len(summaries) >= baseline_runner.MAX_ATTEMPTS:  # else a rerun is still owed
-                    by_cell[run["cell"]].append(_run(run["cell"], run["seed"], summaries[-1], method, invalid=invalid))
+            if summaries and baseline_runner.stands(summaries):  # else a rerun is still owed: no run yet
+                by_cell[run["cell"]].append(_run(run["cell"], run["seed"], summaries[-1], method,
+                                                 invalid=baseline_runner.validity(summaries[-1])))
     return {cell: sorted(runs, key=lambda r: r.seed) for cell, runs in by_cell.items()}
 
 
