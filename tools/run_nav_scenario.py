@@ -795,6 +795,16 @@ def run_watching_contacts(runner, script, timeout):
 PLANT_SITE = "construction_site_v2"
 
 
+def out_root(args):
+    """Where the run directories are made: experiment_runs, or --out-root (Phase 6: a stack's own directory, so that
+    two stacks starting a run in the same second do not share one). Repository-relative: the container mounts the
+    repository only."""
+    root = getattr(args, "out_root", None) or "experiment_runs"
+    if Path(root).is_absolute() or ".." in Path(root).parts:
+        sys.exit(f"--out-root {root}: a directory inside the repository, relative to its root")
+    return Path(root).as_posix()
+
+
 def check_plant_args(args):
     """--sim plant runs B1-B4 on the MuJoCo plant (spec 3): site V2 only, no Unity epochs, B5 in process."""
     if getattr(args, "sim", "unity") != "plant":
@@ -941,7 +951,7 @@ def _run_scenario(runner, name, args, disturbances, plant_scope):
     else:
         runner.ensure_scene(spec["scene"], spec["site"])
     stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    run_dir = (f"experiment_runs/{stamp}-{name}" + (f"-{controller}" if navigating else "")
+    run_dir = (f"{out_root(args)}/{stamp}-{name}" + (f"-{controller}" if navigating else "")
                + ("-ref" if args.references == "scripted" else "")
                + rate_suffix(args.mpc_rate_hz, wholebody)
                + ({"static": "-staticglobal", "live": "-liveglobal"}.get(args.global_obstacles, "")
@@ -1358,7 +1368,8 @@ def build_parser():
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("scenarios", nargs="*", help="scenario names (default: all)")
     parser.add_argument("--container", default=os.environ.get("MM_CONTAINER", "mm-motion-planning-ma-robot-sim-1"),
-                        help="the container of the stack (default: MM_CONTAINER, else %(default)s)")
+                        help="%(default)s by default: the container of the stack ($MM_CONTAINER when it is set, else "
+                             "mm-motion-planning-ma-robot-sim-1)")
     parser.add_argument("--new-epoch", action="store_true",
                         help="restart Play and arm control before the first scenario")
     parser.add_argument("--repeats", type=int, default=3,
@@ -1370,6 +1381,8 @@ def build_parser():
     parser.add_argument("--seed", type=int, default=1, help="--sim plant: the plant's seed (start perturbation, noise)")
     parser.add_argument("--real-time-factor", type=float, default=1.0,
                         help="--sim plant: the bridge's pacing against the wall clock")
+    parser.add_argument("--out-root", default="experiment_runs",
+                        help="the directory the run directories are made in, relative to the repository's root")
     parser.add_argument("--domain", type=int, default=None,
                         help="ROS_DOMAIN_ID for every container command (stacks side by side)")
     parser.add_argument("--site", default=DEFAULT_SITE,

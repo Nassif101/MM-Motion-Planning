@@ -1,0 +1,33 @@
+# Phase 6 (design 5.4): one ROS stack per container, for B1 to B4 side by side on the plant. Each stack is its own
+# compose project, so it has its own network and its ROS graph is not seen by another stack's:
+#
+#   docker compose -p mm-stack-<i> -f .devcontainer/docker-compose.stacks.yml up -d    (tools/phase6/baseline_runner.py up N)
+#
+# The image and the build are the development container's (build there first): the repository is mounted as there, the
+# build and install volumes of the main project read-only. No port is published.
+services:
+  stack:
+    image: mm-motion-planning:${ROS_DISTRO:-jazzy}
+    command: ["/bin/bash", "-lc", "exec sleep infinity"]
+    init: true
+    tty: true
+    shm_size: "2gb"
+    volumes:
+      - ..:/workspaces/mm-motion-planning
+      - ros-build:/workspaces/mm-motion-planning/ros2_ws/build:ro
+      - ros-install:/workspaces/mm-motion-planning/ros2_ws/install:ro
+    environment:
+      ROS_DOMAIN_ID: "0"
+      ROS_LOCALHOST_ONLY: "0"
+      RMW_IMPLEMENTATION: "rmw_cyclonedds_cpp"  # ADR 0008
+      DISPLAY: ":99"
+      NOVNC_DISPLAY: ":99"
+      QT_X11_NO_MITSHM: "1"
+
+volumes:
+  ros-build:
+    external: true
+    name: mm-motion-planning_ros-build
+  ros-install:
+    external: true
+    name: mm-motion-planning_ros-install

@@ -587,3 +587,14 @@ def test_the_runner_checks_the_obstacles_before_any_simulator_is_touched():
     source = inspect.getsource(rns._run_scenario)
     assert "check_upright_obstacles(name, scenario)" in source
     assert source.index("check_upright_obstacles(name, scenario)") < source.index("if plant:")
+
+
+def test_out_root_is_a_directory_inside_the_repository():
+    # Phase 6 Task 4: a stack's runs go into its own directory (two stacks may start a run in the same second)
+    parser = rns.build_parser()
+    assert rns.out_root(parser.parse_args(["x"])) == "experiment_runs"
+    assert rns.out_root(parser.parse_args(["x", "--out-root", "experiment_runs/phase6/final/b1/_stack_c1/"])) == \
+        "experiment_runs/phase6/final/b1/_stack_c1"
+    for bad in ("/tmp/runs", "experiment_runs/../../elsewhere"):
+        with pytest.raises(SystemExit):
+            rns.out_root(parser.parse_args(["x", "--out-root", bad]))
